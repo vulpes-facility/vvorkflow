@@ -78,6 +78,7 @@ impl WorkspaceWatch {
         remote: bool,
         changed: impl Fn() + Send + 'static,
     ) -> Result<Workspace, EngineError> {
+        let _reach = crate::sharing::local();
         crate::browse::refuse_picked_watch(&request)?;
         let _changes = engine.changes()?;
         // Check the whole remote path before the engine reads anything for it.
@@ -145,6 +146,7 @@ impl Engine {
     /// (`tooLarge`), a path that is not UTF-8 (`invalidArgument`), and a path
     /// that does not exist (`notFound`).
     pub fn open_workspace(&self, request: OpenWorkspace) -> Result<Workspace, EngineError> {
+        let _reach = crate::sharing::local();
         self.open_scoped_workspace(request, None)
     }
 
@@ -215,6 +217,7 @@ impl Engine {
     /// Refuses a workspace that is not recent (`notFound`), and a workspace
     /// that changes during the read (`conflict`).
     pub fn share_recent(&self, key: &str) -> Result<(), EngineError> {
+        let _reach = crate::sharing::local();
         let held = self.changes()?;
         if !self
             .recent()
@@ -238,6 +241,7 @@ impl Engine {
     /// and the problem of the list of the hidden workspaces, for the owner
     /// (`sharing.rs`).
     pub fn sharing_list(&self) -> crate::sharing::SharingList {
+        let _reach = crate::sharing::local();
         let hidden = self.hidden_now();
         let policy = self.sharing_policy();
         let workspaces = self
@@ -381,6 +385,7 @@ impl Engine {
     /// (`invalidArgument`), and a folder of the file that does not exist
     /// (`notFound`).
     pub fn write_workspace(&self, request: WriteWorkspace) -> Result<Workspace, EngineError> {
+        let _reach = crate::sharing::local();
         self.write_scoped_workspace(request, None)
     }
 
@@ -556,6 +561,7 @@ impl Engine {
     /// Lists the recent workspaces of the engine, the last one that opened
     /// first, at most 20.
     pub fn list_recent_workspaces(&self, _request: ListRecentWorkspaces) -> Vec<RecentWorkspace> {
+        let _reach = crate::sharing::local();
         self.recent().workspaces
     }
 
@@ -564,6 +570,7 @@ impl Engine {
     /// Refuses a state of more than 16 MiB as JSON (`tooLarge`), and fails
     /// when the engine cannot write in the projects root.
     pub fn save_workspace_state(&self, request: SaveWorkspaceState) -> Result<(), EngineError> {
+        let _reach = crate::sharing::local();
         self.save_scoped_workspace_state(request, None)
     }
 
@@ -607,6 +614,7 @@ impl Engine {
     /// engine process checks the terminals of the earlier engines and the
     /// workbenches that show it before.
     pub fn forget_workspace(&self, forget: ForgetWorkspace) -> Result<(), EngineError> {
+        let _reach = crate::sharing::local();
         let refused = |message: &str| Err(error(ErrorCode::FailedPrecondition, message.to_owned()));
         if self
             .sessions

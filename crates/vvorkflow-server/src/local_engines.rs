@@ -71,11 +71,7 @@ impl Drop for StatusFile {
 }
 
 fn write_atomic(path: &std::path::Path, status: &EngineStatus) -> io::Result<()> {
-    let mut next = path.as_os_str().to_owned();
-    next.push(".next");
-    let next = PathBuf::from(next);
-    std::fs::write(&next, serde_json::to_vec(status)?)?;
-    std::fs::rename(&next, path)
+    crate::atomic_file::write(path, &serde_json::to_vec(status)?)
 }
 
 /// An engine that runs in the runtime folder.

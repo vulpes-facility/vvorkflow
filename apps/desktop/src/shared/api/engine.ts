@@ -258,6 +258,8 @@ const engineList = z.object({
   engines: z.array(remoteEngine),
   current: z.string().nullable(),
   unavailableCredentials: z.array(z.string()).optional(),
+  openEngines: z.array(z.string()).optional(),
+  remoteEnabled: z.boolean().optional(),
   /** Why the app core cannot read the paired devices, which the list then lacks. */
   pairedProblem: z.string().optional(),
 })
@@ -1018,10 +1020,6 @@ const workspaceSection = z.object({
   engine: z.string().nullable(),
   /** Whether this window uses the engine. */
   current: z.boolean(),
-  /** Whether the local engine does not run, which the list never starts. */
-  stopped: z.boolean(),
-  /** Whether the engine gave no answer yet, so that the view checks it. */
-  checking: z.boolean().optional(),
   error: z.string().nullable(),
   /** Whether the fix of the error is in Settings > Engine. */
   settings: z.boolean(),
@@ -1043,40 +1041,11 @@ const workspaceSection = z.object({
  */
 export type WorkspaceSection = z.infer<typeof workspaceSection>
 
-/**
- * The section of the local engine for the shown Workspaces view, when no
- * window uses it: stopped when it does not run, which this never changes.
- * `null` when a window uses it, as the list then has its section.
- */
-export function probeLocalWorkspaces(): Promise<WorkspaceSection | null> {
-  return command('probe_local_workspaces', {}, workspaceSection.nullable())
-}
-
-/**
- * The last answer of each engine of the list, with the windows of now, which
- * the Workspaces view shows at once when it opens, and of the local engine
- * that no window uses, when it answered before. It asks no engine
- * (`docs/architecture/workbench.md`, "Workspaces view", rule 1).
- */
-export function lastWorkspaces(includeSaved: boolean): Promise<{
-  sections: WorkspaceSection[]
-  local: WorkspaceSection | null
-}> {
-  return command(
-    'last_workspaces',
-    { includeSaved },
-    z.object({
-      sections: workspaceSection.array(),
-      local: workspaceSection.nullable(),
-    }),
-  )
-}
-
-/** The engines of open windows and, for the view, saved remote engines. */
+/** Read one live source. The native app resolves the catalog and credentials. */
 export function listWorkspaces(
-  includeSaved: boolean,
-): Promise<WorkspaceSection[]> {
-  return command('list_workspaces', { includeSaved }, workspaceSection.array())
+  engine: string | null,
+): Promise<WorkspaceSection> {
+  return command('list_workspaces', { engine }, workspaceSection)
 }
 
 /**
@@ -1095,14 +1064,6 @@ export async function switchWorkspace(
     z.boolean(),
   )
   if (moved) window.location.reload()
-}
-
-/**
- * Starts the local engine, which no window uses: this window stays on its
- * engine (`docs/architecture/workbench.md`, "Workspaces view").
- */
-export async function startLocalEngine(): Promise<void> {
-  await command('start_local_engine', {}, z.null())
 }
 
 /**

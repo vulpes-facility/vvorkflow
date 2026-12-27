@@ -1035,8 +1035,7 @@ for (const id of screens) {
         .all())
         await expect(editor).toContainText('# Job queue')
     }
-    // The spinner of a section that refreshes turns until the answer, so
-    // this view waits for its rows and for no animation.
+    // The view keeps the previous rows while the story holds the new answer.
     if (id.startsWith('screens-workbench--workspaces-refreshing')) {
       await page.getByRole('tab', { name: 'Workspaces' }).click()
       await page
@@ -1046,10 +1045,11 @@ for (const id of screens) {
     }
     if (id.startsWith('screens-workbench--workspace-switch-remote')) {
       await page.getByRole('tab', { name: 'Workspaces' }).click()
-      await page
-        .getByRole('region', { name: 'Local engine' })
-        .getByRole('button', { name: 'Start' })
-        .waitFor()
+      const local = page.getByRole('listbox', { name: 'Local engine' })
+      await expect(local.getByRole('option')).toHaveCount(4)
+      await expect(
+        local.getByRole('option', { name: /^atlas-api/ }),
+      ).toBeVisible()
       if (id.endsWith('-folders')) {
         await page
           .getByRole('button', { name: 'Open folder on Build box' })

@@ -80,7 +80,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
    The [base connection](engine.md#desktop-base-engine) starts independently.\
    The folder of the command line MUST open with no other answer of the engine before it, so a failure of `workspace.recent` never drops it, and a failure of its open shows with the folder.\
    A failure of the reopen of the last workspace shows in the status bar with **Retry**, and the window shows Welcome.\
-   The Welcome tab lists the recent workspaces of the engine, and the projects of the root.
+   The Welcome tab shows the [recent workspaces](workbench.md#workspaces-view) of the desktop and the projects of the active root.
 8. `workspace.open` takes the path of a workspace file or of a folder, and answers the key, the name, the projects as absolute paths, the settings, and the state of the workspace.\
    `workspace.write` writes the projects and the settings to a workspace file, and `workspace.recent` lists the recent workspaces of the engine with their keys and their names.\
    An open that the user asks for sends `approve`, which shares the workspace with the other devices; the restore of the last workspace does not.\

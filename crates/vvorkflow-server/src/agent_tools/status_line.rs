@@ -3,7 +3,7 @@ use super::Locations;
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{ErrorKind, Read, Write},
+    io::{ErrorKind, Read},
     path::Path,
     sync::Mutex,
 };
@@ -177,28 +177,26 @@ fn configure(folder: &Path, program: &Path, change: Option<bool>) -> Result<Stat
         result.state = "off";
         return Ok(result);
     }
-    let mut file = tempfile::NamedTempFile::new_in(folder).map_err(|_| INVALID)?;
-    file.write_all(next.as_bytes()).map_err(|_| INVALID)?;
-    file.as_file().sync_all().map_err(|_| INVALID)?;
+    let file = crate::atomic_file::Staged::new(&path, next.as_bytes()).map_err(|_| INVALID)?;
     if read(&path)? != before {
         return Err(CHANGED.into());
     }
     if enable {
-        let mut marker = tempfile::NamedTempFile::new_in(folder).map_err(|_| INVALID)?;
         let kind = if before.is_none() {
             "created"
         } else {
             "existing"
         };
-        write!(marker, "{kind}\n{}", result.command).map_err(|_| INVALID)?;
-        marker
-            .persist_noclobber(&receipt)
+        let marker = format!("{kind}\n{}", result.command);
+        crate::atomic_file::Staged::new(&receipt, marker.as_bytes())
+            .map_err(|_| INVALID)?
+            .create(&receipt)
             .map_err(|_| "Existing status line record. Check .vvorkflow-status-line.")?;
     }
     let saved = if before.is_none() {
-        file.persist_noclobber(&path)
+        file.create(&path)
     } else {
-        file.persist(&path)
+        file.replace(&path)
     };
     if saved.is_err() {
         if enable {
@@ -216,6 +214,8 @@ fn configure(folder: &Path, program: &Path, change: Option<bool>) -> Result<Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use std::io::Write;
 
     // Claude Code sends UTF-8 JSON. The command must pass it to the server
     // byte for byte, with no byte order mark and no replaced characters.

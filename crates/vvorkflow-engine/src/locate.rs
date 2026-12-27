@@ -125,7 +125,10 @@ impl Engine {
     /// rules of a remote request say (`sharing.rs`), and then checks the
     /// entry that the path leads to.
     pub fn locate_entry(&self, text: &str, worktrees: &[String]) -> Location {
-        let remote = sharing::remote_request();
+        let _reach = crate::sharing::local();
+        let Ok(remote) = sharing::remote_request(text) else {
+            return Location::Nothing;
+        };
         let _reads = self.reads();
         let Some(path) = expand(text) else {
             return Location::Nothing;
@@ -160,6 +163,7 @@ impl Engine {
     /// Whether `file` is still the loose file that the engine found, in the
     /// reach of the request and outside the worktrees of the client.
     pub fn loose_file_holds(&self, file: &LooseFile, worktrees: &[String]) -> bool {
+        let _reach = crate::sharing::local();
         matches!(
             self.locate_entry(file.path.as_str(), worktrees),
             Location::Loose(now) if now == *file
@@ -171,6 +175,7 @@ impl Engine {
     /// worktrees of the client: a token that a tab keeps follows a change of
     /// the bytes of its file, and ends with a new file at its path.
     pub fn loose_file_now(&self, file: &LooseFile, worktrees: &[String]) -> Option<LooseFile> {
+        let _reach = crate::sharing::local();
         match self.locate_entry(file.path.as_str(), worktrees) {
             Location::Loose(now) if now.path == file.path && now.entry == file.entry => Some(now),
             _ => None,
@@ -181,6 +186,7 @@ impl Engine {
     /// [`Engine::read_file`] reads a file of a worktree, with its limits and
     /// its errors. A file that is not the one of the token gives `conflict`.
     pub fn read_loose(&self, file: &LooseFile) -> Result<FileText, EngineError> {
+        let _reach = crate::sharing::local();
         let shown = file.name.as_str();
         let mut opened = {
             let _changes = self.changes()?;
@@ -205,6 +211,7 @@ impl Engine {
         text: &str,
         expected: &str,
     ) -> Result<FileVersion, EngineError> {
+        let _reach = crate::sharing::local();
         let text = text.as_bytes();
         if text.len() > files::TEXT_LIMIT {
             return Err(files::too_large("The text"));
@@ -234,6 +241,7 @@ impl Engine {
         text: &str,
         worktrees: &[String],
     ) -> Result<(LooseFile, FileVersion), EngineError> {
+        let _reach = crate::sharing::local();
         use crate::sharing::Volumes;
         let chosen = Path::new(path);
         let name = chosen.file_name().and_then(|name| name.to_str());

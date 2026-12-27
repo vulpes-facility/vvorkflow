@@ -122,7 +122,9 @@ function SharingList({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={busy || !!data.problem}
+                disabled={
+                  busy || state.isFetching || !!state.error || !!data.problem
+                }
                 // The button of the action keeps the focus while it runs.
                 focusableWhenDisabled={busy}
                 aria-label={`${status.action} ${workspace.name}`}

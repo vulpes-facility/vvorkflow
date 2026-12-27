@@ -219,12 +219,14 @@ fn place(worktrees: &[RealPath], path: &RealPath) -> Option<(RealPath, String)> 
     Some((worktree.clone(), parts?.join("/")))
 }
 
-/// Refuses a part of a path that the engine keeps for itself or for git.
+/// Refuses a part of a path that the engine keeps for itself or for git, by
+/// the one rule of these names ([`vvorkflow_engine::names`]).
 fn private_part(relative: &str) -> Option<&'static str> {
+    use vvorkflow_engine::names;
     relative.split('/').find_map(|name| {
-        if name.eq_ignore_ascii_case(".git") {
+        if names::is_git(name.as_ref()) {
             Some("Git data")
-        } else if name.eq_ignore_ascii_case(".vvorkflow") {
+        } else if names::is_private(name.as_ref()) {
             Some("the private folder of vvorkflow")
         } else {
             None
@@ -638,12 +640,20 @@ mod tests {
             locate(&worktrees, &text(&root.join("app/src/main.rs"))),
             Ok((worktrees[1].clone(), "src/main.rs".into()))
         );
-        assert_eq!(private_part("a/.GIT/config"), Some("Git data"));
-        assert_eq!(
-            private_part(".vvorkflow/state.json"),
-            Some("the private folder of vvorkflow")
-        );
+        // The one rule of the engine: any letter case, and a dot or a space
+        // at the end, which Windows drops.
+        for path in ["a/.GIT/config", "a/.git./config", "a/.git /config"] {
+            assert_eq!(private_part(path), Some("Git data"), "{path}");
+        }
+        for path in [".vvorkflow/state.json", ".VVorkflow./state.json"] {
+            assert_eq!(
+                private_part(path),
+                Some("the private folder of vvorkflow"),
+                "{path}"
+            );
+        }
         assert_eq!(private_part("src/git.rs"), None);
+        assert_eq!(private_part("src/.gitignore"), None);
     }
 
     #[test]

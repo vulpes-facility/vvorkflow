@@ -242,12 +242,8 @@ pub(super) fn fingerprint(entry: &Entry) -> Result<String, String> {
 
 pub(super) fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
     std::fs::create_dir_all(path.parent().ok_or("Invalid settings path.")?).map_err(error)?;
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid settings path.")?)
-        .map_err(error)?;
-    serde_json::to_writer_pretty(&mut file, value).map_err(error)?;
-    file.as_file().sync_all().map_err(error)?;
-    file.persist(path).map_err(error)?;
-    Ok(())
+    let bytes = serde_json::to_vec_pretty(value).map_err(error)?;
+    crate::atomic_file::write(path, &bytes).map_err(error)
 }
 // A listener keeps its grants in its own file. Without a listener, the
 // grants are in the trust file of this user.

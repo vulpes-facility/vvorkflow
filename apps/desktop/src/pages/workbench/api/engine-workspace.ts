@@ -239,9 +239,10 @@ export function useEngineWorkspace(
             from,
           }))
           // The recent workspaces and the window that shows each changed.
-          void queryClient.invalidateQueries({
-            queryKey: ['engine', 'workspaces'],
-          })
+          queryClient.setQueryData<number>(
+            ['workspace-change'],
+            (n = 0) => n + 1,
+          )
         },
       }),
   )

@@ -4,7 +4,6 @@
 use super::session_host::{Hosts, Terminal};
 use super::*;
 use crate::Endpoint;
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{OnceLock, mpsc};
 use vvorkflow_engine::RealPath;
@@ -62,9 +61,7 @@ pub(super) fn store(
     key: Uuid,
 ) -> std::io::Result<PathBuf> {
     let file = path(endpoint, profile, agent, native)?;
-    let mut temp = tempfile::NamedTempFile::new_in(endpoint.folder())?;
-    temp.write_all(key.as_bytes())?;
-    temp.persist(&file)?;
+    crate::atomic_file::write(&file, key.as_bytes())?;
     Ok(file)
 }
 
