@@ -1,11 +1,14 @@
-import type { TerminalSession } from '@/shared/api'
+import { windowFocusEvent, type TerminalSession } from '@/shared/api'
 
 /**
  * Keep the local fit separate from the grid that the engine reports.
  * A report alone must never resize the session back. Otherwise two visible
  * terminals of different sizes would keep resizing each other.
  */
-export function terminalFit(session: Pick<TerminalSession, 'resize'>) {
+export function terminalFit(
+  session: Pick<TerminalSession, 'resize'>,
+  canSend: () => boolean,
+) {
   let fit:
     { columns: number; rows: number; width: number; height: number } | undefined
   let needsFit = false
@@ -13,7 +16,7 @@ export function terminalFit(session: Pick<TerminalSession, 'resize'>) {
   // Reuse the last measurement. Typing needs no layout read, and a burst of
   // input before the engine answers needs at most one request.
   function activate() {
-    if (!fit || !needsFit) return
+    if (!fit || !needsFit || !canSend()) return
     needsFit = false
     const { columns, rows, width, height } = fit
     session.resize?.(columns, rows, { width, height })
@@ -50,11 +53,7 @@ export function watchTerminalFocus(
   const options = { signal }
   input?.addEventListener('focus', activate, options)
   page.defaultView?.addEventListener('focus', activate, options)
-  page.defaultView?.addEventListener(
-    'vvorkflow-window-focus',
-    activate,
-    options,
-  )
+  page.defaultView?.addEventListener(windowFocusEvent, activate, options)
   page.addEventListener(
     'visibilitychange',
     () => {

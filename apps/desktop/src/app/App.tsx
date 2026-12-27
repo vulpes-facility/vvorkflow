@@ -4,8 +4,8 @@ import { Workbench } from '@/pages/workbench'
 import {
   currentWindowControls,
   isTauri,
-  onWindowEvent,
   readSettings,
+  trackWindowFocus,
 } from '@/shared/api'
 import {
   applyColorScheme,
@@ -31,14 +31,7 @@ export function App() {
     [colorScheme],
   )
 
-  // A native window can get focus while its WebView has no focused element.
-  // Deliver that activation to the page once, even with many terminal tabs.
-  useEffect(() => {
-    if (isTauri())
-      return onWindowEvent('tauri://focus', () =>
-        window.dispatchEvent(new Event('vvorkflow-window-focus')),
-      )
-  }, [])
+  useEffect(trackWindowFocus, [])
 
   return <Workbench platform={platform} windowControls={windowControls} />
 }

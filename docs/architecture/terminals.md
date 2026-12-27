@@ -652,6 +652,7 @@ An existing shell keeps its host until the session ends.
    A session has one size, set by the most recently active client.\
    The engine applies the last `session.resize`, and keeps that size when a client disconnects.\
    A visible terminal checks its fit when it gets focus or user input, when its tab or page becomes visible, and when the window gets focus.\
+   A visible terminal in the active window requests a changed fit immediately after a window or font size change and checks the fit again when it restores the screen after reattachment.\
    If the session grid differs from the local fit, the terminal MUST request its fitted size once.\
    A size event alone MUST NOT start another request, so two clients with different sizes can stay attached.\
    The engine then sends the event `session.resized` with the size to each attached client, before the output that follows the change; each terminal takes that size.\

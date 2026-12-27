@@ -13,7 +13,11 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import type { TerminalSession, TerminalSink } from '@/shared/api'
+import {
+  windowHasFocus,
+  type TerminalSession,
+  type TerminalSink,
+} from '@/shared/api'
 import { readColorToken, readToken } from '@/shared/lib'
 import { defaultTerminalFontSize } from '@/shared/text-size'
 import { webUrl } from '../lib/paths/web-address'
@@ -379,17 +383,16 @@ export function TerminalSurface({
     const records = windowsKeyboard && windowsKeys(terminal)
     terminalRef.current = terminal
     const fit = new FitAddon()
-    const grid = terminalFit(session)
     let hidden = false
-    function activate() {
-      if (
+    const grid = terminalFit(
+      session,
+      () =>
         !hidden &&
         !document.hidden &&
         !endedRef.current &&
-        element?.isConnected
-      )
-        grid.activate()
-    }
+        element.isConnected &&
+        windowHasFocus(),
+    )
     terminal.loadAddon(fit)
     terminal.loadAddon(new Unicode11Addon())
     terminal.unicode.activeVersion = '11'
@@ -471,7 +474,7 @@ export function TerminalSurface({
     let passive = false
     const user = core?.onUserInput?.(() => {
       userInput = true
-      if (!paused.current) activate()
+      if (!paused.current) grid.activate()
     })
     // A screen restore sets the modes of the program again. When it sets the
     // focus mode (1004), xterm.js reports the focus at once, though the focus
@@ -576,7 +579,7 @@ export function TerminalSurface({
           restoring = false
           restoredFocusMode = false
           done()
-          if (opened) activate()
+          if (opened) grid.activate()
         })
       },
       output,
@@ -660,7 +663,12 @@ export function TerminalSurface({
       // A paused terminal must let Tab reach the resume button.
       element.addEventListener('keydown', tabWhilePaused, true)
       loadRenderer()
-      watchTerminalFocus(terminal.textarea, document, activate, bindings.signal)
+      watchTerminalFocus(
+        terminal.textarea,
+        document,
+        grid.activate,
+        bindings.signal,
+      )
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
       commit = bridgeHangulComposition(terminal, bindings.signal)
@@ -702,7 +710,7 @@ export function TerminalSurface({
       show()
       if (!opened) return openWhenReady()
       fitHost()
-      if (becameVisible) activate()
+      if (becameVisible) grid.activate()
     })
     resize.observe(element)
     // The observer reports no size for a host that does not show at the start.

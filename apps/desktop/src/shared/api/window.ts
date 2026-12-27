@@ -73,6 +73,41 @@ export function onWindowEvent(
   }
 }
 
+export const windowFocusEvent = 'vvorkflow-window-focus'
+
+// A native window can be active while its WebView has no focused element.
+let nativeFocus: boolean | undefined
+export function windowHasFocus() {
+  return nativeFocus ?? document.hasFocus()
+}
+
+/** Track the native focus once per window, including a start in the background. */
+export function trackWindowFocus() {
+  if (!isTauri()) return
+  nativeFocus = false
+  let initial = true
+  function update(focused: boolean) {
+    initial = false
+    nativeFocus = focused
+    if (focused) window.dispatchEvent(new Event(windowFocusEvent))
+  }
+  const focus = onWindowEvent('tauri://focus', () => update(true))
+  const blur = onWindowEvent('tauri://blur', () => update(false))
+  // A newer event or a cleanup takes precedence over a late initial answer.
+  void getCurrentWindow()
+    .isFocused()
+    .catch(() => document.hasFocus())
+    .then((focused) => {
+      if (initial) update(focused)
+    })
+  return () => {
+    initial = false
+    focus()
+    blur()
+    nativeFocus = undefined
+  }
+}
+
 /**
  * Calls `changed` each time a window of the app shows another workspace, or
  * closes, so that a list of the workspaces reads them again.

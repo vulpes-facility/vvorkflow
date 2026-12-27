@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
+import { windowFocusEvent } from '../src/shared/api/window'
 import { terminalFit, watchTerminalFocus } from '../src/shared/ui/terminal-fit'
 
 describe('a terminal of a shared session', () => {
   it('reclaims the fit on terminal or window focus and on a return to the page', () => {
     const resize = vi.fn()
-    const grid = terminalFit({ resize })
+    const grid = terminalFit({ resize }, () => true)
     grid.measure(80, 24, 640, 480)
     const input = new EventTarget()
     const window = new EventTarget()
@@ -17,7 +18,7 @@ describe('a terminal of a shared session', () => {
     for (const [target, event] of [
       [input, 'focus'],
       [window, 'focus'],
-      [window, 'vvorkflow-window-focus'],
+      [window, windowFocusEvent],
       [page, 'visibilitychange'],
     ] as const) {
       resize.mockClear()
@@ -38,7 +39,7 @@ describe('a terminal of a shared session', () => {
 
   it('requests its own fit once on a burst of input and waits for the engine', () => {
     const resize = vi.fn()
-    const grid = terminalFit({ resize })
+    const grid = terminalFit({ resize }, () => true)
     grid.measure(80, 24, 640, 480)
     grid.reported(80, 24)
     resize.mockClear()
@@ -57,9 +58,31 @@ describe('a terminal of a shared session', () => {
     })
   })
 
+  it('keeps the latest background measurement until the terminal can send', () => {
+    let active = true
+    const resize = vi.fn()
+    const grid = terminalFit({ resize }, () => active)
+    grid.measure(80, 24, 640, 480)
+    grid.reported(80, 24)
+    resize.mockClear()
+    active = false
+    grid.measure(92, 25, 736, 500)
+    grid.reported(120, 40)
+    grid.measure(90, 26, 720, 520)
+    grid.activate()
+    expect(resize).not.toHaveBeenCalled()
+    active = true
+    grid.activate()
+    grid.activate()
+    expect(resize).toHaveBeenCalledExactlyOnceWith(90, 26, {
+      width: 720,
+      height: 520,
+    })
+  })
+
   it('sends a change of the pixel size alone', () => {
     const resize = vi.fn()
-    const grid = terminalFit({ resize })
+    const grid = terminalFit({ resize }, () => true)
     grid.measure(80, 24, 640, 480)
     grid.reported(80, 24)
     grid.measure(80, 24, 641, 480)
@@ -72,8 +95,8 @@ describe('a terminal of a shared session', () => {
       small.reported(columns, rows)
       large.reported(columns, rows)
     })
-    const small = terminalFit({ resize })
-    const large = terminalFit({ resize })
+    const small = terminalFit({ resize }, () => true)
+    const large = terminalFit({ resize }, () => true)
     small.measure(80, 24, 640, 480)
     large.measure(120, 40, 960, 800)
     small.activate()
