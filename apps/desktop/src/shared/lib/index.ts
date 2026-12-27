@@ -23,6 +23,7 @@ export { draftWarning } from './removal'
 export { counted, plural } from './plural'
 export { useVirtualRows, type VirtualItem } from './virtual-rows'
 export { useSettledValue } from './settled-value'
+export { serialQueue, type SerialQueue } from './serial-queue'
 export { useClipboardCopy } from './clipboard-copy'
 export {
   QUICK_OPEN_PAUSE,

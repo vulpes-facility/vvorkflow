@@ -227,7 +227,6 @@ import {
 import { OutsideFileDialog } from './file/outside-file-dialog'
 import type { Reveal } from './editor/reveal'
 import type { TerminalZoom } from './terminal/terminal-view'
-import { pageRequests } from '../model/browser'
 import { windowZoomLabel, zoomEvent, zoomWindow } from '../model/zoom'
 import { terminalFindEvent } from '../model/terminal-find'
 const sideBarId = 'workbench-side-bar'
@@ -638,8 +637,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
 
   const hotkeys = settings.data?.hotkeys
   const [terminalFocused, setTerminalFocused] = useState(false)
-  // The zoom and Pager controls write the same settings file. Keep their order.
-  const [settingsWrites] = useState(pageRequests)
   const windowZoom = settings.data?.windowZoom ?? 0
   const settingsSource = props.settings
   // The window sends only what it changes, which the app core applies to
@@ -652,14 +649,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       const change = settingsPatch(current, next)
       if (Object.keys(change).length === 0) return
       queryCache.setQueryData(['settings'], next)
-      void settingsWrites
-        .run(() => settingsSource.write(change))
-        .catch((error: unknown) => {
-          reportError('Window', error)
-          void queryCache.invalidateQueries({ queryKey: ['settings'] })
-        })
+      // The settings source keeps the order of the writes of the window.
+      void settingsSource.write(change).catch((error: unknown) => {
+        reportError('Window', error)
+        void queryCache.invalidateQueries({ queryKey: ['settings'] })
+      })
     },
-    [queryCache, reportError, settingsSource, settingsWrites],
+    [queryCache, reportError, settingsSource],
   )
   const zoomWindows = useCallback(
     (step: ZoomStep) => {
