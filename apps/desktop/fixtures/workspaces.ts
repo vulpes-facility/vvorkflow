@@ -36,7 +36,6 @@ declare global {
      * name or the path of a new workspace or a folder.
      */
     workspaceActions?: [string, string | null, string][]
-    /** A test makes the next Start of the local engine fail with this reason. */
     /** A test gives the projects root of Build box no folders. */
     noEngineFolders?: boolean
     pickedFolders?: PickedFolder[]
@@ -179,10 +178,10 @@ async function browseSample({
 }
 
 /**
- * The local engine and three saved remote engines without windows.
- * One lists a workspace, one is offline and one refuses access. Each action goes to
- * `window.workspaceActions`. With `remote`, the window is on Build box, and
- * the local engine does not run.
+ * The local engine and three saved remote engines. One remote engine lists
+ * a workspace, one is offline and one refuses access. Each action goes to
+ * `window.workspaceActions`. With `remote`, the window is on Build box and
+ * the local section keeps all four workspaces.
  */
 export function sampleWorkspaceList(remote = false): WorkspaceList {
   const local: WorkspaceGroup = {
