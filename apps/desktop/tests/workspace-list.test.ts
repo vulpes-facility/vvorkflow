@@ -2,10 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   choiceId,
   forgetBlocked,
-  readsSharing,
   remoteFolderSource,
   type FolderSource,
-  withLocal,
   workspaceChoices,
   workspaceFacts,
   workspacesFocus,
@@ -108,50 +106,6 @@ describe('workspace list', () => {
   })
 })
 
-// Only the shown Workspaces view asks the local engine that no window uses,
-// and reads what the other devices see only while that engine answers
-// (docs/architecture/workbench.md, "Workspaces view", rule 1).
-describe('the local engine in the list', () => {
-  const build: WorkspaceGroup = {
-    engine: 'build',
-    current: true,
-    entries: [entry('/srv/ci/runner')],
-  }
-  const running: WorkspaceGroup = {
-    engine: null,
-    current: false,
-    entries: [entry('/work/app')],
-  }
-
-  it('comes first only from the probe of the shown view, or from a window', () => {
-    // A closed view, the Welcome tab and the menus have no probe.
-    expect(withLocal([build], undefined)).toEqual([build])
-    expect(withLocal([build], 'checking')).toEqual([
-      { engine: null, current: false, checking: true, entries: [] },
-      build,
-    ])
-    expect(withLocal([build], running)).toEqual([running, build])
-    const window = { ...running, current: true }
-    expect(withLocal([window, build], running)).toEqual([window, build])
-  })
-
-  it('reads what the other devices see only in the shown view of an engine that answers', () => {
-    expect(readsSharing(true, [running, build])).toBe(true)
-    expect(readsSharing(false, [running, build])).toBe(false)
-    expect(readsSharing(true, [build])).toBe(false)
-    for (const local of [
-      { ...running, stopped: true, entries: [] },
-      { ...running, checking: true, entries: [] },
-      // The last answer: the engine may not run now.
-      { ...running, refreshing: true },
-      { ...running, error: 'The engine does not answer.', entries: [] },
-    ])
-      expect(readsSharing(true, [local, build])).toBe(false)
-  })
-})
-
-// The status items reveal the Workspaces view (docs/architecture/workbench.md,
-// "Workspaces view", rule 11).
 describe('the focus of a reveal in the Workspaces view', () => {
   const group = (facts: Partial<WorkspaceGroup>): WorkspaceGroup => ({
     engine: 'build',
@@ -202,13 +156,16 @@ describe('the focus of a reveal in the Workspaces view', () => {
     )
   })
 
-  it('never waits for a row of a section with an error or a stopped engine', () => {
+  it('never waits for a row of an engine with an error', () => {
     for (const facts of [
       { error: 'Access denied.' },
-      { stopped: true, engine: null },
+      { error: 'Offline.', engine: null },
     ]) {
       expect(
-        workspacesFocus([group({ ...facts, refreshing: true })], 'workspace'),
+        workspacesFocus(
+          [group({ ...facts, entries: [], refreshing: true })],
+          'workspace',
+        ),
       ).toEqual({
         engine: facts.engine === undefined ? 'build' : null,
         row: undefined,

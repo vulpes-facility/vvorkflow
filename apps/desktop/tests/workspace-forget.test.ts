@@ -1,59 +1,39 @@
-import { describe, expect, it, vi } from 'vitest'
-import { QueryClient, QueryObserver } from '@tanstack/react-query'
-import { forgotten } from '@/pages/workbench/api/engine-workspaces'
+import { expect, it } from 'vitest'
+import { WorkspaceDisplay } from '@/pages/workbench/model/workspace-display'
 import type { WorkspaceSection } from '@/shared/api'
 
-const row = (key: string) => ({
-  key,
-  name: key.slice(key.lastIndexOf('/') + 1),
-  file: null,
-  drafts: null,
-  terminals: 0,
-  window: null,
-})
-
-// The section of the local engine with no window comes from the probe of
-// the shown Workspaces view, which no read of the list of the windows
-// changes (docs/architecture/workbench.md, "Workspaces view", rule 7).
-describe('Remove from recent of the local engine with no window', () => {
-  function shownView() {
-    const client = new QueryClient()
-    const probe = vi.fn((): Promise<WorkspaceSection | null> =>
-      Promise.resolve({
-        engine: null,
-        current: false,
-        stopped: false,
-        error: null,
-        settings: false,
-        workspaces: [row('/work/app'), row('/work/api')],
-      }),
-    )
-    const observer = new QueryObserver(client, {
-      queryKey: ['engine', 'workspaces', 'local', true],
-      queryFn: probe,
-      staleTime: Infinity,
-    })
-    const unsubscribe = observer.subscribe(() => {})
-    const rows = () =>
-      observer.getCurrentResult().data?.workspaces.map(({ key }) => key)
-    return { client, probe, rows, unsubscribe }
-  }
-
-  it('takes the row out of the answer of the probe and asks nothing more', async () => {
-    const view = shownView()
-    await vi.waitFor(() => expect(view.rows()).toHaveLength(2))
-    forgotten(view.client, null, '/work/app')
-    expect(view.rows()).toEqual(['/work/api'])
-    expect(view.probe).toHaveBeenCalledTimes(1)
-    view.unsubscribe()
+it('removes only the selected engine row and fences a late completion', async () => {
+  const page = new WorkspaceDisplay()
+  const list = (engine: string | null): WorkspaceSection => ({
+    engine,
+    current: !engine,
+    error: null,
+    settings: false,
+    workspaces: ['app', 'docs'].map((key) => ({
+      key,
+      name: key,
+      file: null,
+      drafts: 0,
+      terminals: 0,
+      window: null,
+    })),
   })
-
-  it('leaves the local engine alone for a removal on a remote engine', async () => {
-    const view = shownView()
-    await vi.waitFor(() => expect(view.rows()).toHaveLength(2))
-    forgotten(view.client, 'build', '/work/app')
-    expect(view.rows()).toEqual(['/work/app', '/work/api'])
-    expect(view.probe).toHaveBeenCalledTimes(1)
-    view.unsubscribe()
+  page.open({ current: 'build', engines: [] }, true, async (id) => list(id))
+  await Promise.all([page.freshAnswer(null), page.freshAnswer('build')])
+  let finish!: (section: WorkspaceSection) => void
+  const late = new Promise<WorkspaceSection>((resolve) => {
+    finish = resolve
   })
+  page.refresh(['build'], () => late)
+  page.forget('build', 'app')
+  finish(list('build'))
+  await late
+  await expect(page.freshAnswer('build')).rejects.toThrow('closed')
+  expect(page.snapshot().get(null)?.entries).toHaveLength(2)
+  expect(
+    page
+      .snapshot()
+      .get('build')
+      ?.entries.map((row) => row.key),
+  ).toEqual(['docs'])
 })

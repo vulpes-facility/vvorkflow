@@ -78,6 +78,7 @@ pub struct Owner {
 
 pub struct Workbenches {
     pub base: BaseEngine,
+    pub lists: super::workspace_list::Reads,
     views: Mutex<HashMap<String, Workbench>>,
     next: AtomicU64,
     pub settings: PathBuf,
@@ -89,6 +90,7 @@ impl Workbenches {
     pub fn new(settings: PathBuf) -> Self {
         Self {
             base: BaseEngine::default(),
+            lists: Default::default(),
             views: Mutex::default(),
             next: AtomicU64::new(1),
             settings,
@@ -134,7 +136,14 @@ impl Workbenches {
     /// action in this window (`docs/architecture/peers.md`, "Connection
     /// manager").
     pub fn engine_list(&self, label: &str, mut list: EngineList) -> EngineList {
+        list.remote_enabled = Some(vvorkflow_server::access::configured(&self.settings));
         let views = self.views.lock().unwrap();
+        list.open_engines = views
+            .values()
+            .filter_map(|view| view.current.clone())
+            .collect();
+        list.open_engines.sort();
+        list.open_engines.dedup();
         let view = views.get(label);
         list.current = view.and_then(|v| v.current.clone());
         if let Some(id) = view

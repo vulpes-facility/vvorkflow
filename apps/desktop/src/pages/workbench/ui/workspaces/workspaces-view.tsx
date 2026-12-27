@@ -48,9 +48,7 @@ interface WorkspacesViewProps {
  * The Workspaces view (`docs/architecture/workbench.md`, "Workspaces view"):
  * the recent workspaces of the local engine, open windows and saved remote
  * engines, in one section for each engine, the local engine first. A click
- * or Enter shows a workspace, with no question. A local engine that does
- * not run shows Start, and the header of an engine that answers has New
- * workspace and Open folder.
+ * or Enter shows a workspace after the live list confirms the row.
  */
 export function WorkspacesView({
   list,
@@ -59,10 +57,22 @@ export function WorkspacesView({
   serverUpdate,
   ...actions
 }: WorkspacesViewProps) {
+  const body = useRef<HTMLDivElement>(null)
+  const position = list.position
+  useLayoutEffect(() => {
+    const scroller = body.current?.parentElement
+    if (!position || !scroller) return
+    scroller.scrollTop = position.scroll
+    const save = () => {
+      position.scroll = scroller.scrollTop
+    }
+    scroller.addEventListener('scroll', save)
+    return () => scroller.removeEventListener('scroll', save)
+  }, [position])
   if (list.groups.length === 0)
     return <EmptyState icon={Layers} title="No recent workspaces" />
   return (
-    <div className="py-1">
+    <div ref={body} className="py-1">
       {list.groups.map((group) => (
         <EngineGroup
           key={group.engine ?? ''}
@@ -80,9 +90,6 @@ export function WorkspacesView({
 }
 
 /**
- * The section of one engine. When Start of a local engine that did not run
- * had the focus, the focus goes to the first row of the engine, or to its
- * header when it has no rows, once the engine runs, and not to the page.
  * A reveal opens the section and gives the focus to its target.
  */
 function EngineGroup({
@@ -101,10 +108,8 @@ function EngineGroup({
   name: string
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const rescue = useRef(false)
   // The workspace of the row that has the keyboard focus.
   const focusedRow = useRef<string>(undefined)
-  const stopped = group.stopped === true
   const [open, setOpen] = useState(true)
   // A reveal opens a folded section first, so that its row can show.
   const [taken, setTaken] = useState<WorkspacesReveal>()
@@ -165,24 +170,13 @@ function EngineGroup({
     wait(header, still && !row && waits)
     if (still) row?.focus()
   })
-  useLayoutEffect(() => {
-    if (stopped || !rescue.current) return
-    rescue.current = false
-    const focused = document.activeElement
-    if (focused && focused !== document.body) return
-    const target =
-      box.current?.querySelector<HTMLElement>(
-        '[role="option"][tabindex="0"]',
-      ) ?? box.current?.querySelector<HTMLElement>('h3 button')
-    target?.focus()
-  }, [stopped])
   // A new answer can take the focused row away, also with all the rows of
   // its section: the focus goes to the first row, or to the header, and not
   // to the page.
   useLayoutEffect(() => {
     const key = focusedRow.current
     if (key === undefined) return
-    const rows = group.error || stopped ? [] : group.entries
+    const rows = group.entries
     if (rows.some((entry) => entry.key === key)) return
     focusedRow.current = undefined
     const focused = document.activeElement
@@ -193,19 +187,29 @@ function EngineGroup({
       ) ?? box.current?.querySelector<HTMLElement>('h3 button')
     target?.focus()
   })
-  const answers = !stopped && !group.checking && !group.error
+  const answers = !group.checking && !group.error
   return (
     <div ref={box} className="contents">
       <SideBarSection
         title={name}
-        count={answers ? group.entries.length : undefined}
-        busy={group.refreshing}
+        count={answers || group.retained ? group.entries.length : undefined}
         open={open}
         onOpenChange={setOpen}
         actions={
-          (answers || serverUpdate) && (
+          (answers || group.retained || serverUpdate) && (
             <span className="flex items-center gap-0.5">
               {serverUpdate && <ServerUpdate />}
+              {group.retained && (
+                <button
+                  type="button"
+                  className="h-6 px-1 text-xs text-muted-foreground hover:bg-hover"
+                  aria-label={`Retry ${name}`}
+                  title={group.error}
+                  onClick={list.refresh}
+                >
+                  Offline
+                </button>
+              )}
               {answers && onNewWorkspace && list.create && (
                 <IconButton
                   icon={Plus}
@@ -225,16 +229,13 @@ function EngineGroup({
         }
       >
         {group.checking ? (
-          <p role="status" className="px-3 py-1 text-ui text-muted-foreground">
-            Checking…
+          <p
+            role="status"
+            className="h-row px-3 py-1 text-ui text-muted-foreground"
+          >
+            Reading workspaces…
           </p>
-        ) : stopped ? (
-          <StoppedEngine
-            start={list.start}
-            onError={onError}
-            onStart={(focused) => (rescue.current = focused)}
-          />
-        ) : group.error ? (
+        ) : group.error && !group.retained ? (
           <div className="grid justify-items-start gap-1 px-3 py-1">
             <p className="text-ui wrap-anywhere text-muted-foreground">
               {group.error}
@@ -272,46 +273,6 @@ function EngineGroup({
   )
 }
 
-/**
- * The body of a local engine that does not run, which only Start starts.
- * `onStart` hears whether Start had the focus.
- */
-function StoppedEngine({
-  start,
-  onError,
-  onStart,
-}: {
-  start?: () => Promise<void>
-  onError: (message: string) => void
-  onStart: (focused: boolean) => void
-}) {
-  const [starting, setStarting] = useState(false)
-  return (
-    <div className="grid justify-items-start gap-1 px-3 py-1">
-      <p role="status" className="text-ui text-muted-foreground">
-        {starting ? 'Starting…' : 'Not running'}
-      </p>
-      {start && (
-        <Button
-          size="sm"
-          variant="outline"
-          aria-disabled={starting || undefined}
-          onClick={(event) => {
-            if (starting) return
-            onStart(event.currentTarget === document.activeElement)
-            setStarting(true)
-            void start()
-              .catch((error: unknown) => onError(errorText(error)))
-              .finally(() => setStarting(false))
-          }}
-        >
-          Start
-        </Button>
-      )}
-    </div>
-  )
-}
-
 /** The workspaces of one engine, a list with one tab stop, as the Explorer. */
 function WorkspaceRows({
   group,
@@ -331,7 +292,9 @@ function WorkspaceRows({
   // The active row is a workspace, not a place in the list, so that it
   // stays when a new read of the list moves it. A workspace that leaves the
   // list gives the place to the first row.
-  const [active, setActive] = useState<string>()
+  const [active, setActive] = useState<string | undefined>(() =>
+    list.position?.active.get(group.engine),
+  )
   const [menu, setMenu] = useState<WorkspaceEntry>()
   const items = useRef(new Map<string, HTMLLIElement>())
   const current = Math.max(
@@ -422,8 +385,6 @@ function WorkspaceRows({
         <ul
           role="listbox"
           aria-label={label}
-          // The rows of the last answer, until the fresh one replaces them.
-          aria-busy={group.refreshing || undefined}
           onKeyDown={onKeyDown}
           className="select-none"
         >
@@ -443,6 +404,7 @@ function WorkspaceRows({
                 aria-current={entry.window === 'this' || undefined}
                 tabIndex={index === current ? 0 : -1}
                 onFocus={() => {
+                  list.position?.active.set(group.engine, entry.key)
                   setActive(entry.key)
                   onRowFocus(entry.key)
                 }}

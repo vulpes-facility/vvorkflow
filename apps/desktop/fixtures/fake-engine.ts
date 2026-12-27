@@ -66,8 +66,9 @@ export class FakeEngine {
   /** Each window that got the focus because it owns a workspace. */
   readonly focused: string[] = []
   savedReads = 0
-  /** The asks of the shown Workspaces view for a local engine with no window. */
-  probes = 0
+  bootstraps = 0
+  warm = false
+  remoteRows = ['/srv/ci/runner']
   switched?: Record<string, unknown>
   /** The paths that the next dialogs of the app pick, in order. */
   readonly picks: string[] = []
@@ -271,62 +272,85 @@ export class FakeEngine {
       case 'switch_workspace':
         this.switched = args
         return false
-      // Each window uses the local engine, which has its section in the list.
-      case 'probe_local_workspaces':
-        this.probes++
+      case 'remember_layout':
         return null
+      case 'bootstrap': {
+        this.bootstraps++
+        return {
+          settings: await this.call(label, 'read_settings', {}),
+          engines: await this.call(label, 'list_engines', {}),
+          status: 'ready',
+          layout: this.warm ? { view: 'workspaces', sideBarOpen: true } : null,
+          display: this.warm
+            ? {
+                version: { epoch: 'existing', revision: 2 },
+                entries: [null, 'build'].map((engine, index) => ({
+                  engine,
+                  revision: index + 1,
+                  value: {
+                    kind: 'workspaces',
+                    data: (engine ? ['/srv/ci/runner'] : this.recent).map(
+                      (key) => ({
+                        key,
+                        name: name(key),
+                        file: null,
+                        drafts: null,
+                        terminals: 0,
+                      }),
+                    ),
+                  },
+                })),
+              }
+            : null,
+          overlays: [],
+        }
+      }
       case 'list_workspaces':
-        if (args.includeSaved) this.savedReads++
-        return [
-          {
-            engine: null,
-            current: true,
-            stopped: false,
+        if (args.engine === 'build') {
+          this.savedReads++
+          await this.holds.get('list.build')
+          return {
+            engine: 'build',
+            current: false,
             error: null,
             settings: false,
-            workspaces: this.recent.map((key) => {
-              const owned = [...this.owners].find(([, keys]) =>
-                keys.includes(key),
-              )
-              // A workspace that the window only continues names no window.
-              const owner =
-                owned?.[0] === label && owned[1][0] !== key
-                  ? undefined
-                  : owned?.[0]
-              return {
-                key,
-                name: name(key),
-                file: this.files.has(key) ? key : null,
-                drafts: null,
-                terminals: this.sessions.filter(
-                  (session) => session.workspace === key,
-                ).length,
-                window: owner ? (owner === label ? 'this' : 'other') : null,
-              }
-            }),
-          },
-          ...(args.includeSaved
-            ? [
-                {
-                  engine: 'build',
-                  current: false,
-                  stopped: false,
-                  error: null,
-                  settings: false,
-                  workspaces: [
-                    {
-                      key: '/srv/ci/runner',
-                      name: 'runner',
-                      file: null,
-                      drafts: 0,
-                      terminals: 0,
-                      window: null,
-                    },
-                  ],
-                },
-              ]
-            : []),
-        ]
+            workspaces: this.remoteRows.map((key) => ({
+              key,
+              name: name(key),
+              file: null,
+              drafts: 0,
+              terminals: 0,
+              window: null,
+            })),
+          }
+        }
+        await this.holds.get('list.local')
+        return {
+          engine: null,
+          current: true,
+          error: null,
+          settings: false,
+          workspaces: this.recent.map((key) => {
+            const owned = [...this.owners].find(([, keys]) =>
+              keys.includes(key),
+            )
+            // A workspace that the window only continues names no window.
+            const owner =
+              owned?.[0] === label && owned[1][0] !== key
+                ? undefined
+                : owned?.[0]
+            return {
+              key,
+              name: name(key),
+              file: this.files.has(key) ? key : null,
+              drafts: null,
+              terminals: this.sessions.filter(
+                (session) => session.workspace === key,
+              ).length,
+              window: owner ? (owner === label ? 'this' : 'other') : null,
+            }
+          }),
+        }
       case 'focus_workspace': {
         const owner = [...this.owners].find(
           ([other, keys]) => other !== label && keys.includes(String(args.key)),

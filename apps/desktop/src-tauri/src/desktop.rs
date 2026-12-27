@@ -397,6 +397,13 @@ async fn remove_engine(
         })
         .await
         .map_err(browser_error)?;
+    views
+        .lists
+        .invalidate(
+            &views.base,
+            vvorkflow_protocol::DisplayScope::Engine { engine: Some(id) },
+        )
+        .await;
     access::changed(&app);
     sync_mail(app).await;
     Ok(())
@@ -522,21 +529,6 @@ async fn router_of(
     }
     let target = engine_target(app, engines, id).await?;
     engine_client(target, views.settings.clone())
-}
-
-/// Starts the local engine, which no window uses
-/// (`docs/architecture/workbench.md`, "Workspaces view"): the window that
-/// asks stays on its engine.
-#[tauri::command]
-async fn start_local_engine(views: State<'_, Workbenches>) -> Result<(), EngineError> {
-    use vvorkflow_protocol::{Hello, PROTOCOL_VERSION};
-    let router = views.base.router()?;
-    router
-        .request(Request::Hello(Hello {
-            protocol: PROTOCOL_VERSION,
-        }))
-        .await
-        .map(drop)
 }
 
 /// Makes the project `name` in the projects root of the engine `engine`, the
@@ -1058,7 +1050,6 @@ pub fn run() {
         })
         .manage(StartupFolders(folders))
         .manage(access::Pairing::default())
-        .manage(workspace_list::LastAnswers::default())
         .invoke_handler(tauri::generate_handler![
             request,
             stream,
@@ -1094,7 +1085,6 @@ pub fn run() {
             authorize_engine,
             engine_drafts,
             switch_workspace,
-            start_local_engine,
             create_engine_workspace,
             browse_engine_folder,
             open_engine_folder,
@@ -1102,8 +1092,6 @@ pub fn run() {
             focus_workspace,
             open_workspace_window,
             workspace_list::list_workspaces,
-            workspace_list::last_workspaces,
-            workspace_list::probe_local_workspaces,
             workspace_list::forget_workspace,
             remove_engine,
             base::bootstrap,

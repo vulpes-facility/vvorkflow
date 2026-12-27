@@ -36,6 +36,10 @@ pub struct EngineList {
     /// Only the live catalog reports a failed automatic credential read.
     #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub unavailable_credentials: Vec<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub open_engines: Vec<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub remote_enabled: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

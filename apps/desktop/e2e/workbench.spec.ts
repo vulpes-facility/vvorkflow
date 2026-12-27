@@ -6,7 +6,6 @@ declare global {
     workspaceActions?: [string, string | null, string][]
     reorderWorkspaces?: (keys: string[]) => void
     endWorkspaceRefresh?: () => void
-    refuseEngineStart?: string
     noEngineFolders?: boolean
     pickedFolders?: { version: string; approve: boolean }[]
     resumeFolderRead?: () => void
@@ -267,23 +266,18 @@ test('the Workspaces view switches with Enter and keeps a workspace with a termi
     ])
 })
 
-// A window on a remote engine: the local engine has its section first,
-// and does not run until Start, which keeps the window on its engine
-// (docs/architecture/workbench.md, "Workspaces view").
+// A remote window also sees the local section.
 const remoteSwitch =
   '/iframe.html?id=screens-workbench--workspace-switch-remote&viewMode=story&globals=a11y.manual:!true'
 
-test('a local engine that does not run starts only with Start, and the focus goes to its first row', async ({
+test('a remote window has the local rows without a start step', async ({
   page,
 }) => {
   await page.goto(remoteSwitch)
   await page.getByRole('tab', { name: 'Workspaces' }).click()
   const local = page.getByRole('region', { name: 'Local engine' })
-  const start = local.getByRole('button', { name: 'Start' })
-  await expect(local).toContainText('Not running')
-  // A stopped engine has no count and no actions in its header.
-  await expect(local.locator('h3')).toHaveText('Local engine')
-  await expect(local.locator('h3').getByRole('button')).toHaveCount(1)
+  await expect(local.getByRole('button', { name: 'Start' })).toHaveCount(0)
+  await expect(local.getByRole('option')).toHaveCount(4)
   const build = page.getByRole('region', { name: 'Build box' })
   for (const name of [
     'New workspace on Build box',
@@ -304,32 +298,10 @@ test('a local engine that does not run starts only with Start, and the focus goe
     page.getByRole('button', { name: 'Retry Lab server' }),
   ).toBeVisible()
 
-  // A Start that fails keeps the section and tells why in the status bar.
-  await page.evaluate(
-    () => (window.refuseEngineStart = 'The engine did not start.'),
-  )
-  await start.click()
-  await expect(page.locator('footer[aria-label="Status"]')).toContainText(
-    'The engine did not start.',
-  )
-  await expect(start).toBeVisible()
-  await page.evaluate(() => (window.refuseEngineStart = undefined))
-
-  await start.focus()
-  await page.keyboard.press('Enter')
-  const rows = page
-    .getByRole('listbox', { name: 'Local engine' })
-    .getByRole('option')
-  await expect(rows).toHaveCount(4)
-  await expect(rows.first()).toBeFocused()
   await expect(
     local.getByRole('button', { name: 'New workspace on Local engine' }),
   ).toBeVisible()
   await expect(local.locator('h3')).toContainText('4')
-  expect(await page.evaluate(() => window.workspaceActions)).toEqual([
-    ['start', null, ''],
-    ['start', null, ''],
-  ])
 })
 
 test('New workspace and Open folder act on the engine of their section, and Open folder of a remote window lists its engine', async ({
@@ -649,7 +621,7 @@ test('a row menu that stays open across a new answer refuses a workspace that le
 })
 
 // The view that opens again shows the last answer of each engine at once,
-// with a spinner in the place of the count, until the new answer; nothing
+// with its count until the new answer. Nothing
 // moves (docs/architecture/workbench.md, "Workspaces view", rule 1).
 test('a Workspaces view that opens again shows the last answers until the new ones, and nothing moves', async ({
   page,
@@ -663,10 +635,10 @@ test('a Workspaces view that opens again shows the last answers until the new on
     section(name).getByRole('button', { name: new RegExp(`^${name}`) })
   const local = page.getByRole('listbox', { name: 'Local engine' })
   await expect(local.getByRole('option', { name: /^atlas-api/ })).toBeVisible()
-  await expect(header('Local engine')).toHaveAccessibleName(/Refreshing$/)
-  await expect(local).toHaveAttribute('aria-busy', 'true')
+  await expect(header('Local engine')).toHaveAccessibleName(/4$/)
+  await expect(local).not.toHaveAttribute('aria-busy')
   // The last answer of an engine that did not answer keeps its error.
-  await expect(header('Lab server')).toHaveAccessibleName(/Refreshing$/)
+  await expect(header('Lab server')).not.toHaveAccessibleName(/Refreshing/)
   const boxes = () =>
     page.locator('[data-slot="side-bar-section"] h3').evaluateAll((headers) =>
       headers.map((h3) => {

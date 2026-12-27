@@ -24,7 +24,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createServer as createWebServer } from 'node:http'
-import { createServer, type AddressInfo } from 'node:net'
+import { createServer, connect, type Socket, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -1849,7 +1849,119 @@ test(
   },
 )
 
-// It runs last: each later start of the app uses the remote engine.
+/** Delay the remote engine's replies without changing its saved address.
+ * The local engine, desktop and transport are the real programs. */
+async function remoteGate(port: number) {
+  const connections = new Set<Socket>()
+  let held = false
+  const proxy = createServer((client) => {
+    const upstream = connect(port, '127.0.0.1')
+    connections.add(upstream)
+    const end = () => {
+      connections.delete(upstream)
+      client.destroy()
+      upstream.destroy()
+    }
+    client.on('error', end).on('close', end)
+    upstream.on('error', end).on('close', end)
+    client.pipe(upstream)
+    upstream.pipe(client)
+    if (held) upstream.pause()
+  })
+  await new Promise<void>((resolve, reject) => {
+    proxy.on('error', reject)
+    proxy.listen(0, '127.0.0.1', resolve)
+  })
+  return {
+    port: (proxy.address() as AddressInfo).port,
+    hold(value: boolean) {
+      held = value
+      for (const upstream of connections) {
+        if (held) upstream.pause()
+        else upstream.resume()
+      }
+    },
+    close() {
+      for (const socket of connections) socket.destroy()
+      proxy.close()
+    },
+  }
+}
+
+/** Only the local engine of this run, excluding the separate remote. */
+function localProcess() {
+  if (process.platform === 'win32') return engineIds(base).filter(alive).sort()
+  const expected = realpathSync(join(dirname(app!), 'vvorkflow-server'))
+  return readdirSync('/proc')
+    .filter((id) => {
+      try {
+        return (
+          /^\d+$/.test(id) &&
+          realpathSync('/proc/' + id + '/exe') === expected &&
+          readFileSync('/proc/' + id + '/environ', 'utf8')
+            .split('\0')
+            .includes('XDG_RUNTIME_DIR=' + join(base, 'run'))
+        )
+      } catch {
+        return false
+      }
+    })
+    .map(Number)
+    .sort()
+}
+
+const workspaceTab = 'button[role="tab"][aria-label="Workspaces"]'
+const localRows = '[role="listbox"][aria-label="Local engine"] [role="option"]'
+const farRows = '[role="listbox"][aria-label="Far box"] [role="option"]'
+
+/** Observe the very first commit of the reopened view and the next frames.
+ * A fast answer must not hide an empty frame from the test. */
+async function checkWarmRows(session: Session) {
+  await session.wait(workspaceTab)
+  const frames = await session.runAsync<boolean[]>(
+    `
+    const [tab, local, far, done] = arguments
+    const samples = []
+    function check() {
+      const view = document.querySelector('[role="tabpanel"][aria-label="Workspaces"]')
+      if (!view) return false
+      const good = (selector,name) => {
+        const rows = [...view.querySelectorAll(selector)]
+        const section = rows[0]?.closest('section')
+        return rows.some(row=>row.textContent.includes(name)) &&
+          section?.querySelector('h3 button span:last-child')?.textContent.trim() === String(rows.length) &&
+          !section.querySelector('[aria-busy="true"], .animate-spin') &&
+          !/Reading workspaces|Checking…|Refreshing/.test(section.textContent)
+      }
+      samples.push(good(local, 'access') && good(far,'remote'))
+      return true
+    }
+    const observer = new MutationObserver(() => { if(check()) observer.disconnect() })
+    observer.observe(document.body,{childList:true,subtree:true})
+    const button = document.querySelector(tab)
+    if (button.getAttribute('aria-selected') !== 'true') button.click()
+    else check()
+    let left = 6
+    let attempts = 60
+    function frame() {
+      if (check()) --left
+      if (left && --attempts) requestAnimationFrame(frame)
+      else { observer.disconnect(); done(left ? [] : samples) }
+    }
+    requestAnimationFrame(frame)
+  `,
+    workspaceTab,
+    localRows,
+    farRows,
+  )
+  assert.ok(
+    frames.length >= 6 && frames.every(Boolean),
+    'both workspace lists and counts on every visible frame: ' +
+      JSON.stringify(frames),
+  )
+}
+
+// Each later start of the app uses the remote engine.
 test(
   'a folder of a saved remote engine moves only this window, and the app remembers its engine',
   { skip: !app, timeout },
@@ -1859,6 +1971,8 @@ test(
     mkdirSync(join(far, 'run'), { recursive: true })
     writeFileSync(join(far, 'projects', 'remote', 'far.md'), '# far\n')
     const port = await freePort()
+    const gate = await remoteGate(port)
+    let beforeRestart: number[] = []
     const token = randomBytes(24).toString('hex')
     const server =
       process.platform === 'win32' ? 'vvorkflow-server.exe' : 'vvorkflow-server'
@@ -1942,7 +2056,7 @@ test(
         ).type('Far box')
         await (
           await session.wait('input[placeholder="127.0.0.1:7878"]')
-        ).type(`127.0.0.1:${port}`)
+        ).type(`127.0.0.1:${gate.port}`)
         await (await session.wait('input[type="password"]')).type(token)
         const add = await until(
           () =>
@@ -1987,10 +2101,35 @@ test(
           () => session.findText('[role="treeitem"]', 'far.md'),
           'the folder of the remote engine opens in the window',
         )
+        await (await session.wait(workspaceTab)).click()
+        const recent = async (selector: string, name: string) =>
+          until(
+            () => session.findText(selector, name),
+            name + ' in the workspace list',
+          )
+        await recent(farRows, 'remote')
+        // Move to the local engine and back. Both reloads keep the view.
+        await (await recent(localRows, 'access')).click()
+        await until(
+          () =>
+            session.findText('[aria-label="Status"] button', 'Local engine'),
+          'the window switched to local',
+        )
+        await checkWarmRows(session)
+        await (await recent(farRows, 'remote')).click()
+        await until(
+          () => session.findText('[aria-label="Status"] button', 'Far box'),
+          'the window switched back to remote',
+        )
+        await checkWarmRows(session)
+        await session.wait(farRows + '[aria-current="true"]')
+        beforeRestart = localProcess()
+        assert.ok(beforeRestart.length)
       } finally {
         await session.close().catch(() => undefined)
       }
 
+      gate.hold(true)
       session = await Session.start(driver, app!, [], environment())
       try {
         await until(
@@ -1999,6 +2138,11 @@ test(
         ).catch(async (thrown: unknown) => {
           throw new Error(`${String(thrown)}: ${await describe(session)}`)
         })
+        assert.deepEqual(localProcess(), beforeRestart)
+        await checkWarmRows(session)
+        await (await session.wait(workspaceTab)).click()
+        await checkWarmRows(session)
+        gate.hold(false)
         // The window opens the last workspace of the remote engine again.
         await (
           await session.wait('button[role="tab"][aria-label="Explorer"]')
@@ -2012,6 +2156,7 @@ test(
         await session.close()
       }
     } finally {
+      gate.close()
       if (engine.pid !== undefined) await endProcess(engine.pid)
     }
   },

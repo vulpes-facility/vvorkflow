@@ -1,10 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import {
-  freshAnswer,
-  opening,
+  WorkspaceDisplay,
   shownGroups,
-} from '@/pages/workbench/api/engine-workspaces'
+  sharingDisplay,
+} from '@/pages/workbench/model/workspace-display'
 import {
   freshEntry,
   switchToRow,
@@ -29,7 +28,6 @@ const section = (
 ): WorkspaceSection => ({
   engine,
   current: false,
-  stopped: false,
   error: null,
   settings: false,
   workspaces: [],
@@ -172,21 +170,24 @@ describe('a switch to a row', () => {
     expect(done).toEqual(['start runner', 'focus runner'])
   })
 
-  it('starts nothing when a newer switch started while it waited', async () => {
-    const { runSwitch, done, ready, steps } = switches()
-    const shown = last('build', ['/srv/ci/runner'])
-    const answer = deferred<WorkspaceGroup>()
-    const older = switchToRow(
-      shown,
-      shown.entries[0]!,
-      steps(() => answer.promise),
-    )
-    await runSwitch('deploy', () => Promise.resolve())
-    answer.resolve({ ...shown, refreshing: false })
-    ready.resolve(true)
-    await older
-    expect(done).toEqual(['start runner', 'start deploy'])
-  })
+  it.each([{ refreshing: true }, { refreshing: false, requiresAnswer: true }])(
+    'cancels a pending selection on a newer switch (%o)',
+    async (state) => {
+      const { runSwitch, done, ready, steps } = switches()
+      const shown = { ...last('build', ['/srv/ci/runner']), ...state }
+      const answer = deferred<WorkspaceGroup>()
+      const older = switchToRow(
+        shown,
+        shown.entries[0]!,
+        steps(() => answer.promise),
+      )
+      await runSwitch('deploy', () => Promise.resolve())
+      answer.resolve({ ...shown, refreshing: false })
+      ready.resolve(true)
+      await older
+      expect(done).toEqual(['start runner', 'start deploy'])
+    },
+  )
 
   it('starts nothing when a newer switch started during the backup', async () => {
     const { runSwitch, done, ready, steps } = switches()
@@ -204,130 +205,119 @@ describe('a switch to a row', () => {
   })
 })
 
-describe('the fresh answer of an engine', () => {
-  function shownView() {
-    const client = new QueryClient()
-    const list = deferred<WorkspaceSection[]>()
-    const read = vi.fn(() => list.promise)
-    const probe = deferred<WorkspaceSection | null>()
-    const ask = vi.fn(() => probe.promise)
-    const views = [
-      new QueryObserver(client, {
-        queryKey: ['engine', 'workspaces', 'sections', true],
-        queryFn: read,
-        gcTime: 0,
-      }),
-      new QueryObserver(client, {
-        queryKey: ['engine', 'workspaces', 'local', true],
-        queryFn: ask,
-        staleTime: Infinity,
-        gcTime: 0,
-      }),
-    ]
-    const stops = views.map((view) => view.subscribe(() => {}))
-    return {
-      client,
-      list,
-      read,
-      probe,
-      ask,
-      close: () => stops.forEach((stop) => stop()),
-    }
-  }
+const catalog = {
+  current: 'build',
+  engines: [{ id: 'build', name: 'Build', address: 'host' }],
+}
+const warm = {
+  display: {
+    version: { epoch: 'existing', revision: 9 },
+    entries: [
+      {
+        engine: null,
+        revision: 2,
+        value: { kind: 'workspaces', data: [row('/app')] },
+      },
+      {
+        engine: 'build',
+        revision: 3,
+        value: { kind: 'workspaces', data: [row('/srv/web')] },
+      },
+      {
+        engine: null,
+        revision: 4,
+        value: {
+          kind: 'sharing',
+          data: [{ ...row('/app'), status: 'hidden' }],
+        },
+      },
+    ],
+  },
+  overlays: [
+    { engine: 'build', key: '/srv/web', window: 'this' as const, drafts: 3 },
+  ],
+}
 
-  it('waits for the read that the opening started and asks nothing more', async () => {
-    const view = shownView()
-    const answer = freshAnswer(view.client, 'build')
-    view.list.resolve([
-      section('build', { workspaces: [row('/srv/ci/runner', 'this')] }),
+describe('the workspace display on a new page', () => {
+  it('shows both sections, claims, drafts and sharing before any live read', async () => {
+    const page = new WorkspaceDisplay(warm)
+    const groups = shownGroups(catalog, page.snapshot())
+    expect(groups.map((item) => item.entries[0].key)).toEqual([
+      '/app',
+      '/srv/web',
     ])
-    const group = await answer
-    expect(group?.entries.map(({ key, window }) => [key, window])).toEqual([
-      ['/srv/ci/runner', 'this'],
-    ])
-    expect(view.read).toHaveBeenCalledTimes(1)
-    view.close()
+    expect(groups[1].entries[0]).toMatchObject({ window: 'this', drafts: 3 })
+    expect(sharingDisplay(warm)?.[0].status).toBe('hidden')
+    await expect(page.freshAnswer('build')).rejects.toThrow('closed')
   })
-
-  it('takes the local engine that no window uses from the probe', async () => {
-    const view = shownView()
-    const answer = freshAnswer(view.client, null)
-    view.list.resolve([section('build')])
-    view.probe.resolve(section(null, { workspaces: [row('/work/app')] }))
-    expect((await answer)?.entries.map(({ key }) => key)).toEqual(['/work/app'])
-    expect(view.ask).toHaveBeenCalledTimes(1)
-    view.close()
-  })
-
-  // The view can close while the action waits: the probe that ended is then
-  // gone, and no new probe may start while the view is hidden.
-  it('keeps the probe that ended when the view closes before the list comes', async () => {
-    const view = shownView()
-    view.probe.resolve(section(null, { workspaces: [row('/work/app')] }))
-    await vi.waitFor(() =>
-      expect(
-        view.client.getQueryData(['engine', 'workspaces', 'local', true]),
-      ).toBeTruthy(),
+  it('keeps display values through remount, and only accepts the live answer of this opening', async () => {
+    const page = new WorkspaceDisplay(warm)
+    const earlier = deferred<WorkspaceSection>()
+    const later = deferred<WorkspaceSection>()
+    const shown = () => shownGroups(catalog, page.snapshot())[1]
+    page.open(catalog, true, (id) =>
+      id ? earlier.promise : Promise.resolve(section(null)),
     )
-    const answer = freshAnswer(view.client, null)
-    view.close()
-    await vi.waitFor(() =>
-      expect(
-        view.client
-          .getQueryCache()
-          .find({ queryKey: ['engine', 'workspaces', 'local', true] }),
-      ).toBeUndefined(),
+    await page.freshAnswer(null)
+    page.close()
+    await expect(page.freshAnswer('build')).rejects.toThrow('closed')
+    const read = vi.fn((id: string | null) =>
+      id ? later.promise : Promise.resolve(section(null)),
     )
-    view.list.resolve([section('build')])
-    expect((await answer)?.entries.map(({ key }) => key)).toEqual(['/work/app'])
-    expect(view.ask).toHaveBeenCalledTimes(1)
-    expect(view.read).toHaveBeenCalledTimes(1)
+    page.open(catalog, true, read)
+    page.refresh(['build'], read)
+    expect(read).toHaveBeenCalledTimes(2)
+    earlier.resolve(section('build', { workspaces: [row('/wrong')] }))
+    await earlier.promise
+    expect(shown().entries[0].key).toBe('/srv/web')
+    const action = freshEntry(shown(), shown().entries[0], page.freshAnswer)
+    later.resolve(section('build', { workspaces: [row('/new')] }))
+    await expect(action).rejects.toThrow('no longer')
+    expect(shown().entries[0].key).toBe('/new')
   })
-
-  it('rejects, and asks nothing, when the view has no read', async () => {
-    const client = new QueryClient()
-    await expect(freshAnswer(client, 'build')).rejects.toThrow(
-      'The Workspaces view closed before the new list came.',
+  it('coalesces changes during a read and acts only on the next answer', async () => {
+    const page = new WorkspaceDisplay(warm)
+    const first = deferred<WorkspaceSection>()
+    const read = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(section('build', { workspaces: [row('/new')] }))
+    page.refresh(['build'], read)
+    const action = page.freshAnswer('build')
+    page.invalidate(['build'], read)
+    page.invalidate(['build'], read)
+    expect(read).toHaveBeenCalledTimes(1)
+    first.resolve(section('build', { workspaces: [row('/old')] }))
+    expect((await action).entries[0].key).toBe('/new')
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+  it('keeps successful rows and counts across offline errors, then drops them on denial', async () => {
+    const page = new WorkspaceDisplay(warm)
+    const shown = () => shownGroups(catalog, page.snapshot())[1]
+    page.open(catalog, true, async (engine) =>
+      section(engine, { error: 'Offline' }),
     )
-    expect(client.getQueryCache().getAll()).toHaveLength(0)
-  })
-})
-
-describe('the sections of the view that opens', () => {
-  // A window that opens with the view shown has no list of the windows to
-  // show in the place of the answer.
-  it('waits also when no list of the windows came yet', () => {
-    const client = new QueryClient()
-    const view = new QueryObserver(client, {
-      queryKey: ['engine', 'workspaces', 'sections', true],
-      queryFn: () => new Promise<WorkspaceSection[]>(() => {}),
-      placeholderData: (windows?: WorkspaceSection[]) => windows,
-    })
-    const stop = view.subscribe(() => {})
-    const read = view.getCurrentResult()
-    expect(read.isPlaceholderData).toBe(false)
-    expect(opening(true, read)).toBe(true)
-    expect(opening(false, read)).toBe(false)
-    stop()
-  })
-
-  it('shows the last answers, or the list of the windows, as refreshing', () => {
-    const lastList = [section('build', { workspaces: [row('/srv/ci/runner')] })]
-    const windows = [section(null, { workspaces: [row('/work/app')] })]
-    expect(
-      shownGroups(true, lastList, windows).map((group) => [
-        group.engine,
-        group.refreshing,
-      ]),
-    ).toEqual([['build', true]])
-    expect(shownGroups(true, undefined, windows)[0]?.refreshing).toBe(true)
-    const [checking] = shownGroups(
-      true,
-      [section('lab', { checking: true })],
-      windows,
+    await page.freshAnswer('build')
+    expect(shown().entries).toHaveLength(1)
+    expect(shown().retained).toBe(true)
+    await expect(
+      freshEntry(shown(), shown().entries[0], page.freshAnswer),
+    ).rejects.toThrow('Offline')
+    page.refresh(['build'], async (id) =>
+      section(id, { error: 'Denied', settings: true }),
     )
-    expect(checking?.checking).toBe(true)
-    expect(checking?.refreshing).toBeUndefined()
-    expect(shownGroups(false, lastList, windows)[0]?.refreshing).toBe(undefined)
+    await page.freshAnswer('build')
+    expect(shown().entries).toHaveLength(0)
+    expect(shown().settings).toBe(true)
+  })
+  it('reads no saved peer on a hidden view and treats empty success as an answer', async () => {
+    const page = new WorkspaceDisplay(warm)
+    const read = vi.fn(async (id: string | null) => section(id))
+    page.open({ ...catalog, current: null }, false, read)
+    await page.freshAnswer(null)
+    expect(read.mock.calls).toEqual([[null]])
+    expect(shownGroups(catalog, page.snapshot())[0].checking).toBeFalsy()
+    page.open({ ...catalog, current: null, remoteEnabled: false }, true, read)
+    expect(page.snapshot().has('build')).toBe(false)
   })
 })

@@ -40,16 +40,14 @@ export interface WorkspaceGroup {
   engine: string | null
   /** Whether this window uses the engine. */
   current: boolean
-  /** Whether the local engine does not run: the list never starts it. */
-  stopped?: boolean
-  /** Whether the shown view still asks the engine for its first answer. */
+  /** Only before the first successful answer. */
   checking?: boolean
-  /**
-   * Whether the group shows the last answer of its engine while the view
-   * that opens asks again (`docs/architecture/workbench.md`, "Workspaces
-   * view", rule 1).
-   */
+  /** The last success remains visible after a connection failure. */
+  retained?: boolean
+  /** A pending answer can still change the focus target. */
   refreshing?: boolean
+  /** Row actions must resolve the current read of this opening. */
+  requiresAnswer?: boolean
   entries: WorkspaceEntry[]
   /** Why the engine gave no list. */
   error?: string
@@ -93,14 +91,9 @@ export function workspacesFocus(
   const group = groups.find((each) => each.current)
   if (!group) return undefined
   if (target === 'engine') return { engine: group.engine, waiting: false }
-  const answered = !group.checking && !group.stopped && !group.error
-  const row = answered
-    ? group.entries.find((entry) => entry.window === 'this')?.key
-    : undefined
+  const row = group.entries.find((entry) => entry.window === 'this')?.key
   const loading =
-    !group.stopped &&
-    !group.error &&
-    (group.checking === true || group.refreshing === true)
+    !group.error && (group.checking === true || group.refreshing === true)
   return { engine: group.engine, row, waiting: !row && loading }
 }
 
@@ -162,12 +155,11 @@ export type RunSwitch = <T>(
 export interface WorkspaceList {
   /** The local engine first. */
   groups: WorkspaceGroup[]
-  /**
-   * Reads the list again, as the view and the list do when they open, and
-   * Retry. In the shown view, it also asks the local engine that no window
-   * uses whether it runs.
-   */
+  position?: { scroll: number; active: Map<string | null, string> }
+  /** Refresh the visible list, menu or picker. */
   refresh: () => void
+  /** Request a selected Welcome row when its engine has no visible list. */
+  requestRow?: (id: string | null) => void
   /**
    * Shows the workspace in this window, with no question: the workspace
    * before keeps its terminals, and its backup keeps its edits. A workspace
@@ -190,11 +182,6 @@ export interface WorkspaceList {
   show?: WorkspaceAction
   /** Shares a workspace of the local engine with the other devices. */
   share?: WorkspaceAction
-  /**
-   * Starts the local engine, which does not run; this window stays on its
-   * engine, and the list reads again.
-   */
-  start?: () => Promise<void>
   /**
    * Makes a workspace with this name in the projects root of the engine of
    * the group, and gives its path, which `openFolder` shows. It rejects
@@ -220,43 +207,6 @@ export interface WorkspaceList {
 }
 
 /**
- * The groups of the list with the local engine first. A window on the local
- * engine gives its group in `groups`; else the shown Workspaces view gives
- * the answer of its probe, `checking` while it waits, and the other places
- * have no local group.
- */
-export function withLocal(
-  groups: WorkspaceGroup[],
-  local: WorkspaceGroup | 'checking' | undefined,
-): WorkspaceGroup[] {
-  if (!local || groups.some((group) => group.engine === null)) return groups
-  const first: WorkspaceGroup =
-    local === 'checking'
-      ? { engine: null, current: false, checking: true, entries: [] }
-      : local
-  return [first, ...groups]
-}
-
-/**
- * Whether the shown Workspaces view reads what the other devices see of the
- * workspaces of the local engine: only while that engine answers, so that
- * the read never starts it and no closed view opens a connection to it.
- */
-export function readsSharing(shown: boolean, groups: WorkspaceGroup[]) {
-  return (
-    shown &&
-    groups.some(
-      (group) =>
-        group.engine === null &&
-        !group.error &&
-        !group.stopped &&
-        !group.checking &&
-        !group.refreshing,
-    )
-  )
-}
-
-/**
  * The group and the row of the workspace of `entry` for an action on it:
  * the row of the same workspace in `group`, also for an entry of an older
  * list, as a menu that stayed open keeps; or, while the group shows the last
@@ -270,9 +220,11 @@ export async function freshEntry(
   entry: WorkspaceEntry,
   answer: (engine: string | null) => Promise<WorkspaceGroup | undefined>,
 ): Promise<WorkspaceRow> {
-  const fresh = group.refreshing ? await answer(group.engine) : group
+  const fresh =
+    group.refreshing || group.requiresAnswer
+      ? await answer(group.engine)
+      : group
   if (fresh?.error) throw new Error(fresh.error)
-  if (fresh?.stopped) throw new Error('The engine does not run.')
   const found = fresh?.entries.find((item) => item.key === entry.key)
   if (!fresh || !found)
     throw new Error(`${entry.name} is no longer a recent workspace.`)
@@ -321,7 +273,8 @@ export async function switchToRow(
     if (entry.window === 'other') return steps.focus(group, entry)
     if ((await steps.ready()) && current()) await steps.open(group, entry, run)
   }
-  if (!shown.refreshing) return go(() => true, steps.runSwitch)
+  if (!shown.refreshing && !shown.requiresAnswer)
+    return go(() => true, steps.runSwitch)
   await steps.runSwitch(row.name, (current) =>
     go(current, (_name, step) => step(current)),
   )
