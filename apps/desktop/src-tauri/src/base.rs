@@ -1,9 +1,6 @@
 //! One local connection while there are workbench windows. Each window
 //! still has its own active router, including when that router is local.
-use super::{
-    EngineList, EngineState, Settings, SettingsFile, Workbenches, catalog, engine_client,
-    remote_enabled,
-};
+use super::{EngineList, EngineState, Settings, SettingsFile, Workbenches, catalog, engine_client};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -17,8 +14,9 @@ use std::{
 use tauri::{Manager, State, Window, async_runtime::JoinHandle, ipc::Channel};
 use tokio::sync::{Notify, OnceCell, watch};
 use vvorkflow_protocol::{
-    DisplaySlice, DisplaySnapshot, EngineError, Event, Hello, MAX_DISPLAY_PEERS, PROTOCOL_VERSION,
-    ReadDisplay, Request,
+    DisplayScope, DisplaySlice, DisplaySnapshot, DisplayVersion, EngineError, ErrorCode, Event,
+    Hello, InvalidateDisplay, MAX_DISPLAY_PEERS, PROTOCOL_VERSION, PublishDisplay, ReadDisplay,
+    Request,
 };
 use vvorkflow_server::EngineRouter;
 
@@ -43,7 +41,11 @@ pub enum Status {
 }
 
 #[derive(Default)]
-pub struct BaseEngine(Mutex<Option<Hold>>);
+pub struct BaseEngine {
+    hold: Mutex<Option<Hold>>,
+    // Serialize only the local mutations. Reads of peers stay parallel.
+    write: tokio::sync::Mutex<()>,
+}
 
 struct Hold {
     display: Arc<BaseDisplay>,
@@ -66,7 +68,7 @@ impl BaseEngine {
     }
 
     fn open(&self, client: impl FnOnce() -> EngineState) {
-        let mut hold = self.0.lock().unwrap();
+        let mut hold = self.hold.lock().unwrap();
         if hold.is_none() && can_start() {
             let display = Arc::new(BaseDisplay::new(client()));
             *hold = Some(Hold {
@@ -78,7 +80,7 @@ impl BaseEngine {
     }
 
     pub fn close(&self, label: &str, last: bool) {
-        let mut current = self.0.lock().unwrap();
+        let mut current = self.hold.lock().unwrap();
         if last {
             *current = None;
         } else if let Some(hold) = current.as_mut()
@@ -90,7 +92,7 @@ impl BaseEngine {
 
     // An explicit tray stop suspends recovery until the next local request.
     pub fn pause(&self, paused: bool) {
-        if let Some(hold) = self.0.lock().unwrap().as_ref() {
+        if let Some(hold) = self.hold.lock().unwrap().as_ref() {
             hold.display.paused.send_if_modified(|old| {
                 let changed = *old != paused;
                 *old = paused;
@@ -101,7 +103,7 @@ impl BaseEngine {
 
     pub fn router(&self) -> EngineState {
         self.pause(false);
-        self.0
+        self.hold
             .lock()
             .unwrap()
             .as_ref()
@@ -112,9 +114,70 @@ impl BaseEngine {
             .clone()
     }
 
+    // Take the revision before dispatch. A base outage must never prevent
+    // a live read from a remote window.
+    pub async fn version(&self) -> Option<DisplayVersion> {
+        let display = self.hold.lock().unwrap().as_ref()?.display.clone();
+        let snapshot = tokio::time::timeout(FIRST_PAINT, display.snapshot(vec![]))
+            .await
+            .ok()??;
+        Some(snapshot.version)
+    }
+
+    // A conflict calls for new source data. Never retry the old bytes at
+    // the latest revision. A size limit leaves the earlier answer intact.
+    pub async fn publish(
+        &self,
+        at: &DisplayVersion,
+        engine: Option<String>,
+        value: DisplaySlice,
+    ) -> bool {
+        let _write = self.write.lock().await;
+        let Ok(router) = self.router() else {
+            return false;
+        };
+        let request = Request::PublishDisplay(PublishDisplay {
+            at: at.clone(),
+            engine,
+            value,
+        });
+        matches!(
+            tokio::time::timeout(FIRST_PAINT, router.request(request)).await,
+            Ok(Err(EngineError {
+                code: ErrorCode::Conflict,
+                ..
+            }))
+        )
+    }
+
+    pub async fn invalidate(&self, scope: DisplayScope) {
+        let _write = self.write.lock().await;
+        let Ok(router) = self.router() else { return };
+        // A removal is still valid after an unrelated section was updated.
+        // Serialize it against the new version, including an absent key.
+        for _ in 0..4 {
+            let Some(at) = self.version().await else {
+                return;
+            };
+            let request = Request::InvalidateDisplay(InvalidateDisplay {
+                at,
+                scope: scope.clone(),
+            });
+            if !matches!(
+                tokio::time::timeout(FIRST_PAINT, router.request(request)).await,
+                Ok(Err(EngineError {
+                    code: ErrorCode::Conflict,
+                    ..
+                }))
+            ) {
+                break;
+            }
+        }
+    }
+
     // Replacing the listener on reload also closes the old page's channel.
     fn listen(&self, label: &str, channel: Channel<Status>) -> Option<Arc<BaseDisplay>> {
-        let mut current = self.0.lock().unwrap();
+        let mut current = self.hold.lock().unwrap();
         let hold = current.as_mut()?;
         hold.display.paused.send_replace(false);
         let mut status = hold.display.status.subscribe();
@@ -297,11 +360,14 @@ struct Overlay {
     drafts: Option<u32>,
 }
 
-fn eligible(catalog: &EngineList, enabled: bool) -> Vec<String> {
+fn eligible(catalog: &EngineList) -> Vec<String> {
+    if catalog.remote_enabled != Some(true) {
+        return Vec::new();
+    }
     catalog
         .engines
         .iter()
-        .filter(|item| enabled && !catalog.unavailable_credentials.contains(&item.id))
+        .filter(|item| !catalog.unavailable_credentials.contains(&item.id))
         .take(MAX_DISPLAY_PEERS)
         .map(|item| item.id.clone())
         .collect()
@@ -362,7 +428,7 @@ pub async fn bootstrap(
     let Some(base) = views.base.listen(label, changes) else {
         return Ok(result);
     };
-    let sources = eligible(&result.engines, remote_enabled(&app).await?);
+    let sources = eligible(&result.engines);
     let deadline = tokio::time::Instant::now() + FIRST_PAINT;
     let snapshot = tokio::time::timeout_at(deadline, base.snapshot(sources))
         .await
@@ -372,7 +438,7 @@ pub async fn bootstrap(
         result.status = Status::Retired;
     } else if let Some(mut snapshot) = snapshot {
         result.engines = views.engine_list(label, catalog(&app).await?);
-        let allowed = eligible(&result.engines, remote_enabled(&app).await?);
+        let allowed = eligible(&result.engines);
         snapshot
             .entries
             .retain(|e| e.engine.as_ref().is_none_or(|id| allowed.contains(id)));
@@ -404,7 +470,7 @@ mod tests {
 
     #[test]
     fn only_saved_available_sources_fit_in_a_read() {
-        let catalog = EngineList {
+        let mut catalog = EngineList {
             engines: (0..MAX_DISPLAY_PEERS + 2)
                 .map(|i| RemoteEngine {
                     id: i.to_string(),
@@ -415,8 +481,11 @@ mod tests {
             unavailable_credentials: vec!["0".into()],
             ..EngineList::default()
         };
-        assert!(eligible(&catalog, false).is_empty());
-        let allowed = eligible(&catalog, true);
+        assert!(eligible(&catalog).is_empty());
+        catalog.remote_enabled = Some(false);
+        assert!(eligible(&catalog).is_empty());
+        catalog.remote_enabled = Some(true);
+        let allowed = eligible(&catalog);
         assert_eq!(allowed.len(), MAX_DISPLAY_PEERS);
         assert_eq!(allowed[0], "1");
         let base = BaseDisplay::new(Err(super::super::browser_error("offline".into())));
@@ -454,7 +523,7 @@ mod tests {
                     .start_when(|| false),
                 ))
             });
-            base.0
+            base.hold
                 .lock()
                 .unwrap()
                 .as_ref()
@@ -493,9 +562,35 @@ mod tests {
                     .unwrap(),
             );
             base.open(|| panic!("a second window must share the hold"));
-            let display = base.0.lock().unwrap().as_ref().unwrap().display.clone();
+            let display = base.hold.lock().unwrap().as_ref().unwrap().display.clone();
             let snapshot = display.snapshot(vec![]).await.unwrap();
             assert!(snapshot.entries.is_empty());
+            let id = Some("peer".to_owned());
+            let value = DisplaySlice::Workspaces(vec![vvorkflow_protocol::DisplayWorkspace {
+                key: "/web".into(),
+                name: "web".into(),
+                file: None,
+                terminals: Some(1),
+                drafts: None,
+            }]);
+            assert!(
+                !base
+                    .publish(&snapshot.version, id.clone(), value.clone())
+                    .await
+            );
+            let warm = display.snapshot(vec!["peer".into()]).await.unwrap();
+            assert_eq!(warm.entries[0].value, value);
+            assert!(display.snapshot(vec![]).await.unwrap().entries.is_empty());
+            base.invalidate(DisplayScope::Workspace {
+                engine: id.clone(),
+                key: "/web".into(),
+            })
+            .await;
+            assert!(base.publish(&warm.version, id, value).await);
+            assert_eq!(
+                display.snapshot(vec!["peer".into()]).await.unwrap().entries[0].value,
+                DisplaySlice::Workspaces(vec![])
+            );
             drop(display);
             base.close("first", false);
             assert!(base.router().is_ok());

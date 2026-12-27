@@ -331,12 +331,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     () => props.onOpenProject && afterConfirm(guard, props.onOpenProject),
     [guard, props.onOpenProject],
   )
-  const onOpenRecentWorkspace = useMemo(
-    () =>
-      props.onOpenRecentWorkspace &&
-      afterConfirm(guard, props.onOpenRecentWorkspace),
-    [guard, props.onOpenRecentWorkspace],
-  )
   const onCreateProject =
     props.onCreateProject &&
     (async (name: string, signal: AbortSignal) => {
@@ -490,6 +484,22 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       },
     [shownList, guard],
   )
+  const onOpenRecentWorkspace = useMemo(() => {
+    if (props.onOpenRecentWorkspace)
+      return afterConfirm(guard, props.onOpenRecentWorkspace)
+    if (!workspaceList) return undefined
+    return ({ id }: { id: string }) => {
+      for (const group of workspaceList.groups) {
+        const row = group.entries.find((entry) => choiceId(group, entry) === id)
+        if (!row) continue
+        workspaceList.requestRow?.(group.engine)
+        void workspaceList
+          .switchTo(group, row)
+          .catch((error: unknown) => reportError('Workspace', error))
+        return
+      }
+    }
+  }, [guard, props.onOpenRecentWorkspace, workspaceList, reportError])
   const nameOfEngine = useCallback(
     (id: string | null) => engineName(engineList.data, id),
     [engineList.data],
@@ -794,6 +804,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       tone: 'info',
       level: 'state',
     })
+  const offline = workspaceList?.groups.find(
+    (group) => group.retained && group.error,
+  )
+  if (offline?.error && view === 'workspaces' && sideBarOpen)
+    states.push({
+      source: 'Workspace',
+      message: nameOfEngine(offline.engine) + ' · ' + offline.error,
+      level: 'state',
+      retry: workspaceList?.refresh,
+    })
   const pairedNotice = pairedDevicesNotice(engineList.data)
   if (pairedNotice) states.push(pairedNotice)
   if (props.syncProblem)
@@ -994,6 +1014,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         entry.window === 'this'
           ? undefined
           : () => {
+              workspaceList?.requestRow?.(group.engine)
               void workspaceList
                 ?.switchTo(group, entry)
                 .catch((error: unknown) => reportError('Workspace', error))

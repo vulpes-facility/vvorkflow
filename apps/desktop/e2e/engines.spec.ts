@@ -804,9 +804,7 @@ test('the dialog of the shared workspaces stays open while an action runs and sh
   ).toContainText('2 shared, 1 hidden, 1 not shared')
 })
 
-// A read that fails after a good one shows Unavailable, not the earlier
-// numbers (docs/architecture/peers.md, "Shared workspaces", rule 13).
-test('a failed read of the shared workspaces shows Unavailable over the earlier numbers', async ({
+test('a failed sharing read keeps the last numbers and offers a retry', async ({
   page,
 }) => {
   await openEngines(page, story.replace('--engines', '--engines-sharing'))
@@ -831,9 +829,10 @@ test('a failed read of the shared workspaces shows Unavailable over the earlier 
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(manage).toBeFocused()
-  await expect(row).toContainText('Unavailable')
-  await expect(row).not.toContainText('2 shared')
-  await expect(manage).toHaveAccessibleDescription('Unavailable')
+  await expect(row).toContainText('2 shared, 1 hidden, 1 not shared')
+  await expect(manage).toHaveAccessibleDescription(
+    '2 shared, 1 hidden, 1 not shared',
+  )
   expect((await row.boundingBox())?.height).toBe(height)
   await expect(notice.getByRole('alert')).toHaveText(
     'The local engine is not running.',

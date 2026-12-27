@@ -2125,6 +2125,19 @@
               "properties": {
                 "kind": {
                   "type": "string",
+                  "const": "sharing"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
                   "const": "peers"
                 }
               },
@@ -4313,6 +4326,19 @@
                 },
                 "scope": {
                   "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "sharing"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind"
+                      ]
+                    },
                     {
                       "type": "object",
                       "properties": {

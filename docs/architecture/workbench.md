@@ -127,24 +127,20 @@ The same call subscribes to changes of the base connection, including recovery a
 1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
    The view shows one section per engine, with the local engine first.\
    In the view, the local engine always has a section, so the sections do not move when a window leaves it.\
-   When no window uses the local engine, the view asks the app core about it when the view opens, at **Retry**, and after **Start**, and at no other time.\
-   The app core then reads the lock of the engine, and asks it only when it runs, through one connection that never starts an engine and ends with the read.\
-   Until the answer, the section shows the last answer of that engine, or **Checking…** when the app has none.\
-   A local engine that does not run, also one that stops while it answers, shows **Not running** and **Start** (rule 9).\
-   The view reads what the other devices see of the workspaces of the local engine only while that engine answers, and that read never starts the engine.\
-   When the view opens or becomes visible, the app core asks the engines of open windows and, when remote connections are on, each saved remote engine at the same time.\
-   The app reuses the connection of an open window and makes one temporary connection for each other remote engine.\
-   The remote engine checks the **Read files** permission of this device before it lists its recent workspaces.\
-   If it refuses access, its section shows the reason.\
-   The app MUST NOT poll the engines or connect to additional engines while the view is hidden.\
-   An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.\
-   The app core keeps the last answer of each engine, a list or an error, in memory until the app ends, and never on the disk.\
-   When the view opens, each section shows the last answer of its engine at once, with the windows of now, until the new answer replaces it.\
-   Before the last answers come, also in a window that opens with the view shown, the sections of the engines of the windows wait in the same way.\
-   While it waits, the header of the section shows a spinner in the place of its count, its name ends with **Refreshing** for assistive technology, and its list is busy (`aria-busy`), so that no section, row or header moves.\
-   A section of an engine with no last answer shows **Checking…**, and an error in the new answer replaces the rows of the last answer.\
-   The last answers have only the engines of the list: an engine that the user removed, or a saved engine while remote connections are off, does not show.\
-   A section with an error has no count, no **New workspace** and no **Open folder** in its header, and shows **Retry**, or **Engine settings** when the fix is in Settings > Engine: a credential that the app cannot read, also for the engine of a window, or an access that the engine turned off.
+   The app core asks the base engine for its local rows, including when all windows use remote engines.\
+   The base keeps each successful list and its terminal counts in [display memory](protocol.md#desktop-display-values).\
+   The app core adds the claims of the windows and counts of drafts in local backups for each caller.\
+   Only a successful read with no rows means **No recent workspaces**.\
+   A section with no answer yet has one fixed row that says **Reading workspaces…**.\
+   When the page opens, the view uses the last answers from the [first render](#first-render-of-a-desktop-window).\
+   The same page keeps the rows, counts, selection and scroll position when the view closes.\
+   During a refresh, a section with an answer MUST keep its rows and count without a spinner, loading message or busy state.\
+   Each engine has its own read with a 3-second deadline.\
+   A slow peer MUST NOT delay the other sections.\
+   On a connection failure, keep the last successful rows and count, show **Offline** in the header and offer **Retry** in the status bar.\
+   A first failure shows its reason and **Retry**.\
+   A read refusal or missing credential clears the rows and offers **Engine settings**.\
+   A removed engine or disabled remote connection MUST NOT contribute saved rows.
 2. A row shows the name and the path of a workspace.\
    Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\
    A workspace that another window shows or continues ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)) is in another window.\
@@ -181,10 +177,12 @@ The same call subscribes to changes of the base connection, including recovery a
    A terminal gives Ctrl+R to its program, such as the history search of a shell.
 7. The view, the list, **Open Recent**, and the **Recent** section of the Welcome tab read one list of the app core.\
    The window reads it again when the view or the list opens, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
-   When the window gets the focus, it reads the list again only if the Workspaces view is closed, so a change of focus cannot start temporary connections.\
-   With the view closed, the list has only the engines of the windows, so the Welcome tab, the menus, the focus, and the terminals make no connection of their own.\
-   After **Remove from recent** on a local engine that no window uses, the view takes the row out of the answer of that engine and does not ask it again.\
-   The list does not change by itself while the window has no focus: a terminal that starts on another engine shows at the next read.\
+   When a visible window gets the focus, it refreshes the local section and engines of open windows.\
+   An open Workspaces view or list can also refresh saved engines in parallel.\
+   A window reuses an open connection when possible and otherwise opens a temporary one for a saved engine.\
+   The app MUST NOT poll or discover additional peers in the background.\
+   Selecting a saved row in Welcome or the system menu can request that source when the view has no live read.\
+   On removal, loss of access or a change of identity, the app invalidates the affected display values and rejects older answers.\
    On Windows and Linux, the window also reads the list when the File menu opens.\
    On macOS, the window with the focus updates the system menu when the list changes.\
    The Android app does not have this view.
@@ -195,12 +193,9 @@ The same call subscribes to changes of the base connection, including recovery a
    The workspace of this window is disabled. Each other entry has the same action as in **Switch workspace…**.\
    An empty list shows **No recent workspaces** disabled. A separator and **More…** always end the submenu.\
    The window maps the command IDs `open-recent:0` to `open-recent:9` to the current entries. The native menu returns only the ID.\
-   A local engine that no window uses has entries only while the view shows them (rule 1), so **Open Recent** never asks it and never starts it.
-9. **Start** starts the local engine, and this window stays on its engine.\
-   Then the section shows the workspaces of the engine, or **No recent workspaces**.\
-   When **Start** had the focus, the focus goes to the first row of the section, or to its header when it has no rows.\
-   A failure of **Start** shows as a notice in the status bar, and the section keeps **Start**.\
-   The base connection keeps the local engine from its idle stop until the last window closes.
+   Open Recent includes the local rows even when the active engine is remote.
+9. The [base connection](engine.md#desktop-base-engine) keeps the local engine available while windows are open.\
+   The user can retry a failed read without changing the engine of the window.
 10. The header of the section of an engine that answers has **New workspace** and **Open folder**, whose names name the engine, such as **New workspace on Build box**.\
     **New workspace** asks for a name, makes a project of that name in the projects root of that engine, and shows it, as a click on a row does.\
     A refusal of the engine, such as a name that the root has already, stays in the dialog with the name.\
@@ -225,10 +220,10 @@ The same call subscribes to changes of the base connection, including recovery a
 12. When the remote engine of the window is older than the app, the header of its section has **Server update available**, the button of [Settings > Engine](peers.md#connection-manager) (rule 7), which opens the same Linux update commands.
 
 Status: done.\
-The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, the switch to a workspace, the new window, **Start**, **New workspace**, and **Open folder** of an engine in `apps/desktop/src-tauri/src/desktop.rs`, and the owners of the workspaces in `apps/desktop/src-tauri/src/workbenches.rs`.\
+The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, the switch to a workspace, the new window, **New workspace**, and **Open folder** of an engine in `apps/desktop/src-tauri/src/desktop.rs`, and the owners of the workspaces in `apps/desktop/src-tauri/src/workbenches.rs`.\
 Only a workspace or a folder of another engine moves a window there, from the Workspaces view, **Switch workspace…**, or **Open Recent**: Settings > Engine has no such action ([Connection manager](peers.md#connection-manager), rule 4).\
-The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts`, `apps/desktop/src/pages/workbench/model/workspace-list.ts`, and `apps/desktop/src/pages/workbench/ui/workspaces/workspaces-view.tsx`.\
-`apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, the menu, **Start**, **New workspace** and **Open folder** of an engine, the items of the status bar, and **Server update available** in a section.
+The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts`, `apps/desktop/src/pages/workbench/model/workspace-list.ts`, `apps/desktop/src/pages/workbench/model/workspace-display.ts`, and `apps/desktop/src/pages/workbench/ui/workspaces/workspaces-view.tsx`.\
+`apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, the menu, **New workspace** and **Open folder** of an engine, the items of the status bar, and **Server update available** in a section.
 
 ## Open folder
 

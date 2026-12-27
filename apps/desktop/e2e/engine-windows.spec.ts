@@ -312,10 +312,7 @@ test('a change of the workspace during a slow start leaves no terminal in the pr
     .toEqual([])
   await expect(terminalTab(page, 'T1')).toHaveCount(0)
 })
-// The Welcome tab still asks for its own recent workspaces. Saved
-// connections, and the question whether a local engine with no window runs,
-// are only needed while the Workspaces view is shown: each opening asks once,
-// and focus, the visibility of the window and a terminal ask nothing more.
+// A closed view keeps its rows without connecting to saved peers.
 test('only a visible Workspaces view asks saved engines and switches to a remote row', async ({
   context,
 }) => {
@@ -324,29 +321,20 @@ test('only a visible Workspaces view asks saved engines and switches to a remote
   const page = await openWindow(context, engine, 'main')
   await expect(project(page, 'atlas-api')).toBeVisible()
   expect(engine.savedReads).toBe(0)
-  expect(engine.probes).toBe(0)
   const view = page.getByRole('tab', { name: 'Workspaces' })
   const remote = page.getByRole('listbox', { name: 'Build box' })
   await view.click()
   await expect(remote).toBeVisible()
   expect(engine.savedReads).toBe(1)
-  await expect.poll(() => engine.probes).toBe(1)
-  // Storybook's Query client listens for visibilitychange on the window.
-  // Signal focus without hiding the document or reopening the view.
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('visibilitychange'))
-  })
   await view.click()
   await expect(remote).toBeHidden()
   await page.evaluate(() => {
     window.dispatchEvent(new Event('blur'))
     window.dispatchEvent(new Event('focus'))
   })
-  expect(engine.probes).toBe(1)
   await view.click()
   await expect(remote).toBeVisible()
   expect(engine.savedReads).toBe(2)
-  await expect.poll(() => engine.probes).toBe(2)
   // A hidden webview can still receive focus notifications.
   const hide = (hidden: boolean) =>
     page.evaluate((hidden) => {
@@ -366,7 +354,6 @@ test('only a visible Workspaces view asks saved engines and switches to a remote
   // A terminal reads the list of the windows again, and asks no more.
   await runCommand(page, 'New terminal')
   await expect.poll(() => engine.savedReads).toBeGreaterThan(3)
-  expect(engine.probes).toBe(2)
   await remote.getByRole('option', { name: /^runner/ }).click()
   await expect
     .poll(() => engine.switched)
@@ -375,4 +362,80 @@ test('only a visible Workspaces view asks saved engines and switches to a remote
       key: '/srv/ci/runner',
       path: '/srv/ci/runner',
     })
+})
+
+test('two warm windows keep rows and counts from first paint and reject a removed row', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api], [api])
+  engine.warm = true
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  engine.holds.set('list.build', held)
+  engine.holds.set('list.local', held)
+  await context.addInitScript(() => {
+    const frames: boolean[] = []
+    Object.assign(window, { listFrames: frames })
+    const sample = () => {
+      const view = document.querySelector(
+        '[role="tabpanel"][aria-label="Workspaces"]',
+      )
+      if (!view) return
+      const rows = [...view.querySelectorAll('[role="option"]')]
+      frames.push(
+        rows.length === 2 &&
+          rows[0].textContent?.includes('atlas-api') === true &&
+          rows[1].textContent?.includes('runner') === true &&
+          [...view.querySelectorAll('h3')].every((header) =>
+            header.textContent?.endsWith('1'),
+          ) &&
+          !view.querySelector('[aria-busy="true"],.animate-spin') &&
+          !/Checking…|Refreshing|Reading workspaces/.test(
+            view.textContent ?? '',
+          ),
+      )
+    }
+    new MutationObserver(sample).observe(document, {
+      childList: true,
+      subtree: true,
+    })
+    function frame() {
+      sample()
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  try {
+    for (const label of ['main', 'second']) {
+      const page = await openWindow(context, engine, label)
+      const row = page.getByRole('option', { name: /^runner/ })
+      await expect(row).toBeVisible()
+      const view = page.getByRole('tab', { name: 'Workspaces' })
+      await view.click()
+      await expect(row).toBeHidden()
+      await view.click()
+      await expect(row).toBeVisible()
+      const frames = await page.evaluate(
+        () => (window as Window & { listFrames?: boolean[] }).listFrames,
+      )
+      expect(frames?.length).toBeGreaterThan(1)
+      expect(frames?.every(Boolean)).toBe(true)
+      if (label === 'second') {
+        await row.click()
+        expect(engine.switched).toBeUndefined()
+        engine.remoteRows = []
+        release()
+        await expect(row).toHaveCount(0)
+        await expect(page.locator('footer[aria-label="Status"]')).toContainText(
+          'no longer a recent workspace',
+        )
+        expect(engine.switched).toBeUndefined()
+      }
+    }
+    expect(engine.bootstraps).toBe(2)
+  } finally {
+    release()
+  }
 })
