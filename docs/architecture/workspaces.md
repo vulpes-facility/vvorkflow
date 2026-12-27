@@ -271,7 +271,7 @@ A switch to a workspace or a folder of another engine moves the window to that e
 
 Status: done (M9).\
 The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests `workspace.open`, `workspace.write`, `workspace.recent`, `workspace.saveState`, and `workspace.forget`, the state in `.vvorkflow/state/`, and the key of the workspace of each session.\
-The checks of `workspace.forget` that need the engine process are in `crates/vvorkflow-server/src/connection.rs`.\
+The checks of `workspace.forget` that need the engine process are in `crates/vvorkflow-server/src/connection/workspace.rs`.\
 The counts of the drafts and the check of a remote forget in the desktop app are in `apps/desktop/src-tauri/src/drafts.rs`, and the [Workspaces view](workbench.md#workspaces-view) shows the list.\
 The owner of each session is in `apps/desktop/src/pages/workbench/model/terminal-owner.ts` and `apps/desktop/src-tauri/src/workbenches.rs`, and `apps/desktop/e2e/engine-windows.spec.ts` checks these rules with the real workbench in two pages on one fake engine.\
 The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialog of Add project to workspace is a dialog of the computer of the app, so it picks the paths of a remote engine only when the two computers have the same paths.\
