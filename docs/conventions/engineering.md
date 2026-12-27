@@ -98,6 +98,12 @@ Then the compiler finds a new kind of message with no handler, and a handler can
    It MUST NOT write the struct, or a local helper that only gives a code.\
    A helper that gives a fixed message of its domain MAY stay, such as the error of a session that ended.
 2. `EngineError` shows its message (`Display`) and is a `std::error::Error`, so that code can put it in a chain of errors and show it.
+3. A function whose error goes to a client MUST return an `EngineError`, so that the client can read the code.\
+   This applies to each command of the app core, and to each public function of the engine process that the app core calls.\
+   An error MAY stay plain text where only a person reads it, such as the output of the command line.\
+   The local access wire between the app core and the local engine sends a refusal as text, and its client gives `failedPrecondition` for it, or `unavailable` when no engine answers.
+4. The web UI MUST call each command of the app core through `command` in `apps/desktop/src/shared/api/engine.ts`.\
+   It gives each refusal as an `EngineRequestError` with its code, and parses the value of the command.
 
 ## Recover a poisoned lock
 

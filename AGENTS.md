@@ -28,7 +28,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/conventions/git.md` - Git Flow, branch names, signed Conventional Commits, and release merges.
 - `docs/conventions/design.md` - The design rules: the tokens, WCAG 2.2 AA, the window shell, and the stories and screen captures.
 - `docs/conventions/engine.md` - The rules that keep each request of the engine in the opened folders, and their known limit.
-- `docs/conventions/engineering.md` - The engineering rules for designs and reviews cover dependency inversion, starting programs without a shell, blocking work off the main thread, normalized path types at each boundary, files that take their place at once, a match of each kind of message once, engine errors from their constructors, and the recovery of a poisoned lock.
+- `docs/conventions/engineering.md` - The engineering rules for designs and reviews cover dependency inversion, starting programs without a shell, blocking work off the main thread, normalized path types at each boundary, files that take their place at once, a match of each kind of message once, engine errors from their constructors at each boundary to a client, and the recovery of a poisoned lock.
 - `docs/conventions/tooling.md` - How to reuse libraries across platforms and apply the project rules for oxlint, shadcn, Node.js, Rust, Turborepo and the `crates/` folder.
 - `docs/conventions/release.md` - The release decisions of the owner: the systems, the packages, the signatures, release-please, and the updates through GitHub Releases with their key.
 - `docs/conventions/performance.md` - Where the performance baseline of the app runs, its fixed scenarios, and the form of its result.
