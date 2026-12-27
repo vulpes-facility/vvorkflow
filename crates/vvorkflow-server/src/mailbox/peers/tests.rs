@@ -411,6 +411,7 @@ fn machine_labels_are_optional_and_do_not_include_the_domain() {
         Packet::Hello {
             machine: None,
             acks: false,
+            pings: false,
             ..
         }
     ));
@@ -484,6 +485,16 @@ async fn try_accept_engine(
     engine: Uuid,
     saved: SocketAddr,
 ) -> (Accepted<'_>, wire::Channel<tokio::io::DuplexStream>) {
+    greet_engine(mail, engine, saved, false).await
+}
+
+// Play the remote engine of a paired device, which takes pings or not.
+async fn greet_engine(
+    mail: &Mail,
+    engine: Uuid,
+    saved: SocketAddr,
+    pings: bool,
+) -> (Accepted<'_>, wire::Channel<tokio::io::DuplexStream>) {
     let (left, right) = tokio::io::duplex(65536);
     let client = WebSocketStream::from_raw_socket(left, Role::Client, None).await;
     let server = WebSocketStream::from_raw_socket(right, Role::Server, None).await;
@@ -494,6 +505,7 @@ async fn try_accept_engine(
             platform: "macos".into(),
             machine: None,
             acks: true,
+            pings,
         };
         channel.send(&hello).await.unwrap();
         assert!(matches!(
@@ -635,6 +647,50 @@ async fn a_missing_run_leaves_only_with_the_complete_roster_after_a_drop() {
             assert_eq!(departures(&mail, viewer), [b]);
             assert!(mail.peers.describe(a).is_some());
         } => {}
+    }
+}
+
+/// A link to an engine that takes pings and then goes silent, as a laptop
+/// that sleeps does, sends one ping after half of [`SILENT`], and ends after
+/// all of it.
+#[tokio::test(start_paused = true)]
+async fn a_silent_link_ends_after_a_ping() {
+    let mail = Mail::default();
+    let saved: SocketAddr = "127.0.0.1:4100".parse().unwrap();
+    let (local, mut remote) = greet_engine(&mail, Uuid::new_v4(), saved, true).await;
+    let (link, channel) = local.unwrap();
+    // The complete roster ends the first deadline of the link.
+    remote.send_roster(HashMap::new()).await.unwrap();
+    let start = Instant::now();
+    // The other engine reads nothing more.
+    let ended = timeout(2 * SILENT, link.exchange(channel, None)).await;
+    assert_eq!(ended, Ok(Err(())));
+    assert!(start.elapsed() >= SILENT, "{:?}", start.elapsed());
+    drop(remote);
+}
+
+/// A link to an engine that reads, and so answers each ping, stays while
+/// nothing else moves on it; an earlier engine gets no ping.
+#[tokio::test(start_paused = true)]
+async fn a_quiet_link_that_answers_pings_stays() {
+    for pings in [true, false] {
+        let mail = Mail::default();
+        let saved: SocketAddr = "127.0.0.1:4100".parse().unwrap();
+        let (local, mut remote) = greet_engine(&mail, Uuid::new_v4(), saved, pings).await;
+        let (link, mut channel) = local.unwrap();
+        // An earlier engine ends a link that gets a ping: it gets none.
+        assert_eq!(channel.keep_alive().await.unwrap().is_some(), pings);
+        remote.send_roster(HashMap::new()).await.unwrap();
+        let reading = async {
+            loop {
+                remote.read().await.unwrap();
+            }
+        };
+        tokio::select! {
+            ended = link.exchange(channel, None) => panic!("the link ended: {ended:?}"),
+            () = reading => {}
+            () = tokio::time::sleep(4 * SILENT) => {}
+        }
     }
 }
 

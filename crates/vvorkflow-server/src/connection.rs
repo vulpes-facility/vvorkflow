@@ -591,8 +591,12 @@ where
             _ => Ok(response),
         }?;
         // The pool of the path has a place for the connection until it ends.
-        let taken = shared.places.take(request.uri().path());
-        place = Some(taken.map_err(|full| refused(StatusCode::SERVICE_UNAVAILABLE, full))?);
+        // A mail link of another engine takes its place only after it
+        // proved the mail key, below.
+        if peer.is_none() {
+            let taken = shared.places.take(request.uri().path());
+            place = Some(taken.map_err(|full| refused(StatusCode::SERVICE_UNAVAILABLE, full))?);
+        }
         Ok(response)
     };
     let handshake = tokio_tungstenite::accept_hdr_async_with_config(stream, admit, Some(config));
@@ -605,15 +609,22 @@ where
         return;
     };
     let _place = place;
-    client.shook_hands();
     if let Some((key, address)) = peer {
+        // Until it proves the mail key, by the deadline of its handshake,
+        // the link keeps its place for handshakes, and takes no mail place:
+        // a peer that proves nothing never keeps out the mail of the agents.
+        let admit = || {
+            client.shook_hands();
+            shared.places.take(crate::mailbox::peers::PATH).ok()
+        };
         tokio::select! {
             biased;
             () = origin.revoked() => (),
-            () = crate::mailbox::peers::accept(socket, &shared.mail, key, address, deadline) => (),
+            () = crate::mailbox::peers::accept(socket, &shared.mail, key, address, deadline, admit) => (),
         }
         return;
     }
+    client.shook_hands();
     if access {
         crate::access::serve(
             socket,
