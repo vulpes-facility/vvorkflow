@@ -602,13 +602,11 @@ impl Engine {
     }
 
     /// The refusal of a path that does not resolve: the error of the system
-    /// when the part of it that exists is in the reach, and else the one
-    /// answer of a path that is not shared.
+    /// when the part of it that exists leads into the reach, and else the
+    /// one answer of a path that is not shared, also for a link that leads
+    /// nowhere ([`RealPath::resolve_nearest`]).
     fn missing(&self, path: &Path, failed: std::io::Error, name: &str) -> EngineError {
-        let shared = path
-            .parent()
-            .and_then(RealPath::resolve_nearest)
-            .is_some_and(|real| self.reaches(&real));
+        let shared = RealPath::resolve_nearest(path).is_some_and(|real| self.reaches(&real));
         if shared {
             io_error(failed, name)
         } else {

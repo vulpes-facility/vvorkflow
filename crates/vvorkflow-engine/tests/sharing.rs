@@ -721,6 +721,18 @@ fn link_folder(target: &Path, link: &Path) {
     }
 }
 
+// A remote open of a link that leads nowhere gives the answer of a path out
+// of the reach, whether its target exists or not.
+#[test]
+fn a_remote_open_of_a_link_that_leads_nowhere_tells_nothing_of_its_target() {
+    let place = place();
+    link_folder(&place.one, &place.root.join("existing"));
+    link_folder(&place.two.join("gone"), &place.root.join("dangling"));
+    denied(remote_folder(&place, &place.root.join("existing")));
+    denied(remote_folder(&place, &place.root.join("dangling")));
+    denied(remote_open(&place, &place.root.join("dangling")));
+}
+
 /// A hidden key in another letter case hides the workspace, and the policy
 /// leaves out its projects too: both use one comparison.
 #[test]

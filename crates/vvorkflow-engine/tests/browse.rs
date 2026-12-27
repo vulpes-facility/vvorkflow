@@ -110,10 +110,18 @@ fn remote(
     device: &Device,
     request: BrowseFolder,
 ) -> Result<FolderListing, EngineError> {
-    granted(place, device, Request::BrowseFolder(request)).map(|response| match response {
-        Response::FolderListing(listing) => listing,
-        other => panic!("{other:?}"),
-    })
+    let listing =
+        granted(place, device, Request::BrowseFolder(request)).map(|response| match response {
+            Response::FolderListing(listing) => listing,
+            other => panic!("{other:?}"),
+        })?;
+    // An answer never offers an open without its stamp.
+    assert_eq!(
+        listing.can_open,
+        listing.folder_version.is_some(),
+        "{listing:?}"
+    );
+    Ok(listing)
 }
 
 fn names(listing: &FolderListing) -> Vec<&str> {
@@ -212,7 +220,7 @@ fn a_device_that_may_run_terminals_browses_each_folder_but_the_private_one() {
 #[test]
 fn a_child_is_one_name_and_a_path_is_an_absolute_folder() {
     let place = place();
-    let mut names = vec!["", ".", "..", "api/..", "a/b"];
+    let mut names = vec!["", ".", "..", "api/..", "a/b", "a\0b"];
     if cfg!(windows) {
         names.extend([r"a\b", "C:", "api:stream", "api.", "api ", "NUL"]);
     }
@@ -316,9 +324,15 @@ fn a_remote_device_browses_no_folder_on_a_network_volume() {
 fn a_large_folder_gives_its_first_folders_by_name_and_tells_that_it_has_more() {
     let place = place();
     let many = place.outside.join("many");
-    for index in 0..=MAX_FOLDERS {
+    for index in 0..MAX_FOLDERS {
         std::fs::create_dir_all(many.join(format!("f{index:05}"))).unwrap();
     }
+    // A link that does not count after the last folder is not one more.
+    link_nowhere(&place.outside.join("gone"), &many.join("zz-gone"));
+    let listing = remote(&place, &TERMINAL, browse(Some(&many), None)).unwrap();
+    assert_eq!(listing.folders.len(), MAX_FOLDERS);
+    assert!(!listing.truncated);
+    std::fs::create_dir(many.join("g")).unwrap();
     let listing = remote(&place, &TERMINAL, browse(Some(&many), None)).unwrap();
     assert_eq!(listing.folders.len(), MAX_FOLDERS);
     assert!(listing.truncated);
@@ -326,6 +340,56 @@ fn a_large_folder_gives_its_first_folders_by_name_and_tells_that_it_has_more() {
     assert_eq!(
         listing.folders[MAX_FOLDERS - 1].name,
         format!("f{:05}", MAX_FOLDERS - 1)
+    );
+}
+
+/// Makes `link` a link to `target`, which does not exist: a junction on
+/// Windows.
+fn link_nowhere(target: &Path, link: &Path) {
+    assert!(!target.exists());
+    link_folder(target, link);
+}
+
+// A link that leads nowhere gives the answer of a path out of the reach,
+// whether its target would be in the reach or not, so no answer tells
+// whether the target of a link exists; a missing folder under a folder in
+// the reach, also after a link, is not found.
+#[test]
+fn a_link_that_leads_nowhere_tells_nothing_of_its_target() {
+    let place = place();
+    let root = &place.root;
+    link_nowhere(&place.outside.join("gone"), &root.join("dangling"));
+    link_folder(&place.outside.join("inner"), &root.join("existing"));
+    link_nowhere(
+        &root.join(".vvorkflow").join("gone"),
+        &root.join("private-gone"),
+    );
+    link_nowhere(&root.join("api").join("gone"), &root.join("api-gone"));
+    link_folder(&root.join("api"), &root.join("to-api"));
+    for device in [&FILES, &TERMINAL] {
+        for request in [
+            browse(Some(root), Some("dangling")),
+            browse(Some(&root.join("dangling")), Some("deeper")),
+            browse(Some(root), Some("private-gone")),
+            browse(Some(&root.join("private-gone")), Some("deeper")),
+            browse(Some(root), Some("api-gone")),
+        ] {
+            assert_eq!(
+                code(remote(&place, device, request)),
+                ErrorCode::PermissionDenied
+            );
+        }
+        for request in [
+            browse(Some(root), Some("gone")),
+            browse(Some(&root.join("to-api")), Some("gone")),
+        ] {
+            assert_eq!(code(remote(&place, device, request)), ErrorCode::NotFound);
+        }
+    }
+    let existing = browse(Some(root), Some("existing"));
+    assert_eq!(
+        code(remote(&place, &FILES, existing)),
+        ErrorCode::PermissionDenied
     );
 }
 

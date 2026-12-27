@@ -33,7 +33,7 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
 4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the pools of the clients and of the mail connections are for all listeners.
 5. A remote client can open and reach only the projects root and the projects of the [shared workspaces](#shared-workspaces), also after a symbolic link (`permissionDenied`).\
    For a path out of that reach, also through a symbolic link, the answer is the same whether or not the path exists.\
-   The engine tells that a path is missing only when the part of it that exists is in the reach.\
+   The engine tells that a path is missing only when the part of it that exists leads, after its links, into the reach; a link that leads nowhere gets the answer of a path out of the reach, so no answer tells whether the target of a link exists.\
    A local client can open each folder of its computer, as in VS Code.\
    `folder.browse` reads the folders of one folder for the folder picker of a window on another computer, and never its files.\
    For a device with no terminal permission, it reads only in the reach of this rule.\

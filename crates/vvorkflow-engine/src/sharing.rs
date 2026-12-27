@@ -398,6 +398,13 @@ fn windows_relative<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
     same_key(&crate::paths::windows_lexical(prefix), base).then_some(parts.as_path())
 }
 
+/// The identity of the folder that `dir` opened, as [`identity`] gives it.
+pub(crate) fn dir_identity(dir: &cap_std::fs::Dir) -> Option<String> {
+    use cap_fs_ext::MetadataExt;
+    let data = dir.dir_metadata().ok()?;
+    Some(format!("{:x}-{:x}", data.dev(), data.ino()))
+}
+
 /// The identity of an entry: the volume and the index of a folder, and also
 /// the size and the time of the last change of a file, so that a file that
 /// another program changed or replaced is a new entry. None when the entry
@@ -406,10 +413,7 @@ pub(crate) fn identity(path: &RealPath) -> Option<String> {
     use cap_fs_ext::MetadataExt;
     let authority = cap_std::ambient_authority();
     let data = if path.as_path().is_dir() {
-        cap_std::fs::Dir::open_ambient_dir(path.as_path(), authority)
-            .ok()?
-            .dir_metadata()
-            .ok()?
+        return dir_identity(&cap_std::fs::Dir::open_ambient_dir(path.as_path(), authority).ok()?);
     } else {
         let parent = path.parent()?;
         let name = path.as_path().file_name()?;
