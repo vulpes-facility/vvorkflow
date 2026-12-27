@@ -167,6 +167,8 @@ export const assignable = {
     keys: ['ctrl+shift+g'],
   },
   'show-workspaces': { name: 'Show Workspaces' },
+  'reveal-workspace': { name: 'Reveal workspace in Workspaces' },
+  'reveal-engine': { name: 'Reveal engine in Workspaces' },
   'show-agents': { name: 'Show Agents' },
   'show-mail': { name: 'Show Pager' },
   'quick-open': { name: 'Quick Open', keys: ['mod+p'] },

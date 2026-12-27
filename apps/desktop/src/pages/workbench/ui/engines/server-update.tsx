@@ -1,5 +1,5 @@
 import { Check, CircleArrowUp, Copy } from 'lucide-react'
-import { useClipboardCopy } from '@/shared/lib'
+import { cn, useClipboardCopy } from '@/shared/lib'
 import {
   IconButton,
   Popover,
@@ -30,15 +30,20 @@ function Command({ text }: { text: string }) {
   )
 }
 
-/** Occupies the engine icon slot. The commands are text for the owner to
- * run on the server. No app command can start a server update. */
-export function ServerUpdate() {
+/** The update of an older remote engine, in Settings > Engine and in the
+ * header of its section of the Workspaces view; `className` places it. The
+ * commands are text for the owner to run on the server. No app command can
+ * start a server update. */
+export function ServerUpdate({ className }: { className?: string }) {
   return (
     <Popover>
       <PopoverTrigger
         aria-label={updateTitle}
         title={updateTitle}
-        className="-m-1 flex size-6 shrink-0 items-center justify-center rounded-md text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring"
+        className={cn(
+          'flex size-6 shrink-0 items-center justify-center rounded-md text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring',
+          className,
+        )}
       >
         <CircleArrowUp aria-hidden className="size-icon" strokeWidth={1.75} />
       </PopoverTrigger>

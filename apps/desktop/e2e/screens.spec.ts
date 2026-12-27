@@ -88,6 +88,7 @@ const screens = [
   'screens-workbench--workspace-switch-remote-light',
   'screens-workbench--workspace-switch-remote-reflow-320',
   'screens-workbench--workspace-switch-remote-folders',
+  'screens-workbench--workspace-switch-remote-update',
   'screens-workbench--terminal',
   'screens-workbench--terminal-link-menu',
   'screens-workbench--terminal-link-target',

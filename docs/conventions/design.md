@@ -253,7 +253,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 3. Show the app terminal profile first.\
    Put the workspace and project profiles in a disclosure and expand it for matching searches.\
    If the workspace or a project has no available profile of its own, its row shows which profile a new terminal will use and where it comes from.
-4. The engine name in the status bar and the **Engine settings** command MUST open **Engine** in the same Settings tab.\
+4. The **Engine settings** command MUST open **Engine** in the one Settings tab.\
    Clear the search and scroll to the top of the category.\
    Show the remote connections switch, the devices and the idle preference in the category.\
    Show the actions to send and receive pairing requests before the advanced methods for certificates and local forwards.\
