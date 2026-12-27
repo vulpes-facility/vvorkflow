@@ -31,13 +31,17 @@
 7. The engine serves at most 32 clients, and apart from them at most 128 mail connections: the hooks and commands of agents, two for each agent that runs, and the mail links of other engines ([Mail](mail.md)).\
    So the lasting mail connections of many agents never take the place of a workbench or of the vv CLI.\
    The handshake of a connection after the limit of its path gets the HTTP status 503 with the reason, `Too many clients.` or `Too many mail connections.`\
-   At most 32 connections wait for their handshake, and the engine closes a connection after them at once.\
-   A client has 10 seconds for the WebSocket handshake and `hello`.\
+   At most 32 local connections wait for their handshake, and apart from them at most 8 network connections, of the remote and the direct listeners ([Remote access](peers.md#remote-access)); the engine closes a connection after the places of its kind at once.\
+   So network peers that prove nothing never keep out the local app, the vv CLI or the hooks of the agents.\
+   A network connection takes a place of a client only after its handshake proves its identity: the token of a remote client, or the certificate of a paired device.\
+   A client has 10 seconds from its accept to `hello`, one deadline for the TLS handshake of a direct peer, the WebSocket handshake and `hello`.\
    The engine reads a message of at most 1 MiB, and from M5 of at most 32 MiB.\
    It runs each request on a blocking thread, at most 8 requests of all clients at a time, and reads the next message also while a request waits.\
    It keeps 8 more blocking threads for its own work, such as a mail registration, so that the requests of the clients never take all of them.\
    The requests of a terminal session that keep their order are the exception: the engine does them on the connection, and they never wait.\
    A client that takes no byte for 30 seconds loses its connection; a large frame that moves is not a reason.\
+   A network client that sends no byte for 22.5 seconds gets a WebSocket ping, which a live client answers, and after 45 seconds with no byte it loses its connection.\
+   A laptop that sleeps or a phone that changes its network leaves no error on the socket, so without this the connection would keep its place, its watches and the answers to the queries of the terminals.\
    When a connection ends, its queued requests end too, and a request on a blocking thread keeps its place until it finishes.
 8. The engine stops when a client sends `shutdown`, or, outside the [service primary](#linux-user-service), when no client is connected for a time ([Memory limits](limits.md#memory-limits)).
 9. The desktop app finds `vvorkflow-server` next to its own executable: the engine of its own version.\

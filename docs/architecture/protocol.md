@@ -35,7 +35,10 @@ The receiver checks each message against the schema, at run time.
    For example, only the attached clients of a session get its output.
 3. The first request of a connection is `hello`, with the protocol version of the client.\
    When the engine uses another version, it answers with the error `failedPrecondition`, and closes the connection.\
-   The message of the error names both versions, such as `The protocols differ: client 17, engine 18. Update the older one.`\
+   The message of the error names both versions and the older side, such as `The protocols differ: client 17, engine 18. Update the client.`\
+   An engine before protocol 21 ends the message with `Update the older one.`\
+   The client of the engine keeps both versions of the refusal and names the side to update, such as `The protocols differ: client 21, engine 20. Update the engine on that computer.` or `… Update this app.`\
+   This refusal MUST stay `failedPrecondition` with a message that starts with `The protocols differ: client`, because a client of each version reads it.\
    A request before `hello` gets `failedPrecondition`, and the connection stays open.\
    The engine accepts `hello` again on the same connection.\
    For a direct peer, the reply includes the permissions that this engine grants to this connection.\
@@ -52,7 +55,11 @@ The receiver checks each message against the schema, at run time.
    It is valid before `hello`.\
    Its params are `{}` or `{"force": true}` ([Engine stop with sessions](terminals.md#engine-stop-with-sessions)), and this shape never changes from M4, so that each app can stop an engine of another version.
 6. A message that is not a request with an `id` closes the connection.\
-   A request with an `id` and a method or params that the engine does not know gets `invalidArgument`.
+   A request with an `id` and a method or params that the engine does not know gets `invalidArgument`.\
+   From protocol 21, the error `unavailable` tells that the client cannot reach the engine, for example when the network is down or no engine listens, and that the same request can succeed later.\
+   Only the client of the engine gives it, in the app core or in a primary engine for an earlier engine.\
+   An engine passes it on only to a client after `hello`, which has the protocol of the engine, so an earlier peer never gets it.\
+   Each answer of an engine, also a refusal, has another code.
 7. Over Tauri IPC, the web UI sends only `method` and `params`, and the app core adds the `id`.
 8. A client keeps at most 16 requests open on a connection: sent, and not answered yet.\
    The engine closes the connection of a client that sends more.
@@ -87,7 +94,9 @@ The receiver checks each message against the schema, at run time.
     Then the web UI sends a probe: on the desktop it lists the sessions, so that the list shows the sessions of the engine again, and on Android it sends `hello`.\
     The first probe goes at once.\
     After a probe that does not reach the engine, the next one waits, first 0.5 seconds, and then twice the last wait, up to 10 seconds ([Limits](limits.md#memory-limits)).\
-    A probe reaches the engine when the engine answers it, also with a refusal; the app core gives `failedPrecondition` when it cannot reach the engine.\
+    A probe reaches the engine when the engine answers it, also with a refusal of the probe, such as for a peer with no permission for it; the app core gives `unavailable` when it cannot reach the engine (rule 6).\
+    A probe whose connection is refused (`failedPrecondition`), such as by an engine of another protocol (rule 3), by a remote engine that refuses the token, or by a task of the app core that stopped, ends the probes, because each next probe gets the same answer until one side changes.\
+    Then no part asks again, and the web UI shows the refusal with **Retry**, which probes again: the desktop window as a notice of the status bar, so the layout does not move, and the Android app over the page and on the screen of the PCs ([Android](android.md#terminals-and-recovery)).\
     When a probe reaches the engine, each part asks again for what the connection held: the web UI watches each worktree again ([Changes](files.md#changes)), attaches each terminal that shows, and reads the mail and the workspace again.\
     A new `connection.closed` starts again from the first probe.\
     So no part sends its requests while the network is down, and each part comes back without an action of the user.

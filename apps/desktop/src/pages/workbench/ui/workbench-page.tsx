@@ -789,6 +789,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       tone: 'info',
       level: 'state',
     })
+  // A refused connection gets no more probes: the notice tells why, and
+  // Retry probes again.
+  if (props.connectionRefused)
+    states.push({
+      source: 'Engine',
+      message: props.connectionRefused.message,
+      level: 'state',
+      retry: props.connectionRefused.retry,
+    })
   if (props.syncProblem)
     states.push({ source: 'Workspace', ...props.syncProblem, level: 'state' })
   if (props.terminalProblem)

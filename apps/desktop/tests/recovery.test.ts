@@ -30,8 +30,10 @@ interface Sent {
 
 /**
  * The app core and the engine: while the network is down, each request
- * fails as the app client fails it (`failedPrecondition`), and a drop sends
- * `connection.closed` on the stream, as the app core does.
+ * fails as the app client fails it (`unavailable`), and a drop sends
+ * `connection.closed` on the stream, as the app core does. An engine of
+ * another protocol refuses each request as the app client refuses it
+ * (`failedPrecondition`).
  */
 function appCore() {
   const sent: Sent[] = []
@@ -41,6 +43,8 @@ function appCore() {
     sessions: [shell('5f0c2a9e41b7d386')],
     /** The methods that the engine refuses, as a peer with no permission. */
     refused: new Set<string>(),
+    /** The refusal of the connection, as by an engine of another protocol. */
+    refusal: undefined as string | undefined,
   }
   let channel: { onmessage?: (data: ArrayBuffer) => void } | undefined
   invoke.mockImplementation(async (command: string, args) => {
@@ -53,9 +57,11 @@ function appCore() {
     sent.push({ at: Date.now(), method, reached: state.up })
     if (!state.up)
       throw {
-        code: 'failedPrecondition',
+        code: 'unavailable',
         message: 'The engine stopped before it answered.',
       }
+    if (state.refusal !== undefined)
+      throw { code: 'failedPrecondition', message: state.refusal }
     if (state.refused.has(method))
       throw { code: 'permissionDenied', message: 'Refused.' }
     if (method === 'hello')
@@ -405,6 +411,40 @@ describe('the restore after a loss of the connection', () => {
     expect(recovery.reconnecting()).toBe(false)
     expect(core.of('worktree.watch').map((r) => r.reached)).toEqual([
       true,
+      true,
+    ])
+  })
+
+  it('stops the probes at a refused connection, shows it, and probes again at Retry', async () => {
+    const core = appCore()
+    const { openEngineStream, worktreeWatch, recovery } = await desktop()
+    await openEngineStream()
+    await worktreeWatch.watch('/code/a')
+    const versions =
+      'The protocols differ: client 21, engine 22. Update this app.'
+
+    core.drop()
+    await advance(2_000)
+    core.state.up = true
+    core.state.refusal = versions
+    await advance(60_000)
+    // The probe after the network returns is refused, and no probe follows.
+    const probes = core.of('session.list').length
+    await advance(60_000)
+    expect(core.of('session.list')).toHaveLength(probes)
+    expect(recovery.reconnecting()).toBe(false)
+    expect(recovery.refusal()).toMatchObject({
+      code: 'failedPrecondition',
+      message: versions,
+    })
+    // The parts ask for nothing while the connection is refused.
+    expect(core.of('worktree.watch', 2_000)).toEqual([])
+
+    core.state.refusal = undefined
+    recovery.retry()
+    await advance(0)
+    expect(recovery.refusal()).toBeUndefined()
+    expect(core.of('worktree.watch', 2_000).map((r) => r.reached)).toEqual([
       true,
     ])
   })

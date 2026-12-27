@@ -129,7 +129,8 @@ fn a_session_runs_the_shell_of_the_user() {
 }
 
 /// A reply belongs to the output, even if the clients drain their queues
-/// in a different order or one of them requests another screen.
+/// in a different order or one of them requests another screen. The most
+/// recently active client answers, after a terminal that always answers.
 #[test]
 fn only_one_attached_terminal_answers_a_query() {
     let (_root, engine) = engine();
@@ -158,16 +159,23 @@ fn only_one_attached_terminal_answers_a_query() {
     session.watch_end(1, waker());
     attach(2, true);
     check(2, None);
+    // An attach makes a client active.
     attach(3, true);
+    check(3, Some(2));
+    // So do the input, the size and the clear of the client.
+    session.note_active(2);
     check(2, Some(3));
     session.resize(90, 30, None).unwrap();
-    check(2, Some(3));
-    session.detach(2);
-    check(3, None);
-    attach(2, true);
+    session.note_active(3);
+    check(3, Some(2));
+    session.detach(3);
+    check(2, None);
+    attach(3, true);
     check(3, Some(2));
     // A terminal without the capability always answers.
     attach(2, false);
+    check(2, Some(3));
+    session.note_active(3);
     check(2, Some(3));
     session.detach_output(2);
     check(3, None);
