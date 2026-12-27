@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { command } from './engine'
 
-const inventory = z.object({
+export const inventory = z.object({
   files: z.array(z.string()),
   plugins: z.array(
     z.object({

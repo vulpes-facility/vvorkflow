@@ -9,9 +9,11 @@ import { greeting } from './engine-stream'
 import type { WelcomeProject } from '../ui/welcome/welcome'
 import {
   createProject,
+  engineDisplay,
   hello,
   isTauri,
   listProjects,
+  type EngineList,
   type Project,
 } from '@/shared/api'
 
@@ -20,7 +22,19 @@ import {
 export function greetingQuery(generation: number) {
   return queryOptions({
     queryKey: ['engine', 'hello', generation],
-    queryFn: hello,
+    queryFn: async ({ client }) => {
+      const welcome = await hello()
+      const catalog = client.getQueryData<EngineList>(['engines'])
+      if (catalog && greeting.current() === generation) {
+        const { protocol, engineVersion, buildLabel } = welcome
+        client.setQueryData(['display', 'facts', catalog.current], {
+          protocol,
+          engineVersion,
+          buildLabel,
+        })
+      }
+      return welcome
+    },
     placeholderData: keepPreviousData,
     gcTime: 0,
     staleTime: Infinity,
@@ -50,10 +64,12 @@ export function useEngineProjects(): {
     ...greetingQuery(generation),
     enabled: isTauri(),
   })
+  const live = welcome.isSuccess && !welcome.isPlaceholderData
+  const facts = welcome.data ?? engineDisplay(queryClient).facts
   const listed = useQuery({
     queryKey: ['engine', 'projects'],
     queryFn: listProjects,
-    enabled: welcome.isSuccess,
+    enabled: live,
   })
   const error = welcome.error ?? listed.error
   return {
@@ -63,14 +79,10 @@ export function useEngineProjects(): {
       git,
     })),
     engineError: error?.message,
-    engineRelease:
-      welcome.isSuccess && !welcome.isPlaceholderData
-        ? (welcome.data.engineVersion ?? undefined)
-        : undefined,
-    engineVersion:
-      welcome.data?.buildLabel ?? welcome.data?.engineVersion ?? undefined,
-    engineProtocol: welcome.data?.protocol,
-    createProject: welcome.isSuccess
+    engineRelease: live ? (welcome.data.engineVersion ?? undefined) : undefined,
+    engineVersion: facts?.buildLabel ?? facts?.engineVersion ?? undefined,
+    engineProtocol: facts?.protocol,
+    createProject: live
       ? async (name) => {
           const project = await createProject(name)
           void queryClient.invalidateQueries({

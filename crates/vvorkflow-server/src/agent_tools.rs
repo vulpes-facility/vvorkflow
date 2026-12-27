@@ -216,6 +216,18 @@ pub fn inventory() -> Result<Inventory, EngineError> {
     })
 }
 
+impl Inventory {
+    /// Only local labels and detected programs. No instruction contents or
+    /// registration data. Launches still resolve the program on the engine.
+    pub fn into_display(self) -> vvorkflow_protocol::DisplayInventory {
+        vvorkflow_protocol::DisplayInventory {
+            files: self.files,
+            plugins: self.plugins.into_iter().map(Into::into).collect(),
+            programs: vvorkflow_engine::detected_agents(),
+        }
+    }
+}
+
 /// The text of the instruction file `label`, as `Locations::read` tells.
 pub fn read_instruction(label: &str) -> Result<String, EngineError> {
     Locations::user().map_err(EngineError::failed)?.read(label)

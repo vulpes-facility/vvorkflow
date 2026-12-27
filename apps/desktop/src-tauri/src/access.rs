@@ -29,8 +29,10 @@ pub(super) async fn endpoint() -> Result<Endpoint, EngineError> {
 }
 
 pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, EngineError> {
-    let router = app.state::<super::Workbenches>().base.router()?;
-    router
+    let views = app.state::<super::Workbenches>();
+    let router = views.base.router()?;
+    let at = views.base.version().await;
+    let hello = router
         .request(Request::Hello(Hello {
             protocol: PROTOCOL_VERSION,
         }))
@@ -45,6 +47,20 @@ pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, E
     if state.enabled.is_none() && state.managed {
         let configured = super::remote_enabled(app).await?;
         state.enabled = Some(state.address.is_some() || configured);
+    }
+    if let Some(at) = at {
+        if let Some(facts) = super::base::Observation::Greeting.project(&hello) {
+            views.base.publish(&at, None, facts).await;
+        }
+        let summary = vvorkflow_protocol::DisplayAccess {
+            managed: state.managed,
+            enabled: state.enabled.unwrap_or(state.address.is_some()),
+            peers: state.peers,
+        };
+        views
+            .base
+            .publish(&at, None, DisplaySlice::Access(summary))
+            .await;
     }
     Ok(state)
 }

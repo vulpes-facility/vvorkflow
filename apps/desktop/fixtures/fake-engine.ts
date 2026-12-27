@@ -68,6 +68,25 @@ export class FakeEngine {
   savedReads = 0
   bootstraps = 0
   warm = false
+  warmAgents = false
+  homeReads = 0
+  private inventory(installed: boolean) {
+    return {
+      programs: [{ command: 'claude', path: '/usr/bin/claude' }],
+      files: [installed ? '~/.claude/CLAUDE.md' : '~/.codex/AGENTS.md'],
+      plugins: [
+        {
+          command: 'claude',
+          installed,
+          version: installed ? '1.0.0' : null,
+          reference: '1.0.0',
+          bundled: installed,
+          conflict: false,
+          legacy: false,
+        },
+      ],
+    }
+  }
   remoteRows = ['/srv/ci/runner']
   switched?: Record<string, unknown>
   /** The paths that the next dialogs of the app pick, in order. */
@@ -167,8 +186,9 @@ export class FakeEngine {
       }
       case 'directory.list':
       case 'git.status':
-      case 'agent.list':
         return []
+      case 'agent.list':
+        return this.warmAgents ? this.inventory(false).programs : []
       case 'worktree.watch':
       case 'worktree.unwatch':
       case 'session.detach':
@@ -274,34 +294,82 @@ export class FakeEngine {
         return false
       case 'remember_layout':
         return null
+      case 'agent_home':
+        this.homeReads++
+        await this.holds.get('agent_home')
+        return this.warmAgents
+          ? this.inventory(false)
+          : { files: [], plugins: [] }
+      case 'local_access':
+        await this.holds.get('local_access')
+        return {
+          managed: true,
+          peers: true,
+          enabled: false,
+          address: null,
+          addresses: [],
+          problem: null,
+          devices: [],
+        }
       case 'bootstrap': {
         this.bootstraps++
         return {
           settings: await this.call(label, 'read_settings', {}),
           engines: await this.call(label, 'list_engines', {}),
           status: 'ready',
-          layout: this.warm ? { view: 'workspaces', sideBarOpen: true } : null,
-          display: this.warm
+          layout: this.warmAgents
+            ? { view: 'agents', sideBarOpen: true }
+            : this.warm
+              ? { view: 'workspaces', sideBarOpen: true }
+              : null,
+          display: this.warmAgents
             ? {
-                version: { epoch: 'existing', revision: 2 },
-                entries: [null, 'build'].map((engine, index) => ({
-                  engine,
-                  revision: index + 1,
-                  value: {
-                    kind: 'workspaces',
-                    data: (engine ? ['/srv/ci/runner'] : this.recent).map(
-                      (key) => ({
-                        key,
-                        name: name(key),
-                        file: null,
-                        drafts: null,
-                        terminals: 0,
-                      }),
-                    ),
+                version: { epoch: 'existing', revision: 5 },
+                entries: [
+                  {
+                    kind: 'facts',
+                    data: {
+                      engineVersion: '1.0.0',
+                      buildLabel: 'warm',
+                      protocol: 21,
+                    },
                   },
+                  {
+                    kind: 'profiles',
+                    data: [{ name: 'cached shell', default: true }],
+                  },
+                  { kind: 'inventory', data: this.inventory(true) },
+                  {
+                    kind: 'access',
+                    data: { enabled: true, managed: true, peers: true },
+                  },
+                ].map((value, index) => ({
+                  engine: null,
+                  revision: index + 1,
+                  value,
                 })),
               }
-            : null,
+            : this.warm
+              ? {
+                  version: { epoch: 'existing', revision: 2 },
+                  entries: [null, 'build'].map((engine, index) => ({
+                    engine,
+                    revision: index + 1,
+                    value: {
+                      kind: 'workspaces',
+                      data: (engine ? ['/srv/ci/runner'] : this.recent).map(
+                        (key) => ({
+                          key,
+                          name: name(key),
+                          file: null,
+                          drafts: null,
+                          terminals: 0,
+                        }),
+                      ),
+                    },
+                  })),
+                }
+              : null,
           overlays: [],
         }
       }

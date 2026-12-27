@@ -152,13 +152,25 @@ async fn request(
         save.drafts = Some(u32::try_from(drafts::unsaved(&save.state)).unwrap_or(u32::MAX));
     }
     let refresh = matches!(request, Request::Hello(_) | Request::CreateSession(_));
-    let result = if let Some(id) = current {
-        drafts_of(&views, id)
+    let observation = match base::Observation::of(&request) {
+        Some(kind) => views.base.version().await.map(|at| (at, kind)),
+        None => None,
+    };
+    let result = if let Some(id) = &current {
+        drafts_of(&views, id.clone())
             .request(request, |r| router.request(r))
             .await?
     } else {
         router.request(request).await?
     };
+    if let Some((at, kind)) = observation
+        && views
+            .router(window.label())
+            .is_ok_and(|now| Arc::ptr_eq(&now, &router))
+        && let Some(value) = kind.project(&result)
+    {
+        views.base.publish(&at, current, value).await;
+    }
     if refresh {
         tauri::async_runtime::spawn(sync_mail(app));
     }

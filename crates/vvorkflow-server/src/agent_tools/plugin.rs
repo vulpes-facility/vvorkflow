@@ -24,6 +24,21 @@ pub(super) struct Plugin {
     pub(super) conflict: bool,
 }
 
+// Registration identifiers belong to the scanner, not the display store.
+impl From<Plugin> for vvorkflow_protocol::DisplayPlugin {
+    fn from(plugin: Plugin) -> Self {
+        Self {
+            command: plugin.command.to_owned(),
+            installed: plugin.installed,
+            version: plugin.version,
+            bundled: plugin.bundled,
+            reference: plugin.reference.to_owned(),
+            legacy: plugin.legacy,
+            conflict: plugin.conflict,
+        }
+    }
+}
+
 fn json(path: &Path) -> Option<Value> {
     if fs::metadata(path).ok()?.len() > 4 * 1024 * 1024 {
         return None;
@@ -277,6 +292,13 @@ enabled=true"#
             assert!(p.legacy);
         }
         assert_eq!(plugins[1].version.as_deref(), Some("1.0.0"));
+        assert_eq!(plugins[1].registration.as_deref(), Some(ORG_ID));
+        let public = serde_json::to_value(&plugins).unwrap();
+        let display: Vec<vvorkflow_protocol::DisplayPlugin> =
+            plugins.into_iter().map(Into::into).collect();
+        let projection = serde_json::to_value(display).unwrap();
+        assert_eq!(projection, public);
+        assert!(!projection.to_string().contains(ORG_ID));
         fs::write(
             config,
             format!(

@@ -42,6 +42,7 @@ Each encoded value can use at most 1 MiB.\
 The store keeps the base engine and up to 64 saved engines.\
 A source key has 1 to 128 ASCII letters, digits, hyphens or underscores.\
 Each list keeps up to 20 recent workspaces, the same limit as the engine.\
+The list of terminal profiles of each engine can have up to 256 entries.\
 The local inventory can name up to 4,096 files, 64 programs and 64 plugins.\
 A full store still accepts removals.\
 The store MUST NOT write the values to disk or keep file contents, credentials, terminal screens or message bodies.

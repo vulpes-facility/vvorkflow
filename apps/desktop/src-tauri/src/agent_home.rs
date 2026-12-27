@@ -1,7 +1,27 @@
 use super::{EngineState, Workbenches};
+use std::sync::{Arc, Mutex, Weak};
 use tauri::State;
-use vvorkflow_protocol::EngineError;
-use vvorkflow_server::agent_tools::{self, Inventory};
+use tokio::sync::OnceCell;
+use vvorkflow_protocol::{DisplayInventory, DisplaySlice, EngineError};
+use vvorkflow_server::agent_tools;
+
+type Scan = OnceCell<Result<DisplayInventory, EngineError>>;
+
+/// Only concurrent callers share a scan. The base owns the retained answer.
+#[derive(Default)]
+pub(super) struct Scans(Mutex<Weak<Scan>>);
+
+impl Scans {
+    fn pending(&self) -> Arc<Scan> {
+        let mut last = self.0.lock().unwrap();
+        if let Some(scan) = last.upgrade() {
+            return scan;
+        }
+        let scan = Arc::new(Scan::new());
+        *last = Arc::downgrade(&scan);
+        scan
+    }
+}
 
 fn local(engine: &EngineState) -> Result<(), EngineError> {
     if !engine.as_ref().is_ok_and(|router| router.is_local()) {
@@ -16,9 +36,26 @@ fn local(engine: &EngineState) -> Result<(), EngineError> {
 pub async fn agent_home(
     window: tauri::Window,
     views: State<'_, Workbenches>,
-) -> Result<Inventory, EngineError> {
+) -> Result<DisplayInventory, EngineError> {
     local(&views.router(window.label()))?;
-    crate::blocking::run(agent_tools::inventory).await?
+    let scan = views.base.inventory.pending();
+    let inventory = scan
+        .get_or_init(|| async {
+            let at = views.base.version().await;
+            let answer =
+                crate::blocking::run(|| agent_tools::inventory().map(|home| home.into_display()))
+                    .await??;
+            if let Some(at) = at {
+                views
+                    .base
+                    .publish(&at, None, DisplaySlice::Inventory(answer.clone()))
+                    .await;
+            }
+            Ok(answer)
+        })
+        .await;
+    local(&views.router(window.label()))?;
+    inventory.clone()
 }
 
 #[tauri::command]
@@ -47,9 +84,9 @@ pub async fn claude_status_line(
     enabled: Option<bool>,
 ) -> Result<agent_tools::StatusLine, EngineError> {
     local(&views.router(window.label()))?;
-    let program =
-        super::engine_file::program().map_err(|error| EngineError::failed(error.to_string()))?;
     crate::blocking::run(move || {
+        let program = super::engine_file::program()
+            .map_err(|error| EngineError::failed(error.to_string()))?;
         if !program.is_file() {
             return Err(EngineError::failed(
                 "The local vvorkflow server is unavailable.",
@@ -106,6 +143,17 @@ mod tests {
     use super::*;
 
     const RELEASE: &[u8] = MAIL_REQUIREMENTS;
+
+    #[test]
+    fn concurrent_windows_share_a_scan_but_a_later_open_reads_again() {
+        let scans = Scans::default();
+        let first = scans.pending();
+        assert!(Arc::ptr_eq(&first, &scans.pending()));
+        let old = Arc::downgrade(&first);
+        drop(first);
+        assert!(old.upgrade().is_none());
+        assert!(scans.pending().get().is_none());
+    }
 
     #[test]
     fn every_manifest_matches_the_install_check() {
