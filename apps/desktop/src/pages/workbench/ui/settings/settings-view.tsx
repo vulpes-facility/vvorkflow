@@ -7,6 +7,7 @@ import { displayPath } from '../../model/display-path'
 import { appearanceSettings } from './appearance-settings'
 import { Check } from 'lucide-react'
 import { SettingsBrowser } from './settings-browser'
+import { SettingInput } from './setting-input'
 import { EngineSettings } from '../engines/engine-settings'
 import { SharingSettings } from '../engines/sharing-settings'
 import type { EngineSource } from '../../model/engines'
@@ -193,6 +194,11 @@ export function SettingsView({
   const profileId = useId()
   const appId = useId()
   const readerId = useId()
+  const extensionsId = useId()
+  const extensions =
+    settings.terminalDefaultAppExtensions ??
+    DEFAULT_SETTINGS.terminalDefaultAppExtensions
+  const extensionsLabel = 'Open terminal links in default app'
   const previewId = useId()
   const idleId = useId()
   const app = settings.externalTerminal
@@ -517,6 +523,35 @@ export function SettingsView({
               ),
             }
           : undefined,
+        terminalDefaultAppExtensions: {
+          label: extensionsLabel,
+          inputId: extensionsId,
+          hint: 'Separate file extensions with commas. Leave blank to turn this off. Programs and shortcuts never open on a click.',
+          showHint: true,
+          terms: ['html htm browser', ...extensions].join(' '),
+          control: (
+            <SettingInput
+              id={extensionsId}
+              label={extensionsLabel}
+              value={extensions.join(', ')}
+              resetValue={DEFAULT_SETTINGS.terminalDefaultAppExtensions.join(
+                ', ',
+              )}
+              placeholder="None"
+              save={(value) =>
+                void change({
+                  ...settings,
+                  terminalDefaultAppExtensions: String(value ?? '')
+                    .split(',')
+                    .map((extension) =>
+                      extension.trim().replace(/^\./, '').toLowerCase(),
+                    )
+                    .filter(Boolean),
+                })
+              }
+            />
+          ),
+        },
         reader: {
           label: 'Terminal screen reader mode',
           hint: 'Keep text for screen readers. Output may slow down.',

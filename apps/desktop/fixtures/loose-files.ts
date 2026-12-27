@@ -17,6 +17,7 @@ export function sampleLooseFiles(): LooseFileSource {
   const files = new Map([
     ['hosts', { path: '/etc/hosts', text: '127.0.0.1 localhost\n' }],
     ['plan', { path: '/home/dev/notes/plan.md', text: '# Plan\n' }],
+    ['report', { path: '/tmp/report.htm', text: '<h1>Report</h1>\n' }],
     [
       'win',
       {

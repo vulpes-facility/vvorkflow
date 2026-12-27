@@ -304,6 +304,7 @@ const appSettings = z.object({
   terminalFontSize: z.number().nullish(),
   terminalLineHeight: z.number().nullish(),
   terminalScrollback: z.number().nullish(),
+  terminalDefaultAppExtensions: z.array(z.string()).optional(),
   terminalCursorStyle: z.enum(['block', 'bar', 'underline']).optional(),
   terminalScreenReader: z.boolean(),
   terminalProfile: z.string().nullable(),
@@ -456,8 +457,8 @@ const remoteFileClassSchema = z.enum(['executable', 'macroOffice', 'other'])
 export type RemoteFileClass = z.infer<typeof remoteFileClassSchema>
 
 /**
- * The class of a file of the remote engine of the window, by its name, its
- * first bytes and its execute bit, from the app core.
+ * The app core probes the name, first bytes and execute bit on the window's
+ * engine. Terminal links also use this check for a local default-app click.
  */
 export function remoteFileClass(
   target: ExternalTarget,

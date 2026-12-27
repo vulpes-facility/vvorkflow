@@ -1253,6 +1253,8 @@ export const TerminalEarlierEngineLight: Story = {
 export const TerminalLinks: Story = {
   args: {
     repositories: fileRepositories,
+    onRemoteFileClass: async (target) =>
+      'path' in target && target.path.endsWith('.js') ? 'executable' : 'other',
     onOpenSettings: undefined,
     onOpenLink: (url) => {
       window.openedLinks = [...(window.openedLinks ?? []), url]
@@ -1263,12 +1265,17 @@ export const TerminalLinks: Story = {
     const [files] = useState(() => sampleFiles())
     const [loose] = useState(() => sampleLooseFiles())
     const [terminal] = useState(() => linkTerminal(windows))
+    const [settings] = useState(() => sampleSettings())
     const absolute = useMemo(
       () =>
         args.repositories?.map((repository) => ({
           ...repository,
           worktrees: repository.worktrees.map((worktree) => ({
             ...worktree,
+            children: [
+              ...worktree.children,
+              { kind: 'file' as const, id: 'tt/page.HTML', name: 'page.HTML' },
+            ],
             path: windows
               ? worktree.path.replace('~', 'C:').replaceAll('/', '\\')
               : worktree.path.replace('~', ''),
@@ -1280,12 +1287,21 @@ export const TerminalLinks: Story = {
       <SampleWorkbench
         {...args}
         repositories={absolute}
+        settings={settings}
         terminals={[terminal]}
         files={files}
         looseFiles={loose}
         changes={files.changes}
       />
     )
+  },
+}
+
+export const TerminalLinksRemote: Story = {
+  ...TerminalLinks,
+  args: {
+    ...TerminalLinks.args,
+    engines: sampleEngines({ ...sampleEngineList, current: '1' }),
   },
 }
 

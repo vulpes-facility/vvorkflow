@@ -1804,6 +1804,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             setRevealed({ worktree, path, at: Date.now() })
           },
           refuse: (message) => reportError('Terminal', message),
+          defaultAppExtensions: settings.data?.terminalDefaultAppExtensions,
           apps: props.externalEntryApps,
           // A link of another computer opens a checked copy of its file.
           external:

@@ -274,13 +274,13 @@ The tab reaches that one file by the token of `entry.locate` or `file.createLoos
 | `file.writeLoose`  | `{token, text, expected}` | `{version}`              |
 | `file.createLoose` | `{path, text, worktrees}` | `{token, name, version}` |
 
-1. A click on the link, or **Open in tab** in its menu, MUST first show one question with the full path of the file as plain text, and **Open** and **Cancel**.\
+1. A link that opens a tab, by a click or by **Open in tab** in its menu, MUST first show one question with the full path of the file as plain text, and **Open** and **Cancel**.\
    The web UI gets the path with `entry.resolveLoose`, and the question shows its plain form.\
    **Cancel** has the focus first, so a key that the user meant for the terminal opens nothing.\
    Nothing keeps the answer: each new file asks again in the window.\
    A file that a tab of the window shows already shows in that tab, with no question.
 2. **Open** sends `entry.openLoose`, and then opens the file in a tab by its type: the editor for a text file, with **Toggle Markdown preview** for a Markdown file, and the media viewer for an image, a video or a sound.\
-   A PDF and an Office document do not open in a tab: the click tells in the status bar that the file is not in an open folder, and the menu of the link opens it in another app.
+   A PDF and an Office document do not open in a tab. Their links follow [Links](terminals.md#links), rules 11 and 16.
 3. The engine answers these methods only for a client on its computer, on the connection that got the token, and refuses each of them for a remote client (`permissionDenied`).\
    `file.readLoose` and `file.writeLoose` take only a token that `entry.openLoose` opened, and answer `notFound` for each other token.\
    They have the limits and the errors of `file.read` and `file.write` ([Text](#text)): a write needs `expected`, writes into the file that is there, and refuses a file with more than one name.\
@@ -314,7 +314,7 @@ Known limit: a program that puts a new file in the place of the file, as an edit
 
 ### Copies of remote files
 
-A file of an engine on another computer opens in an app of this computer only as a copy that the app core makes and checks: on the desktop from the menu of a terminal link ([Links](terminals.md#links), rule 16), and on Android from its sheet.\
+A file of an engine on another computer opens in an app of this computer only as a copy that the app core makes and checks: on the desktop from a terminal link ([Links](terminals.md#links), rules 11 and 16), and on Android from its sheet.\
 The Explorer keeps its actions for local worktrees, and the file manager never shows a copy.\
 On macOS, the **Open with** submenu probes the file and lists handlers with an empty file that has the name of the copy in a private temporary folder.\
 The app removes the folder after the lookup.\

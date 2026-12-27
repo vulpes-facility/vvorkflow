@@ -376,6 +376,8 @@ export function sampleSource(
         return { kind: 'loose', token: 'plan', name: 'plan.md' }
       if (path === '/etc/hosts')
         return { kind: 'loose', token: 'hosts', name: 'hosts' }
+      if (path === '/tmp/report.htm')
+        return { kind: 'loose', token: 'report', name: 'report.htm' }
       if (path === 'C:\\Windows\\win.ini')
         return { kind: 'loose', token: 'win', name: 'win.ini' }
       return { kind: 'none' }

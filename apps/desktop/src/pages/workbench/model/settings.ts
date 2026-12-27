@@ -55,6 +55,7 @@ export interface Settings extends EditorOptions {
   terminalFontSize?: number | null
   terminalLineHeight?: number | null
   terminalScrollback?: number | null
+  terminalDefaultAppExtensions?: string[]
   terminalCursorStyle?: 'block' | 'underline' | 'bar'
   worktreeRoot?: string | null
   approvedWorktrees?: { engine: string | null; project: string; path: string }[]
@@ -92,6 +93,7 @@ export const DEFAULT_SETTINGS = {
   editorWordWrap: false,
   editorWhitespace: 'none',
   terminalCursorStyle: 'block',
+  terminalDefaultAppExtensions: ['html', 'htm'],
   stopEngineWhenIdle: false,
   previewTabs: true,
   pagerAgentGrouping: 'workspace',

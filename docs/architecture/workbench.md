@@ -1022,6 +1022,7 @@ A peer engine and a remote client never reach them.
    | Show whitespace                     | App, workspace, project | None                                                                              |
    | Terminal scrollback                 | App                     | 5000 lines                                                                        |
    | Terminal cursor style               | App                     | A steady block                                                                    |
+   | Open terminal links in default app  | App                     | `html`, `htm` ([Links](terminals.md#links), rule 11)                              |
    | File associations                   | App                     | Built-in language detection                                                       |
    | Stop the local engine when idle     | App                     | Off                                                                               |
    | Screen reader mode of the terminals | App                     | Off                                                                               |
@@ -1037,6 +1038,9 @@ A peer engine and a remote client never reach them.
    A tab width of 1 to 8 columns keeps the choice of tabs or spaces of the file.
    A running terminal keeps its session when its appearance changes.
    A smaller scrollback limit can discard older lines.
+   **Open terminal links in default app** keeps a list of extensions in `terminalDefaultAppExtensions`.
+   Separate them with commas in Settings > Terminal.
+   An empty list turns this action off. **Reset** restores the default list.
 
 7. Unless the user selects a profile when opening a terminal, the app checks the project of the folder, the current workspace, and the app in that order.\
    The terminal uses the first profile that the engine has, or the default profile of the engine if none is available.

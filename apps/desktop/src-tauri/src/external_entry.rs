@@ -213,9 +213,9 @@ fn list_apps(opener: &impl Opener, entry: Option<&ResolvedEntry>) -> Result<Vec<
     opener.apps(path.as_deref()).map_err(failed)
 }
 
-/// The class of a file of the remote engine of the window, by its name, its
-/// first bytes and its execute bit, for the menu of a terminal link before a
-/// download: a program does not open from another computer.
+/// The class of a file on the engine of the window, by its name, first bytes
+/// and execute bit. Terminal links use this for the remote menu and before
+/// opening a file in the default app on a click, also on the local engine.
 #[tauri::command]
 pub(crate) async fn remote_file_class(
     window: tauri::Window,

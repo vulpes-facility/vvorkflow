@@ -598,10 +598,11 @@ describe('the file links of a line that a program draws again', () => {
           ),
         ),
     )
+    const actions = { check, open: vi.fn(), menuKey: ['html', 'htm'] }
     const links = linkFiles(
       terminal as unknown as Parameters<typeof linkFiles>[0],
       '/code/repo',
-      () => ({ check, open: vi.fn() }),
+      () => actions,
       () => true,
     )
     /** The links of row `y`, and whether they came in the same task. */
@@ -617,8 +618,21 @@ describe('the file links of a line that a program draws again', () => {
       await Promise.resolve()
       for (const answer of answers.splice(0)) answer(true)
     }
-    return { terminal, links, check, ask, settle, answers }
+    return { terminal, links, check, ask, settle, answers, actions }
   }
+
+  it('checks the same path again when the extensions of the menu change', async () => {
+    const { actions, check, ask, settle } = await surface('./page.html')
+    const first = ask(1)
+    await settle()
+    await first
+    expect((await ask(1)).now).toBe(true)
+    actions.menuKey = []
+    const changed = ask(1)
+    await settle()
+    expect((await changed).now).toBe(false)
+    expect(check).toHaveBeenCalledTimes(2)
+  })
 
   it('answers a redraw of the same paths at once with the same link, and checks a line with other paths again', async () => {
     const { check, ask, settle } = await surface(

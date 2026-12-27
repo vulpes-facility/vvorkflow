@@ -7,6 +7,7 @@ import type {
 import type { DirectoryItem } from '../src/pages/workbench/model/explorer'
 import {
   linkMenu,
+  opensInDefaultApp,
   placeOf,
   terminalFileLinks,
 } from '../src/pages/workbench/model/terminal-files'
@@ -168,6 +169,122 @@ describe('the file links of a terminal', () => {
       ]),
     )
     expect(openFile).not.toHaveBeenCalled()
+  })
+})
+
+describe('the default app of terminal file links', () => {
+  it.each([
+    ['site/page.en.HTML', ['html'], true],
+    ['report.htm', ['HTM'], true],
+    ['page.HTML.txt', ['html'], false],
+    ['page.html/README', ['html'], false],
+    ['html', ['html'], false],
+    ['page.html', [], false],
+    ['report.pdf', ['pdf'], true],
+  ] as const)(
+    'matches only the last extension of %s with %j',
+    (name, list, opens) => {
+      expect(opensInDefaultApp(name, list)).toBe(opens)
+    },
+  )
+
+  function links(name: string, remote = false) {
+    const external = vi.fn()
+    const refuse = vi.fn()
+    const openFile = vi.fn()
+    const openLoose = vi.fn()
+    const classify = vi
+      .fn<() => Promise<RemoteFileClass>>()
+      .mockResolvedValue('other')
+    const actions = terminalFileLinks({
+      worktrees: ['/repo'],
+      listDirectory: async () => [{ name, kind: 'file' }],
+      locate: async () => ({ kind: 'loose', token: 'outside', name }),
+      platform: 'linux',
+      defaultAppExtensions: ['html', 'htm', 'exe', 'lnk'],
+      showFolder: vi.fn(),
+      external,
+      classify,
+      refuse,
+      openFile,
+      remote,
+      openLoose: remote ? undefined : openLoose,
+    })
+    return { actions, external, classify, refuse, openFile, openLoose }
+  }
+
+  it.each([false, true])(
+    'checks the entry again on a click and keeps its location in the tab (remote %s)',
+    async (remote) => {
+      const { actions, openFile, external, classify } = links(
+        'page.HTML',
+        remote,
+      )
+      const target = { path: 'page.HTML', line: 3, column: 5 }
+      const menu = await actions.check(target, '/repo')
+      expect(menu?.menu[0]?.label).toBe('Open in tab')
+      classify.mockClear()
+      actions.open(target, '/repo')
+      const entry = { worktree: '/repo', path: target.path }
+      await vi.waitFor(() =>
+        expect(external).toHaveBeenCalledWith(entry, 'open'),
+      )
+      expect(classify).toHaveBeenCalledWith(entry)
+      expect(openFile).not.toHaveBeenCalled()
+      menu?.menu[0]?.run?.()
+      expect(openFile).toHaveBeenCalledWith('/repo', target.path, 3, 5)
+    },
+  )
+
+  it.each([false, true])(
+    'uses the loose token and offers a tab only on the local engine (remote %s)',
+    async (remote) => {
+      const { actions, external, classify, openLoose } = links(
+        'report.htm',
+        remote,
+      )
+      const target = { path: '/tmp/report.htm', line: 4 }
+      actions.open(target, '/repo')
+      await vi.waitFor(() =>
+        expect(external).toHaveBeenCalledWith({ token: 'outside' }, 'open'),
+      )
+      expect(classify).toHaveBeenCalledWith({ token: 'outside' })
+      expect(openLoose).not.toHaveBeenCalled()
+      const menu = await actions.check(target, '/repo')
+      expect(menu?.menu[0]?.label).toBe(
+        remote ? 'Open in default app' : 'Open in tab',
+      )
+      if (!remote) {
+        menu?.menu[0]?.run?.()
+        expect(openLoose).toHaveBeenCalledWith('outside', 4, undefined)
+      }
+    },
+  )
+
+  it.each(['app.EXE', 'shortcut.lnk', 'script.html'])(
+    'refuses %s even when its extension is selected',
+    async (name) => {
+      const { actions, external, refuse, classify, openFile } = links(name)
+      classify.mockResolvedValue('executable')
+      actions.open({ path: name }, '/repo')
+      await vi.waitFor(() =>
+        expect(refuse).toHaveBeenCalledWith(
+          expect.stringMatching(/program or shortcut/),
+        ),
+      )
+      expect(external).not.toHaveBeenCalled()
+      expect(openFile).not.toHaveBeenCalled()
+    },
+  )
+
+  it('does not open a file whose class changed or cannot be read after hover', async () => {
+    const { actions, external, refuse, classify } = links('index.html', true)
+    const target = { path: '/tmp/index.html' }
+    await actions.check(target, '/repo')
+    classify.mockRejectedValue(new Error('Unavailable'))
+    actions.open(target, '/repo')
+    await vi.waitFor(() => expect(refuse).toHaveBeenCalledOnce())
+    expect(external).not.toHaveBeenCalled()
   })
 })
 
