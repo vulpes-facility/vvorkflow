@@ -11,6 +11,7 @@ import {
 import type { CommandEntry } from '../../model/menus'
 import { shortcutGroups } from '../../model/shortcut-groups'
 import { commandName } from '../../model/shortcuts'
+import { counted } from '@/shared/lib'
 
 interface Props {
   open: boolean
@@ -88,7 +89,7 @@ function Reference({
             role="status"
             className="pointer-events-none absolute right-2.5 text-xs text-muted-foreground tabular-nums"
           >
-            {count} {count === 1 ? 'result' : 'results'}
+            {counted(count, 'result')}
           </span>
         </div>
       </div>

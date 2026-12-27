@@ -1,5 +1,5 @@
 import type { SessionShell } from '@/shared/api'
-import { isWindowsPath, type Platform } from '@/shared/lib'
+import { isWindowsPath, type Platform, relativeName } from '@/shared/lib'
 import { pastePaths } from './paste-paths'
 import { worktreeName } from './display-path'
 
@@ -99,19 +99,6 @@ export const remoteDropMessage =
 export const systemDragEvent = 'vvorkflow:system-drag'
 
 /**
- * The folder of a path of this computer: `/` and `C:\` for an entry at the
- * root of a drive.
- */
-export function parentFolder(path: string): string {
-  const trimmed = path.replace(/(?<=.)[/\\]+$/, '')
-  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
-  if (cut < 0) return trimmed
-  const folder = trimmed.slice(0, cut)
-  if (/^[a-z]:$/i.test(folder)) return `${folder}\\`
-  return folder || trimmed.slice(0, 1)
-}
-
-/**
  * The worktree of a real path and the path in it, with `/`: the deepest
  * open worktree that holds it.
  */
@@ -131,7 +118,7 @@ export function inWorktree(
 }
 
 function folderName(folder: { path: string; worktree: string }): string {
-  return folder.path.split('/').at(-1) || worktreeName(folder.worktree)
+  return relativeName(folder.path) || worktreeName(folder.worktree)
 }
 
 /** The highlight knows only the zone. The system can omit paths until the drop. */

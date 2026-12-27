@@ -25,7 +25,6 @@ export {
 export {
   acknowledge,
   addEngine,
-  attachSession,
   authorizeEngine,
   checkUpdate,
   aboutApp,
@@ -35,7 +34,6 @@ export {
   createProject,
   createSession,
   deleteEntry,
-  detachSession,
   deviceCertificate,
   EngineRequestError,
   hello,
@@ -104,7 +102,6 @@ export {
   engineDrafts,
   copyEntry,
   renameEntry,
-  resizeSession,
   replaceMatches,
   gitSource,
   type GitState,

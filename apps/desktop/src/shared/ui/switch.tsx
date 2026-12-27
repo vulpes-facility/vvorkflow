@@ -21,6 +21,7 @@ export function SettingsSwitch({
     <div className="shrink-0 justify-self-end [&>input]:hidden">
       <Switch.Root
         nativeButton
+        // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- The label of the setting names the switch by its id.
         render={<button type="button" />}
         id={id}
         checked={checked}

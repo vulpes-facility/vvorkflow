@@ -2,6 +2,7 @@ import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import { protocol } from './protocol.gen.ts'
 import { errorText } from '../lib/error-text'
+import { serialQueue } from '../lib/timing/serial-queue'
 
 // The types come from `protocol.gen.ts`, which `pnpm generate:protocol` makes
 // from the JSON Schema of the Rust crate `vvorkflow-protocol`.
@@ -436,8 +437,10 @@ export function readSettings(): Promise<AppSettings> {
 }
 
 // The app core writes the settings off its main thread, where two writes
-// can run at the same time and end in either order.
-let lastSettingsWrite: Promise<unknown> = Promise.resolve()
+// can run at the same time and end in either order. Each write of a window
+// goes through this one queue: the settings view, the zoom and the Pager
+// controls.
+const settingsWrites = serialQueue()
 
 /**
  * Applies a change of the settings of the app, a JSON Merge Patch with the
@@ -452,11 +455,9 @@ let lastSettingsWrite: Promise<unknown> = Promise.resolve()
 export function writeSettings(
   patch: Record<string, unknown>,
 ): Promise<AppSettings> {
-  const write = lastSettingsWrite.then(() =>
+  return settingsWrites.run(() =>
     command('write_settings', { patch }, appSettings),
   )
-  lastSettingsWrite = write.catch(() => undefined)
-  return write
 }
 
 const externalTerminal = z.object({

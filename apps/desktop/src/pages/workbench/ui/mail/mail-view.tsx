@@ -224,6 +224,7 @@ function AgentRow({
   return (
     <Tooltip>
       <TooltipTrigger
+        // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- The children of the trigger are the text of the button.
         render={<button type="button" />}
         aria-current={selected || undefined}
         onClick={onSelect}

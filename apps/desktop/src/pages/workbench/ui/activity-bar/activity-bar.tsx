@@ -181,6 +181,7 @@ export function ActivityAction({
           <button
             type="button"
             aria-label={label}
+            // oxlint-disable-next-line jsx-a11y/role-supports-aria-props -- aria-description is an attribute of ARIA 1.3, which Chromium and WebKit read.
             aria-description={notice}
             onClick={onClick}
             className="relative flex h-11 w-full items-center justify-center text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"

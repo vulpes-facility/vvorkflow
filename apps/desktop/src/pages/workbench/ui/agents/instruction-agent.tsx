@@ -1,7 +1,9 @@
+import { absoluteName } from '@/shared/lib'
+
 /** A path identifies a candidate. The agent decides whether to load it. */
 export function InstructionAgent({ path }: { path: string }) {
   const normalized = path.replaceAll('\\', '/')
-  const name = normalized.split('/').at(-1)
+  const name = absoluteName(path)
   const agent =
     normalized.includes('.claude/') || name?.startsWith('CLAUDE.')
       ? 'Claude Code'

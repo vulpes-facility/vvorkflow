@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { errorText } from '@/shared/lib'
+import { errorText, relativeName } from '@/shared/lib'
 import {
   entryNodeId,
   folderOf,
@@ -10,7 +10,6 @@ import {
 import {
   applyExplorerBatch,
   canTransferAll,
-  nameOf,
   suggestName,
   type ExplorerBatch,
   type ExplorerTransfer,
@@ -97,7 +96,9 @@ export function useExplorerTransfer(
           else {
             const last = batch.items[completed - 1]!
             const written =
-              completed === 1 && name !== undefined ? name : nameOf(last.path)
+              completed === 1 && name !== undefined
+                ? name
+                : relativeName(last.path)
             await refresh({
               ...last,
               path: joinPath(folderOf(batch.place), written),

@@ -71,8 +71,8 @@ export function PasteWarningDialog({
             <p id={previewLabel} className="text-xs text-muted-foreground">
               Start of the text
             </p>
-            {/* A region that scrolls takes the focus, for the keyboard. */}
             <pre
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The preview scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
               tabIndex={0}
               aria-labelledby={previewLabel}
               className="max-h-24 overflow-auto rounded-md border border-border bg-editor p-2 font-mono text-xs break-all whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring"

@@ -392,6 +392,7 @@ function WorkspaceRows({
             const facts = workspaceFacts(entry)
             const Icon = entry.file ? Layers : Folder
             return (
+              // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- The list takes the keys of its options.
               <li
                 key={entry.key}
                 data-key={entry.key}

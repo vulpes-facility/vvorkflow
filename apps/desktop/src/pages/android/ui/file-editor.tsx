@@ -48,6 +48,7 @@ import {
 } from './controls'
 import { usePinchZoom } from './pinch-zoom'
 import { textPlace } from './text-place'
+import { relativeName } from '@/shared/lib'
 
 /**
  * A new text from the PC replaces a clean buffer only, by the rule of the
@@ -247,7 +248,7 @@ export function FileEditor({
   offline: boolean
 }) {
   const { worktree, path } = file
-  const name = path.split('/').at(-1) ?? path
+  const name = relativeName(path)
   const cache = useQueryClient()
   const key = ['pc', 'files', worktree, 'text', path]
   const disk = useQuery({

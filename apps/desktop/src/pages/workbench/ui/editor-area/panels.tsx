@@ -27,6 +27,7 @@ import { Welcome } from '../welcome/welcome'
 import type { EditorTabParams } from './editor-tab'
 import { focusContent } from './focus-tab'
 import { openFile } from './tabs'
+import { absoluteName } from '@/shared/lib'
 
 export function WelcomePanel() {
   const props = useContext(PageProps)
@@ -187,7 +188,7 @@ function FileContent({
   const files = props.files
   const file =
     loose !== undefined
-      ? looseFile(props.looseFiles!, loose, path.split(/[/\\]/).at(-1) ?? path)
+      ? looseFile(props.looseFiles!, loose, absoluteName(path))
       : worktreeFile(files!, worktree!, path, changes)
   const preview = params.kind === 'preview' && (
     <MarkdownFile
