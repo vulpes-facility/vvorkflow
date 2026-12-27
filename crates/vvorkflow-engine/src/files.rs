@@ -254,11 +254,13 @@ fn resolved(dir: &Dir, path: &Path, shown: &str) -> Result<PathBuf, EngineError>
 /// links in the root is compared, as an entry of the file system, with each
 /// of `folders`, so another letter case, another name of the system for one
 /// of them, and a link or a junction into one are found. A folder of
-/// `folders` that is not there holds nothing, and a part of `path` that is
-/// not there yet is checked through its folders.
+/// `folders` that is not there holds nothing, and a new last part of `path`
+/// is checked through its folder.
 ///
 /// The check fails closed: an entry whose identity the engine cannot read
-/// gives an error.
+/// gives an error, and a path whose folder is not there gives `notFound`,
+/// as the request itself would, also for another letter case on a system
+/// that keeps the letter case of names, such as Linux.
 pub(crate) fn protected_folder(
     dir: &Dir,
     path: &Path,
@@ -756,7 +758,12 @@ mod tests {
                 ErrorCode::PermissionDenied
             );
         }
-        assert_eq!(inside("SUB/WT"), other_case.then_some(0));
+        // Linux keeps the letter case: there `SUB` is not there.
+        if other_case {
+            assert_eq!(inside("SUB/WT"), Some(0));
+        } else {
+            assert_eq!(found("SUB/WT").unwrap_err().code, ErrorCode::NotFound);
+        }
         assert_eq!(inside("sub/other.txt"), None);
         assert_eq!(inside("other"), None);
         assert_eq!(holds("sub"), Some(0));
