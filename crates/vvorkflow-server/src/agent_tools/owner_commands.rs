@@ -6,7 +6,7 @@
 use super::private_file;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::locks;
 use vvorkflow_protocol::{AgentCommand, AgentCommands, EngineError};
 
 /// The name of the file beside `listener.json`.
@@ -41,7 +41,7 @@ impl OwnerCommands {
 
     /// The command of the agent program `agent`, if the owner set one.
     pub(crate) fn get(&self, agent: &str) -> Option<AgentCommand> {
-        lock(&self.current).get(agent).cloned()
+        locks::lock(&self.current).get(agent).cloned()
     }
 
     /// Keeps `commands` in place of the commands before, and writes them to
@@ -49,7 +49,7 @@ impl OwnerCommands {
     /// sends at each connection, write nothing. A failed write changes
     /// nothing.
     pub(crate) fn set(&self, commands: AgentCommands) -> Result<(), EngineError> {
-        let mut current = lock(&self.current);
+        let mut current = locks::lock(&self.current);
         if *current == commands {
             return Ok(());
         }
