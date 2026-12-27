@@ -10,10 +10,14 @@
 //! remote connection.
 //!
 //! A remote request is admitted under the generation of the policy then, as
-//! a thread-local value that each special worker of the engine process takes
-//! along ([`Engine::admitted`]). Each entry that such a request opens in a
-//! root, and the folder of each entry that it makes, passes the check of the
-//! volumes ([`check_volume`]).
+//! the reach of the thread that runs it ([`Engine::admitted`]), and each
+//! thread that the engine starts for it takes that reach along ([`spawn`],
+//! [`spawn_scoped`]). A public method of the engine runs as a local request
+//! on a thread with no reach ([`local`]). Each check of the reach refuses on
+//! a thread with no reach, so a remote request never runs as a local one
+//! because its work moved to another thread. Each entry that a remote request
+//! opens in a root, and the folder of each entry that it makes, passes the
+//! check of the volumes ([`check_volume`]).
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -253,19 +257,49 @@ struct Admitted {
     volumes: Arc<dyn Volumes>,
 }
 
-thread_local! {
-    static ADMITTED: RefCell<Option<Admitted>> = const { RefCell::new(None) };
+/// The reach of the request that a thread runs.
+#[derive(Clone)]
+enum Reach {
+    /// A request of this computer, as from the engine process or a test.
+    Local,
+    /// A remote request under its admission.
+    Remote(Admitted),
+    /// A thread that the engine started where no request ran: each check of
+    /// the reach refuses, and a public method does not make it local.
+    Unknown,
 }
 
-/// Whether this thread runs a remote request.
-pub(crate) fn remote_request() -> bool {
-    ADMITTED.with_borrow(Option::is_some)
+thread_local! {
+    /// The reach of this thread: none on a thread that runs no request of the
+    /// engine, where each check of the reach refuses.
+    static REACH: RefCell<Option<Reach>> = const { RefCell::new(None) };
+}
+
+/// The refusal of a check on a thread whose reach the engine does not know.
+fn unknown_reach(shown: &str) -> EngineError {
+    error(
+        ErrorCode::PermissionDenied,
+        format!(
+            "The engine does not know whether the request for {} is local or remote, so it refuses it.",
+            crate::paths::shown(shown)
+        ),
+    )
+}
+
+/// Whether this thread runs a remote request. Refuses a thread with no
+/// reach ([`unknown_reach`]).
+pub(crate) fn remote_request(shown: &str) -> Result<bool, EngineError> {
+    REACH.with_borrow(|reach| match reach {
+        Some(Reach::Local) => Ok(false),
+        Some(Reach::Remote(_)) => Ok(true),
+        None | Some(Reach::Unknown) => Err(unknown_reach(shown)),
+    })
 }
 
 /// Refuses, for a remote request, a folder that is not on a volume of this
 /// computer, by the handle that the engine opens for it here.
 pub(crate) fn check_folder(path: &Path, shown: &str) -> Result<(), EngineError> {
-    if !remote_request() {
+    if !remote_request(shown)? {
         return Ok(());
     }
     let folder = cap_std::fs::Dir::open_ambient_dir(path, cap_std::ambient_authority())
@@ -273,29 +307,77 @@ pub(crate) fn check_folder(path: &Path, shown: &str) -> Result<(), EngineError> 
     check_volume(&folder, shown)
 }
 
-/// The admission of this thread, for the threads that its request starts.
+/// The reach of this thread, which [`Carried::enter`] gives to another.
 #[derive(Clone)]
-pub(crate) struct Carried(Option<Admitted>);
+pub(crate) struct Carried(Reach);
 
-/// The admission of this thread, which [`Carried::enter`] gives to another.
+/// The reach of this thread, for a thread that its request starts. A thread
+/// with no reach gives [`Reach::Unknown`].
 pub(crate) fn carry() -> Carried {
-    Carried(ADMITTED.with_borrow(Clone::clone))
+    Carried(REACH.with_borrow(|reach| reach.clone().unwrap_or(Reach::Unknown)))
 }
 
 impl Carried {
-    /// Runs `run` on this thread under the carried admission.
+    /// Runs `run` on this thread under the carried reach.
     pub(crate) fn enter<T>(&self, run: impl FnOnce() -> T) -> T {
-        let _restore = Restore(ADMITTED.replace(self.0.clone()));
+        let _restore = Restore(Some(REACH.replace(Some(self.0.clone()))));
         run()
     }
 }
 
-/// Puts the admission of a thread back when it drops.
-struct Restore(Option<Admitted>);
+/// Starts a thread that runs `run` under the reach of this thread, for the
+/// work of one request. The engine starts each of its threads with it, with
+/// [`spawn_scoped`] or with [`spawn_shared`], which the lint
+/// `clippy::disallowed_methods` of the crate keeps (`clippy.toml`).
+#[allow(clippy::disallowed_methods)]
+pub(crate) fn spawn<T: Send + 'static>(
+    run: impl FnOnce() -> T + Send + 'static,
+) -> std::thread::JoinHandle<T> {
+    let carried = carry();
+    std::thread::spawn(move || carried.enter(run))
+}
+
+/// Starts a thread that serves more than one request, such as the watch of a
+/// worktree, a terminal session or a list of files that requests share: it
+/// runs `run` with no reach ([`Reach::Unknown`]), so each check of the reach
+/// refuses there and no request lends it its reach.
+#[allow(clippy::disallowed_methods)]
+pub(crate) fn spawn_shared<T: Send + 'static>(
+    run: impl FnOnce() -> T + Send + 'static,
+) -> std::thread::JoinHandle<T> {
+    std::thread::spawn(move || Carried(Reach::Unknown).enter(run))
+}
+
+/// [`spawn`] for a thread of `scope`.
+#[allow(clippy::disallowed_methods)]
+pub(crate) fn spawn_scoped<'scope, T: Send + 'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    run: impl FnOnce() -> T + Send + 'scope,
+) -> std::thread::ScopedJoinHandle<'scope, T> {
+    let carried = carry();
+    scope.spawn(move || carried.enter(run))
+}
+
+/// Runs the rest of a public method of the engine as a local request when
+/// this thread runs no request: the engine process and the tests call the
+/// engine on their own threads, and the engine process admits each remote
+/// request first ([`Engine::admitted`]). It keeps the reach of a thread that
+/// runs a request, and of a thread that the engine started with no reach.
+pub(crate) fn local() -> Restore {
+    REACH.with_borrow_mut(|reach| match reach {
+        None => Restore(Some(reach.replace(Reach::Local))),
+        Some(_) => Restore(None),
+    })
+}
+
+/// Puts the reach of a thread back when it drops, when it holds one.
+pub(crate) struct Restore(Option<Option<Reach>>);
 
 impl Drop for Restore {
     fn drop(&mut self) {
-        ADMITTED.set(self.0.take());
+        if let Some(previous) = self.0.take() {
+            REACH.set(previous);
+        }
     }
 }
 
@@ -321,9 +403,11 @@ pub(crate) fn check_volume(entry: &impl std::os::fd::AsFd, shown: &str) -> Resul
 }
 
 fn check_handle(handle: Handle<'_>, shown: &str) -> Result<(), EngineError> {
-    ADMITTED.with_borrow(|admitted| match admitted {
-        Some(admitted) if !admitted.volumes.local_handle(handle) => Err(not_shared(shown)),
-        _ => Ok(()),
+    REACH.with_borrow(|reach| match reach {
+        Some(Reach::Local) => Ok(()),
+        Some(Reach::Remote(admitted)) if admitted.volumes.local_handle(handle) => Ok(()),
+        Some(Reach::Remote(_)) => Err(not_shared(shown)),
+        None | Some(Reach::Unknown) => Err(unknown_reach(shown)),
     })
 }
 
@@ -442,12 +526,14 @@ impl Engine {
     /// The list of the workspaces that the owner hid: the engine makes its
     /// policy again with it now and on each [`Engine::refresh_sharing`].
     pub fn set_hidden_workspaces(&self, hidden: Arc<dyn HiddenWorkspaces>) {
+        let _reach = crate::sharing::local();
         put(&self.sharing.hidden, hidden);
         self.refresh_sharing();
     }
 
     /// The check of the volumes, for a test.
     pub fn set_volumes(&self, volumes: Arc<dyn Volumes>) {
+        let _reach = crate::sharing::local();
         put(&self.sharing.volumes, volumes);
         self.refresh_sharing();
     }
@@ -460,6 +546,7 @@ impl Engine {
     /// Calls `contracted` after each policy that reaches less than the one
     /// before it, after the engine released the lock of the changes.
     pub fn on_sharing_contracted(&self, contracted: impl Fn() + Send + Sync + 'static) {
+        let _reach = crate::sharing::local();
         *lock(&self.sharing.contracted) = Some(Arc::new(contracted));
     }
 
@@ -467,6 +554,7 @@ impl Engine {
     /// with the lock of the changes held: the engine process then calls
     /// [`Engine::refresh_sharing`] at once, on another thread.
     pub fn on_sharing_stale(&self, stale: impl Fn() + Send + Sync + 'static) {
+        let _reach = crate::sharing::local();
         *lock(&self.sharing.on_stale) = Some(Arc::new(stale));
     }
 
@@ -474,6 +562,7 @@ impl Engine {
     /// after an engine of this computer took over, or when a file of the
     /// state may have changed.
     pub fn refresh_sharing(&self) {
+        let _reach = crate::sharing::local();
         self.sharing.stale.store(false, Ordering::Release);
         let held = self.changes_unchecked();
         self.publish_sharing(held);
@@ -497,6 +586,7 @@ impl Engine {
         &self,
         change: impl FnOnce(&dyn HiddenWorkspaces) -> Result<(), String>,
     ) -> Result<(), EngineError> {
+        let _reach = crate::sharing::local();
         let held = self.changes_unchecked();
         let hidden = read(&self.sharing.hidden);
         let changed = change(hidden.as_ref());
@@ -518,7 +608,7 @@ impl Engine {
     /// commit fails after a contraction, and its entries pass the check of
     /// the volumes.
     pub fn admitted<T>(&self, admission: Admission, run: impl FnOnce() -> T) -> T {
-        Carried(Some(Admitted {
+        Carried(Reach::Remote(Admitted {
             generation: admission.0,
             volumes: read(&self.sharing.volumes),
         }))
@@ -536,12 +626,13 @@ impl Engine {
     /// policy changes only under it.
     pub(crate) fn check_admission(&self) -> Result<(), EngineError> {
         let generation = self.sharing_policy().generation;
-        ADMITTED.with_borrow(|admitted| match admitted {
-            Some(admitted) if admitted.generation != generation => Err(error(
+        REACH.with_borrow(|reach| match reach {
+            Some(Reach::Remote(admitted)) if admitted.generation != generation => Err(error(
                 ErrorCode::PermissionDenied,
                 "The owner changed what this computer shares. Open the workspace again.".to_owned(),
             )),
-            _ => Ok(()),
+            Some(Reach::Local | Reach::Remote(_)) => Ok(()),
+            None | Some(Reach::Unknown) => Err(unknown_reach("this change")),
         })
     }
 
@@ -1127,14 +1218,81 @@ mod volume {
     }
 }
 
+// A test thread is a caller of the engine, as a thread of the engine process is.
+#[allow(clippy::disallowed_methods)]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each check of the reach refuses on a thread with no reach: a thread
+    /// that the engine starts for no one request, and work that moved to a
+    /// thread without the reach of its request. A public method makes only
+    /// a thread with no reach local, and a thread that the engine starts for
+    /// a request takes its reach along.
+    #[test]
+    fn a_thread_without_the_reach_of_its_request_refuses_each_check() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().canonicalize().unwrap();
+        let folder =
+            cap_std::fs::Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+        let engine = Engine::new(&root).unwrap();
+        let checks = |engine: &Engine, folder: &cap_std::fs::Dir| {
+            (
+                remote_request("x").ok(),
+                check_volume(folder, "x").is_ok(),
+                engine.check_admission().is_ok(),
+            )
+        };
+        // A thread that runs no request.
+        assert_eq!(checks(&engine, &folder), (None, false, false));
+        {
+            let _local = local();
+            assert_eq!(checks(&engine, &folder), (Some(false), true, true));
+        }
+        assert_eq!(checks(&engine, &folder), (None, false, false));
+
+        let admission = engine.admission();
+        engine.admitted(admission, || {
+            // A public method keeps the reach of a remote request.
+            let _local = local();
+            assert_eq!(checks(&engine, &folder), (Some(true), true, true));
+            std::thread::scope(|scope| {
+                // Work that moved without the reach refuses.
+                let moved = scope.spawn(|| checks(&engine, &folder)).join().unwrap();
+                assert_eq!(moved, (None, false, false));
+                // A thread of the request takes its reach along.
+                let carried = spawn_scoped(scope, || checks(&engine, &folder))
+                    .join()
+                    .unwrap();
+                assert_eq!(carried, (Some(true), true, true));
+            });
+            // A thread that serves more than one request has no reach, and a
+            // public method there does not make it local.
+            let shared = spawn_shared({
+                let root = root.clone();
+                move || {
+                    let _local = local();
+                    let folder =
+                        cap_std::fs::Dir::open_ambient_dir(&root, cap_std::ambient_authority())
+                            .unwrap();
+                    (remote_request("x").ok(), check_volume(&folder, "x").is_ok())
+                }
+            })
+            .join()
+            .unwrap();
+            assert_eq!(shared, (None, false));
+        });
+        // A local thread that the engine starts for a request stays local.
+        let _local = local();
+        let local_thread = spawn(|| remote_request("x").ok()).join().unwrap();
+        assert_eq!(local_thread, Some(false));
+    }
 
     /// A remote write that a contraction came after fails at its commit,
     /// under the lock of the changes; a local write does not.
     #[test]
     fn a_contraction_fails_the_commit_of_a_remote_write_admitted_before_it() {
+        let _reach = crate::sharing::local();
         let base = tempfile::tempdir().unwrap();
         let root = base.path().canonicalize().unwrap().join("projects");
         let outside = root.parent().unwrap().join("outside");

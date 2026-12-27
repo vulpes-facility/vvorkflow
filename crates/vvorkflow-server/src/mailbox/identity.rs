@@ -6,10 +6,7 @@ use ring::{
     hmac,
     rand::{SecureRandom, SystemRandom},
 };
-use std::{
-    io::{self, Write},
-    path::PathBuf,
-};
+use std::{io, path::PathBuf};
 
 pub(super) fn directory(endpoint: &Endpoint) -> io::Result<PathBuf> {
     // Standalone endpoints (including isolated test engines) have their own
@@ -31,14 +28,11 @@ fn key(endpoint: &Endpoint) -> io::Result<hmac::Key> {
         SystemRandom::new()
             .fill(&mut bytes)
             .map_err(|_| io::Error::other("Cannot generate mail identity."))?;
-        let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        file.write_all(&bytes)?;
-        file.as_file().sync_all()?;
         // Two versions can start at once. Both must read the winning key.
-        if let Err(err) = file.persist_noclobber(&path)
-            && err.error.kind() != io::ErrorKind::AlreadyExists
+        if let Err(err) = crate::atomic_file::Staged::new(&path, &bytes)?.create(&path)
+            && err.kind() != io::ErrorKind::AlreadyExists
         {
-            return Err(err.error);
+            return Err(err);
         }
     }
     let metadata = std::fs::symlink_metadata(&path)?;

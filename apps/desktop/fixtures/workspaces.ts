@@ -36,8 +36,6 @@ declare global {
      * name or the path of a new workspace or a folder.
      */
     workspaceActions?: [string, string | null, string][]
-    /** A test makes the next Start of the local engine fail with this reason. */
-    refuseEngineStart?: string
     /** A test gives the projects root of Build box no folders. */
     noEngineFolders?: boolean
     pickedFolders?: PickedFolder[]
@@ -73,8 +71,7 @@ export const workspaceEngines: EngineList = {
  * The sample workspace list in a store. After `reset`,
  * `window.reorderWorkspaces` changes it as a new read of the list would: the
  * local workspaces of its keys, in their order, and the others leave the
- * list. With `remote`, the window is on Build box and the local engine does
- * not run, until Start, after which the list reads its workspaces. With
+ * list. With `remote`, the window is on Build box. With
  * `refreshing`, each section shows the last answer of its engine until
  * `window.endWorkspaceRefresh`. `window.reorderWorkspaces` gives the local
  * engine the sample workspaces of its keys, also ones that an earlier order
@@ -95,22 +92,6 @@ export function workspaceListStore(remote = false, refreshing = false) {
   const changed = () => {
     for (const listener of listeners) listener()
   }
-  const start = async () => {
-    window.workspaceActions = [
-      ...(window.workspaceActions ?? []),
-      ['start', null, ''],
-    ]
-    const refused = window.refuseEngineStart
-    if (refused) throw new Error(refused)
-    const running = sampleWorkspaceList(false).groups[0]!
-    list = {
-      ...list,
-      groups: list.groups.map((group) =>
-        group.engine === null ? { ...running, current: false } : group,
-      ),
-    }
-    changed()
-  }
   return {
     get: () => list,
     subscribe: (listener: () => void) => {
@@ -118,7 +99,7 @@ export function workspaceListStore(remote = false, refreshing = false) {
       return () => void listeners.delete(listener)
     },
     reset: () => {
-      list = { ...sample(), start }
+      list = sample()
       window.endWorkspaceRefresh = () => {
         list = {
           ...list,
@@ -197,10 +178,10 @@ async function browseSample({
 }
 
 /**
- * The local engine and three saved remote engines without windows.
- * One lists a workspace, one is offline and one refuses access. Each action goes to
- * `window.workspaceActions`. With `remote`, the window is on Build box, and
- * the local engine does not run.
+ * The local engine and three saved remote engines. One remote engine lists
+ * a workspace, one is offline and one refuses access. Each action goes to
+ * `window.workspaceActions`. With `remote`, the window is on Build box and
+ * the local section keeps all four workspaces.
  */
 export function sampleWorkspaceList(remote = false): WorkspaceList {
   const local: WorkspaceGroup = {
@@ -248,7 +229,13 @@ export function sampleWorkspaceList(remote = false): WorkspaceList {
   }
   const groups: WorkspaceGroup[] = [
     remote
-      ? { engine: null, current: false, stopped: true, entries: [] }
+      ? {
+          ...local,
+          current: false,
+          entries: local.entries.map((entry) =>
+            entry.window === 'this' ? { ...entry, window: undefined } : entry,
+          ),
+        }
       : local,
     {
       engine: 'build',

@@ -25,10 +25,7 @@ fn valid(key: &str) -> bool {
 }
 
 fn write(folder: &Path, name: &str, pointer: &Pointer) -> io::Result<()> {
-    let mut temp = tempfile::NamedTempFile::new_in(folder)?;
-    serde_json::to_writer(&mut temp, pointer)?;
-    temp.persist(folder.join(name))?;
-    Ok(())
+    crate::atomic_file::write(&folder.join(name), &serde_json::to_vec(pointer)?)
 }
 
 fn alias(ep: &Endpoint) -> String {

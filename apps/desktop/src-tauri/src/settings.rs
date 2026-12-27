@@ -516,21 +516,19 @@ impl SettingsFile {
         Ok(())
     }
 
-    /// Keeps new settings: it writes a new file, and then puts it in the
-    /// place of the file, so that a stop of the app leaves the old settings
-    /// or the new ones. Fails when the app cannot write it
+    /// Keeps new settings: a new file takes the place of the file at once
+    /// ([`vvorkflow_server::atomic_file`]), so that a stop of the app leaves
+    /// the old settings or the new ones. Fails when the app cannot write it
     /// (`failedPrecondition`), and then keeps the old settings.
     fn keep(&self, current: &mut Settings, settings: Settings) -> Result<Settings, EngineError> {
         let failed = |message| self.failed(message);
         if let Some(folder) = self.file.parent() {
             std::fs::create_dir_all(folder).map_err(failed)?;
         }
-        let next = self.file.with_extension("json.new");
         let bytes = serde_json::to_vec_pretty(&settings)
             .map_err(std::io::Error::other)
             .map_err(failed)?;
-        std::fs::write(&next, bytes).map_err(failed)?;
-        std::fs::rename(&next, &self.file).map_err(failed)?;
+        vvorkflow_server::atomic_file::write(&self.file, &bytes).map_err(failed)?;
         *current = settings.clone();
         Ok(settings)
     }

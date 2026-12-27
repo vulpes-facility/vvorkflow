@@ -36,6 +36,10 @@ pub struct EngineList {
     /// Only the live catalog reports a failed automatic credential read.
     #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub unavailable_credentials: Vec<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub open_engines: Vec<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub remote_enabled: Option<bool>,
     /// Only the live catalog reports a trust file that the app cannot read,
     /// whose paired devices are then not in the list.
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
@@ -398,8 +402,9 @@ impl Engines {
             .collect()
     }
 
-    /// Writes the list to a new file, and then puts it in the place of the
-    /// file, so that a stop of the app leaves the old list or the new one.
+    /// Writes the list to a new file that takes the place of the file at once
+    /// ([`vvorkflow_server::atomic_file`]), so that a stop of the app leaves
+    /// the old list or the new one.
     fn save(&self, list: &EngineList) -> Result<(), EngineError> {
         let failed = |message: std::io::Error| {
             error(
@@ -413,12 +418,10 @@ impl Engines {
         if let Some(folder) = self.file.parent() {
             std::fs::create_dir_all(folder).map_err(failed)?;
         }
-        let next = self.file.with_extension("json.new");
         let bytes = serde_json::to_vec_pretty(list)
             .map_err(std::io::Error::other)
             .map_err(failed)?;
-        std::fs::write(&next, bytes).map_err(failed)?;
-        std::fs::rename(&next, &self.file).map_err(failed)
+        vvorkflow_server::atomic_file::write(&self.file, &bytes).map_err(failed)
     }
 }
 
