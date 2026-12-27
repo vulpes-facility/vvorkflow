@@ -587,12 +587,11 @@ async fn open_engine_folder(
     path: String,
     picked: Option<PickedFolder>,
 ) -> Result<bool, EngineError> {
-    let key = folder_key(&views, engine.as_deref(), &path).await?;
     if let Some(picked) = picked {
         let id = engine
             .as_deref()
             .ok_or_else(|| browser_error("Choose a remote engine.".into()))?;
-        if focus_owner(&app, &views, Some(id), &key, Some(window.label()))? {
+        if focus_owner(&app, &views, Some(id), &path, Some(window.label()))? {
             return Ok(false);
         }
         // Confirm the selection on the target before replacing this window's
@@ -619,6 +618,10 @@ async fn open_engine_folder(
         )
         .await;
     }
+    let key = match engine {
+        Some(_) => path.clone(),
+        None => local_folder_key(path.clone()).await?,
+    };
     show_on(&app, &window, &views, &engines, engine, &key, path).await
 }
 
@@ -635,29 +638,15 @@ async fn focus_engine_folder(
     engine: Option<String>,
     path: String,
 ) -> Result<bool, EngineError> {
-    let key = folder_key(&views, engine.as_deref(), &path).await?;
+    let key = match engine {
+        Some(_) => path,
+        None => local_folder_key(path).await?,
+    };
     focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))
 }
 
-/// The key of the workspace of a folder: the path of a remote engine, or the
-/// real path of a folder of this computer for the local engine.
-async fn folder_key(
-    views: &Workbenches,
-    engine: Option<&str>,
-    path: &str,
-) -> Result<String, EngineError> {
-    if engine.is_some() {
-        // A Windows engine returns a plain drive path to the picker but
-        // claims the workspace under its verbatim key, also on a Unix client.
-        if path.as_bytes().get(1..3) == Some(b":\\") {
-            let key = format!(r"\\?\{path}");
-            if views.owner(engine, &key).is_some() {
-                return Ok(key);
-            }
-        }
-        return Ok(path.to_owned());
-    }
-    let folder = path.to_owned();
+/// Resolve the path from the local system dialog. Remote engines supply their own keys.
+async fn local_folder_key(folder: String) -> Result<String, EngineError> {
     tauri::async_runtime::spawn_blocking(move || {
         vvorkflow_engine::RealPath::resolve(&folder).map_or(folder, |real| real.as_str().to_owned())
     })

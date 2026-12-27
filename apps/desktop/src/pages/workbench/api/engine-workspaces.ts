@@ -34,6 +34,7 @@ import {
   forgetBlocked,
   freshEntry,
   readsSharing,
+  remoteFolderSource,
   switchToRow,
   withLocal,
   type RunSwitch,
@@ -384,10 +385,11 @@ export function useEngineWorkspaces(
               const path = await open({ directory: true })
               return typeof path === 'string' ? path : undefined
             },
-            folderSource: (engine, current) => ({
-              initialPath: current ? currentFolder : undefined,
-              browse: (folder) => browseEngineFolder(engine, folder),
-            }),
+            folderSource: (engine, current) =>
+              remoteFolderSource(
+                current ? currentFolder : undefined,
+                (folder) => browseEngineFolder(engine, folder),
+              ),
             focusFolder: (group, path) => focusEngineFolder(group.engine, path),
             openFolder: async (group, path, picked) => {
               if (group.current) return openPath(path, picked)

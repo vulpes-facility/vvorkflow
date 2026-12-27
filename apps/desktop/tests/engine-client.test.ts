@@ -81,6 +81,7 @@ describe('the engine client', () => {
   it('sends a folder identity only for a confirmed pick on the selected engine', async () => {
     const path = '/srv/app'
     const listing = {
+      key: path,
       path,
       folders: [],
       truncated: false,

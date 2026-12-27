@@ -373,6 +373,27 @@ export type KeyPress = Pick<
 export const isAltGraph = (event: KeyPress) =>
   event.getModifierState?.('AltGraph') === true
 
+/** The text typed in a list, including characters from AltGr and Option. */
+export function typeAheadKey(
+  event: KeyPress,
+  platform: Platform,
+): string | undefined {
+  if (
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.metaKey ||
+    [...event.key].length !== 1
+  )
+    return
+  if (
+    isAltGraph(event) ||
+    (platform === 'windows' && event.ctrlKey && event.altKey)
+  )
+    return event.key
+  if (!event.ctrlKey && (!event.altKey || platform === 'macos'))
+    return event.key
+}
+
 /** The character of each writing key of a US layout, by its `code`. */
 const usCharacters: Record<string, string> = {
   ...Object.fromEntries(

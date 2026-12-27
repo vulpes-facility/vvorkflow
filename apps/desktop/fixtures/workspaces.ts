@@ -1,5 +1,6 @@
 // Sample workspaces for the stories and the screen capture. It never goes into `src/`.
 import {
+  remoteFolderSource,
   switchToRow,
   type SettingsLayer,
   type WelcomeWorkspace,
@@ -169,6 +170,7 @@ async function browseSample({
           ? ['ci']
           : []
   return {
+    key: current === 'C:\\repo' ? '\\\\?\\C:\\repo' : current,
     path: current,
     parent:
       current === '/'
@@ -317,10 +319,8 @@ export function sampleWorkspaceList(remote = false): WorkspaceList {
       )
     },
     chooseFolder: () => Promise.resolve('~/code/picked'),
-    folderSource: (_, current) => ({
-      initialPath: current ? '/srv/ci/runner' : undefined,
-      browse: browseSample,
-    }),
+    folderSource: (_, current) =>
+      remoteFolderSource(current ? '/srv/ci/runner' : undefined, browseSample),
     focusFolder: (group, path) =>
       record('focus')(group, { key: path }).then(
         () => path === '/srv/ci/runner',

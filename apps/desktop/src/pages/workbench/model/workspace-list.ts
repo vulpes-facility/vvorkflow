@@ -4,7 +4,7 @@ import type {
   PickedFolder,
   ShareStatus,
 } from '@/shared/api'
-import { counted } from '@/shared/lib'
+import { counted, displayPath } from '@/shared/lib'
 
 /** The window of the app that shows a workspace now. */
 export type WorkspaceWindow = 'this' | 'other'
@@ -60,7 +60,34 @@ export interface WorkspaceGroup {
 /** One remote picker, bound to its engine for the life of the dialog. */
 export interface FolderSource {
   initialPath?: string
+  start: () => Promise<FolderListing>
   browse: (request: BrowseFolder) => Promise<FolderListing>
+}
+
+/** Only the initial read can fall back to the projects root. */
+export function remoteFolderSource(
+  currentFolder: string | undefined,
+  browse: FolderSource['browse'],
+): FolderSource {
+  return {
+    initialPath: currentFolder ? displayPath(currentFolder) : undefined,
+    browse,
+    async start() {
+      if (!currentFolder) return browse({})
+      try {
+        return await browse({ path: currentFolder })
+      } catch (error) {
+        if (
+          error &&
+          typeof error === 'object' &&
+          'code' in error &&
+          (error.code === 'permissionDenied' || error.code === 'notFound')
+        )
+          return browse({})
+        throw error
+      }
+    },
+  }
 }
 
 /** A workspace and its engine, for each action on it. */

@@ -1405,6 +1405,10 @@
             ]
           }
         },
+        "key": {
+          "description": "The canonical workspace key for focus and open, unchanged on each client.",
+          "type": "string"
+        },
         "parent": {
           "description": "The path of the folder that holds it, in the same form, when the\ndevice reaches that folder too.",
           "type": [
@@ -1433,6 +1437,7 @@
         }
       },
       "required": [
+        "key",
         "path",
         "folders",
         "truncated",

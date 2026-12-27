@@ -438,6 +438,8 @@ pub struct BrowseFolder {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderListing {
+    /// The canonical workspace key for focus and open, unchanged on each client.
+    pub key: String,
     /// The real path of the folder, in the form for a person: on Windows the
     /// plain form, without `\\?\`, when it names the same folder.
     pub path: String,
@@ -2294,6 +2296,7 @@ mod tests {
         ));
         for listing in [
             FolderListing {
+                key: "/srv".into(),
                 path: "/srv".into(),
                 parent: Some("/".into()),
                 folders: vec![FolderRow {
@@ -2308,6 +2311,7 @@ mod tests {
                 reason: None,
             },
             FolderListing {
+                key: "/".into(),
                 path: "/".into(),
                 parent: None,
                 folders: Vec::new(),

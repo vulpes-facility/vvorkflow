@@ -17,7 +17,7 @@ import {
   DialogTitle,
   Input,
 } from '@/shared/ui'
-import { shortcutKey } from '../../model/shortcuts'
+import { shortcutKey, typeAheadKey } from '../../model/shortcuts'
 import type { FolderSource } from '../../model/workspace-list'
 
 interface FolderPickerProps {
@@ -69,28 +69,34 @@ export function FolderPicker({
     input.current?.focus()
   }
 
+  async function submit(folder: FolderListing) {
+    if (!folder.canOpen || !folder.folderVersion) return
+    setOpening(true)
+    try {
+      if (
+        await onOpen(folder.key, {
+          version: folder.folderVersion,
+          approve: folder.sharesOnOpen,
+        })
+      )
+        onClose()
+    } catch (error) {
+      failed(error)
+    }
+    setOpening(false)
+  }
+
   // Only the last read of this opening can navigate or proceed to OK.
-  async function read(
-    request: BrowseFolder,
-    intent: 'start' | 'go' | 'pick' = 'go',
-  ) {
+  async function read(request?: BrowseFolder, intent: 'go' | 'pick' = 'go') {
     const ticket = ++sequence.current
     setLoading(true)
     setFailure(undefined)
+    const load = request ? () => source.browse(request) : source.start
     let next: FolderListing
     try {
-      next = await source.browse(request)
+      next = await load()
     } catch (error) {
       if (ticket !== sequence.current) return
-      if (
-        intent === 'start' &&
-        request.path &&
-        error &&
-        typeof error === 'object' &&
-        'code' in error &&
-        (error.code === 'permissionDenied' || error.code === 'notFound')
-      )
-        return read({})
       setLoading(false)
       failed(error)
       return
@@ -116,32 +122,23 @@ export function FolderPicker({
   }
 
   const start = useEffectEvent(
-    () => void read({ path: path || undefined }, 'start'),
+    () => void read(path && path !== source.initialPath ? { path } : undefined),
   )
   const cancelRead = useEffectEvent(() => {
     sequence.current++
   })
   useEffect(() => {
-    if (!offline) start()
-    return () => cancelRead()
-  }, [source, offline])
-
-  async function submit(folder: FolderListing) {
-    if (!folder.canOpen || !folder.folderVersion) return
-    setOpening(true)
-    try {
-      if (
-        await onOpen(folder.path, {
-          version: folder.folderVersion,
-          approve: folder.sharesOnOpen,
-        })
-      )
-        onClose()
-    } catch (error) {
-      failed(error)
+    if (offline) return
+    // A mount that React immediately discards needs no engine request.
+    let active = true
+    queueMicrotask(() => {
+      if (active) start()
+    })
+    return () => {
+      active = false
+      cancelRead()
     }
-    setOpening(false)
-  }
+  }, [source, offline])
 
   function close() {
     if (opening) return
@@ -164,16 +161,23 @@ export function FolderPicker({
   }
 
   function navigate(event: ReactKeyboardEvent) {
-    const key = shortcutKey(event.nativeEvent, platform)
-    if (
-      !key ||
-      busy ||
-      !rows.length ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.altKey
-    )
+    if (busy || !rows.length) return
+    const text = typeAheadKey(event.nativeEvent, platform)
+    if (text) {
+      const last = prefix.current
+      last.text =
+        (event.timeStamp - last.time < 600 ? last.text : '') +
+        text.toLowerCase()
+      last.time = event.timeStamp
+      const match = rows.find((row) =>
+        row.name.toLowerCase().startsWith(last.text),
+      )
+      event.preventDefault()
+      if (match) choose(match)
       return
+    }
+    const key = shortcutKey(event.nativeEvent, platform)
+    if (!key || event.metaKey || event.ctrlKey || event.altKey) return
     let next = -1
     switch (key) {
       case 'Enter':
@@ -191,17 +195,8 @@ export function FolderPicker({
       case 'ArrowUp':
         next = Math.max(0, index - 1)
         break
-      default: {
-        if (event.key.length !== 1) return
-        const last = prefix.current
-        last.text =
-          (event.timeStamp - last.time < 600 ? last.text : '') +
-          event.key.toLowerCase()
-        last.time = event.timeStamp
-        next = rows.findIndex((row) =>
-          row.name.toLowerCase().startsWith(last.text),
-        )
-      }
+      default:
+        return
     }
     event.preventDefault()
     if (rows[next]) choose(rows[next])

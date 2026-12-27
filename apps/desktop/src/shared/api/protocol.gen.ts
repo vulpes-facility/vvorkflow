@@ -996,6 +996,11 @@ export const protocol = z.object({
             .describe('A folder in a [`FolderListing`].'),
         )
         .describe('Its folders that the device reaches, by name.'),
+      key: z
+        .string()
+        .describe(
+          'The canonical workspace key for focus and open, unchanged on each client.',
+        ),
       parent: z
         .union([
           z

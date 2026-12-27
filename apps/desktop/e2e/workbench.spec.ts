@@ -436,6 +436,12 @@ test('the remote picker navigates by keyboard and confirms an external share onc
   const path = picker.getByRole('textbox')
   await expect(path).toHaveValue('/srv/ci/runner')
   await path.press('ArrowDown')
+  await picker
+    .getByRole('listbox')
+    .dispatchEvent('keydown', { key: 'l', altKey: true })
+  await expect(path).toHaveValue('/srv/ci/runner/logs')
+  await page.keyboard.press('Home')
+  await expect(path).toHaveValue('/srv/ci/runner/deploy')
   await page.keyboard.press('End')
   await expect(path).toHaveValue('/srv/ci/runner/logs')
   await page.keyboard.press('Enter')
@@ -497,6 +503,27 @@ test('the remote picker shows the link target and warning before opening and can
   await expect(picker).toBeHidden()
   await page.evaluate(() => window.resumeFolderRead?.())
   expect(await page.evaluate(() => window.workspaceActions ?? [])).toEqual([])
+})
+
+test('the remote picker displays a drive path and uses the engine key for focus and open', async ({
+  page,
+}) => {
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  await page.keyboard.press('Meta+O')
+  const picker = page.getByRole('dialog', { name: 'Open folder on Build box' })
+  const path = picker.getByRole('textbox')
+  await expect(path).toHaveValue('/srv/ci/runner')
+  await path.fill('C:\\repo')
+  await path.press('Enter')
+  await expect(picker).toContainText('No subfolders.')
+  await expect(path).toHaveValue('C:\\repo')
+  await picker.getByRole('button', { name: 'OK', exact: true }).click()
+  await expect(picker).toBeHidden()
+  expect(await page.evaluate(() => window.workspaceActions)).toEqual([
+    ['focus', 'build', '\\\\?\\C:\\repo'],
+    ['folder', 'build', '\\\\?\\C:\\repo'],
+  ])
 })
 
 test('a picker for another engine starts at its root and lets the user cancel after a refused open', async ({

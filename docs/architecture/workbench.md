@@ -216,6 +216,7 @@ The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts
    **Projects root** returns to the root.\
    **New workspace** asks for a name on the same engine, also when the folder is empty.
 3. A click, the arrow keys, Home, End or typing in **Subfolders** selects a row and puts its path in **Path**.\
+   Typing includes characters from AltGr and from Option on macOS.\
    Enter or a double-click goes into that folder.\
    **OK** opens the folder in **Path** after the engine has checked it.\
    When a selected link leads to another path or the selection would start a share without a warning, show the checked path and ask for **OK** again.\
@@ -227,7 +228,8 @@ The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts
    Ignore late answers after a path change or close.\
    Tell the user when the list is incomplete.\
    A failed request keeps the path for correction or **Retry** and gives a notice in the status bar.
-5. After the focus and backup checks of rule 10, the picker sends the folder identity with the open.\
+5. The picker shows the path and uses the workspace key from the engine for the focus check and the open.\
+   After the focus and backup checks of rule 10, the picker sends the folder identity with the open.\
    Only a [share](peers.md#shared-workspaces) sends approval with that identity.\
    For another engine, the app core MUST open the folder on that engine before the window moves.\
    The window starts with the path from that open, without the identity or another request to share it.
