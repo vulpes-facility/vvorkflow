@@ -219,7 +219,7 @@ test('a folder of the command line opens when the engine refuses the recent work
   const engine = new FakeEngine([api, web], [api])
   engine.startup.set('main', [web])
   engine.refusals.set('workspace.recent', {
-    code: 'failedPrecondition',
+    code: 'unavailable',
     message: 'The engine did not start in time.',
   })
   const page = await openWindow(context, engine, 'main')
@@ -233,7 +233,7 @@ test('a failed reopen of the last workspace shows in the status bar, and Retry r
   const engine = new FakeEngine([api, web], [api])
   engine.startup.set('main', [])
   engine.refusals.set('workspace.recent', {
-    code: 'failedPrecondition',
+    code: 'unavailable',
     message: 'The engine did not start in time.',
   })
   const page = await openWindow(context, engine, 'main')
@@ -255,7 +255,7 @@ test('a project that the user opens before the answer of a Retry stays', async (
   const engine = new FakeEngine([api, web], [api])
   engine.startup.set('main', [])
   engine.refusals.set('workspace.recent', {
-    code: 'failedPrecondition',
+    code: 'unavailable',
     message: 'The engine did not start in time.',
   })
   const page = await openWindow(context, engine, 'main')
