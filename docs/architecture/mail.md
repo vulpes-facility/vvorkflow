@@ -468,6 +468,10 @@ The history survives a restart, a handover, an update and a reboot within a day.
    The remote listener accepts only the mail protocol at `/mailbox/peers/v1`.\
    The engines use `Noise_NNpsk0_25519_ChaChaPoly_SHA256` with the mail key and the protocol path as the prologue.\
    Both engines MUST authenticate before they exchange run IDs.\
+   The accepting engine gives an incoming link no place in the pool of the mail connections until the link proved the mail key and said `hello`.\
+   Until then, the link keeps its place for the handshakes of network peers, and it MUST prove the key by the deadline of its handshake, 10 seconds from its accept ([Engine process](engine.md#engine-process), rule 7).\
+   So a peer that proves nothing never keeps out the mail of the agents.\
+   When the pool is full after the proof, the engine closes the link with no reason, and the other engine retries with its normal delay.\
    The connection carries mail in both directions and cannot issue app or terminal commands.
 4. Registration, exit and room events update the roster.\
    The receiver MUST wait for all parts of a large roster before it replaces the previous roster.\
@@ -483,7 +487,10 @@ The history survives a restart, a handover, an update and a reboot within a day.
    A local run that ends or a run that leaves a live roster gives its notice immediately.\
    A managed handover keeps the run IDs and the presence of the peers.\
    A new registration, a listener, a list request or a change to the saved engines can retry a failed connection.\
-   The engine MUST NOT send periodic traffic on an idle connection.\
+   Each engine says in its `hello` that it takes WebSocket pings on the link.\
+   When both engines say so, each one sends one ping after 22.5 seconds with no frame of the other engine, and closes the link after 45 seconds with no frame, as for a network client ([Engine process](engine.md#engine-process), rule 7).\
+   So a peer that sleeps or loses its network with no reset leaves the agent list within a minute.\
+   An earlier engine does not say so, and ends a link that gets a ping: its link gets no ping, and no traffic on an idle connection.\
    Each live connection checks local interface addresses and wall time every five seconds without contacting its peer.\
    An address change or a gap above eight seconds closes a potentially stale connection.\
    If a saved destination has no route and a local run is active, retry after 250 milliseconds.\

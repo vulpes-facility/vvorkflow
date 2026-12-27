@@ -10,14 +10,45 @@ pub(super) struct Channel<S> {
     ws: WebSocketStream<S>,
     transport: TransportState,
     buffer: Vec<u8>,
+    heard: Heard,
+    /// Whether the other engine takes pings on this link: an earlier engine
+    /// ends a link that gets one.
+    pub(super) pings: bool,
 }
 
+/// The time of the last frame that a link read, and whether it sent a ping
+/// since then.
+#[derive(Clone, Copy)]
+struct Heard {
+    last: Instant,
+    pinged: bool,
+}
+
+impl Heard {
+    fn new() -> Self {
+        Heard {
+            last: Instant::now(),
+            pinged: false,
+        }
+    }
+}
+
+/// The next binary frame. A ping or a pong only shows that the other engine
+/// is there: the WebSocket answers a ping by itself.
 async fn binary<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
+    heard: &mut Heard,
 ) -> Result<tokio_tungstenite::tungstenite::Bytes, ()> {
-    match ws.next().await {
-        Some(Ok(Message::Binary(bytes))) if bytes.len() <= LIMIT => Ok(bytes),
-        _ => Err(()),
+    loop {
+        let message = ws.next().await;
+        if let Some(Ok(_)) = message {
+            *heard = Heard::new();
+        }
+        match message {
+            Some(Ok(Message::Binary(bytes))) if bytes.len() <= LIMIT => return Ok(bytes),
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+            _ => return Err(()),
+        }
     }
 }
 
@@ -43,6 +74,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
         }
         .map_err(|_| ())?;
         let mut buffer = vec![0; LIMIT];
+        let mut heard = Heard::new();
         for sending in [outbound, !outbound] {
             if sending {
                 let n = handshake.write_message(&[], &mut buffer).map_err(|_| ())?;
@@ -50,7 +82,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
                     .await
                     .map_err(|_| ())?;
             } else {
-                let frame = binary(&mut ws).await?;
+                let frame = binary(&mut ws, &mut heard).await?;
                 handshake
                     .read_message(frame.as_ref(), &mut buffer)
                     .map_err(|_| ())?;
@@ -60,7 +92,35 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
             ws,
             transport: handshake.into_transport_mode().map_err(|_| ())?,
             buffer,
+            heard,
+            pings: false,
         })
+    }
+
+    /// Keeps a link to an engine that takes pings ([`SILENT`]): after half
+    /// of that time with no frame of the other engine, it sends one ping,
+    /// and after all of it the link ends, because a network that drops with
+    /// no reset leaves no error on an idle socket. Returns the time of the
+    /// next check, or none for an earlier engine, which takes no ping.
+    pub(super) async fn keep_alive(&mut self) -> Result<Option<Instant>, ()> {
+        if !self.pings {
+            return Ok(None);
+        }
+        let quiet = self.heard.last.elapsed();
+        if quiet >= SILENT {
+            return Err(());
+        }
+        if quiet < SILENT / 2 {
+            return Ok(Some(self.heard.last + SILENT / 2));
+        }
+        if !self.heard.pinged {
+            self.heard.pinged = true;
+            timeout(DEADLINE, self.ws.send(Message::Ping(Default::default())))
+                .await
+                .map_err(|_| ())?
+                .map_err(|_| ())?;
+        }
+        Ok(Some(self.heard.last + SILENT))
     }
 
     // Only the final Roster replaces the visible runs. Leave space for the
@@ -97,7 +157,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
     }
 
     pub(super) async fn read(&mut self) -> Result<Packet, ()> {
-        let frame = binary(&mut self.ws).await?;
+        let frame = binary(&mut self.ws, &mut self.heard).await?;
         let n = self
             .transport
             .read_message(frame.as_ref(), &mut self.buffer)

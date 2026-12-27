@@ -12,6 +12,10 @@ use vvorkflow_engine::Engine;
 
 /// The limits of an engine process, so that it does not keep memory for
 /// nobody, and no client can take all of it.
+/// The default of [`Limits::silent`], which the mail links of other engines
+/// also use.
+pub(crate) const SILENT: Duration = Duration::from_secs(45);
+
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// The time without a client after which the process stops.
@@ -49,7 +53,7 @@ impl Default for Limits {
         Limits {
             idle: Duration::from_secs(5 * 60),
             hello: Duration::from_secs(10),
-            silent: Duration::from_secs(45),
+            silent: SILENT,
             clients: 32,
             peers: 8,
             mail: 128,
