@@ -134,9 +134,9 @@ impl Computers {
     /// before it. Deletes nothing.
     pub async fn draft_count(&self, id: &str) -> Result<usize, String> {
         let drafts = self.drafts(id);
-        tokio::task::spawn_blocking(move || drafts.count())
+        crate::blocking::run(move || drafts.count())
             .await
-            .map_err(message)?
+            .map_err(|error| error.message)?
     }
 
     pub fn decide(&self, attempt: &str, approve: bool) -> Result<(), String> {

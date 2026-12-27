@@ -28,7 +28,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/conventions/git.md` - Git Flow, branch names, signed Conventional Commits, and release merges.
 - `docs/conventions/design.md` - The design rules: the tokens, WCAG 2.2 AA, the window shell, and the stories and screen captures.
 - `docs/conventions/engine.md` - The rules that keep each request of the engine in the opened folders, and their known limit.
-- `docs/conventions/engineering.md` - The engineering rules for designs and reviews cover dependency inversion, starting programs without a shell, normalized path types at each boundary, and files that take their place at once.
+- `docs/conventions/engineering.md` - The engineering rules for designs and reviews cover dependency inversion, starting programs without a shell, blocking work off the main thread, normalized path types at each boundary, and files that take their place at once.
 - `docs/conventions/tooling.md` - How to reuse libraries across platforms and apply the project rules for oxlint, shadcn, Node.js, Rust, Turborepo and the `crates/` folder.
 - `docs/conventions/release.md` - The release decisions of the owner: the systems, the packages, the signatures, release-please, and the updates through GitHub Releases with their key.
 - `docs/conventions/performance.md` - Where the performance baseline of the app runs, its fixed scenarios, and the form of its result.
@@ -37,6 +37,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/pages/android/` - PC pairing, workspace navigation, text editing and terminal controls on Android.
 - `apps/desktop/src/shared/licenses/` - The read-only view of the third-party notices, which About opens on the desktop and Settings opens on Android.
 - `apps/desktop/src-tauri/src/notices.rs` - The reader of the third-party notices in the web bundle of the app, with no network.
+- `apps/desktop/src-tauri/src/blocking.rs` - The one way of the app core to run work that can wait, such as files and the credential store, off the main thread and the workers of the async runtime.
 - `apps/desktop/src/shared/editor/` - The common CodeMirror theme, indentation, line endings, and the diff of the diff views.
 - `apps/desktop/src/shared/file-icon/` - The icon and the color of each file type, with the generated icons of the Material Icon Theme and their MIT license.
 - `apps/desktop/src-tauri/src/android.rs` - The native commands available to the Android WebView.

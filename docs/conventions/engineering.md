@@ -22,6 +22,24 @@ If a host or hook requires a command string, use only the shell code necessary t
 Put the program logic in that script or executable.\
 If the interface accepts separate arguments, the code MUST NOT quote paths or user arguments at run time to build a command string for the host.
 
+## Keep blocking work off the main thread
+
+The main thread of the app core runs the windows and the web views, and the workers of the async runtime run each async command and task.\
+Work that can wait MUST NOT run on the main thread or directly on a worker.\
+This work reads or writes a file, reads the entries of a folder, resolves a path, uses the credential store of the system, makes a key, or waits for a process or for a program that the system starts.
+
+1. A command that does this work MUST be async, and an async command or task MUST give the work to `blocking::run` (`apps/desktop/src-tauri/src/blocking.rs`), which runs it on a blocking thread of the runtime.\
+   The code MUST NOT call `spawn_blocking` directly for this work.\
+   An async API of tokio that runs the work off the workers, such as `tokio::fs` and `tokio::process`, MAY replace it.\
+   Work that needs a thread of its own, such as COM in a single-threaded apartment on Windows or the wait for the end of an app that the code started, MAY start that thread.
+2. A lock that an async task holds, such as the lock of the engine changes, MUST NOT wait for a dialog of the system, such as a dialog of the credential store.\
+   Read the credential before you take the lock.
+3. The setup of the app runs once on the main thread before the first window opens.\
+   It MAY read and write the files of the app there, such as the settings, the list of engines, and the remote copies of an earlier run.\
+   The credential of the first window comes on a thread of its own ([Peers](../architecture/peers.md#connection-manager), rule 3).
+4. The answer to an exit request of the system is the other exception: Tauri needs it at once on the main thread, so the tray reads the engines that run there (`tray::stays`).
+5. The engine server runs this work of a connection with `tokio::task::spawn_blocking`, and the check of a remote request there under the admission of the connection.
+
 ## Normalize paths at each boundary
 
 Each boundary MUST have one normalized path type.\

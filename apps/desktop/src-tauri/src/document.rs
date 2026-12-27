@@ -100,14 +100,30 @@ fn office_input(ext: &str, bytes: &[u8]) -> bool {
 }
 
 async fn convert(ext: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
-    use std::{process::Stdio, time::Duration};
-    use tokio::{fs, process::Command, time::timeout};
     if !office_input(ext, bytes) {
         return Err("Unsupported, damaged or encrypted Office document.".into());
     }
-    let office = libreoffice()
+    let stopped = |error: vvorkflow_protocol::EngineError| error.message;
+    let office = crate::blocking::run(libreoffice)
+        .await
+        .map_err(stopped)?
         .ok_or("Install LibreOffice in its default location to preview Office documents.")?;
-    let io = |error: std::io::Error| format!("Cannot prepare the document preview. {error}");
+    let temp = crate::blocking::run(preview_folder)
+        .await
+        .map_err(stopped)?
+        .map_err(io)?;
+    let converted = convert_in(temp.path(), office, ext, bytes).await;
+    // The folder has the profile of LibreOffice, with many files.
+    let _ = crate::blocking::run(move || drop(temp)).await;
+    converted
+}
+
+fn io(error: std::io::Error) -> String {
+    format!("Cannot prepare the document preview. {error}")
+}
+
+/// A new private folder for one conversion.
+fn preview_folder() -> std::io::Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
     builder.prefix("vvorkflow-preview-");
     #[cfg(unix)]
@@ -115,8 +131,18 @@ async fn convert(ext: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let temp = builder.tempdir().map_err(io)?;
-    let dir = temp.path();
+    builder.tempdir()
+}
+
+/// Converts the document `bytes` to PDF with LibreOffice in `dir`.
+async fn convert_in(
+    dir: &std::path::Path,
+    office: std::path::PathBuf,
+    ext: &str,
+    bytes: &[u8],
+) -> Result<Vec<u8>, String> {
+    use std::{process::Stdio, time::Duration};
+    use tokio::{fs, process::Command, time::timeout};
     let profile = dir.join("profile");
     let user = profile.join("user");
     fs::create_dir_all(&user).await.map_err(io)?;
@@ -153,10 +179,14 @@ async fn convert(ext: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
     let output = dir.join("input.pdf");
     let failure =
         "LibreOffice could not preview this document. Check its format and password protection.";
-    if !status.success() || !output.is_file() {
+    let produced = fs::metadata(&output)
+        .await
+        .ok()
+        .filter(|data| status.success() && data.is_file());
+    let Some(produced) = produced else {
         return Err(failure.into());
-    }
-    if fs::metadata(&output).await.map_err(io)?.len() > LIMIT {
+    };
+    if produced.len() > LIMIT {
         return Err("The converted PDF exceeds the 64 MiB limit.".into());
     }
     let data = fs::read(output).await.map_err(io)?;
