@@ -38,8 +38,8 @@ pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, S
     }
     let mut state = access::settings(&endpoint, action).await?;
     if state.enabled.is_none() && state.managed {
-        let views = app.state::<super::Workbenches>();
-        state.enabled = Some(state.address.is_some() || access::configured(&views.settings));
+        let configured = super::remote_enabled(app).await.map_err(|e| e.message)?;
+        state.enabled = Some(state.address.is_some() || configured);
     }
     Ok(state)
 }
@@ -86,10 +86,9 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
         let engine = format!("{}{id}", super::engines::PEER);
         super::drafts_of(&views, engine.clone())
             .forget(|| async {
-                app.state::<super::SettingsFile>()
-                    .forget_engine(&engine)
+                super::forget_settings(&app, &engine)
+                    .await
                     .map_err(|e| e.message)?;
-                engines.unselect(&engine).map_err(|e| e.message)?;
                 control(&app, action).await
             })
             .await?
@@ -99,7 +98,11 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
     if binding {
         views.set_remote_enabled(state.address.is_some()).await;
         if state.address.is_none() {
-            engines.select(None).map_err(|e| e.message)?;
+            let handle = app.clone();
+            crate::blocking::run(move || handle.state::<Engines>().select(None))
+                .await
+                .and_then(|selected| selected)
+                .map_err(|e| e.message)?;
         }
     }
     super::sync_mail(app.clone()).await;

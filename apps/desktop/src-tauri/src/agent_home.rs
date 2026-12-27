@@ -15,9 +15,9 @@ pub async fn agent_home(
     views: State<'_, Workbenches>,
 ) -> Result<Inventory, String> {
     local(&views.router(window.label()))?;
-    tauri::async_runtime::spawn_blocking(agent_tools::inventory)
+    crate::blocking::run(agent_tools::inventory)
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.message)?
 }
 
 #[tauri::command]
@@ -27,9 +27,9 @@ pub async fn read_agent_instruction(
     label: String,
 ) -> Result<String, String> {
     local(&views.router(window.label()))?;
-    tauri::async_runtime::spawn_blocking(move || agent_tools::read_instruction(&label))
+    crate::blocking::run(move || agent_tools::read_instruction(&label))
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.message)?
 }
 
 #[tauri::command]
@@ -49,12 +49,14 @@ pub async fn claude_status_line(
 ) -> Result<agent_tools::StatusLine, String> {
     local(&views.router(window.label()))?;
     let program = super::engine_file::program().map_err(|e| e.to_string())?;
-    if !program.is_file() {
-        return Err("The local vvorkflow server is unavailable.".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || agent_tools::status_line(&program, enabled))
-        .await
-        .map_err(|error| error.to_string())?
+    crate::blocking::run(move || {
+        if !program.is_file() {
+            return Err("The local vvorkflow server is unavailable.".into());
+        }
+        agent_tools::status_line(&program, enabled)
+    })
+    .await
+    .map_err(|error| error.message)?
 }
 
 const MAIL_REQUIREMENTS: &[u8] =

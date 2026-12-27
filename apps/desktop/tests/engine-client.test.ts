@@ -15,6 +15,7 @@ const {
   openFolder,
   readStatus,
   searchText,
+  writeSettings,
   EngineRequestError,
   PROTOCOL_VERSION,
 } = await import('../src/shared/api/engine.ts')
@@ -48,6 +49,8 @@ describe('the engine client', () => {
       current: null,
       engines: [{ id: '1', name: 'Host', address: 'localhost:9000' }],
       unavailableCredentials: ['1'],
+      // A trust file that the app core cannot read reaches the page.
+      pairedProblem: 'The app cannot read the paired devices: expected value',
     }
     // Another engine than the one of this window: no reload.
     const reload = vi.fn()
@@ -63,6 +66,37 @@ describe('the engine client', () => {
     await authorizeEngine('1')
     expect(reload).toHaveBeenCalledOnce()
     vi.unstubAllGlobals()
+  })
+
+  it('sends each change of the settings after the answer to the one before', async () => {
+    const settings = {
+      colorTheme: 'system',
+      terminalScreenReader: false,
+      terminalProfile: null,
+      externalTerminal: null,
+    }
+    let answer: (value: unknown) => void = () => {}
+    invoke
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)),
+      )
+      .mockRejectedValueOnce({ code: 'failedPrecondition', message: 'busy' })
+      .mockResolvedValueOnce(settings)
+    const first = writeSettings({ terminalFontSize: 13 })
+    const failed = writeSettings({ terminalFontSize: 14 })
+    const last = writeSettings({ terminalFontSize: 15 })
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(invoke).toHaveBeenCalledTimes(1)
+    answer(settings)
+    await expect(first).resolves.toEqual(settings)
+    // A failed change does not stop the next one.
+    await expect(failed).rejects.toThrow('busy')
+    await expect(last).resolves.toEqual(settings)
+    expect(invoke.mock.calls.map(([, args]) => args)).toEqual([
+      { patch: { terminalFontSize: 13 } },
+      { patch: { terminalFontSize: 14 } },
+      { patch: { terminalFontSize: 15 } },
+    ])
   })
 
   it('sends the request and returns the parsed answer', async () => {

@@ -1,3 +1,4 @@
+import type { Notice } from './notices'
 import { serverCommands, updateTitle } from './server-update'
 import type {
   DeviceAccess,
@@ -31,6 +32,19 @@ export interface EngineSource {
   remove: (id: string) => Promise<void>
   /** The unsaved drafts that removing an engine deletes. Deletes nothing. */
   drafts?: (id: string) => Promise<number>
+}
+
+/**
+ * The notice of an engine list without its paired devices, because the app
+ * core cannot read the trust file (`docs/architecture/peers.md`, "Direct
+ * remote access"): the list keeps the saved engines, and the status bar
+ * tells why the devices are not there.
+ */
+export function pairedDevicesNotice(
+  list: EngineList | undefined,
+): Notice | undefined {
+  const message = list?.pairedProblem
+  return message ? { source: 'Engine', message, level: 'state' } : undefined
 }
 
 /** The name of the engine that the app uses. */

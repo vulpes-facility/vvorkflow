@@ -256,6 +256,8 @@ const engineList = z.object({
   engines: z.array(remoteEngine),
   current: z.string().nullable(),
   unavailableCredentials: z.array(z.string()).optional(),
+  /** Why the app core cannot read the paired devices, which the list then lacks. */
+  pairedProblem: z.string().optional(),
 })
 /** A remote engine of the connection manager, with no token. */
 export type RemoteEngine = z.infer<typeof remoteEngine>
@@ -429,9 +431,15 @@ export function readSettings(): Promise<AppSettings> {
   return command('read_settings', {}, appSettings)
 }
 
+// The app core writes the settings off its main thread, where two writes
+// can run at the same time and end in either order.
+let lastSettingsWrite: Promise<unknown> = Promise.resolve()
+
 /**
  * Applies a change of the settings of the app, a JSON Merge Patch with the
  * approvals to add or remove, to the settings of now, and gives them back.
+ * The window sends each change after the answer to the change before it, so
+ * that the settings take the changes in the order of the user.
  *
  * @throws {EngineRequestError} `invalidArgument` for a setting that the app
  *   does not have or a value out of its range, and `failedPrecondition` when
@@ -440,7 +448,11 @@ export function readSettings(): Promise<AppSettings> {
 export function writeSettings(
   patch: Record<string, unknown>,
 ): Promise<AppSettings> {
-  return command('write_settings', { patch }, appSettings)
+  const write = lastSettingsWrite.then(() =>
+    command('write_settings', { patch }, appSettings),
+  )
+  lastSettingsWrite = write.catch(() => undefined)
+  return write
 }
 
 const externalTerminal = z.object({
