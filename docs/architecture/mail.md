@@ -72,6 +72,9 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The engine derives the public agent UUID from a profile key, the harness and the native conversation ID.\
    It uses HMAC-SHA256 with a versioned domain and encodes the first 16 bytes as a UUIDv8.\
    Versions share one private `agent-identity.key` in the local data directory on Unix or the local profile folder on Windows.\
+   On Unix, the engine creates the mail folder and its missing parents with mode 0700.\
+   It keeps the permissions of existing folders.\
+   If a parent that you own has no sticky bit and lets the group or other users write, the error gives the `chmod go-w` command for that parent.\
    An isolated endpoint stores its key in its private directory.\
    The engine MUST create the key atomically and MUST NOT overwrite a corrupt key.\
    Each new registration gets a separate random run ID and credential.\

@@ -301,7 +301,13 @@ impl Endpoint {
         #[cfg(unix)]
         {
             let canonical = resolved(&self.folder)?;
-            walk(&canonical, effective_user(), Others::Nothing)?;
+            walk(&canonical, effective_user(), Others::Nothing).map_err(|error| {
+                if error.kind() != io::ErrorKind::PermissionDenied {
+                    return error;
+                }
+                const HELP: &str = r#"Use a short, private runtime directory owned by this user. For example, run `mkdir -m 700 "$HOME/.vvorkflow-run" && export XDG_RUNTIME_DIR="$HOME/.vvorkflow-run"` and start vvorkflow from that shell."#;
+                io::Error::new(error.kind(), format!("{error} {HELP}"))
+            })?;
             Ok(canonical)
         }
         #[cfg(windows)]
@@ -506,17 +512,25 @@ impl Drop for Listener {
 /// read the folder, so it MUST hold no secret.
 #[cfg(unix)]
 pub(crate) fn owned_folder(folder: &Path) -> io::Result<PathBuf> {
+    data_folder(folder, Others::Read)
+}
+
+/// Like `owned_folder`, but other users cannot open the last folder.
+#[cfg(unix)]
+pub(crate) fn private_folder(folder: &Path) -> io::Result<PathBuf> {
+    data_folder(folder, Others::Nothing)
+}
+
+#[cfg(unix)]
+fn data_folder(folder: &Path, others: Others) -> io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
-    if let Some(parent) = folder.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    if let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(folder)
-        && error.kind() != io::ErrorKind::AlreadyExists
-    {
-        return Err(error);
-    }
+    // A group-writable parent made under umask 002 would fail the walk.
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
     let canonical = resolved(folder)?;
-    walk(&canonical, effective_user(), Others::Read)?;
+    walk(&canonical, effective_user(), others)?;
     Ok(canonical)
 }
 
@@ -576,7 +590,6 @@ enum Others {
 fn walk(canonical: &Path, user: u32, others: Others) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let refused = |message: String| io::Error::new(io::ErrorKind::PermissionDenied, message);
-    const HELP: &str = r#"Use a short, private runtime directory owned by this user. For example, run `mkdir -m 700 "$HOME/.vvorkflow-run" && export XDG_RUNTIME_DIR="$HOME/.vvorkflow-run"` and start vvorkflow from that shell."#;
     let (closed, verb) = match others {
         Others::Nothing => (0o077, "open"),
         Others::Read => (0o022, "change"),
@@ -590,19 +603,35 @@ fn walk(canonical: &Path, user: u32, others: Others) -> io::Result<()> {
         let owner = metadata.uid() == 0 || metadata.uid() == user;
         let sticky = metadata.mode() & 0o1000 != 0;
         let shared = metadata.mode() & 0o022 != 0;
-        if !metadata.is_dir() || !owner || (shared && !sticky) {
-            return Err(refused(format!(
-                "Other users can replace {}, because of {}. {HELP}",
+        let mut message = if !metadata.is_dir() || !owner || (shared && !sticky) {
+            format!(
+                "Other users can replace {}, because of {}.",
                 canonical.display(),
                 path.display()
-            )));
-        }
-        if last && (metadata.uid() != user || metadata.mode() & closed != 0) {
-            return Err(refused(format!(
-                "{} MUST be a folder of this user that other users cannot {verb}. {HELP}",
+            )
+        } else if last && (metadata.uid() != user || metadata.mode() & closed != 0) {
+            format!(
+                "{} MUST be a folder of this user that other users cannot {verb}.",
                 canonical.display()
-            )));
+            )
+        } else {
+            continue;
+        };
+        if metadata.is_dir()
+            && metadata.uid() == user
+            && let Some(name) = path.to_str().filter(|s| !s.chars().any(char::is_control))
+        {
+            let mode = if last && matches!(others, Others::Nothing) {
+                "go-rwx"
+            } else {
+                "go-w"
+            };
+            message.push_str(&format!(
+                " Run `chmod {mode} {}`.",
+                shell_words::quote(name)
+            ));
         }
+        return Err(refused(message));
     }
     Ok(())
 }
@@ -855,6 +884,42 @@ mod tests {
     }
 
     #[test]
+    fn mail_creates_private_parents_and_reports_the_first_writable_one() {
+        use std::fs::{Permissions, set_permissions};
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let base = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .unwrap();
+        let local = base.path().canonicalize().unwrap().join("user's data");
+        let share = local.join("share");
+        let profile = share.join(PROFILE_DIR);
+        let mail = profile.join("mail");
+        assert_eq!(super::private_folder(&mail).unwrap(), mail);
+        for folder in [&local, &share, &profile, &mail] {
+            assert_eq!(folder.metadata().unwrap().mode() & 0o777, 0o700);
+        }
+
+        set_permissions(&local, Permissions::from_mode(0o775)).unwrap();
+        let error = super::private_folder(&mail).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        let message = error.to_string();
+        assert!(!message.contains("XDG_RUNTIME_DIR"), "{message}");
+        let command = message.split('`').nth(1).unwrap();
+        assert_eq!(
+            shell_words::split(command).unwrap(),
+            ["chmod", "go-w", local.to_str().unwrap()]
+        );
+        assert_eq!(local.metadata().unwrap().mode() & 0o777, 0o775);
+
+        set_permissions(&local, Permissions::from_mode(0o755)).unwrap();
+        set_permissions(&mail, Permissions::from_mode(0o755)).unwrap();
+        let error = super::private_folder(&mail).unwrap_err();
+        assert!(error.to_string().contains("chmod go-rwx"), "{error}");
+    }
+
+    #[test]
     fn the_walk_does_not_follow_a_link() {
         use std::os::unix::fs::PermissionsExt;
         let base = tempfile::tempdir().unwrap();
@@ -873,6 +938,7 @@ mod tests {
         let refused =
             super::walk(&base.join("link").join("run"), user, super::Others::Nothing).unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(!refused.to_string().contains("chmod"));
     }
 
     #[test]
