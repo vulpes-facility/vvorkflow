@@ -1,6 +1,7 @@
 //! The console host of a terminal session on Windows ends with the session,
 //! also when the process of the engine ends with no clean shutdown, as a
-//! failed test or a crash ends it (`docs/architecture/terminals.md`).
+//! failed test or a crash ends it, and when the host does not end by itself
+//! (`docs/architecture/terminals.md`).
 #![cfg(windows)]
 
 use std::io::{BufRead, BufReader};
@@ -43,11 +44,61 @@ fn children(parent: u32) -> Vec<(u32, String)> {
     found
 }
 
-/// In the child process: starts a session, says so, and ends the process
-/// with no shutdown of the engine and no drop of the session.
-fn start_and_vanish() -> ! {
-    let root = tempfile::tempdir().unwrap();
-    let engine = Engine::new(&root.path().canonicalize().unwrap()).unwrap();
+/// Stops each thread of the process `id`.
+fn suspend(id: u32) {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::Threading::{OpenThread, SuspendThread, THREAD_SUSPEND_RESUME};
+    // SAFETY: each handle is checked and closed here, and the entry has its
+    // size set, as the API requires.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        assert_ne!(snapshot, INVALID_HANDLE_VALUE);
+        let mut entry: THREADENTRY32 = std::mem::zeroed();
+        entry.dwSize = size_of::<THREADENTRY32>() as u32;
+        let mut more = Thread32First(snapshot, &mut entry) != 0;
+        while more {
+            if entry.th32OwnerProcessID == id {
+                let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+                if !thread.is_null() {
+                    SuspendThread(thread);
+                    CloseHandle(thread);
+                }
+            }
+            more = Thread32Next(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+}
+
+/// Whether a process is a console host.
+fn is_host(name: &str) -> bool {
+    name.eq_ignore_ascii_case("OpenConsole.exe") || name.eq_ignore_ascii_case("conhost.exe")
+}
+
+/// Whether the process `id` runs.
+fn runs(id: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    // SAFETY: the handle is checked, used once, and closed.
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, id);
+        if process.is_null() {
+            return false;
+        }
+        let running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+        CloseHandle(process);
+        running
+    }
+}
+
+/// Starts a session whose shell runs, with a client that answers the
+/// queries of the console until the shell writes its prompt.
+fn start(engine: &Engine) -> std::sync::Arc<vvorkflow_engine::session::Session> {
     let info = engine
         .create_session(CreateSession {
             columns: 80,
@@ -79,20 +130,65 @@ fn start_and_vanish() -> ! {
         std::thread::sleep(Duration::from_millis(50));
     }
     std::thread::sleep(Duration::from_secs(1));
+    session
+}
+
+/// In the child process: starts a session, says so, and ends the process
+/// with no shutdown of the engine and no drop of the session.
+fn start_and_vanish() -> ! {
+    let root = tempfile::tempdir().unwrap();
+    let engine = Engine::new(&root.path().canonicalize().unwrap()).unwrap();
+    let _session = start(&engine);
     println!("started");
     std::thread::sleep(Duration::from_millis(500));
     std::process::exit(0)
 }
 
+/// A console host that does not end by itself ends with its session: the
+/// kill of the session neither waits for it without end, nor leaves it.
 #[test]
-fn the_console_host_ends_when_the_engine_process_ends_with_no_shutdown() {
+fn a_console_host_that_does_not_end_by_itself_ends_with_its_session() {
+    let own = std::process::id();
+    let root = tempfile::tempdir().unwrap();
+    let engine = Engine::new(&root.path().canonicalize().unwrap()).unwrap();
+    let before = children(own);
+    let session = start(&engine);
+    let hosts: Vec<u32> = children(own)
+        .into_iter()
+        .filter(|child| !before.contains(child) && is_host(&child.1))
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(hosts.len(), 1, "no one console host of the session");
+    suspend(hosts[0]);
+    session.kill();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !session.has_ended() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let ended = session.has_ended();
+    drop(session);
+    while runs(hosts[0]) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left = runs(hosts[0]);
+    if left {
+        let _ = Command::new("taskkill")
+            .args(["/F", "/PID", &hosts[0].to_string()])
+            .output();
+    }
+    assert!(ended, "the session did not end");
+    assert!(!left, "the console host stays");
+}
+
+#[test]
+fn the_console_host_and_the_shell_end_with_the_engine_process() {
     if std::env::var_os(CHILD).is_some() {
         start_and_vanish();
     }
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "the_console_host_ends_when_the_engine_process_ends_with_no_shutdown",
+            "the_console_host_and_the_shell_end_with_the_engine_process",
             "--nocapture",
             "--test-threads=1",
         ])
@@ -108,12 +204,16 @@ fn the_console_host_ends_when_the_engine_process_ends_with_no_shutdown() {
     );
     let started = children(pid);
     assert!(
-        started
-            .iter()
-            .any(|(_, name)| name.eq_ignore_ascii_case("OpenConsole.exe")
-                || name.eq_ignore_ascii_case("conhost.exe")),
+        started.iter().any(|(_, name)| is_host(name)),
         "no console host: {started:?}"
     );
+    // A console host that does not end by itself, as one that another
+    // program holds or that hangs: its threads stop until it is killed.
+    for (id, name) in &started {
+        if is_host(name) {
+            suspend(*id);
+        }
+    }
     child.wait().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut left = children(pid);

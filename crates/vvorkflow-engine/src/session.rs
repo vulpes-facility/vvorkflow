@@ -27,6 +27,9 @@ use vvorkflow_protocol::{EngineError, ErrorCode, SessionShell, TerminalPixels, T
 use crate::RealPath;
 use crate::terminal::{COLUMNS, ROWS, Terminal};
 
+#[cfg(windows)]
+mod console_job;
+
 /// The most sessions of an engine.
 pub const MAX_SESSIONS: usize = 64;
 /// The most sessions that agents launched, which run at once over this engine
@@ -50,6 +53,14 @@ const OUTPUT_PART: usize = 64;
 pub const SNAPSHOT_TIME: Duration = Duration::from_millis(50);
 /// The time that the engine reads the output that is left after the shell ends.
 const DRAIN_TIME: Duration = Duration::from_secs(1);
+
+/// The time from the close of a ConPTY to the end of what is left of its
+/// console host and its shell. It is longer than the time that Windows
+/// gives each console program to handle the close of its console (5 seconds
+/// by default), so that the host ends those programs as the close of a
+/// console window does.
+#[cfg(windows)]
+const HOST_TIME: Duration = Duration::from_secs(10);
 /// The time between SIGHUP and SIGKILL when a session is killed.
 pub const KILL_TIME: Duration = Duration::from_secs(3);
 
@@ -612,6 +623,10 @@ pub struct Session {
     process: Option<u32>,
     #[cfg(windows)]
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
+    /// The job of the console host and the shell, which ends them when the
+    /// session is gone ([`console_job`]).
+    #[cfg(windows)]
+    job: Option<console_job::ConsoleJob>,
 }
 
 fn refused(code: ErrorCode, message: impl Into<String>) -> EngineError {
@@ -988,13 +1003,39 @@ impl Session {
             self.force();
             return;
         }
-        lock(&self.master).take();
+        self.close();
     }
 
     #[cfg(windows)]
     pub(crate) fn force(&self) {
         let _ = lock(&self.killer).kill();
+        self.close();
+    }
+
+    /// Closes the pseudo-terminal: it closes when the reader, the writer,
+    /// and the master let go of their descriptors.
+    #[cfg(unix)]
+    fn close(&self) {
         lock(&self.master).take();
+    }
+
+    /// Closes the ConPTY, after which its console host ends. A host that
+    /// another program holds, or that hangs, does not, and the close can
+    /// wait for it: so the close runs on its own thread, and [`HOST_TIME`]
+    /// after it, the job of the session ends what is left of the host and
+    /// the shell.
+    #[cfg(windows)]
+    fn close(&self) {
+        let Some(master) = lock(&self.master).take() else {
+            return;
+        };
+        crate::sharing::spawn_shared(move || drop(master));
+        if let Some(job) = self.job.clone() {
+            crate::sharing::spawn_shared(move || {
+                std::thread::sleep(HOST_TIME);
+                job.end();
+            });
+        }
     }
 
     fn gone(&self) -> EngineError {
@@ -1023,10 +1064,8 @@ impl Session {
                 (queue.wake)();
             }
         }
-        // The pseudo-terminal closes when the reader, the writer, and the
-        // master let go of their descriptors.
         self.stop.stop();
-        lock(&self.master).take();
+        self.close();
         let mut queue = lock(&self.input.queue);
         queue.1 = true;
         self.input.ready.notify_all();
@@ -1222,13 +1261,17 @@ impl Sessions {
         // The folder of a session has the form of the folders of the engine,
         // so the hooks of agents compare it with no call to the file system.
         let folder = RealPath::resolve(folder).map_err(|error| failed(&error))?;
-        let pair = open_pty(PtySize {
+        let size = PtySize {
             rows,
             cols: columns,
             pixel_width: 0,
             pixel_height: 0,
-        })
-        .map_err(|error| failed(&error))?;
+        };
+        #[cfg(windows)]
+        let (pair, job) = console_job::ConsoleJob::open(|| open_pty(size));
+        #[cfg(not(windows))]
+        let pair = open_pty(size);
+        let pair = pair.map_err(|error| failed(&error))?;
         let program = &profile.program;
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
@@ -1286,6 +1329,10 @@ impl Sessions {
             .spawn_command(command)
             .map_err(|error| failed(&error))?;
         drop(pair.slave);
+        #[cfg(windows)]
+        if let (Some(job), Some(shell)) = (&job, child.process_id()) {
+            job.add(shell);
+        }
         let (reader, mut writer, stop) = match port::open(pair.master.as_ref()) {
             Ok(ports) => ports,
             Err(error) => {
@@ -1327,6 +1374,8 @@ impl Sessions {
             process: child.process_id(),
             #[cfg(windows)]
             killer: Mutex::new(child.clone_killer()),
+            #[cfg(windows)]
+            job,
             master: Mutex::new(Some(pair.master)),
             stop,
         });
