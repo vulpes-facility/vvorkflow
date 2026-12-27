@@ -20,6 +20,7 @@ import { webUrl } from '../lib/paths/web-address'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
 import { terminalFind, type TerminalFind } from './terminal-find'
+import { terminalFit, watchTerminalFocus } from './terminal-fit'
 import {
   focusForTyping,
   refocus,
@@ -378,6 +379,17 @@ export function TerminalSurface({
     const records = windowsKeyboard && windowsKeys(terminal)
     terminalRef.current = terminal
     const fit = new FitAddon()
+    const grid = terminalFit(session)
+    let hidden = false
+    function activate() {
+      if (
+        !hidden &&
+        !document.hidden &&
+        !endedRef.current &&
+        element?.isConnected
+      )
+        grid.activate()
+    }
     terminal.loadAddon(fit)
     terminal.loadAddon(new Unicode11Addon())
     terminal.unicode.activeVersion = '11'
@@ -459,6 +471,7 @@ export function TerminalSurface({
     let passive = false
     const user = core?.onUserInput?.(() => {
       userInput = true
+      if (!paused.current) activate()
     })
     // A screen restore sets the modes of the program again. When it sets the
     // focus mode (1004), xterm.js reports the focus at once, though the focus
@@ -519,6 +532,7 @@ export function TerminalSurface({
       })
     }
     function takeSize(columns: number, rows: number, reset = false) {
+      grid.reported(columns, rows)
       resized = new Promise<void>((resolve) => {
         output('', () => {
           terminal.resize(columns, rows)
@@ -527,8 +541,7 @@ export function TerminalSurface({
         })
       })
     }
-    let asked: string | undefined
-    function fitHost(screenSize?: { columns: number; rows: number }) {
+    function fitHost() {
       const size = fit.proposeDimensions()
       if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows)) return
       if (endedRef.current || !session.resize) {
@@ -536,27 +549,16 @@ export function TerminalSurface({
           terminal.resize(size.cols, size.rows)
         return
       }
-      // The PTY needs the pixel extent of the proposed grid. The current
-      // screen excludes the host padding, scrollbar and unused partial cells.
-      const screen =
-        terminal.element?.querySelector<HTMLElement>('.xterm-screen')
-      if (!screen?.clientWidth || !screen.clientHeight) return
-      const pixels = {
-        width: Math.round((screen.clientWidth * size.cols) / terminal.cols),
-        height: Math.round((screen.clientHeight * size.rows) / terminal.rows),
-      }
-      const key = `${size.cols}x${size.rows}:${pixels.width}x${pixels.height}`
-      // A restored screen gives the actual PTY grid. If it still fits,
-      // do not resize it for a rounding difference in the pixel estimate.
-      // Another client may have changed the grid while we were away.
-      const unchanged = screenSize
-        ? asked !== undefined &&
-          screenSize.columns === size.cols &&
-          screenSize.rows === size.rows
-        : key === asked
-      asked = key
-      if (unchanged) return
-      session.resize(size.cols, size.rows, pixels)
+      // Use the same cell metrics as FitAddon, independent of the size
+      // that another client set and of rounding on the current screen.
+      const cell = terminal.dimensions?.css.cell
+      if (!cell?.width || !cell.height) return
+      grid.measure(
+        size.cols,
+        size.rows,
+        Math.round(cell.width * size.cols),
+        Math.round(cell.height * size.rows),
+      )
     }
 
     // Take the output from the start. Until the terminal opens, its buffer
@@ -574,7 +576,7 @@ export function TerminalSurface({
           restoring = false
           restoredFocusMode = false
           done()
-          if (opened) fitHost({ columns, rows })
+          if (opened) activate()
         })
       },
       output,
@@ -658,6 +660,7 @@ export function TerminalSurface({
       // A paused terminal must let Tab reach the resume button.
       element.addEventListener('keydown', tabWhilePaused, true)
       loadRenderer()
+      watchTerminalFocus(terminal.textarea, document, activate, bindings.signal)
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
       commit = bridgeHangulComposition(terminal, bindings.signal)
@@ -667,7 +670,6 @@ export function TerminalSurface({
     // A terminal that does not show, such as in a hidden tab, takes no
     // output and holds no renderer. When it shows, the session sends its
     // screen, and the terminal takes a renderer again.
-    let hidden = false
     function hide() {
       releaseRenderer()
       if (hidden) return
@@ -696,9 +698,11 @@ export function TerminalSurface({
         webglEnabled = false
         if (renderer) return restoreDomRenderer()
       }
+      const becameVisible = hidden
       show()
       if (!opened) return openWhenReady()
       fitHost()
+      if (becameVisible) activate()
     })
     resize.observe(element)
     // The observer reports no size for a host that does not show at the start.

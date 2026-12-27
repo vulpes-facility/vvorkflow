@@ -649,7 +649,11 @@ An existing shell keeps its host until the session ends.
    The web UI sends the width and height of the grid in CSS pixels in the optional `pixels` field, even if only the pixel size changes.\
    The engine passes these values to the pseudo-terminal so that a program can calculate the size of a cell.\
    If the client omits this field, the pixel dimensions are zero.\
-   A session has one size: the last `session.resize` of any client sets it.\
+   A session has one size, set by the most recently active client.\
+   The engine applies the last `session.resize`, and keeps that size when a client disconnects.\
+   A visible terminal checks its fit when it gets focus or user input, when its tab or page becomes visible, and when the window gets focus.\
+   If the session grid differs from the local fit, the terminal MUST request its fitted size once.\
+   A size event alone MUST NOT start another request, so two clients with different sizes can stay attached.\
    The engine then sends the event `session.resized` with the size to each attached client, before the output that follows the change; each terminal takes that size.\
    A terminal MUST change its size only at that event, after it draws the output that came before the event.\
    The output before the event is for the size before it: a terminal that changes its size first draws that output in the wrong cells, and its screen is no longer the screen of the engine.\

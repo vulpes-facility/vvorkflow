@@ -16,6 +16,9 @@ declare global {
     openedFolders?: string[]
     /** Each size that a terminal asked its session for, for the tests. */
     sizeRequests?: [number, number, { width: number; height: number }?][]
+    /** A test can share one size across the attached terminals of two pages. */
+    shareTerminalSize?: (columns: number, rows: number) => Promise<void>
+    terminalResized?: (columns: number, rows: number) => void
     beforeTerminalWrite?: () => Promise<void>
     terminalOutput?: (data: string, passive?: boolean) => Promise<void>
     /** Sends a screen frame of the session, as the engine does on a restore. */
@@ -196,15 +199,21 @@ export const lateSizeTerminal: TerminalSession = (() => {
     subscribe(next) {
       const stop = session.subscribe(next)
       sink = next
+      window.terminalResized = (columns, rows) => next.resize(columns, rows)
       const hide = exposeSink(next)
       return () => {
         stop()
         sink = undefined
+        delete window.terminalResized
         hide()
       }
     },
     resize(columns, rows, pixels) {
       ;(window.sizeRequests ??= []).push([columns, rows, pixels])
+      if (window.shareTerminalSize) {
+        void window.shareTerminalSize(columns, rows)
+        return
+      }
       setTimeout(() => {
         sink?.output(`${esc}1;1H${esc}2K${esc}999CB`, () => {})
         sink?.resize(columns, rows)

@@ -287,6 +287,9 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   A PC session that ends MUST disappear from the list without polling.\
   Reuse the desktop terminal renderer, ordered input, screen snapshots and acknowledgments.\
   The top bar of a terminal shows the title that its program sets, as a terminal tab of the desktop does ([Terminals](terminals.md)).
+- The phone and the PC share [one session size](terminals.md#sessions).\
+  Typing on the phone fits the session to the phone.\
+  When the user returns to the PC window or uses its terminal again, the session fits the PC.
 - The soft keyboard of a phone sends text and IME compositions with the key code 229, not the keys of a hardware keyboard.\
   So the terminal takes no keyboard mode of Windows Terminal, neither the win32 input records nor the Kitty keyboard protocol, also for a session of a PC on Windows ([Keys on Windows](terminals.md#keys-on-windows)).\
   The page gives the terminal its keyboard mode, and the terminal does not read the system from the folder of the session.
