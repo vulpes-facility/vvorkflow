@@ -170,33 +170,25 @@ enum Local {
         address: DirectAddress,
     },
 }
-enum Change {
-    Settings(Action),
-    // The address of `Action::Route`, resolved before the manager gets it.
+/// A change of the settings of remote access, with the address of a route
+/// that the engine resolved before the manager gets it.
+enum Setting {
+    Read,
+    Bind {
+        address: Option<String>,
+    },
+    Forget {
+        id: String,
+    },
+    Update {
+        id: String,
+        permissions: Permissions,
+    },
     Route {
         id: String,
         socket: SocketAddr,
         name: Option<DirectAddress>,
     },
-    Handover(Handover),
-    Finish(bool),
-    Begin {
-        listen: bool,
-    },
-    Check {
-        generation: Uuid,
-        entry: Entry,
-    },
-    Pair {
-        generation: Uuid,
-        pairing: Uuid,
-        entry: Entry,
-    },
-    Settle {
-        pairing: Uuid,
-        saved: bool,
-    },
-    Sharing(SharingChange),
 }
 /// A change of what this computer shares with the other devices. Only the
 /// primary engine makes it, between the handovers of the manager, so that
@@ -209,25 +201,93 @@ struct Unconfirmed {
     pairing: Uuid,
     device: String,
 }
+/// Where a pairing meets the other device.
+enum Contact {
+    /// The connection of the other device, when it comes.
+    Incoming(oneshot::Receiver<TcpStream>),
+    /// The other device at `address`, with the name that the owner gave it.
+    Dial {
+        name: String,
+        address: DirectAddress,
+    },
+}
+/// A pairing that starts: the listener of this engine and where it meets
+/// the other device.
 struct Waiting {
     device: Arc<Device>,
     generation: Uuid,
     address: SocketAddr,
-    incoming: Option<oneshot::Receiver<TcpStream>>,
+    contact: Contact,
     closed: watch::Receiver<()>,
 }
-enum Reply {
-    View(State),
+/// What this engine gives a newer engine of the profile that claims it.
+enum Handed {
+    /// The release of its listener, and whether it listened.
     Released(bool),
-    Transfer(String, primary::Grants),
+    /// The tokens of the session hosts, for a proven successor.
     Hosts(primary::Grants),
-    Ready(Waiting),
-    Done,
+    /// The snapshot of the mail, and the tokens of the session hosts.
+    Transfer(String, primary::Grants),
 }
-pub(crate) struct Command {
-    change: Change,
-    reply: oneshot::Sender<Result<Reply, String>>,
+/// The sender of the answer to a command.
+type Reply<T> = oneshot::Sender<Result<T, String>>;
+/// A change that the access manager makes, or a read, with the sender of
+/// its own answer.
+enum Change {
+    Settings {
+        setting: Setting,
+        reply: Reply<State>,
+    },
+    Handover {
+        claim: Handover,
+        reply: Reply<Handed>,
+    },
+    Finish {
+        success: bool,
+        reply: Reply<()>,
+    },
+    Begin {
+        dial: Option<(String, DirectAddress)>,
+        reply: Reply<Waiting>,
+    },
+    Check {
+        generation: Uuid,
+        entry: Entry,
+        reply: Reply<()>,
+    },
+    Pair {
+        generation: Uuid,
+        pairing: Uuid,
+        entry: Entry,
+        reply: Reply<()>,
+    },
+    Settle {
+        pairing: Uuid,
+        saved: bool,
+        reply: Reply<()>,
+    },
+    Sharing {
+        change: SharingChange,
+        reply: Reply<()>,
+    },
 }
+impl Change {
+    /// Whether the asker no longer waits for the answer.
+    fn closed(&self) -> bool {
+        match self {
+            Change::Settings { reply, .. } => reply.is_closed(),
+            Change::Handover { reply, .. } => reply.is_closed(),
+            Change::Begin { reply, .. } => reply.is_closed(),
+            Change::Finish { reply, .. }
+            | Change::Check { reply, .. }
+            | Change::Pair { reply, .. }
+            | Change::Settle { reply, .. }
+            | Change::Sharing { reply, .. } => reply.is_closed(),
+        }
+    }
+}
+/// A command of the access manager.
+pub(crate) struct Command(Change);
 pub(crate) type Sender = mpsc::Sender<Command>;
 
 fn error(e: impl std::fmt::Display) -> String {
@@ -493,212 +553,316 @@ impl<M: MailHandover> Manager<M> {
         direct: &mut Option<DirectListener>,
         mail: &Arc<M>,
     ) {
-        if !cmd.reply.is_closed() {
-            let changed = !matches!(
-                cmd.change,
-                Change::Settings(Action::Read) | Change::Begin { .. } | Change::Check { .. }
-            );
-            let transfer = matches!(&cmd.change, Change::Handover(h) if h.mail_handover==Some(1)
-                && self.owner_for(h).is_ok());
-            let finishing = matches!(cmd.change, Change::Finish(_));
-            let result = if transfer {
-                match mail.freeze().await {
-                    Ok(snapshot) => match self.change(cmd.change, direct).await {
-                        Ok(Reply::Hosts(grants)) => Ok(Reply::Transfer(snapshot, grants)),
-                        other => {
-                            mail.finish_transfer(false);
-                            other
-                        }
-                    },
-                    Err(e) => Err(e),
-                }
-            } else {
-                self.change(cmd.change, direct).await
-            };
-            if finishing {
+        let change = cmd.0;
+        if change.closed() {
+            return;
+        }
+        match change {
+            Change::Settings { setting, reply } => {
+                let changed = !matches!(setting, Setting::Read);
+                let result = self.change_settings(setting, direct).await;
+                self.answer(reply, result, changed, direct, mail);
+            }
+            Change::Handover { claim, reply } => {
+                let result = self.hand_over(claim, direct, mail).await;
+                self.answer(reply, result, true, direct, mail);
+            }
+            Change::Finish { success, reply } => {
+                let result = self.finish(success, direct).await;
                 // A failed confirmation can still leave the new engine holding the lock.
                 mail.finish_transfer(self.secondary());
+                self.answer(reply, result, true, direct, mail);
             }
-            if changed && result.is_ok() {
-                self.sync(direct, mail);
+            Change::Begin { dial, reply } => {
+                let result = self.begin(dial, direct.as_ref());
+                self.answer(reply, result, false, direct, mail);
             }
-            let _ = cmd.reply.send(result);
+            Change::Check {
+                generation,
+                entry,
+                reply,
+            } => {
+                let result = self.check_pairing(generation, entry, None, direct.as_ref());
+                self.answer(reply, result, false, direct, mail);
+            }
+            Change::Pair {
+                generation,
+                pairing,
+                entry,
+                reply,
+            } => {
+                let result = self.check_pairing(generation, entry, Some(pairing), direct.as_ref());
+                self.answer(reply, result, true, direct, mail);
+            }
+            Change::Settle {
+                pairing,
+                saved,
+                reply,
+            } => {
+                let result = self.settle(pairing, saved, direct.as_ref());
+                self.answer(reply, result, true, direct, mail);
+            }
+            Change::Sharing { change, reply } => {
+                let result = self.share(change).await;
+                self.answer(reply, result, true, direct, mail);
+            }
         }
     }
 
-    async fn change(
-        &mut self,
-        change: Change,
-        direct: &mut Option<DirectListener>,
-    ) -> Result<Reply, String> {
-        let managed = self.file.is_some();
-        match change {
-            Change::Handover(claim) => return self.release(claim, direct).await,
-            Change::Finish(success) => return self.finish(success, direct).await,
-            Change::Settle { pairing, saved } => {
-                return self.settle(pairing, saved, direct.as_ref());
-            }
-            Change::Settings(Action::Read) => {}
-            _ if self.secondary() => return Err(primary::SECONDARY.into()),
-            _ => {}
+    /// Sends the answer of a change, after the peers of the mail follow a
+    /// change that succeeded.
+    fn answer<T>(
+        &self,
+        reply: Reply<T>,
+        result: Result<T, String>,
+        changed: bool,
+        direct: &Option<DirectListener>,
+        mail: &Arc<M>,
+    ) {
+        if changed && result.is_ok() {
+            self.sync(direct, mail);
         }
-        // An engine with explicit listeners also keeps its shared
-        // workspaces. The manager waits for the change, so a handover
-        // comes before it or after it.
-        if let Change::Sharing(change) = change {
-            return tokio::task::spawn_blocking(change)
-                .await
-                .map_err(|failure| format!("The change stopped: {failure}"))?
-                .map(|()| Reply::Done);
+        let _ = reply.send(result);
+    }
+
+    /// Refuses a change on a secondary engine.
+    fn primary_only(&self) -> Result<(), String> {
+        if self.secondary() {
+            return Err(primary::SECONDARY.into());
         }
-        if !managed && !matches!(change, Change::Settings(Action::Read)) {
+        Ok(())
+    }
+
+    /// Refuses a change on a secondary engine, and on an engine that the app
+    /// does not manage.
+    fn managed_only(&self) -> Result<(), String> {
+        self.primary_only()?;
+        if self.file.is_none() {
             return Err("This engine is managed outside the app.".into());
         }
-        let persist = match &change {
-            Change::Pair { pairing, .. } => Some(*pairing),
-            _ => None,
-        };
-        match change {
-            Change::Handover(_)
-            | Change::Finish(_)
-            | Change::Settle { .. }
-            | Change::Sharing(_) => unreachable!(),
-            Change::Settings(Action::Read) => {}
-            Change::Settings(Action::Bind { address }) => {
-                let next = address.as_deref().map(listen_address).transpose()?;
-                let current = direct
-                    .as_ref()
-                    .map(|d| d.listener.local_addr())
-                    .transpose()
-                    .map_err(error)?;
-                if current != next || self.problem.is_some() || self.enabled != next.is_some() {
-                    // Only an explicit user change may disable the old
-                    // listener. A handover must never change this file. The
-                    // legacy engine frees its address first, and listens
-                    // again if the change fails, so a failed change takes
-                    // nothing away.
-                    let legacy = timeout(Duration::from_secs(2), self.legacy())
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(|(ep, _)| ep);
-                    if let Some(ep) = &legacy {
-                        settings(ep, Action::Bind { address: None }).await?;
-                    }
-                    let preferred = next.or(self.preferred);
-                    let changed = async {
-                        let listener = match next {
-                            Some(address) => Some(
-                                DirectListener::open(self.root.as_path(), address, true).await?,
-                            ),
-                            None => None,
-                        };
-                        let preference = Preference::Remote {
-                            enabled: next.is_some(),
-                            address: preferred,
-                        };
-                        write(self.file.as_ref().unwrap(), &preference)?;
-                        Ok::<_, String>(listener)
-                    };
-                    let listener = match changed.await {
-                        Ok(listener) => listener,
-                        Err(problem) => {
-                            if let Some(ep) = &legacy {
-                                let address = self.preferred.map(|a| a.to_string());
-                                let _ = settings(ep, Action::Bind { address }).await;
-                            }
-                            return Err(problem);
-                        }
-                    };
-                    self.preferred = preferred;
-                    self.enabled = next.is_some();
-                    self.retry = None;
-                    self.delay = 1;
-                    // End each grant through the connection's own cleanup path.
-                    // A normal engine shutdown instead drains the admin reply.
-                    if let Some(previous) = direct.take() {
-                        let trust = previous.trust.clone();
-                        drop(previous);
-                        *trust.lock().unwrap() = Trust::default();
-                    }
-                    *direct = listener;
-                    self.generation = Uuid::new_v4();
-                    self.problem = None;
-                }
+        Ok(())
+    }
+
+    /// Releases this engine to a newer engine of the profile. A proven claim
+    /// of the mail takes the snapshot of the mail with the release.
+    async fn hand_over(
+        &mut self,
+        claim: Handover,
+        direct: &mut Option<DirectListener>,
+        mail: &Arc<M>,
+    ) -> Result<Handed, String> {
+        let transfer = claim.mail_handover == Some(1) && self.owner_for(&claim).is_ok();
+        if !transfer {
+            return self.release(claim, direct).await;
+        }
+        let snapshot = mail.freeze().await?;
+        match self.release(claim, direct).await {
+            Ok(Handed::Hosts(grants)) => Ok(Handed::Transfer(snapshot, grants)),
+            other => {
+                mail.finish_transfer(false);
+                other
             }
-            Change::Settings(action @ (Action::Update { .. } | Action::Forget { .. })) => {
-                let (id, update) = match action {
-                    Action::Update { id, permissions } => (id, Some(permissions)),
-                    Action::Forget { id } => (id, None),
-                    _ => unreachable!(),
-                };
-                let mut all = entries(direct.as_ref())?;
-                let index = all
-                    .iter()
-                    .position(|e| fingerprint(e).as_ref() == Ok(&id))
-                    .ok_or("Device not found.")?;
-                if let Some(permissions) = &update
-                    && all[index].client_only
-                {
-                    permissions.check_client()?;
-                }
-                let removed = match update {
-                    Some(permissions)
-                        if !permissions.is_empty() || all[index].address.is_some() =>
-                    {
-                        all[index].permissions = permissions;
-                        false
-                    }
-                    _ => {
-                        all.remove(index);
-                        true
-                    }
-                };
-                save(all, direct.as_ref())?;
-                // A removed grant has nothing left to confirm.
-                if removed {
-                    self.unconfirmed.retain(|grant| grant.device != id);
-                }
+        }
+    }
+
+    /// Makes a change of what this computer shares. An engine with explicit
+    /// listeners also keeps its shared workspaces. The manager waits for the
+    /// change, so a handover comes before it or after it.
+    async fn share(&mut self, change: SharingChange) -> Result<(), String> {
+        self.primary_only()?;
+        tokio::task::spawn_blocking(change)
+            .await
+            .map_err(|failure| format!("The change stopped: {failure}"))?
+    }
+
+    /// Changes the settings of remote access, or reads them.
+    async fn change_settings(
+        &mut self,
+        setting: Setting,
+        direct: &mut Option<DirectListener>,
+    ) -> Result<State, String> {
+        if !matches!(setting, Setting::Read) {
+            self.managed_only()?;
+        }
+        match setting {
+            Setting::Read => {}
+            Setting::Bind { address } => self.bind(address, direct).await?,
+            Setting::Update { id, permissions } => {
+                self.edit(id, Some(permissions), direct.as_ref())?;
             }
-            Change::Settings(Action::Route { .. }) => unreachable!(),
-            Change::Route { id, socket, name } => {
+            Setting::Forget { id } => self.edit(id, None, direct.as_ref())?,
+            Setting::Route { id, socket, name } => {
                 let mut all = entries(direct.as_ref())?;
                 set_route(&mut all, &id, socket, name)?;
                 save(all, direct.as_ref())?;
             }
-            Change::Begin { listen } => {
-                let d = direct.as_ref().ok_or("Turn on remote connections first.")?;
-                return Ok(Reply::Ready(Waiting {
-                    address: d.listener.local_addr().map_err(error)?,
-                    incoming: listen.then(|| d.pairing.wait()).transpose()?,
-                    device: d.device.clone(),
-                    generation: self.generation,
-                    closed: d.lifetime.subscribe(),
-                }));
-            }
-            Change::Check { generation, entry }
-            | Change::Pair {
-                generation, entry, ..
-            } => {
-                if self.generation != generation || direct.is_none() {
-                    return Err(EXPIRED.into());
-                }
-                let mut all = entries(direct.as_ref())?;
-                let route = entry.route()?;
-                if all.iter().any(|e| e.certificate == entry.certificate)
-                    || route.is_some_and(|route| taken(&all, None, entry.address, &route))
-                {
-                    return Err("This device or address is already paired. Remove the previous pairing first.".into());
-                }
-                if let Some(pairing) = persist {
-                    let device = fingerprint(&entry)?;
-                    all.push(entry);
-                    save(all, direct.as_ref())?;
-                    self.unconfirmed.push(Unconfirmed { pairing, device });
-                }
-                return Ok(Reply::Done);
-            }
         }
+        self.view(direct)
+    }
+
+    /// Listens on `address`, or on none.
+    async fn bind(
+        &mut self,
+        address: Option<String>,
+        direct: &mut Option<DirectListener>,
+    ) -> Result<(), String> {
+        let next = address.as_deref().map(listen_address).transpose()?;
+        let current = direct
+            .as_ref()
+            .map(|d| d.listener.local_addr())
+            .transpose()
+            .map_err(error)?;
+        if current != next || self.problem.is_some() || self.enabled != next.is_some() {
+            // Only an explicit user change may disable the old
+            // listener. A handover must never change this file. The
+            // legacy engine frees its address first, and listens
+            // again if the change fails, so a failed change takes
+            // nothing away.
+            let legacy = timeout(Duration::from_secs(2), self.legacy())
+                .await
+                .ok()
+                .flatten()
+                .map(|(ep, _)| ep);
+            if let Some(ep) = &legacy {
+                settings(ep, Action::Bind { address: None }).await?;
+            }
+            let preferred = next.or(self.preferred);
+            let changed = async {
+                let listener = match next {
+                    Some(address) => {
+                        Some(DirectListener::open(self.root.as_path(), address, true).await?)
+                    }
+                    None => None,
+                };
+                let preference = Preference::Remote {
+                    enabled: next.is_some(),
+                    address: preferred,
+                };
+                write(self.file.as_ref().unwrap(), &preference)?;
+                Ok::<_, String>(listener)
+            };
+            let listener = match changed.await {
+                Ok(listener) => listener,
+                Err(problem) => {
+                    if let Some(ep) = &legacy {
+                        let address = self.preferred.map(|a| a.to_string());
+                        let _ = settings(ep, Action::Bind { address }).await;
+                    }
+                    return Err(problem);
+                }
+            };
+            self.preferred = preferred;
+            self.enabled = next.is_some();
+            self.retry = None;
+            self.delay = 1;
+            // End each grant through the connection's own cleanup path.
+            // A normal engine shutdown instead drains the admin reply.
+            if let Some(previous) = direct.take() {
+                let trust = previous.trust.clone();
+                drop(previous);
+                *trust.lock().unwrap() = Trust::default();
+            }
+            *direct = listener;
+            self.generation = Uuid::new_v4();
+            self.problem = None;
+        }
+        Ok(())
+    }
+
+    /// Gives the paired device `id` new permissions, or forgets it.
+    fn edit(
+        &mut self,
+        id: String,
+        update: Option<Permissions>,
+        direct: Option<&DirectListener>,
+    ) -> Result<(), String> {
+        let mut all = entries(direct)?;
+        let index = all
+            .iter()
+            .position(|e| fingerprint(e).as_ref() == Ok(&id))
+            .ok_or("Device not found.")?;
+        if let Some(permissions) = &update
+            && all[index].client_only
+        {
+            permissions.check_client()?;
+        }
+        let removed = match update {
+            Some(permissions) if !permissions.is_empty() || all[index].address.is_some() => {
+                all[index].permissions = permissions;
+                false
+            }
+            _ => {
+                all.remove(index);
+                true
+            }
+        };
+        save(all, direct)?;
+        // A removed grant has nothing left to confirm.
+        if removed {
+            self.unconfirmed.retain(|grant| grant.device != id);
+        }
+        Ok(())
+    }
+
+    /// Starts a pairing: the listener of this engine, and the connection of
+    /// the other device that it waits for, or the device to dial.
+    fn begin(
+        &self,
+        dial: Option<(String, DirectAddress)>,
+        direct: Option<&DirectListener>,
+    ) -> Result<Waiting, String> {
+        self.managed_only()?;
+        let d = direct.ok_or("Turn on remote connections first.")?;
+        let address = d.listener.local_addr().map_err(error)?;
+        let contact = match dial {
+            None => Contact::Incoming(d.pairing.wait()?),
+            Some((name, address)) => Contact::Dial { name, address },
+        };
+        Ok(Waiting {
+            address,
+            contact,
+            device: d.device.clone(),
+            generation: self.generation,
+            closed: d.lifetime.subscribe(),
+        })
+    }
+
+    /// Checks the device of a pairing of this generation. With `pairing`, it
+    /// saves its grant, which stays unconfirmed until the other engine saved
+    /// its own.
+    fn check_pairing(
+        &mut self,
+        generation: Uuid,
+        entry: Entry,
+        pairing: Option<Uuid>,
+        direct: Option<&DirectListener>,
+    ) -> Result<(), String> {
+        self.managed_only()?;
+        if self.generation != generation || direct.is_none() {
+            return Err(EXPIRED.into());
+        }
+        let mut all = entries(direct)?;
+        let route = entry.route()?;
+        if all.iter().any(|e| e.certificate == entry.certificate)
+            || route.is_some_and(|route| taken(&all, None, entry.address, &route))
+        {
+            return Err(
+                "This device or address is already paired. Remove the previous pairing first."
+                    .into(),
+            );
+        }
+        if let Some(pairing) = pairing {
+            let device = fingerprint(&entry)?;
+            all.push(entry);
+            save(all, direct)?;
+            self.unconfirmed.push(Unconfirmed { pairing, device });
+        }
+        Ok(())
+    }
+
+    /// The settings of remote access and the paired devices.
+    fn view(&self, direct: &Option<DirectListener>) -> Result<State, String> {
+        let managed = self.file.is_some();
         let devices = entries(direct.as_ref()).and_then(|items| {
             items
                 .into_iter()
@@ -717,7 +881,7 @@ impl<M: MailHandover> Manager<M> {
             .problem
             .clone()
             .or_else(|| devices.as_ref().err().cloned());
-        Ok(Reply::View(State {
+        Ok(State {
             enabled: Some(self.enabled),
             retrying: self.retry.is_some(),
             version: Some(crate::ENGINE_VERSION.to_owned()),
@@ -735,7 +899,7 @@ impl<M: MailHandover> Manager<M> {
             addresses: addresses(),
             managed: managed && !self.secondary(),
             problem,
-        }))
+        })
     }
 
     // Each pairing settles once: the other engine saved its grant, or the
@@ -746,19 +910,15 @@ impl<M: MailHandover> Manager<M> {
         pairing: Uuid,
         saved: bool,
         direct: Option<&DirectListener>,
-    ) -> Result<Reply, String> {
+    ) -> Result<(), String> {
         let Some(index) = self.unconfirmed.iter().position(|g| g.pairing == pairing) else {
-            return if saved {
-                Err(EXPIRED.into())
-            } else {
-                Ok(Reply::Done)
-            };
+            return if saved { Err(EXPIRED.into()) } else { Ok(()) };
         };
         if !saved {
             revoke(&[self.unconfirmed[index].device.as_str()], direct)?;
         }
         self.unconfirmed.remove(index);
-        Ok(Reply::Done)
+        Ok(())
     }
 
     // Remove every unconfirmed grant, whatever edit it got.
@@ -870,21 +1030,18 @@ fn save_with(
     Ok(())
 }
 
-async fn dispatch(tx: &Sender, change: Change) -> Result<Reply, String> {
-    let (send, receive) = oneshot::channel();
-    tx.send(Command {
-        change,
-        reply: send,
-    })
-    .await
-    .map_err(|_| STOPPED)?;
+/// Sends the change that `change` makes with the sender of its answer to the
+/// manager, and waits for the answer.
+async fn ask<T>(tx: &Sender, change: impl FnOnce(Reply<T>) -> Change) -> Result<T, String> {
+    let (reply, receive) = oneshot::channel();
+    tx.send(Command(change(reply))).await.map_err(|_| STOPPED)?;
     receive.await.map_err(|_| STOPPED)?
 }
 
 /// Makes a change of what this computer shares on the primary engine, in
 /// the order of its handovers. A secondary engine refuses it.
 pub(crate) async fn on_owner(tx: &Sender, change: SharingChange) -> Result<(), String> {
-    dispatch(tx, Change::Sharing(change)).await.map(drop)
+    ask(tx, |reply| Change::Sharing { change, reply }).await
 }
 
 async fn send<S: AsyncRead + AsyncWrite + Unpin>(
@@ -910,28 +1067,19 @@ async fn read<S: AsyncRead + AsyncWrite + Unpin, T: DeserializeOwned>(
 async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     tx: &Sender,
-    target: Option<(String, DirectAddress)>,
+    dial: Option<(String, DirectAddress)>,
 ) -> Result<(), String> {
-    let Reply::Ready(Waiting {
-        incoming,
+    let Waiting {
+        contact,
         device,
         generation,
         mut closed,
         address,
-    }) = dispatch(
-        tx,
-        Change::Begin {
-            listen: target.is_none(),
-        },
-    )
-    .await?
-    else {
-        unreachable!()
-    };
+    } = ask(tx, |reply| Change::Begin { dial, reply }).await?;
     let establish = async {
         let handshake = Duration::from_secs(10);
-        let (mut connection, alias) = match (incoming, target) {
-            (Some(incoming), None) => {
+        let (mut connection, alias) = match contact {
+            Contact::Incoming(incoming) => {
                 let stream = tokio::select! {
                     result=timeout(WAIT,incoming)=>result.map_err(|_|EXPIRED)?.map_err(|_|EXPIRED)?,
                     _=ws.next()=>return Err(EXPIRED.to_string()),
@@ -943,13 +1091,15 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
                     None,
                 )
             }
-            (None, Some((name, remote))) => {
+            Contact::Dial {
+                name,
+                address: remote,
+            } => {
                 if name.trim().is_empty() || name.chars().count() > 64 {
                     return Err("Use a name of 1 to 64 characters.".to_string());
                 }
                 (timeout(handshake,pairing::Pair::dial(&device,address,remote)).await.map_err(|_|"Cannot connect. Check the address and open pairing on the other device.")??,Some(name.trim().to_string()))
             }
-            _ => unreachable!(),
         };
         let mut entry = Entry {
             client_only: connection.prompt.client_only,
@@ -959,13 +1109,12 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
             address: connection.address,
             name_route: connection.route.clone(),
         };
-        dispatch(
-            tx,
-            Change::Check {
-                generation,
-                entry: entry.clone(),
-            },
-        )
+        let checked = entry.clone();
+        ask(tx, |reply| Change::Check {
+            generation,
+            entry: checked,
+            reply,
+        })
         .await?;
         send(ws, &Ok::<_, String>(&connection.prompt)).await?;
         timeout(REVIEW, async {
@@ -991,14 +1140,12 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
     // The commit point is after both owners accepted. Roll back this grant
     // if the other engine fails to save.
     let pairing = Uuid::new_v4();
-    dispatch(
-        tx,
-        Change::Pair {
-            generation,
-            pairing,
-            entry,
-        },
-    )
+    ask(tx, |reply| Change::Pair {
+        generation,
+        pairing,
+        entry,
+        reply,
+    })
     .await?;
     let result = tokio::select! {
         biased;
@@ -1006,7 +1153,12 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
         result=timeout(Duration::from_secs(5),connection.saved())=>result.unwrap_or_else(|_|Err(EXPIRED.into())),
     };
     let saved = result.is_ok();
-    dispatch(tx, Change::Settle { pairing, saved }).await?;
+    ask(tx, |reply| Change::Settle {
+        pairing,
+        saved,
+        reply,
+    })
+    .await?;
     result
 }
 pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
@@ -1018,25 +1170,28 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     match timeout(Duration::from_secs(5), read(&mut ws)).await {
         Ok(Ok(Local::Handover(claim))) => {
             let deadline = tokio::time::Instant::now() + primary::DEADLINE;
-            let Ok(reply) = dispatch(tx, Change::Handover(claim)).await else {
+            let Ok(handed) = ask(tx, |reply| Change::Handover { claim, reply }).await else {
                 return;
             };
-            let transfer = matches!(reply, Reply::Transfer(..));
+            let transfer = matches!(handed, Handed::Transfer(..));
             let result = tokio::time::timeout_at(deadline, async {
-                match reply {
-                    Reply::Released(listening) => send(&mut ws, &listening).await?,
-                    Reply::Hosts(grants) => send(&mut ws, &grants).await?,
-                    Reply::Transfer(snapshot, grants) => {
+                match handed {
+                    Handed::Released(listening) => send(&mut ws, &listening).await?,
+                    Handed::Hosts(grants) => send(&mut ws, &grants).await?,
+                    Handed::Transfer(snapshot, grants) => {
                         ws.send(Message::text(snapshot)).await.map_err(error)?;
                         send(&mut ws, &grants).await?
                     }
-                    _ => return Err("Invalid handover.".into()),
                 }
                 read::<_, bool>(&mut ws).await
             })
             .await;
             let accepted = matches!(result, Ok(Ok(true)));
-            if dispatch(tx, Change::Finish(accepted)).await.is_ok() && transfer && accepted {
+            let finish = |reply| Change::Finish {
+                success: accepted,
+                reply,
+            };
+            if ask(tx, finish).await.is_ok() && transfer && accepted {
                 let _ = send(&mut ws, &true).await;
             }
         }
@@ -1047,17 +1202,17 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         }
         Ok(Ok(Local::Settings(action))) => {
             let discover = matches!(action, Action::Read);
-            let change = match action {
+            let setting = match action {
+                Action::Read => Ok(Setting::Read),
+                Action::Bind { address } => Ok(Setting::Bind { address }),
+                Action::Forget { id } => Ok(Setting::Forget { id }),
+                Action::Update { id, permissions } => Ok(Setting::Update { id, permissions }),
                 Action::Route { id, address } => resolve_route(&address)
                     .await
-                    .map(|(socket, name)| Change::Route { id, socket, name }),
-                action => Ok(Change::Settings(action)),
+                    .map(|(socket, name)| Setting::Route { id, socket, name }),
             };
-            let mut result = match change {
-                Ok(change) => dispatch(tx, change).await.map(|r| match r {
-                    Reply::View(state) => state,
-                    _ => unreachable!(),
-                }),
+            let mut result = match setting {
+                Ok(setting) => ask(tx, |reply| Change::Settings { setting, reply }).await,
                 Err(e) => Err(e),
             };
             if let Ok(state) = &mut result {
@@ -1065,13 +1220,12 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             }
             let _ = send(&mut ws, &result).await;
         }
-        Ok(Ok(action)) => {
-            let target = match action {
-                Local::Dial { name, address } => Some((name, address)),
-                Local::Listen => None,
-                Local::Settings(_) | Local::Sharing(_) | Local::Handover(_) => unreachable!(),
-            };
-            let result = pair_device(&mut ws, tx, target).await;
+        Ok(Ok(Local::Listen)) => {
+            let result = pair_device(&mut ws, tx, None).await;
+            let _ = send(&mut ws, &result).await;
+        }
+        Ok(Ok(Local::Dial { name, address })) => {
+            let result = pair_device(&mut ws, tx, Some((name, address))).await;
             let _ = send(&mut ws, &result).await;
         }
         _ => {}
