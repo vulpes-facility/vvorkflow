@@ -211,6 +211,9 @@ Protocol 21 lets the app core keep the last display values in the base engine.
    A value above the [limits](limits.md#desktop-display-values) fails with `tooLarge` and leaves the last answer in place.
 6. Display values grant no access.\
    Each action MUST check its current target, permissions and ownership again.
+7. After `hello`, a local workbench of a desktop profile receives `engine.retired` with empty params once when its engine becomes secondary and the transfer is final.\
+   A workbench that connects to a retired engine receives the event after `hello`.\
+   The engine MUST NOT send it to a remote connection or while it can still take back the primary role.
 
 The store and its tests are in `crates/vvorkflow-server/src/display.rs`.\
 The endpoint tests are in `crates/vvorkflow-server/tests/server.rs` and `crates/vvorkflow-server/tests/managed_access.rs`.

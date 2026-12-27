@@ -1107,6 +1107,24 @@
       "description": "A message that the engine sends without a request, to the clients that\nwatch its subject, as a text frame. The app core also sends\n`connection.closed` to the web UI; the engine never sends it.",
       "oneOf": [
         {
+          "description": "A newer primary took over this profile. Local workbenches only.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "engine.retired"
+            },
+            "params": {
+              "description": "The answer of a request that has no value.",
+              "type": "object"
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
           "description": "The size of a session changed. The output after it is for this size.",
           "type": "object",
           "properties": {

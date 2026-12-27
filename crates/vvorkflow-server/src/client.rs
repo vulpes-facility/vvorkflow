@@ -249,6 +249,7 @@ enum Target {
         endpoint: Endpoint,
         program: Box<dyn Fn() -> Command + Send + Sync>,
         workbench: bool,
+        can_start: fn() -> bool,
     },
     /// The engine of another version on this computer, which the client
     /// never starts, and uses only for its sessions. With no scope, the
@@ -317,6 +318,7 @@ impl EngineClient {
                 endpoint,
                 program: Box::new(program),
                 workbench: false,
+                can_start: || true,
             },
             Arc::default(),
         )

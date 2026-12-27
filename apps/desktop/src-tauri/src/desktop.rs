@@ -1,6 +1,7 @@
 mod about;
 mod access;
 mod agent_home;
+mod base;
 mod browser;
 mod document;
 mod dropped;
@@ -105,11 +106,14 @@ fn engine_client(
     let endpoint = Endpoint::of_user().map_err(refused)?;
     let program = engine_file::program()
         .map_err(|error| refused(format!("The app cannot find its own folder: {error}.")))?;
-    Ok(Arc::new(EngineRouter::new(endpoint, move || {
-        let mut command = vvorkflow_engine::process::helper(&program);
-        command.arg("--app-settings").arg(&settings);
-        command
-    })))
+    Ok(Arc::new(
+        EngineRouter::new(endpoint, move || {
+            let mut command = vvorkflow_engine::process::helper(&program);
+            command.arg("--app-settings").arg(&settings);
+            command
+        })
+        .start_when(base::can_start),
+    ))
 }
 
 /// Sends one request of the web UI to its engine, with an id: a request for a
@@ -141,6 +145,9 @@ async fn request(
         vvorkflow_engine::input_trace::mark_base64("app", &write.data);
     }
     let (router, current) = views.route(window.label())?;
+    if router.is_local() {
+        views.base.pause(false);
+    }
     views
         .check_workspace_write(window.label(), current.as_deref(), &request)
         .await?;
@@ -289,7 +296,7 @@ async fn sync_mail(app: AppHandle) {
     if let Ok(targets) =
         tauri::async_runtime::spawn_blocking(move || handle.state::<Engines>().mail_targets()).await
     {
-        // The local daemon need not be running when the window is remote.
+        // The base may still be starting or recovering.
         let _ = vvorkflow_server::configure_connections(&endpoint, targets).await;
     }
 }
@@ -519,12 +526,11 @@ async fn router_of(
 
 /// Starts the local engine, which no window uses
 /// (`docs/architecture/workbench.md`, "Workspaces view"): the window that
-/// asks stays on its engine, and the engine stops at the end of its idle
-/// time when no window comes to it.
+/// asks stays on its engine.
 #[tauri::command]
 async fn start_local_engine(views: State<'_, Workbenches>) -> Result<(), EngineError> {
     use vvorkflow_protocol::{Hello, PROTOCOL_VERSION};
-    let router = engine_client(None, views.settings.clone())?;
+    let router = views.base.router()?;
     router
         .request(Request::Hello(Hello {
             protocol: PROTOCOL_VERSION,
@@ -1100,6 +1106,8 @@ pub fn run() {
             workspace_list::probe_local_workspaces,
             workspace_list::forget_workspace,
             remove_engine,
+            base::bootstrap,
+            base::remember_layout,
             read_settings,
             write_settings,
             browser_open,
@@ -1176,8 +1184,10 @@ pub fn run() {
                     .with_notice(move |writer| workbenches::settings_changed(&windows, writer)),
             );
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
-            app.manage(engine_client(None, config.join("settings.json")));
-            app.manage(Workbenches::new(config.join("settings.json")));
+            let views = Workbenches::new(config.join("settings.json"));
+            // Start independently of the first window's credential lookup.
+            views.base.start(&views.settings);
+            app.manage(views);
             {
                 use crate::remote_copies::{Limits, RemoteCopies, SystemClock, provenance};
                 app.manage(RemoteCopies::new(

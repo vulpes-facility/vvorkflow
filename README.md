@@ -34,6 +34,8 @@ pnpm dev
 ```
 
 `pnpm dev` builds the engine process, `vvorkflow-server`, and opens the desktop app in a Tauri window.\
+The app connects to its local engine even when all workspaces are remote.\
+Closing the last window releases that connection.\
 The local engine waits 5 minutes after its last client disconnects and all terminal sessions end.\
 To skip this wait, turn on **Settings → Engine → Stop the local engine when idle**.\
 A running terminal keeps the engine alive even after you close the app.\

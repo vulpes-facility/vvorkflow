@@ -93,6 +93,7 @@ struct Id {
 
 /// The things that one connection shares with the engine.
 pub(crate) struct Shared {
+    pub(crate) retired: tokio::sync::watch::Sender<bool>,
     pub(crate) endpoint: crate::Endpoint,
     pub(crate) display: Arc<Mutex<crate::display::Store>>,
     pub(crate) profile: Option<Arc<crate::access::Profile>>,
@@ -130,6 +131,7 @@ impl Drop for Shared {
 /// The sessions that one connection attached to, and the signal that one of
 /// them, or a watched worktree, has something for it.
 struct Attached {
+    local_workbench: bool,
     router: Option<Arc<crate::router::SessionRouter>>,
     client: ClientId,
     /// The device fingerprint, or one shared scope for legacy token clients.
@@ -596,6 +598,7 @@ where
         ))
     });
     let attached = Arc::new(Attached {
+        local_workbench: workbench && matches!(origin, Origin::Local) && shared.profile.is_some(),
         router,
         client,
         remote: match &origin {
@@ -716,6 +719,8 @@ async fn read<S>(
     let workspace = Arc::new(Mutex::new(vvorkflow_engine::WorkspaceWatch::default()));
     let changed = Arc::new(Notify::new());
     let mut watching_workspace = false;
+    let mut retired = shared.retired.subscribe();
+    let mut announced = false;
     // Earlier protocol 12 clients do not echo the version they opened.
     let last_open = Arc::new(Mutex::new(None::<(String, Option<String>)>));
     let mut routing = attached
@@ -735,6 +740,12 @@ async fn read<S>(
             },
             Some((id, request)) = crate::router::Routing::unrouted(&mut routing) => {
                 (id, request, true)
+            }
+            () = async { drop(retired.wait_for(|done| *done).await) },
+                if attached.local_workbench && !announced && greeted.load(Ordering::Acquire) => {
+                announced = true;
+                if send.send(event(Event::EngineRetired(Done {}))).await.is_err() { return; }
+                continue;
             }
             () = changed.notified(), if watching_workspace => {
                 watching_workspace = false;

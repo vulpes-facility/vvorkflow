@@ -658,6 +658,16 @@ export const protocol = z.object({
       const schemas = [
         z
           .object({
+            event: z.literal('engine.retired'),
+            params: z
+              .record(z.string(), z.any())
+              .describe('The answer of a request that has no value.'),
+          })
+          .describe(
+            'A newer primary took over this profile. Local workbenches only.',
+          ),
+        z
+          .object({
             event: z.literal('session.resized'),
             params: z.object({
               columns: z.number().int().gte(0).lte(65535),

@@ -1343,6 +1343,9 @@ pub struct ForgetWorkspace {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", content = "params")]
 pub enum Event {
+    /// A newer primary took over this profile. Local workbenches only.
+    #[serde(rename = "engine.retired")]
+    EngineRetired(Done),
     /// The size of a session changed. The output after it is for this size.
     #[serde(rename = "session.resized")]
     SessionResized(SessionResized),

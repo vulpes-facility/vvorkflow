@@ -391,10 +391,21 @@ async fn stop_engines(app: &AppHandle, engines: &[LocalEngine]) -> Result<(), En
             true
         }
     };
+    let views = app.state::<workbenches::Workbenches>();
+    let local = Endpoint::of_user().ok();
     for engine in engines {
+        let base = local
+            .as_ref()
+            .is_some_and(|ep| ep.name() == engine.endpoint.name());
+        if base {
+            views.base.pause(true);
+        }
         if let Err(error) = engine.stop(force).await
             && engine.endpoint.is_running().unwrap_or(false)
         {
+            if base {
+                views.base.pause(false);
+            }
             return Err(error);
         }
     }

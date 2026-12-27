@@ -76,7 +76,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
 7. At start, the current workspace is the workspace of the folder of the command line, or else the last current workspace of the engine.\
    The folders of the command line open on the local engine, also when the first window was last on a remote engine.\
    With no folders, the first window opens on the engine that a window moved to last, or on the local engine when remote connections are off or that engine is gone.\
-   A saved engine that does not answer, or whose credential the app cannot read, stays the engine of the window, which shows the error, and the local engine does not start.\
+   A saved engine that does not answer, or whose credential the app cannot read, stays the engine of the window, which shows the error.\
+   The [base connection](engine.md#desktop-base-engine) starts independently.\
    The folder of the command line MUST open with no other answer of the engine before it, so a failure of `workspace.recent` never drops it, and a failure of its open shows with the folder.\
    A failure of the reopen of the last workspace shows in the status bar with **Retry**, and the window shows Welcome.\
    The Welcome tab lists the recent workspaces of the engine, and the projects of the root.
