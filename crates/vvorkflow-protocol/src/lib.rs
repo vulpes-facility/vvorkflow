@@ -15,7 +15,7 @@ pub const PAIRING_PRESETS: &str = include_str!("../pairing-presets.json");
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 20;
+pub const PROTOCOL_VERSION: u32 = 21;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -39,6 +39,10 @@ pub enum Request {
     /// Answers a [`Repository`].
     #[serde(rename = "folder.open")]
     OpenFolder(OpenFolder),
+    /// Reads the folders of one folder for the folder picker of a window on
+    /// another computer. Answers a [`FolderListing`]. Since protocol 21.
+    #[serde(rename = "folder.browse")]
+    BrowseFolder(BrowseFolder),
     /// Answers each [`DirectoryEntry`] of the folder.
     #[serde(rename = "directory.list")]
     ListDirectory(ListDirectory),
@@ -281,6 +285,8 @@ pub enum Response {
     Projects(Vec<Project>),
     Project(Project),
     Repository(Repository),
+    // Each of its fields but two is required, and no other answer has them.
+    FolderListing(FolderListing),
     Entries(Vec<DirectoryEntry>),
     Entry(ResolvedEntry),
     Located(Located),
@@ -409,6 +415,66 @@ pub struct OpenFolder {
     /// Exact linked worktree paths approved for this project.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approved: Vec<String>,
+}
+
+/// Reads one folder of the computer of the engine for the folder picker of
+/// a window on another computer (`docs/architecture/peers.md`, "Remote
+/// engine", rule 5): its folders, and never its files. The client never
+/// splits or joins a path of the engine computer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseFolder {
+    /// The absolute path of the folder, as a [`FolderListing`] gave it or as
+    /// the user typed it, or none for the projects root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// One name of a folder in `path`, which the engine joins to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child: Option<String>,
+}
+
+/// One folder for the folder picker, as the device of the request reaches
+/// it (`docs/architecture/peers.md`, "Remote engine", rule 5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderListing {
+    /// The real path of the folder, in the form for a person: on Windows the
+    /// plain form, without `\\?\`, when it names the same folder.
+    pub path: String,
+    /// The path of the folder that holds it, in the same form, when the
+    /// device reaches that folder too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Its folders that the device reaches, by name.
+    pub folders: Vec<FolderRow>,
+    /// The folder has more folders than `folders` has: the user can still
+    /// type the path of one.
+    pub truncated: bool,
+    /// The device can open the folder as a workspace.
+    pub can_open: bool,
+    /// An open of the folder from the picker shares it with each device that
+    /// reads the files of this engine.
+    pub shares_on_open: bool,
+    /// The identity of the folder that this read read, when it can open, so
+    /// that an open of the picker opens this folder and no other one at the
+    /// same path. It grants nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_version: Option<String>,
+    /// Why the folder cannot open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// A folder in a [`FolderListing`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRow {
+    pub name: String,
+    /// The path of the listing with the name after it, which the engine
+    /// joins with no lookup, in the form of [`FolderListing::path`].
+    pub path: String,
+    /// The entry is a link to a folder, which a browse follows.
+    pub link: bool,
 }
 
 /// A repository and its worktrees, or a plain folder as one worktree.
@@ -2078,6 +2144,9 @@ pub fn schema() -> schemars::Schema {
         project: Project,
         open_folder: OpenFolder,
         repository: Repository,
+        browse_folder: BrowseFolder,
+        folder_listing: FolderListing,
+        folder_row: FolderRow,
         list_directory: ListDirectory,
         directory_entry: DirectoryEntry,
         resolve_entry: ResolveEntry,
@@ -2195,6 +2264,51 @@ mod tests {
         ] {
             let response = Response::Located(Located { located });
             assert_eq!(serde_json::to_value(&response).unwrap(), value);
+            assert_eq!(serde_json::from_value::<Response>(value).unwrap(), response);
+        }
+    }
+
+    /// A folder of the picker reads back as itself, also an empty one, and
+    /// a browse of the projects root sends no path.
+    #[test]
+    fn a_folder_listing_reads_back_as_itself() {
+        let request: Request =
+            serde_json::from_value(json!({"method": "folder.browse", "params": {}})).unwrap();
+        assert!(matches!(
+            request,
+            Request::BrowseFolder(BrowseFolder {
+                path: None,
+                child: None
+            })
+        ));
+        for listing in [
+            FolderListing {
+                path: "/srv".into(),
+                parent: Some("/".into()),
+                folders: vec![FolderRow {
+                    name: "ci".into(),
+                    path: "/srv/ci".into(),
+                    link: true,
+                }],
+                truncated: true,
+                can_open: true,
+                shares_on_open: true,
+                folder_version: Some("1:2".into()),
+                reason: None,
+            },
+            FolderListing {
+                path: "/".into(),
+                parent: None,
+                folders: Vec::new(),
+                truncated: false,
+                can_open: false,
+                shares_on_open: false,
+                folder_version: None,
+                reason: Some("Hidden.".into()),
+            },
+        ] {
+            let response = Response::FolderListing(listing);
+            let value = serde_json::to_value(&response).unwrap();
             assert_eq!(serde_json::from_value::<Response>(value).unwrap(), response);
         }
     }

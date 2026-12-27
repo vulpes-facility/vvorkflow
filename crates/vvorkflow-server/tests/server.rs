@@ -1571,6 +1571,40 @@ async fn a_remote_client_needs_the_token() {
     server.await.unwrap().unwrap();
 }
 
+/// A client with the token can already run each command on the engine
+/// computer, so the folder picker reads each folder of it for that client,
+/// but not the private folder of the projects root.
+#[tokio::test]
+async fn a_client_with_the_token_browses_each_folder_but_the_private_one() {
+    let place = place();
+    let outside = place.root.parent().unwrap().join("outside");
+    std::fs::create_dir_all(outside.join("inner")).unwrap();
+    std::fs::create_dir_all(place.root.join(".vvorkflow")).unwrap();
+    let (server, port) = start_remote(&place, limits()).await;
+    let header = format!("Bearer {TOKEN}");
+    let mut remote = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut remote,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+
+    let browse = json!({"path": outside.to_string_lossy()});
+    let listing = request(&mut remote, 2, "folder.browse", browse).await;
+    let listing = &listing["result"];
+    assert_eq!(listing["folders"][0]["name"], "inner", "{listing}");
+    assert_eq!(listing["canOpen"], true, "{listing}");
+    assert_eq!(listing["sharesOnOpen"], true, "{listing}");
+    let browse = json!({"path": place.root.to_string_lossy(), "child": ".vvorkflow"});
+    let refused = request(&mut remote, 3, "folder.browse", browse).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+
+    request(&mut remote, 4, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
 /// A remote client opens and reaches only the folders in the projects root,
 /// also after a symbolic link, and also when a local client opened the
 /// folder outside it.

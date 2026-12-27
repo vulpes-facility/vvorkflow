@@ -488,6 +488,26 @@
         "contains"
       ]
     },
+    "browse_folder": {
+      "description": "Reads one folder of the computer of the engine for the folder picker of\na window on another computer (`docs/architecture/peers.md`, \"Remote\nengine\", rule 5): its folders, and never its files. The client never\nsplits or joins a path of the engine computer.",
+      "type": "object",
+      "properties": {
+        "child": {
+          "description": "One name of a folder in `path`, which the engine joins to it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "changed_path": {
       "description": "A path with a git status, relative to its worktree, with `/` between the\nnames. A folder that git reports as a whole, such as an ignored or an\nuntracked folder, ends with `/`.",
       "type": "object",
@@ -1342,6 +1362,104 @@
       },
       "required": [
         "version"
+      ]
+    },
+    "folder_listing": {
+      "description": "One folder for the folder picker, as the device of the request reaches\nit (`docs/architecture/peers.md`, \"Remote engine\", rule 5).",
+      "type": "object",
+      "properties": {
+        "canOpen": {
+          "description": "The device can open the folder as a workspace.",
+          "type": "boolean"
+        },
+        "folderVersion": {
+          "description": "The identity of the folder that this read read, when it can open, so\nthat an open of the picker opens this folder and no other one at the\nsame path. It grants nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "folders": {
+          "description": "Its folders that the device reaches, by name.",
+          "type": "array",
+          "items": {
+            "description": "A folder in a [`FolderListing`].",
+            "type": "object",
+            "properties": {
+              "link": {
+                "description": "The entry is a link to a folder, which a browse follows.",
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "description": "The path of the listing with the name after it, which the engine\njoins with no lookup, in the form of [`FolderListing::path`].",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "path",
+              "link"
+            ]
+          }
+        },
+        "parent": {
+          "description": "The path of the folder that holds it, in the same form, when the\ndevice reaches that folder too.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The real path of the folder, in the form for a person: on Windows the\nplain form, without `\\\\?\\`, when it names the same folder.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the folder cannot open.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sharesOnOpen": {
+          "description": "An open of the folder from the picker shares it with each device that\nreads the files of this engine.",
+          "type": "boolean"
+        },
+        "truncated": {
+          "description": "The folder has more folders than `folders` has: the user can still\ntype the path of one.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "folders",
+        "truncated",
+        "canOpen",
+        "sharesOnOpen"
+      ]
+    },
+    "folder_row": {
+      "description": "A folder in a [`FolderListing`].",
+      "type": "object",
+      "properties": {
+        "link": {
+          "description": "The entry is a link to a folder, which a browse follows.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "The path of the listing with the name after it, which the engine\njoins with no lookup, in the form of [`FolderListing::path`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "link"
       ]
     },
     "forget_workspace": {
@@ -3145,6 +3263,40 @@
               "required": [
                 "path"
               ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Reads the folders of one folder for the folder picker of a window on\nanother computer. Answers a [`FolderListing`]. Since protocol 21.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "folder.browse"
+            },
+            "params": {
+              "description": "Reads one folder of the computer of the engine for the folder picker of\na window on another computer (`docs/architecture/peers.md`, \"Remote\nengine\", rule 5): its folders, and never its files. The client never\nsplits or joins a path of the engine computer.",
+              "type": "object",
+              "properties": {
+                "child": {
+                  "description": "One name of a folder in `path`, which the engine joins to it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "description": "The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
             }
           },
           "required": [
@@ -6313,6 +6465,9 @@
     "project",
     "open_folder",
     "repository",
+    "browse_folder",
+    "folder_listing",
+    "folder_row",
     "list_directory",
     "directory_entry",
     "resolve_entry",
@@ -6391,5 +6546,5 @@
     "watch_ide",
     "engine_error"
   ],
-  "x-protocol-version": 20
+  "x-protocol-version": 21
 }
