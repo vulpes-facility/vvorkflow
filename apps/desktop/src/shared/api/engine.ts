@@ -269,8 +269,15 @@ export type RemoteEngine = z.infer<typeof remoteEngine>
 /** The remote engines, and the one that the app uses: `null` for the local engine. */
 export type EngineList = z.infer<typeof engineList>
 
-/** Calls a command of the app core, and parses its value. */
-async function command<T>(
+/**
+ * Calls a command of the app core, and parses its value, because a value
+ * from another process can be wrong.
+ *
+ * @throws {EngineRequestError} With the code of the refusal of the app core,
+ *   or with `invalidResponse` when the refusal or the value does not match
+ *   the protocol.
+ */
+export async function command<T>(
   name: string,
   args: Record<string, unknown>,
   value: z.ZodType<T>,
@@ -607,11 +614,7 @@ export async function engineDrafts(id: string): Promise<number> {
  *   password; `failedPrecondition` when the system opens nothing.
  */
 export async function openLink(url: string): Promise<void> {
-  try {
-    await invoke('open_link', { url })
-  } catch (thrown) {
-    throw refusal(thrown)
-  }
+  await command('open_link', { url }, z.unknown())
 }
 
 /**
@@ -736,16 +739,25 @@ export function listDirectory(
   return request('directory.list', { worktree, path })
 }
 
+/**
+ * Reads a PDF document of an open worktree, or an Office document that the
+ * app core converts to PDF.
+ *
+ * @throws {EngineRequestError} With the code of the app core or of the
+ *   engine, such as `notFound`, `invalidArgument` for a type with no
+ *   preview, or `tooLarge` for a document of more than 64 MiB.
+ */
 export async function readDocument(
   worktree: string,
   path: string,
 ): Promise<Uint8Array> {
-  try {
-    const bytes = await invoke<ArrayBuffer>('read_document', { worktree, path })
-    return new Uint8Array(bytes)
-  } catch (reason) {
-    throw new Error(errorText(reason), { cause: reason })
-  }
+  return new Uint8Array(
+    await command(
+      'read_document',
+      { worktree, path },
+      z.instanceof(ArrayBuffer),
+    ),
+  )
 }
 
 /**

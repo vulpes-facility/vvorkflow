@@ -1,5 +1,5 @@
-import { invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
+import { command } from './engine'
 
 const inventory = z.object({
   files: z.array(z.string()),
@@ -34,15 +34,13 @@ const pagerHooks = z.enum([
 ])
 
 export const agentHome = {
-  pagerHooks: async () => pagerHooks.parse(await invoke('pager_hooks')),
-  statusLine: async (enabled?: boolean) =>
-    statusLine.parse(
-      await invoke('claude_status_line', { enabled: enabled ?? null }),
-    ),
-  checkInstall: async (command: string) => {
-    z.null().parse(await invoke('check_mail_plugin', { command }))
+  pagerHooks: () => command('pager_hooks', {}, pagerHooks),
+  statusLine: (enabled?: boolean) =>
+    command('claude_status_line', { enabled: enabled ?? null }, statusLine),
+  checkInstall: async (harness: string) => {
+    await command('check_mail_plugin', { command: harness }, z.null())
   },
-  list: async () => inventory.parse(await invoke('agent_home')),
-  read: async (label: string) =>
-    z.string().parse(await invoke('read_agent_instruction', { label })),
+  list: () => command('agent_home', {}, inventory),
+  read: (label: string) =>
+    command('read_agent_instruction', { label }, z.string()),
 }

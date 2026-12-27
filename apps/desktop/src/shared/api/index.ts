@@ -27,6 +27,7 @@ export {
   addEngine,
   authorizeEngine,
   checkUpdate,
+  command,
   aboutApp,
   type AppAbout,
   thirdPartyNotices,
