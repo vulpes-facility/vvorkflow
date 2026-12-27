@@ -28,7 +28,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/conventions/git.md` - Git Flow, branch names, signed Conventional Commits, and release merges.
 - `docs/conventions/design.md` - The design rules: the tokens, WCAG 2.2 AA, the window shell, and the stories and screen captures.
 - `docs/conventions/engine.md` - The rules that keep each request of the engine in the opened folders, and their known limit.
-- `docs/conventions/engineering.md` - The engineering rules for designs and reviews cover dependency inversion, starting programs without a shell, and normalized path types at each boundary.
+- `docs/conventions/engineering.md` - The engineering rules for designs and reviews cover dependency inversion, starting programs without a shell, normalized path types at each boundary, and files that take their place at once.
 - `docs/conventions/tooling.md` - How to reuse libraries across platforms and apply the project rules for oxlint, shadcn, Node.js, Rust, Turborepo and the `crates/` folder.
 - `docs/conventions/release.md` - The release decisions of the owner: the systems, the packages, the signatures, release-please, and the updates through GitHub Releases with their key.
 - `docs/conventions/performance.md` - Where the performance baseline of the app runs, its fixed scenarios, and the form of its result.
@@ -69,6 +69,8 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `crates/vvorkflow-server/src/agent_tools/plugin.rs` - The read-only inventory of Pager plugin registrations and versions on this computer.
 - `crates/vvorkflow-server/` - The engine process, the app client and the primary engine that routes terminal requests to the earlier engines on the same computer.
 - `crates/vvorkflow-server/src/direct/access/primary.rs` - The local handover of the desktop listener and the recovery of the previous owner if the handover fails.
+- `crates/vvorkflow-server/src/atomic_file.rs` - The one way of the engine process and the app core to put a file in its place at once.
+- `crates/vvorkflow-engine/src/names.rs` - The one rule of the names `.git` and `.vvorkflow`, which the engine, the engine process and the app core use.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.
 - `third-party/` - The accepted licenses, the template and the scripts that write the third-party notices of each product, the manifest of the GStreamer plugin of the Linux packages, and the fixtures of the license gates.
 - `apps/desktop/scripts/notices.ts` - The Vite plugin that writes the notices of the web packages of a build and refuses a license outside the list.

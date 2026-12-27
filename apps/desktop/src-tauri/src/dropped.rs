@@ -148,7 +148,8 @@ fn same_name(a: &OsStr, b: &OsStr) -> bool {
 
 /// Adds `source` and, for a folder, each entry in it to `plan`. It takes only
 /// files and folders, never a link or a special file such as a FIFO, never
-/// an entry named `.git` in any letter case, and stops at the bounds.
+/// an entry named `.git` ([`vvorkflow_engine::names::is_git`]), and stops at
+/// the bounds.
 fn preflight(
     source: &Path,
     target: PathBuf,
@@ -160,7 +161,7 @@ fn preflight(
     let refuse = |message: String| Err(error(ErrorCode::InvalidArgument, message));
     if source
         .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
+        .is_some_and(vvorkflow_engine::names::is_git)
     {
         return refuse(format!(
             "Cannot copy {shown}: the IDE never makes a .git entry."
@@ -401,14 +402,23 @@ mod tests {
 
     #[test]
     fn copies_nothing_with_a_git_entry_at_any_depth() {
-        let from = tempfile::tempdir().unwrap();
-        let into = tempfile::tempdir().unwrap();
-        fs::create_dir_all(from.path().join("app/src/.GIT")).unwrap();
-        fs::write(from.path().join("app/readme.md"), "r").unwrap();
-        let refused =
-            copy_into(&paths(from.path(), &["app"]), into.path(), Limits::DROP).unwrap_err();
-        assert_eq!(refused.code, ErrorCode::InvalidArgument);
-        assert_eq!(fs::read_dir(into.path()).unwrap().count(), 0);
+        // Windows drops a dot or a space at the end of a name, so only a
+        // system that keeps them can make `.git.` and `.git ` beside `.GIT`.
+        let names: &[&str] = if cfg!(windows) {
+            &[".GIT"]
+        } else {
+            &[".GIT", ".git.", ".git "]
+        };
+        for name in names {
+            let from = tempfile::tempdir().unwrap();
+            let into = tempfile::tempdir().unwrap();
+            fs::create_dir_all(from.path().join("app/src").join(name)).unwrap();
+            fs::write(from.path().join("app/readme.md"), "r").unwrap();
+            let refused =
+                copy_into(&paths(from.path(), &["app"]), into.path(), Limits::DROP).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::InvalidArgument, "{name}");
+            assert_eq!(fs::read_dir(into.path()).unwrap().count(), 0, "{name}");
+        }
     }
 
     #[test]

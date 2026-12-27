@@ -50,3 +50,13 @@ The type of a local path in the Rust code is `RealPath` (`crates/vvorkflow-engin
    The code MUST NOT store or compare that form.
 5. A key of another engine, such as the key of a workspace of a remote PC, stays opaque text: this computer never resolves it.
 6. A client keeps the exact text of each path of an engine as a key and as an argument of a request, and shows it through `displayPath` (`apps/desktop/src/shared/lib/display-path.ts`), which shows the plain form of a drive or a share of Windows.
+
+## Write a file at once
+
+A file that the code replaces MUST take its place at once, so that a reader never sees half of it, and a stop leaves the old file or the new one.
+
+1. The engine process and the app core MUST write such a file with `vvorkflow_server::atomic_file` (`crates/vvorkflow-server/src/atomic_file.rs`), and MUST NOT write their own copy of it.\
+   `write` replaces a file, and `Staged` writes the new file first, for a caller that checks something before the file takes its place (`Staged::replace`), or that keeps a file that is there (`Staged::create`).
+2. The new file has a unique name in the folder of the file, so two writers never share a temporary file.\
+   It is synced to the disk before the rename, and only the user can read it on Unix (0600).
+3. The engine does not depend on the engine process, so it writes its one such file, a workspace file, the same way in `workspaces.rs`.

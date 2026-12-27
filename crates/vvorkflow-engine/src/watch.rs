@@ -282,7 +282,7 @@ fn start(spot: Spot, state: Weak<Mutex<State>>) -> notify::Result<Arc<Mutex<Reco
         sight.watch_all(&mut system)?;
     }
     let weak = Arc::downgrade(&watcher);
-    std::thread::spawn(move || collect(&mut sight, &events, &weak, &state));
+    crate::sharing::spawn_shared(move || collect(&mut sight, &events, &weak, &state));
     Ok(watcher)
 }
 
@@ -362,7 +362,10 @@ impl Sight {
     fn is_ignored(&self, path: &str) -> bool {
         let mut name = path;
         loop {
-            if name == ".git" || self.ignored.contains(name) || self.nested.contains(name) {
+            if crate::names::is_git(name.as_ref())
+                || self.ignored.contains(name)
+                || self.nested.contains(name)
+            {
                 return true;
             }
             let Some((parent, _)) = name.rsplit_once('/') else {

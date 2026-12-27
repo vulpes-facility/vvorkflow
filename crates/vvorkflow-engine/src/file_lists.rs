@@ -274,7 +274,7 @@ impl FileLists {
         self.builds.fetch_add(1, Ordering::Relaxed);
         let lists = Arc::downgrade(self);
         let key = key.to_owned();
-        std::thread::spawn(move || {
+        crate::sharing::spawn_shared(move || {
             let result = build(&shared.process).map(Arc::new);
             if lock(&shared.state).ended {
                 return;
@@ -371,7 +371,7 @@ impl FileLists {
         *sweeping = true;
         let lists = Arc::downgrade(self);
         let idle = self.idle;
-        std::thread::spawn(move || sweep(&lists, idle));
+        crate::sharing::spawn_shared(move || sweep(&lists, idle));
     }
 
     #[cfg(test)]
@@ -415,6 +415,8 @@ fn sweep(lists: &Weak<FileLists>, idle: Duration) {
     }
 }
 
+// A test thread is a caller of the engine, as a thread of the engine process is.
+#[allow(clippy::disallowed_methods)]
 #[cfg(test)]
 mod tests {
     use super::*;
