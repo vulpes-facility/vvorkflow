@@ -13,6 +13,7 @@ declare global {
     ) => Promise<void>
     webglContexts?: () => { live: number; evicted: number }
     terminalShown?: string[]
+    terminalResized?: (columns: number, rows: number) => void
   }
 }
 
@@ -588,6 +589,99 @@ for (const [platform, modifier] of [
       .poll(() => page.evaluate(() => window.openedLinks ?? []))
       .toEqual(['https://vitest.dev/'])
   })
+
+test('typing reclaims a changed grid without a focus change or a second request', async ({
+  page,
+}) => {
+  const input = await interactiveTerminal(page, 'macos')
+  const requests = () => page.evaluate(() => window.sizeRequests!)
+  const initial = await requests()
+  const [columns, rows] = initial.at(-1)!
+  const lines = page.locator('.xterm-accessibility-tree > div')
+  await page.evaluate(
+    ([cols, count]) => window.terminalResized!(cols, count + 5),
+    [columns, rows] as const,
+  )
+  await expect(lines).toHaveCount(rows + 5)
+  await expect(input).toBeFocused()
+  await page.keyboard.type('abc')
+  await expect(lines).toHaveCount(rows)
+  expect((await requests()).slice(initial.length)).toEqual([initial.at(-1)])
+  await expect.poll(async () => (await inputOf(page)).join('')).toBe('abc')
+})
+
+test('the active terminal fits again after a larger client resizes the session and leaves', async ({
+  page,
+  context,
+}) => {
+  const clients = new Set<Page>()
+  // The session gives each attached terminal the same ordered size events.
+  async function attach(
+    client: Page,
+    height: number,
+    platform: 'macos' | 'windows',
+  ) {
+    await client.setViewportSize({ width: 1200, height })
+    await client.exposeFunction(
+      'shareTerminalSize',
+      async (columns: number, rows: number) => {
+        clients.add(client)
+        await Promise.all(
+          [...clients].map((other) =>
+            other.evaluate(
+              ([cols, lines]) => window.terminalResized!(cols, lines),
+              [columns, rows] as const,
+            ),
+          ),
+        )
+      },
+    )
+    await client.goto(
+      terminalStory(platform).replace('--terminal&', '--terminal-sizes&'),
+    )
+    const input = client.getByRole('textbox', { name: 'Terminal input' })
+    await input.focus()
+    await expect.poll(() => fits(client)).toBe(true)
+    return input
+  }
+
+  function fits(client: Page) {
+    return client.locator('.xterm-screen').evaluate((screen) => {
+      const host = screen.closest('.xterm')!.parentElement!
+      const height = screen.getBoundingClientRect().height
+      const rows = window.sizeRequests?.at(-1)?.[1]
+      return (
+        !!rows &&
+        height > 0 &&
+        height <= host.clientHeight &&
+        host.clientHeight - height < height / rows
+      )
+    })
+  }
+
+  const input = await attach(page, 605, 'macos')
+  const larger = await context.newPage()
+  await attach(larger, 950, 'windows')
+  await expect.poll(() => fits(page)).toBe(false)
+  await page.bringToFront()
+  await input.evaluate((field) => {
+    field.blur()
+    field.focus()
+  })
+  await expect.poll(() => fits(page)).toBe(true)
+  await expect.poll(() => fits(larger)).toBe(false)
+  await larger.bringToFront()
+  await larger.keyboard.type('x')
+  await expect.poll(() => fits(larger)).toBe(true)
+  await expect.poll(() => fits(page)).toBe(false)
+  clients.delete(larger)
+  await larger.close()
+  await page.bringToFront()
+  // Headless browsers can keep both pages focused.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect.poll(() => fits(page)).toBe(true)
+  expect(await page.evaluate(() => window.sizeRequests?.length)).toBe(3)
+})
 
 for (const fontLoads of [false, true])
   test(`the terminal draws the output before a size change of its session at the size before it${fontLoads ? ', also when its font still loads' : ''}`, async ({

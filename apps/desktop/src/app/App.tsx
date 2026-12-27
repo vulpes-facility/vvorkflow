@@ -1,7 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { Workbench } from '@/pages/workbench'
-import { currentWindowControls, isTauri, readSettings } from '@/shared/api'
+import {
+  currentWindowControls,
+  isTauri,
+  readSettings,
+  trackWindowFocus,
+} from '@/shared/api'
 import {
   applyColorScheme,
   detectPlatform,
@@ -25,6 +30,8 @@ export function App() {
     () => applyColorScheme(document.documentElement, colorScheme),
     [colorScheme],
   )
+
+  useEffect(trackWindowFocus, [])
 
   return <Workbench platform={platform} windowControls={windowControls} />
 }
