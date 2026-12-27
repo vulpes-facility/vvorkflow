@@ -327,8 +327,8 @@ export function TerminalSurface({
       screenReaderMode: readerMode.current,
       // A hyperlink of the program opens on Command+click on macOS, as in
       // iTerm2 and Terminal.app, and on Ctrl+click elsewhere, as in Windows
-      // Terminal and GNOME Terminal: a web link outside the app, and a file
-      // link in the app (docs/architecture/terminals.md, "Links").
+      // Terminal and GNOME Terminal. File links follow the same setting as
+      // paths in plain text (docs/architecture/terminals.md, "Links").
       linkHandler: {
         allowNonHttpProtocols: true,
         activate(event, uri) {

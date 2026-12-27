@@ -23,6 +23,7 @@ const story = (platform: 'macos' | 'linux' | 'windows') =>
 async function openTerminal(
   page: Page,
   platform: 'macos' | 'linux' | 'windows',
+  remote = false,
 ) {
   // The test finds the text of a link in the DOM rows, so it turns WebGL off.
   await page.addInitScript(() => {
@@ -35,7 +36,10 @@ async function openTerminal(
       return original.apply(this, args)
     } as typeof original
   })
-  await page.goto(story(platform))
+  const url = story(platform)
+  await page.goto(
+    remote ? url.replace('--terminal-links', '--terminal-links-remote') : url,
+  )
   await page
     .locator('.xterm-screen')
     .filter({ visible: true })
@@ -53,6 +57,98 @@ async function hover(page: Page, text: string) {
 }
 const pointer = (page: Page) =>
   page.locator('.xterm-screen.xterm-cursor-pointer')
+
+for (const remote of [false, true]) {
+  test(`a terminal link opens a page in the default app and its menu keeps the editor (remote ${remote})`, async ({
+    page,
+  }) => {
+    await openTerminal(page, 'linux', remote)
+    if (remote)
+      await expect(
+        page.locator('footer').getByRole('button', { name: /^Build box/ }),
+      ).toBeVisible()
+    await page.evaluate(() =>
+      window.terminalOutput!(
+        '\x1b[2J\x1b[3;1H./page.HTML:3:5\r\n\x1b]8;;file:///tmp/report.htm\x07Report link\x1b]8;;\x07',
+      ),
+    )
+    const point = { force: true, position: { x: 12, y: 6 } }
+    const opened = () => page.evaluate(() => window.externalEntries)
+    await hover(page, 'Report link')
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, 'Report link').click({ ...point, modifiers: ['Control'] })
+    await expect.poll(opened).toEqual([['', 'report', 'open']])
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await hover(page, 'page.HTML')
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, 'page.HTML').click({ ...point, modifiers: ['Control'] })
+    await expect.poll(opened).toEqual([
+      ['', 'report', 'open'],
+      ['/code/vvorkflow.terminal-tabs', 'page.HTML', 'open'],
+    ])
+    const tab = page.getByRole('tab', { name: /^page\.HTML/ })
+    await expect(tab).toHaveCount(0)
+    await line(page, 'page.HTML').click({ ...point, button: 'right' })
+    const first = page.getByRole('menuitem').first()
+    await expect(first).toHaveText('Open in tab')
+    await first.click()
+    await expect(tab).toBeVisible()
+    await expect(
+      page.locator('.cm-lineNumbers:visible .cm-activeLineGutter'),
+    ).toHaveText('3')
+  })
+}
+
+test('the app setting changes terminal links in a running session and can be cleared or reset', async ({
+  page,
+}) => {
+  await openTerminal(page, 'macos')
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  await settings.click()
+  const search = page.getByRole('textbox', { name: 'Search settings' })
+  const label = 'Open terminal links in default app'
+  const field = page.getByRole('textbox', { name: label })
+  for (const word of ['link', 'html', 'browser', 'default app']) {
+    await search.fill(word)
+    await expect(field).toHaveValue('html, htm')
+  }
+  await field.fill(' .MD, js ')
+  await field.press('Enter')
+  await expect(field).toHaveValue('md, js')
+  const terminal = page.getByRole('tab', { name: /^zsh/ })
+  await terminal.click()
+  const click = async (text: string) => {
+    await hover(page, text)
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, text).click({
+      force: true,
+      position: { x: 12, y: 6 },
+      modifiers: ['Meta'],
+    })
+  }
+  await click('scratch.md')
+  await expect
+    .poll(() => page.evaluate(() => window.externalEntries))
+    .toEqual([['/code/vvorkflow.terminal-tabs', 'scratch.md', 'open']])
+  await page.evaluate(() =>
+    window.terminalOutput!('\x1b[2;1H\x1b[2Kdist/index.js'),
+  )
+  await click('dist/index.js')
+  await expect(page.locator('[data-slot="status-notice"]')).toContainText(
+    'program or shortcut',
+  )
+  expect(await page.evaluate(() => window.externalEntries)).toHaveLength(1)
+  await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await field.fill('')
+  await field.press('Enter')
+  await expect(field).toHaveValue('')
+  await terminal.click()
+  await click('scratch.md')
+  await expect(page.getByRole('tab', { name: /^scratch\.md/ })).toBeVisible()
+  await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Reset ' + label }).click()
+  await expect(field).toHaveValue('html, htm')
+})
 
 for (const [platform, modifier] of [
   ['macos', 'Meta'],

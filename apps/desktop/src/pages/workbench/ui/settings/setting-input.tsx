@@ -6,6 +6,7 @@ export function SettingInput({
   id,
   label,
   value,
+  resetValue,
   range,
   placeholder,
   save,
@@ -13,12 +14,16 @@ export function SettingInput({
   id: string
   label: string
   value: string | number | null | undefined
+  /** A text setting with an explicit default can keep an empty value. */
+  resetValue?: string
   range?: Range
   placeholder: string
   save: (value: string | number | null) => void
 }) {
   const [draft, setDraft] = useState<string>()
   const text = draft ?? String(value ?? '')
+  const initial = resetValue ?? null
+  const current = value ?? null
   const trimmed = text.trim()
   const number = Number(trimmed)
   const error = range
@@ -38,9 +43,10 @@ export function SettingInput({
       : undefined
   function commit() {
     if (draft === undefined || error) return
-    const next = !trimmed ? null : range ? number : trimmed
+    const empty = initial === null ? null : ''
+    const next = !trimmed ? empty : range ? number : trimmed
     setDraft(undefined)
-    if (next !== (value ?? null)) save(next)
+    if (next !== current) save(next)
   }
   return (
     <div className="flex min-w-0 items-center gap-2">
@@ -84,10 +90,10 @@ export function SettingInput({
         type="button"
         variant="outline"
         aria-label={'Reset ' + label}
-        disabled={value == null && draft === undefined}
+        disabled={current === initial && draft === undefined}
         onClick={() => {
           setDraft(undefined)
-          if (value != null) save(null)
+          if (current !== initial) save(initial)
         }}
       >
         Reset

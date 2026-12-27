@@ -95,6 +95,8 @@ pub struct Settings {
     pub terminal_line_height: Option<f64>,
     pub terminal_scrollback: Option<u32>,
     pub terminal_cursor_style: CursorStyle,
+    /// Last extensions that open in the default app from a terminal link.
+    pub terminal_default_app_extensions: Vec<String>,
     /// The name of the profile of a new terminal, or none for the default
     /// profile of the engine.
     pub terminal_profile: Option<String>,
@@ -130,6 +132,7 @@ impl Default for Settings {
             terminal_line_height: None,
             terminal_scrollback: None,
             terminal_cursor_style: CursorStyle::default(),
+            terminal_default_app_extensions: vec!["html".into(), "htm".into()],
             terminal_profile: None,
             external_terminal: None,
             window_zoom: None,
@@ -618,6 +621,21 @@ mod tests {
     }
 
     #[test]
+    fn terminal_links_keep_an_empty_list_until_reset() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        let file = SettingsFile::load(path.clone());
+        file.update(json!({"terminalDefaultAppExtensions": []}), None)
+            .unwrap();
+        let reopened = SettingsFile::load(path);
+        assert!(reopened.read().terminal_default_app_extensions.is_empty());
+        let reset = reopened
+            .update(json!({"terminalDefaultAppExtensions": null}), None)
+            .unwrap();
+        assert_eq!(reset.terminal_default_app_extensions, ["html", "htm"]);
+    }
+
+    #[test]
     fn a_patch_changes_only_its_members_and_refuses_what_the_settings_do_not_have() {
         let folder = tempfile::tempdir().unwrap();
         let file = SettingsFile::load(folder.path().join("settings.json"));
@@ -1003,6 +1021,7 @@ mod tests {
             external_terminal: Some("com.googlecode.iterm2".to_owned()),
             editor_line_height: Some(1.7),
             terminal_scrollback: Some(50_000),
+            terminal_default_app_extensions: vec!["pdf".into()],
             window_zoom: Some(5),
             ..Settings::default()
         };
@@ -1032,6 +1051,7 @@ mod tests {
             super::PagerAgentGrouping::Workspace
         );
         assert!(!partial.terminal_screen_reader);
+        assert_eq!(partial.terminal_default_app_extensions, ["html", "htm"]);
         assert_eq!(partial.terminal_profile, None);
         std::fs::write(&file, "not json").unwrap();
         assert_eq!(SettingsFile::load(file).read(), Settings::default());

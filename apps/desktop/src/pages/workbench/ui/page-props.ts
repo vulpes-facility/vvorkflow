@@ -252,7 +252,7 @@ export interface WorkbenchPageProps {
    * computer opens a copy of a file through it.
    */
   onOpenExternalEntry?: OpenExternalEntry
-  /** The class of a file of another computer, for the menu of a link. */
+  /** Probes a terminal link for a default-app click or a remote menu. */
   onRemoteFileClass?: (target: ExternalTarget) => Promise<RemoteFileClass>
   /** Ends a terminal session, as the close of a terminal window does. */
   onKillTerminal?: (sessionId: string) => void | Promise<void>

@@ -39,6 +39,7 @@ const groups = [
     items: [
       'profile',
       'external',
+      'terminalDefaultAppExtensions',
       'reader',
       'terminalFontFamily',
       'terminalFontSize',

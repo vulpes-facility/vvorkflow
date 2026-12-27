@@ -235,7 +235,7 @@ It has no rule for one program, such as Claude Code or Codex.
    The link MUST stay, with its pointer and its underline, while the program draws its row again and the pointer does not move, as Claude Code draws its screen many times in a second.\
    xterm.js asks for the links of a row again after each draw of the row of the link, and a file link waits for the engine.\
    Thus each terminal, and so its engine, keeps the answers of the paths of the last line that xterm.js asked for, by the current folder and the text of the path, and gives them at once for the same paths.\
-   A move of the pointer to another line, another current folder or a failed check asks the engine again.\
+   A move of the pointer to another line, another current folder, a change to the extensions in rule 11 or a failed check asks the engine again.\
    A click always looks for the file again: a file that is deleted after the check keeps its underline until the pointer moves to another line, and a click on it tells that it is not there.
 2. A link in plain text can continue on the next rows of a line that wraps, and the whole link opens from each of its rows.\
    The empty cells at the end of a row that wraps are not text:\
@@ -285,11 +285,18 @@ It has no rule for one program, such as Claude Code or Codex.
     A folder outside the open worktrees is not a link.\
     A path on a share of another computer, such as `\\server\share\notes.md`, is not a link either, because a lookup of a share can make the engine wait.\
     A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
-11. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
-    In a window of the local engine, a click on a file outside the open worktrees asks first, and then opens that one file in a tab, at its line and column ([Files outside the worktrees](files.md#files-outside-the-worktrees)).\
-    A PDF or an Office document outside them, and each file outside them in a window of a remote engine, does not open in a tab: the click tells in the status bar that it is not in an open folder of the workspace ([Shared workspaces](peers.md#shared-workspaces), rule 5).\
-    When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.\
-    A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file that is not there, or a relative path without a known folder.
+11. A click on a folder shows it in the Explorer, selected and with the focus.\
+    For a file path in plain text or a `file:` hyperlink, compare the last extension of the file that the engine found with **Open terminal links in default app** ([Settings](workbench.md#settings), rule 6), without regard to case.\
+    For a match inside or outside the open worktrees, the click runs **Open in default app** (rule 16), without the question for a tab.\
+    Before that action, the app MUST check the name, first bytes and execute bit on the local or remote engine.\
+    If the file is a program or shortcut, or the check fails, the click MUST open nothing and tell the reason in the status bar.\
+    A click on a `file:` hyperlink that the workbench cannot resolve tells the reason in the status bar, such as a missing file or a relative path without a known folder.\
+    When the extension does not match, these rules apply:
+    - A file of an open worktree opens in an editor tab at its line and column.
+    - In a window of the local engine, a click on a file outside the open worktrees asks first, and then opens that one file in a tab at its line and column ([Files outside the worktrees](files.md#files-outside-the-worktrees)).
+    - A PDF or an Office document outside the worktrees, and each file outside them in a window of a remote engine, cannot open in a tab.\
+      The click tells in the status bar that the file is not in an open folder of the workspace ([Shared workspaces](peers.md#shared-workspaces), rule 5).\
+      When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.
 12. Links do not change the mouse reports that a program asks for.\
     Use **Shift+right-click** when the program requests mouse reports and **Right-click** otherwise.\
     On a file link or a `file:` hyperlink, the menu shows the items of the link (rule 16) before the items of the terminal menu.\
@@ -321,20 +328,24 @@ It has no rule for one program, such as Claude Code or Codex.
     The connection keeps each token of a `loose` answer, under the admission of the connection.\
     A token ends after 10 minutes, after a contraction of what the engine shares, when the connection ends, which a change of the grants of the device also does, and when the file changes, by its revision; a token that no longer holds goes at its next use.\
     A connection keeps at most 64 tokens, and a new one ends the oldest.\
-    The terminal also asks for an absolute path outside the open worktrees, and a `loose` answer is a link (rule 10), which opens in a tab of a window of the local engine (rule 11), and whose menu opens the file in another app (rule 16).\
+    The terminal also asks for an absolute path outside the open worktrees, and a `loose` answer is a link (rule 10) with the click of rule 11 and the menu of rule 16.\
     The answer is one of these:
     - `worktree`: an entry of a worktree of the request that the rules of an entry allow, also the worktree itself, with the worktree as the client opened it and the path in it; the link then opens as rule 11 says;
     - `loose`: a regular file outside the worktrees of the request, by an opaque token and the name of the file; the token reaches that one file, never its folder, its other files, git, a search or a watch;
     - `none`: one answer for a path that does not exist, that the client does not reach, that has a `.git` name, that is in the private folder, or that is not a file or a folder.
 16. The menu of a link to a file has **Open in default app**, **Open with…** where the system has its chooser, and the action of the file manager of the system: **Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**.\
-    In a window of the local engine, the menu of a file outside the open worktrees that a click opens in a tab (rule 11) starts with **Open in tab**, which asks as the click does.\
+    For a file of an open worktree whose extension matches rule 11, the menu starts with **Open in tab**, which keeps the line and column.\
+    In a window of the local engine, each file outside the open worktrees that supports a [tab](files.md#files-outside-the-worktrees) also has **Open in tab** first, with the question for that tab.\
     The menu of a link to a folder has only the action of the file manager, because the default app of a folder is the file manager.\
     They are the actions of the Explorer menu, through the same command of the app core ([External apps and file managers](files.md#external-apps-and-file-managers)), and they open each type of file, as the system does.\
     A file outside the open worktrees opens by the token of its `loose` answer.\
     For an engine on another computer, a path names nothing on this computer, so:
-    - a link to a file has **Open in default app** and **Open with…**, which open a [checked copy](files.md#copies-of-remote-files) on this computer, and no action of the file manager;
-    - a link to a program has one item that is off: "Programs from another computer do not open here"; the app core tells the class by the probe of the copy, from the name, the first bytes and the execute bit of the file, and a class that the menu cannot get counts as a program;
-    - a link to a folder has one item that is off and tells that the folder is on another computer.
+    - **Open in default app** and **Open with…** open a [checked copy](files.md#copies-of-remote-files) on this computer.\
+      The app copies only that file.\
+      For an HTML page, the copy does not include images, scripts or stylesheets at relative paths.\
+      There is no action of the file manager.
+    - For a program or a failed probe, one disabled item, “Programs from another computer do not open here”, replaces the external actions.
+    - A link to a folder has one item that is off and tells that the folder is on another computer.
 
 ### Keyboard focus and the IME
 
