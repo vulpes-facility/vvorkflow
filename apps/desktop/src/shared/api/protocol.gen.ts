@@ -2490,7 +2490,71 @@ export const protocol = z.object({
       'Reads a part of a file for a copy on the computer of the client, with\nwhat the client needs to check the copy, and never the path of the file.',
     ),
   read_display: z
-    .object({ sources: z.array(z.string()) })
+    .object({
+      sources: z.array(z.string()),
+      view: z
+        .union([
+          z
+            .any()
+            .superRefine((x, ctx) => {
+              const schemas = [
+                z.object({ kind: z.literal('version') }).strict(),
+                z
+                  .object({
+                    current: z.union([z.string(), z.null()]).optional(),
+                    inventory: z.boolean(),
+                    kind: z.literal('window'),
+                    sharing: z.boolean(),
+                  })
+                  .strict(),
+                z.object({ kind: z.literal('engines') }).strict(),
+                z.object({ kind: z.literal('workspaces') }).strict(),
+              ]
+              const { errors, failed } = schemas.reduce<{
+                errors: z.core.$ZodIssue[]
+                failed: number
+              }>(
+                ({ errors, failed }, schema) =>
+                  ((result) =>
+                    result.error
+                      ? {
+                          errors: [...errors, ...result.error.issues],
+                          failed: failed + 1,
+                        }
+                      : { errors, failed })(schema.safeParse(x)),
+                { errors: [], failed: 0 },
+              )
+              const passed = schemas.length - failed
+              if (passed !== 1) {
+                ctx.addIssue(
+                  errors.length
+                    ? {
+                        path: [],
+                        code: 'invalid_union',
+                        errors: [errors],
+                        message:
+                          'Invalid input: Should pass single schema. Passed ' +
+                          passed,
+                      }
+                    : {
+                        path: [],
+                        code: 'custom',
+                        errors: [errors],
+                        message:
+                          'Invalid input: Should pass single schema. Passed ' +
+                          passed,
+                      },
+                )
+              }
+            })
+            .describe(
+              'A local desktop can ask for a bounded subset before decoding the values.',
+            ),
+          z.null(),
+        ])
+        .describe('Without a view, return all values of the requested sources.')
+        .optional(),
+    })
     .strict()
     .describe(
       'The saved engines whose rows the desktop can show, in addition to the base.',
@@ -2791,7 +2855,75 @@ export const protocol = z.object({
           .object({
             method: z.literal('display.snapshot'),
             params: z
-              .object({ sources: z.array(z.string()) })
+              .object({
+                sources: z.array(z.string()),
+                view: z
+                  .union([
+                    z
+                      .any()
+                      .superRefine((x, ctx) => {
+                        const schemas = [
+                          z.object({ kind: z.literal('version') }).strict(),
+                          z
+                            .object({
+                              current: z
+                                .union([z.string(), z.null()])
+                                .optional(),
+                              inventory: z.boolean(),
+                              kind: z.literal('window'),
+                              sharing: z.boolean(),
+                            })
+                            .strict(),
+                          z.object({ kind: z.literal('engines') }).strict(),
+                          z.object({ kind: z.literal('workspaces') }).strict(),
+                        ]
+                        const { errors, failed } = schemas.reduce<{
+                          errors: z.core.$ZodIssue[]
+                          failed: number
+                        }>(
+                          ({ errors, failed }, schema) =>
+                            ((result) =>
+                              result.error
+                                ? {
+                                    errors: [...errors, ...result.error.issues],
+                                    failed: failed + 1,
+                                  }
+                                : { errors, failed })(schema.safeParse(x)),
+                          { errors: [], failed: 0 },
+                        )
+                        const passed = schemas.length - failed
+                        if (passed !== 1) {
+                          ctx.addIssue(
+                            errors.length
+                              ? {
+                                  path: [],
+                                  code: 'invalid_union',
+                                  errors: [errors],
+                                  message:
+                                    'Invalid input: Should pass single schema. Passed ' +
+                                    passed,
+                                }
+                              : {
+                                  path: [],
+                                  code: 'custom',
+                                  errors: [errors],
+                                  message:
+                                    'Invalid input: Should pass single schema. Passed ' +
+                                    passed,
+                                },
+                          )
+                        }
+                      })
+                      .describe(
+                        'A local desktop can ask for a bounded subset before decoding the values.',
+                      ),
+                    z.null(),
+                  ])
+                  .describe(
+                    'Without a view, return all values of the requested sources.',
+                  )
+                  .optional(),
+              })
               .strict()
               .describe(
                 'The saved engines whose rows the desktop can show, in addition to the base.',

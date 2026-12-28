@@ -208,7 +208,15 @@ Protocol 21 lets the app core keep the last display values in the base engine.
    The generic request command of the WebView MUST refuse each one.\
    The base engine MUST NOT forward a display request to another engine.
 2. `display.snapshot` takes `sources`, the keys of the saved engines to include.\
-   It gives the entries of the base engine and those sources, with one version for that read.\
+   Without a `view`, it gives the entries of the base engine and those sources, with one version for that read.\
+   An optional `view` selects entries before the engine decodes their stored bytes.\
+   `version` returns no entries.\
+   `window` selects workspace lists and the current engine’s facts, availability and terminal profiles.
+   It includes sharing for the Workspaces view and local inventory for the local Agents view when requested.\
+   `engines` selects facts, availability and local access for Engine settings.
+   `workspaces` selects recent lists and sharing.\
+   A read with a view fits in 1 MiB.
+   It takes smaller entries first and omits a list as a whole when the list does not fit.\
    A version has the epoch of the engine process and a revision that increases on each accepted change.\
    An entry has the key of its source (`null` for the base), the revision of its last change and one display value.\
    The engine reads only its memory.

@@ -59,6 +59,9 @@ The allocator and the operating system decide how many pages to release.
 The base engine keeps at most 32 MiB of [display values](protocol.md#desktop-display-values) in memory.\
 The limit includes 256 KiB for the index, keys, revisions and space for the response envelope.\
 Each encoded value can use at most 1 MiB.\
+The complete JSON answer to a window on its first render MUST fit in 1 MiB, including settings, engine names and window claims.\
+If the display data does not fit, the page uses its live reads.\
+If the settings and catalog alone are too large, the page reads them separately.\
 The store keeps the base engine and up to 64 saved engines.\
 A source key has 1 to 128 ASCII letters, digits, hyphens or underscores.\
 Each list keeps up to 20 recent workspaces, the same limit as the engine.\
