@@ -3,7 +3,7 @@ import { ContextMenuItem } from '@/shared/ui'
 import { revealName } from '../model/explorer'
 import { commandName } from '../model/shortcuts'
 import { TabActions } from '../model/tab-actions'
-import { PageProps } from './page-props'
+import { AppPorts } from './ports'
 
 /**
  * The items of a menu for the path of a file (`TabActions`): Copy path, and
@@ -21,7 +21,7 @@ export function PathMenuItems({
   reveal?: boolean
 }) {
   const { copyPath, revealInExplorer, revealInOs } = useContext(TabActions)
-  const platform = useContext(PageProps)?.platform ?? 'linux'
+  const { platform } = useContext(AppPorts)
   const tree = worktree
   return (
     <>

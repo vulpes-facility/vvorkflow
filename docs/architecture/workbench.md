@@ -155,6 +155,20 @@ Each piece of data has one key.
    A value that the page keeps for itself, such as the state of the base connection, the display values, or the count of the changes of the workspace, MUST be in a store of `createStore` in `apps/desktop/src/shared/lib/state/emitter.ts`.\
    A set of listeners MUST be an emitter of `createEmitter` in the same file.
 
+## Ports of the page
+
+The workbench page reads the engine, the app core and the system only through its ports (`apps/desktop/src/pages/workbench/ui/ports.ts`).
+
+1. The ports are in groups: the app and its window, the connection, the engines, the workspaces, the files, the terminals, the agents, and the settings.\
+   A component MUST take only the group that it uses.\
+   A port that is missing, as in a browser, turns its feature off.
+2. `apps/desktop/src/pages/workbench/ui/workbench.tsx` builds each group once, from the hooks of the engine and from `nativePorts` in `apps/desktop/src/pages/workbench/api/ports.ts`.\
+   `nativePorts` gives the ports of the app core and the system, and none in a browser, such as the stories, so `workbench.tsx` has no check of its own for the app core.
+3. Each group has its own context, so that a panel of the editor area renders again only when a group that it reads changes.\
+   The state of the page that the panels read, such as the appearance and the zoom of the terminals, is in `PanelState`.
+4. The stories keep one argument for each port, and `apps/desktop/fixtures/workbench-ports.ts` puts the arguments in the groups.\
+   `apps/desktop/tests/workbench-ports.test.ts` checks that each argument reaches one group.
+
 ## Workspaces view
 
 1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
