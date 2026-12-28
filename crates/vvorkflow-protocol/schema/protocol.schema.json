@@ -6871,6 +6871,105 @@
           ]
         },
         {
+          "description": "Opens a workspace and reads repositories and live sessions. Answers [`Resumed`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "workspace.resume"
+            },
+            "params": {
+              "description": "Resumes one workspace on the current connection, without changing its watch.",
+              "type": "object",
+              "properties": {
+                "approvals": {
+                  "type": "array",
+                  "items": {
+                    "description": "Exact linked worktree approvals for one project of this engine.",
+                    "type": "object",
+                    "properties": {
+                      "paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "project": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "project",
+                      "paths"
+                    ]
+                  }
+                },
+                "target": {
+                  "description": "The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].",
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "last"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "approve": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "path"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "pickedFolderVersion": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "path"
+                      ]
+                    }
+                  ]
+                },
+                "worktreeRoot": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "target"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Writes the projects and the settings of a workspace to a workspace\nfile. Answers the [`Workspace`] of that file.",
           "type": "object",
           "properties": {
@@ -7543,6 +7642,550 @@
       "required": [
         "path",
         "kind"
+      ]
+    },
+    "resume_workspace": {
+      "description": "Resumes one workspace on the current connection, without changing its watch.",
+      "type": "object",
+      "properties": {
+        "approvals": {
+          "type": "array",
+          "items": {
+            "description": "Exact linked worktree approvals for one project of this engine.",
+            "type": "object",
+            "properties": {
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "project": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "project",
+              "paths"
+            ]
+          }
+        },
+        "target": {
+          "description": "The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "last"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "approve": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "path"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pickedFolderVersion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "path"
+              ]
+            }
+          ]
+        },
+        "worktreeRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
+    },
+    "resumed": {
+      "description": "The workspace is absent only when there was no accessible recent workspace.",
+      "type": "object",
+      "properties": {
+        "opened": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "projects": {
+              "description": "One slot per visible project, or a single marker when the list cannot fit.",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "description": "A repository and its worktrees, or a plain folder as one worktree.",
+                                "type": "object",
+                                "properties": {
+                                  "git": {
+                                    "description": "False for a plain folder, which has no git status.",
+                                    "type": "boolean"
+                                  },
+                                  "name": {
+                                    "description": "The name of the folder of the main worktree.",
+                                    "type": "string"
+                                  },
+                                  "pending": {
+                                    "description": "Git lists these paths, but the engine has not opened them.",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "repositoryId": {
+                                    "description": "Stable group key even if the main checkout is not open.",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "worktrees": {
+                                    "type": "array",
+                                    "items": {
+                                      "description": "One worktree of a repository.",
+                                      "type": "object",
+                                      "properties": {
+                                        "branch": {
+                                          "description": "The checked-out branch, without `refs/heads/`. None when the HEAD is\ndetached, or for a plain folder.",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "current": {
+                                          "description": "True for the worktree of the opened folder.",
+                                          "type": "boolean"
+                                        },
+                                        "path": {
+                                          "description": "The absolute path of the worktree.",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "path",
+                                        "current"
+                                      ]
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "git",
+                                  "worktrees"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "error": {
+                                "description": "A refused or failed request.",
+                                "type": "object",
+                                "properties": {
+                                  "code": {
+                                    "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `unavailable`, the client cannot reach the engine, for example\nwhen the network is down or no engine listens, and the same request can\nsucceed later. An engine that answers, also with a refusal such as the\nrefusal of another protocol version, never gives `unavailable`;\n`connectionRefused`, the client of the engine could not open the\nconnection because one side refuses it, for example an engine of another\nprotocol version, a refused token or certificate, or an engine that does\nnot start, and the same request fails again until one side changes. Only\nthe client of the engine gives `unavailable` and `connectionRefused`, and\nan engine passes them on only to a client after `hello`, which has the\nprotocol of the engine (from 21). The variants have no doc comments of\ntheir own, so that the schema keeps them as one plain enum.",
+                                    "type": "string",
+                                    "enum": [
+                                      "notFound",
+                                      "permissionDenied",
+                                      "invalidArgument",
+                                      "failedPrecondition",
+                                      "conflict",
+                                      "notText",
+                                      "tooLarge",
+                                      "unavailable",
+                                      "connectionRefused"
+                                    ]
+                                  },
+                                  "message": {
+                                    "description": "A sentence for the user.",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "code",
+                                  "message"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "error"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "deferred": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "deferred"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "entries"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "deferred": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "deferred"
+                  ]
+                }
+              ]
+            },
+            "workspace": {
+              "description": "A workspace that the engine opened.",
+              "type": "object",
+              "properties": {
+                "file": {
+                  "description": "The absolute path of the workspace file, or none for a workspace of\none project.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "key": {
+                  "description": "The canonical path of the workspace file, or of the folder of its one\nproject: the key of its state and of its sessions.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "The name of the file without its extension, or the name of the folder.",
+                  "type": "string"
+                },
+                "projects": {
+                  "description": "The absolute paths of its projects, in the order of the file.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "settings": {
+                  "description": "The settings of a workspace (`docs/architecture.md`, \"Settings\").",
+                  "type": "object",
+                  "properties": {
+                    "editorTabSize": {
+                      "description": "The width of a tab in columns. None inherits the app setting.",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint8",
+                      "maximum": 8,
+                      "minimum": 1
+                    },
+                    "editorWhitespace": {
+                      "description": "The whitespace to show in the editor. None inherits the app setting.",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "none",
+                        "selection",
+                        "trailing",
+                        "all",
+                        null
+                      ]
+                    },
+                    "editorWordWrap": {
+                      "description": "Wrap long lines in the editor. None inherits the app setting.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "terminalProfile": {
+                      "description": "The name of a terminal profile of the engine. None leaves the setting\nto the app.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "state": {
+                  "description": "The state of its tabs that the web UI kept, or none."
+                },
+                "version": {
+                  "description": "SHA-256 of the file bytes. Null for folders or a filtered list.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "name",
+                "projects",
+                "settings"
+              ]
+            }
+          },
+          "required": [
+            "workspace",
+            "projects"
+          ]
+        },
+        "sessions": {
+          "description": "The list is authoritative only on success.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "array",
+                  "items": {
+                    "description": "A terminal session.",
+                    "type": "object",
+                    "properties": {
+                      "columns": {
+                        "type": "integer",
+                        "format": "uint16",
+                        "maximum": 65535,
+                        "minimum": 0
+                      },
+                      "engineVersion": {
+                        "description": "The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, \"Engine versions\").",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "folder": {
+                        "description": "The absolute path of the folder where the shell started.",
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "launched": {
+                        "description": "The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "depth": {
+                            "description": "1: a launched session never launches another one.",
+                            "type": "integer",
+                            "format": "uint8",
+                            "maximum": 255,
+                            "minimum": 0
+                          },
+                          "effort": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "id": {
+                            "description": "The ID of the launch.",
+                            "type": "string"
+                          },
+                          "launchedMs": {
+                            "description": "UTC milliseconds.",
+                            "type": "integer",
+                            "format": "uint64",
+                            "minimum": 0
+                          },
+                          "model": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "parentAgent": {
+                            "description": "The public mail ID of the agent that launched it, if it had one.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "parentId": {
+                            "description": "The terminal session of the agent that launched it.",
+                            "type": "string"
+                          },
+                          "parentProgram": {
+                            "description": "The program of the agent that launched it.",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "claude",
+                              "codex",
+                              "agy",
+                              null
+                            ]
+                          },
+                          "profile": {
+                            "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
+                            "type": "string"
+                          },
+                          "promptBytes": {
+                            "description": "The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.",
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "format": "uint",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "parentId",
+                          "profile",
+                          "depth",
+                          "launchedMs"
+                        ]
+                      },
+                      "rows": {
+                        "type": "integer",
+                        "format": "uint16",
+                        "maximum": 65535,
+                        "minimum": 0
+                      },
+                      "shell": {
+                        "description": "The command language of the program that started the session, which\nnever changes, for a paste of paths. Earlier engines leave it out, and\na client then pastes no paths (`docs/architecture/terminals.md`,\n\"Dropped paths\").",
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "posix",
+                          "fish",
+                          "powershell",
+                          "cmd",
+                          "msys",
+                          "agent",
+                          "other",
+                          null
+                        ]
+                      },
+                      "title": {
+                        "description": "The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.",
+                        "type": "string"
+                      },
+                      "workspace": {
+                        "description": "The key of the workspace that the session belongs to, or none. Since\nprotocol 5.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "title",
+                      "folder",
+                      "columns",
+                      "rows"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "value"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "description": "A refused or failed request.",
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `unavailable`, the client cannot reach the engine, for example\nwhen the network is down or no engine listens, and the same request can\nsucceed later. An engine that answers, also with a refusal such as the\nrefusal of another protocol version, never gives `unavailable`;\n`connectionRefused`, the client of the engine could not open the\nconnection because one side refuses it, for example an engine of another\nprotocol version, a refused token or certificate, or an engine that does\nnot start, and the same request fails again until one side changes. Only\nthe client of the engine gives `unavailable` and `connectionRefused`, and\nan engine passes them on only to a client after `hello`, which has the\nprotocol of the engine (from 21). The variants have no doc comments of\ntheir own, so that the schema keeps them as one plain enum.",
+                      "type": "string",
+                      "enum": [
+                        "notFound",
+                        "permissionDenied",
+                        "invalidArgument",
+                        "failedPrecondition",
+                        "conflict",
+                        "notText",
+                        "tooLarge",
+                        "unavailable",
+                        "connectionRefused"
+                      ]
+                    },
+                    "message": {
+                      "description": "A sentence for the user.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              },
+              "required": [
+                "error"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessions"
       ]
     },
     "save_workspace_state": {
@@ -8387,6 +9030,8 @@
     "search_files",
     "file_matches",
     "open_workspace",
+    "resume_workspace",
+    "resumed",
     "write_workspace",
     "workspace_settings",
     "workspace",

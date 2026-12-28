@@ -215,11 +215,22 @@ impl SessionRouter {
 
     /// An id shared by two versions always names the primary's session.
     pub(crate) async fn list_sessions(&self, own: Vec<SessionInfo>) -> Vec<SessionInfo> {
+        self.collect_sessions(own).await.0
+    }
+
+    // The ordinary list can still show the engines that answered. Resume
+    // must distinguish a partial answer from an authoritative empty list.
+    async fn collect_sessions(&self, own: Vec<SessionInfo>) -> (Vec<SessionInfo>, bool) {
+        let mut complete = true;
         let mut sessions = Vec::new();
         let mut owners = HashMap::new();
         let mut others = self.routes.others.lock().await;
         let endpoint = &self.endpoint;
-        for found in endpoint.others().unwrap_or_default() {
+        let endpoints = endpoint.others().unwrap_or_else(|_| {
+            complete = false;
+            Vec::new()
+        });
+        for found in endpoints {
             let name = found.name().to_owned();
             let known = others.iter().any(|(other, _)| other.name() == name)
                 || self.ignored().contains(&name);
@@ -270,42 +281,50 @@ impl SessionRouter {
                 }
                 // A socket that no engine holds is left from an engine
                 // that stopped.
-                Reach::Absent | Reach::Failed => {}
+                Reach::Absent => {}
+                Reach::Failed => complete = false,
             }
         }
 
-        let mut kept = Vec::new();
+        // A deadline can cancel this future at any await. Keep existing
+        // connections and ownership intact until a pass finishes.
+        let mut remove = HashSet::new();
         let mut seen: HashSet<_> = own.iter().map(|item| item.id.clone()).collect();
-        for (found, client) in others.drain(..) {
+        for (found, client) in others.iter() {
             match client.request(watch_sessions()).await {
                 Ok(Value::Array(list)) if !list.is_empty() => {
                     // The workbench shows the release of the engine of a
                     // terminal; an earlier engine does not tell it itself.
                     let release = found.version().map(|version| version.to_string());
                     for item in list {
-                        if let Ok(mut info) = serde_json::from_value::<SessionInfo>(item)
-                            && seen.insert(info.id.clone())
-                        {
+                        let Ok(mut info) = serde_json::from_value::<SessionInfo>(item) else {
+                            complete = false;
+                            continue;
+                        };
+                        if seen.insert(info.id.clone()) {
                             info.engine_version.clone_from(&release);
                             owners.insert(info.id.clone(), found.name().to_owned());
                             sessions.push(info);
                         }
                     }
-                    kept.push((found, client));
                 }
                 Ok(Value::Array(_)) => {
                     client.close_quietly().await;
-                    if !client.stop_when_idle().await {
-                        kept.push((found, client));
+                    if client.stop_when_idle().await {
+                        remove.insert(found.name().to_owned());
                     }
                 }
-                _ => client.close_quietly().await,
+                _ => {
+                    complete = false;
+                    client.close_quietly().await;
+                    remove.insert(found.name().to_owned());
+                }
             }
         }
-        *others = kept;
+        others.retain(|(found, _)| !remove.contains(found.name()));
         *self.routes.owners() = owners;
         sessions.extend(own);
-        sessions
+        (sessions, complete)
     }
 
     fn ignored(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
@@ -324,6 +343,10 @@ enum Job {
     /// The sessions of this engine, which the sessions of the earlier
     /// engines go before.
     List { id: u64, own: Vec<SessionInfo> },
+    Resume {
+        own: Vec<SessionInfo>,
+        reply: oneshot::Sender<Vec<SessionInfo>>,
+    },
 }
 
 /// The requests of one workbench for the earlier engines, in the order that
@@ -367,6 +390,14 @@ impl Routing {
         self.jobs.try_send(Job::List { id, own }).is_ok()
     }
 
+    /// Preserve the order with respect to other terminal operations. The
+    /// caller drops the receiver at its deadline or on disconnect.
+    pub(crate) fn resume(&self, own: Vec<SessionInfo>) -> oneshot::Receiver<Vec<SessionInfo>> {
+        let (reply, receive) = oneshot::channel();
+        let _ = self.jobs.try_send(Job::Resume { own, reply });
+        receive
+    }
+
     /// The next request that no earlier engine has, which the reader then
     /// answers as a request of this engine.
     pub(crate) async fn unrouted(routing: &mut Option<Routing>) -> Option<(u64, Request)> {
@@ -400,6 +431,17 @@ async fn route(
                     && back.send((id, *request)).await.is_err()
                 {
                     return;
+                }
+            }
+            Job::Resume { own, mut reply } => {
+                tokio::select! {
+                    biased;
+                    () = reply.closed() => {}
+                    (sessions, complete) = router.collect_sessions(own) => {
+                        if complete {
+                            let _ = reply.send(sessions);
+                        }
+                    }
                 }
             }
             Job::List { id, own } => {
