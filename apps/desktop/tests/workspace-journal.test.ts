@@ -123,6 +123,61 @@ describe('workspace backups', () => {
     expect(parseTabs(writes[0])).toEqual(state)
     expect(writes[1]).toEqual({ groups: [] })
   })
+  it('starts a backup at most once in each interval while the user types, and a flush writes the last change at once', async () => {
+    vi.useFakeTimers()
+    try {
+      const journal = new WorkspaceJournal()
+      const starts: number[] = []
+      let text = ''
+      const written: string[] = []
+      journal.activate(
+        {
+          key: 'a',
+          save: async (_, state) => {
+            starts.push(Date.now())
+            written.push(state.search!.query)
+            // A slow write, so that keystrokes arrive during it.
+            await new Promise((resolve) => setTimeout(resolve, 200))
+          },
+        },
+        () => ({
+          groups: [],
+          search: {
+            query: text,
+            regex: false,
+            matchCase: false,
+            wholeWord: false,
+          },
+        }),
+      )
+      // A keystroke each 50 ms for 6 s.
+      for (let at = 0; at < 6000; at += 50) {
+        text += 'x'
+        journal.changed()
+        await vi.advanceTimersByTimeAsync(50)
+      }
+      const gaps = starts.slice(1).map((at, index) => at - starts[index]!)
+      expect(starts.length).toBeGreaterThanOrEqual(5)
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(750)
+
+      // The window leaves during a timed write: the flush writes the last
+      // change after it, with no wait for the next interval.
+      await vi.advanceTimersByTimeAsync(2000)
+      const count = starts.length
+      text += 'y'
+      journal.changed()
+      await vi.advanceTimersByTimeAsync(750)
+      text += 'z'
+      journal.changed()
+      const leave = journal.flush()
+      await vi.advanceTimersByTimeAsync(400)
+      await expect(leave).resolves.toBe(true)
+      expect(starts).toHaveLength(count + 2)
+      expect(written.at(-1)).toBe(text)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('writes the side bar state only when it changes', async () => {
     vi.useFakeTimers()
     try {
