@@ -173,6 +173,55 @@ test('a workspace file keeps the terminals of its saved tabs in its window', asy
   await expect(terminalTab(second, 'Kept')).toHaveCount(0)
 })
 
+for (const destination of ['Welcome', 'workspace']) {
+  test(`Retry on ${destination} restores sessions without reopening a workspace`, async ({
+    context,
+  }) => {
+    const welcome = destination === 'Welcome'
+    const engine = new FakeEngine([api], welcome ? [] : [file])
+    engine.startup.set('main', [])
+    engine.files.set(file, { projects: [api], settings: {}, version: 1 })
+    engine.states.set(file, {
+      groups: [{ tabs: [{ kind: 'terminal', sessionId: 'session-kept' }] }],
+    })
+    engine.sessions.push({
+      id: 'session-kept',
+      title: 'Kept',
+      folder: api,
+      columns: 80,
+      rows: 24,
+      workspace: welcome ? undefined : api,
+    })
+    engine.refusals.set('session.list', {
+      code: 'unavailable',
+      message: 'The earlier engine did not answer.',
+    })
+    const page = await openWindow(context, engine, 'main')
+    const notice = page.locator('[data-slot="status-notice"]')
+    await expect(notice).toContainText(
+      'Could not restore terminal sessions. The earlier engine did not answer.',
+    )
+    engine.refusals.delete('session.list')
+    await notice.getByRole('button', { name: 'Retry' }).click()
+    await expect(notice).not.toContainText(
+      'Could not restore terminal sessions.',
+    )
+    if (welcome)
+      await expect(
+        page.getByRole('region', { name: 'Terminals' }),
+      ).toContainText('Kept')
+    else {
+      await expect(terminalTab(page, 'Kept')).toBeVisible()
+      expect(engine.owners.get('main')).toContain(api)
+    }
+    expect(
+      engine.answered.filter(
+        (method) => method === 'workspace.resume' || method === 'session.list',
+      ),
+    ).toEqual(['workspace.resume', 'session.list', 'session.list'])
+  })
+}
+
 test('a terminal of a window with no workspace stays in that window', async ({
   context,
 }) => {
@@ -202,6 +251,16 @@ test('New terminal starts in the project that the user views', async ({
   const page = await openWindow(context, engine, 'main')
   await expect(project(page, 'atlas-web')).toBeVisible()
 
+  expect(
+    engine.answered.filter((method) =>
+      [
+        'workspace.resume',
+        'folder.open',
+        'session.list',
+        'workspace.recent',
+      ].includes(method),
+    ),
+  ).toEqual(['workspace.resume'])
   await project(page, 'atlas-web').click()
   await runCommand(page, 'New terminal')
   await expect(terminalTab(page, 'T1')).toBeVisible()
@@ -232,7 +291,7 @@ test('a failed reopen of the last workspace shows in the status bar, and Retry r
 }) => {
   const engine = new FakeEngine([api, web], [api])
   engine.startup.set('main', [])
-  engine.refusals.set('workspace.recent', {
+  engine.refusals.set('workspace.resume', {
     code: 'unavailable',
     message: 'The engine did not start in time.',
   })
@@ -242,7 +301,7 @@ test('a failed reopen of the last workspace shows in the status bar, and Retry r
     'The last workspace did not reopen. The engine did not start in time.',
   )
   await expect(project(page, 'atlas-api')).toHaveCount(0)
-  engine.refusals.delete('workspace.recent')
+  engine.refusals.delete('workspace.resume')
   await notice.getByRole('button', { name: 'Retry' }).click()
   await expect(project(page, 'atlas-api')).toBeVisible()
   // The place of the notice stays, so the layout does not move.
@@ -254,23 +313,23 @@ test('a project that the user opens before the answer of a Retry stays', async (
 }) => {
   const engine = new FakeEngine([api, web], [api])
   engine.startup.set('main', [])
-  engine.refusals.set('workspace.recent', {
+  engine.refusals.set('workspace.resume', {
     code: 'unavailable',
     message: 'The engine did not start in time.',
   })
   const page = await openWindow(context, engine, 'main')
   const notice = page.locator('[data-slot="status-notice"]')
   await expect(notice).toContainText('The last workspace did not reopen.')
-  engine.refusals.delete('workspace.recent')
+  engine.refusals.delete('workspace.resume')
   let release = () => {}
   engine.holds.set(
-    'workspace.recent',
+    'resume.last',
     new Promise<void>((resolve) => {
       release = resolve
     }),
   )
   const recent = () =>
-    engine.answered.filter((method) => method === 'workspace.recent').length
+    engine.answered.filter((method) => method === 'workspace.resume').length
   const before = recent()
   await notice.getByRole('button', { name: 'Retry' }).click()
   await page
@@ -278,11 +337,11 @@ test('a project that the user opens before the answer of a Retry stays', async (
     .getByRole('button', { name: /^atlas-web/ })
     .click()
   await expect(project(page, 'atlas-web')).toBeVisible()
-  engine.holds.delete('workspace.recent')
+  engine.holds.delete('resume.last')
   release()
   // The held answer of the Retry comes after the open of the user, and the
   // window then has the time to act on it.
-  await expect.poll(recent).toBeGreaterThan(before)
+  await expect.poll(recent).toBeGreaterThan(before + 1)
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)))
   expect(engine.recent[0]).toBe(web)
   await expect(project(page, 'atlas-web')).toBeVisible()

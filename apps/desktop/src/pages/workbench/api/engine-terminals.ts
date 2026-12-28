@@ -1,11 +1,5 @@
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import type { TerminalStart } from '../model/harnesses'
 import { showsIn } from '../model/terminal-owner'
 import { parseTabs, terminalsOf } from '../model/workspace-tabs'
@@ -79,9 +73,6 @@ async function profileOf(
  */
 export function useSessionList() {
   const sessions = useSyncExternalStore(sessionList.subscribe, sessionList.get)
-  useEffect(() => {
-    if (isTauri()) void sessionList.refresh().catch(() => {})
-  }, [])
   return { sessions, change: sessionList.change, refresh: sessionList.refresh }
 }
 
