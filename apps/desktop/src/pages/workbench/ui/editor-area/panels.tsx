@@ -17,7 +17,17 @@ import { BrowserView } from '../browser/browser-view'
 import { FileView } from '../file/file-view'
 import { MarkdownFile } from '../file/markdown-file'
 import { MediaFile } from '../file/media-file'
-import { PageActions, PageProps } from '../page-props'
+import {
+  AgentPorts,
+  AppPorts,
+  EnginePorts,
+  FilePorts,
+  PageActions,
+  PanelState,
+  SettingsPorts,
+  TerminalPorts,
+  WorkspacePorts,
+} from '../ports'
 import { Review } from '../source-control/review'
 import { useRefreshPager } from '../settings/use-plugin-notices'
 import { SettingsView } from '../settings/settings-view'
@@ -30,42 +40,39 @@ import { openFile } from './tabs'
 import { absoluteName } from '@/shared/lib'
 
 export function WelcomePanel() {
-  const props = useContext(PageProps)
+  const { platform } = useContext(AppPorts)
+  const { error } = useContext(EnginePorts)
+  const { projects, recent, addWorktree } = useContext(WorkspacePorts)
+  const { others, show } = useContext(TerminalPorts)
+  const { hotkeys } = useContext(PanelState)
   const actions = useContext(PageActions)
   const journal = useContext(JournalContext)
-  if (!props) throw new Error('WelcomePanel renders only inside WorkbenchPage')
   return (
     <Welcome
-      platform={props.platform}
-      projects={props.projects}
-      engineError={props.engineError}
-      onNewProject={actions.onNewProject}
-      onOpenFolder={actions.onOpenFolder}
-      onOpenWorkspace={actions.onOpenWorkspace}
-      workspaces={props.recentWorkspaces}
-      onOpenRecentWorkspace={actions.onOpenRecentWorkspace}
-      terminals={props.otherTerminals}
+      platform={platform}
+      projects={projects}
+      engineError={error}
+      onNewProject={actions.newProject}
+      onOpenFolder={actions.openFolder}
+      onOpenWorkspace={actions.openWorkspace}
+      workspaces={recent}
+      onOpenRecentWorkspace={actions.openRecent}
+      terminals={others}
       onShowTerminal={
-        props.onShowTerminal &&
+        show &&
         ((terminal) => {
-          const session = props.otherTerminals?.find(
-            ({ id }) => id === terminal.id,
-          )
+          const session = others?.find(({ id }) => id === terminal.id)
           if (session) {
             journal?.adopt(session.id)
-            props.onShowTerminal?.(session)
+            show(session)
           }
         })
       }
-      onNewTerminal={actions.onNewTerminal}
-      onAddWorktree={props.onAddWorktree}
-      onOpenProject={actions.onOpenProject}
-      hotkeys={props.hotkeys}
-      commandPaletteShortcut={shortcutOf(
-        'command-palette',
-        props.platform,
-        props.hotkeys,
-      )}
+      onNewTerminal={actions.newTerminal}
+      onAddWorktree={addWorktree}
+      onOpenProject={actions.openProject}
+      hotkeys={hotkeys}
+      commandPaletteShortcut={shortcutOf('command-palette', platform, hotkeys)}
     />
   )
 }
@@ -82,7 +89,9 @@ export function TerminalPanel({
   containerApi,
   params,
 }: IDockviewPanelProps<EditorTabParams>) {
-  const props = useContext(PageProps)
+  const { platform, openLink } = useContext(AppPorts)
+  const { sessions } = useContext(TerminalPorts)
+  const state = useContext(PanelState)
   const guard = useContext(CloseGuardContext)
   const [kept, setKept] = useState(true)
   useEffect(() => {
@@ -101,29 +110,28 @@ export function TerminalPanel({
       visibility.dispose()
     }
   }, [api])
-  if (!props) throw new Error('TerminalPanel renders only inside WorkbenchPage')
-  const { terminalFiles } = props
-  const session = props.terminals?.find(
+  const { appearance, terminalFiles } = state
+  const session = sessions?.find(
     (candidate) => candidate.id === params.sessionId,
   )
   return session && kept ? (
     <TerminalView
       session={session}
-      platform={props.platform}
+      platform={platform}
       // The tab shows the title that the program sets.
       onTitleChange={(title) => api.setTitle(title)}
       onEnd={() => {
         const panel = containerApi.getPanel(api.id)
         if (panel?.api === api) guard.release(panel, 'session-ended')
       }}
-      fontFamily={props.appearance?.terminalFontFamily ?? undefined}
-      fontSize={props.appearance?.terminalFontSize ?? undefined}
-      onZoom={(zoom) => props.onTerminalZoom?.(api.id, zoom)}
-      lineHeight={props.appearance?.terminalLineHeight ?? undefined}
-      scrollback={props.appearance?.terminalScrollback ?? undefined}
-      cursorStyle={props.appearance?.terminalCursorStyle}
-      screenReaderMode={props.terminalScreenReader}
-      onOpenLink={props.onOpenLink}
+      fontFamily={appearance?.terminalFontFamily ?? undefined}
+      fontSize={appearance?.terminalFontSize ?? undefined}
+      onZoom={(zoom) => state.onTerminalZoom?.(api.id, zoom)}
+      lineHeight={appearance?.terminalLineHeight ?? undefined}
+      scrollback={appearance?.terminalScrollback ?? undefined}
+      cursorStyle={appearance?.terminalCursorStyle}
+      screenReaderMode={state.terminalScreenReader}
+      onOpenLink={openLink}
       fileLinks={
         terminalFiles &&
         ((tracksMouse) => terminalFileLinks({ ...terminalFiles, tracksMouse }))
@@ -146,27 +154,30 @@ function FileContent({
   containerApi,
   params,
 }: IDockviewPanelProps<EditorTabParams>) {
-  const props = useContext(PageProps)
+  const { platform, openLink } = useContext(AppPorts)
+  const {
+    source: files,
+    loose: looseFiles,
+    git,
+    repositories,
+  } = useContext(FilePorts)
+  const { home } = useContext(AgentPorts)
+  const { associations } = useContext(PanelState)
   const guard = useContext(CloseGuardContext)
   const changes = useContext(ChangesContext)
-  if (!props) throw new Error('FilePanel renders only inside WorkbenchPage')
   if (!params.path) return null
   const { path, loose } = params
   // A file outside the worktrees reads and saves only through the token of
   // its tab (docs/architecture/files.md, "Files outside the worktrees").
-  if (loose !== undefined && !props.looseFiles) return null
+  if (loose !== undefined && !looseFiles) return null
   if (params.worktree === undefined && loose === undefined)
-    return props.agentHome && params.kind === 'file' ? (
-      <InstructionFile
-        path={path}
-        read={props.agentHome.read}
-        platform={props.platform}
-      />
+    return home && params.kind === 'file' ? (
+      <InstructionFile path={path} read={home.read} platform={platform} />
     ) : null
-  if (loose === undefined && !props.files) return null
+  if (loose === undefined && !files) return null
   const { worktree } = params
   if (params.kind === 'review' && params.comparison && worktree !== undefined)
-    return props.git ? (
+    return git ? (
       <Review
         dirty={() =>
           containerApi.panels.some(
@@ -176,19 +187,18 @@ function FileContent({
               guard.has(p.id),
           )
         }
-        source={props.git}
+        source={git}
         tree={worktree}
         path={path}
         comparison={params.comparison}
-        platform={props.platform}
-        language={languageOf(path, props.associations)}
+        platform={platform}
+        language={languageOf(path, associations)}
         panel={api}
       />
     ) : null
-  const files = props.files
   const file =
     loose !== undefined
-      ? looseFile(props.looseFiles!, loose, absoluteName(path))
+      ? looseFile(looseFiles!, loose, absoluteName(path))
       : worktreeFile(files!, worktree!, path, changes)
   const preview = params.kind === 'preview' && (
     <MarkdownFile
@@ -207,7 +217,7 @@ function FileContent({
           ? undefined
           : (other) => openFile(containerApi, worktree, other)
       }
-      onOpenLink={props.onOpenLink}
+      onOpenLink={openLink}
     />
   )
   if (preview && !params.inPlace) return preview
@@ -240,26 +250,26 @@ function FileContent({
         path={path}
         kind={kind}
         panel={api}
-        mac={props.platform === 'macos'}
+        mac={platform === 'macos'}
       />
     )
   const editor = (
     <FileView
       git={
         worktree !== undefined &&
-        props.repositories?.some(
+        repositories?.some(
           (repo) =>
             repo.git && repo.worktrees.some((tree) => tree.path === worktree),
         )
-          ? props.git
+          ? git
           : undefined
       }
-      language={languageOf(path, props.associations, params.language)}
+      language={languageOf(path, associations, params.language)}
       file={file}
       worktree={worktree}
       path={path}
       unkept={loose !== undefined}
-      platform={props.platform}
+      platform={platform}
       panel={api}
       guard={guard}
       initial={params.editor}
@@ -284,17 +294,16 @@ export function UntitledPanel({
   api,
   params,
 }: IDockviewPanelProps<EditorTabParams>) {
-  const props = useContext(PageProps)
+  const { platform } = useContext(AppPorts)
+  const { onSaveUntitled } = useContext(PanelState)
   const guard = useContext(CloseGuardContext)
-  if (!props) throw new Error('UntitledPanel renders only inside WorkbenchPage')
-  const { onSaveUntitled } = props
   if (!params.name) return null
   return (
     <TabWordWrap value={params.wordWrap}>
       <UntitledView
         name={params.name}
         initial={params.editor}
-        platform={props.platform}
+        platform={platform}
         panel={api}
         guard={guard}
         onSave={
@@ -310,8 +319,9 @@ export function BrowserPanel({
   api,
   params,
 }: IDockviewPanelProps<EditorTabParams>) {
-  const props = useContext(PageProps)
-  if (!props?.browser || !params.browserId)
+  const { browser } = useContext(AppPorts)
+  const { appearance } = useContext(PanelState)
+  if (!browser || !params.browserId)
     throw new Error(
       'BrowserPanel renders only inside WorkbenchPage with a browser',
     )
@@ -319,15 +329,21 @@ export function BrowserPanel({
     <BrowserView
       id={params.browserId}
       url={params.url}
-      source={props.browser}
+      source={browser}
       panel={api}
-      windowZoom={props.appearance?.windowZoom ?? 0}
+      windowZoom={appearance?.windowZoom ?? 0}
     />
   )
 }
 
 export function SettingsPanel({ api }: IDockviewPanelProps) {
-  const props = useContext(PageProps)
+  const { platform } = useContext(AppPorts)
+  const engines = useContext(EnginePorts)
+  const { current } = useContext(WorkspacePorts)
+  const terminals = useContext(TerminalPorts)
+  const agents = useContext(AgentPorts)
+  const settings = useContext(SettingsPorts)
+  const { serverUpdate } = useContext(PanelState)
   const actions = useContext(PageActions)
   const [visible, setVisible] = useState(api.isVisible)
   useEffect(() => {
@@ -336,30 +352,30 @@ export function SettingsPanel({ api }: IDockviewPanelProps) {
     )
     return () => subscription.dispose()
   }, [api])
-  useRefreshPager(visible && !!props?.agentHome)
-  if (!props?.settings)
+  useRefreshPager(visible && !!agents.home)
+  if (!settings.source)
     throw new Error(
       'SettingsPanel renders only inside WorkbenchPage with settings',
     )
   return (
     <SettingsView
       panel={api.id}
-      platform={props.platform}
-      source={props.settings}
+      platform={platform}
+      source={settings.source}
       request={actions.settingsRequest}
       harnesses={actions.harnesses}
-      home={props.agentHome}
+      home={agents.home}
       notices={actions.pluginNotices}
-      usage={props.agentUsage}
-      launches={visible ? props.agentLaunches : undefined}
-      startTerminal={props.workspace ? actions.onNewTerminalWith : undefined}
-      engines={visible ? props.engines : undefined}
-      engineVersion={props.engineVersion}
-      serverUpdate={props.serverUpdate}
-      profiles={props.terminalProfiles}
-      defaultProfile={props.defaultTerminalProfile}
-      terminalApps={props.externalTerminals}
-      layers={props.settingsLayers}
+      usage={agents.usage}
+      launches={visible ? agents.launches : undefined}
+      startTerminal={current ? actions.newTerminalWith : undefined}
+      engines={visible ? engines.source : undefined}
+      engineVersion={engines.version}
+      serverUpdate={serverUpdate}
+      profiles={terminals.profiles}
+      defaultProfile={terminals.defaultProfile}
+      terminalApps={terminals.externalApps}
+      layers={settings.layers}
     />
   )
 }

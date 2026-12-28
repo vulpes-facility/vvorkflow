@@ -7,7 +7,7 @@ import { TabActions } from '../../model/tab-actions'
 import { lineBlame, type BlameTarget } from './line-blame'
 import { ChangesContext } from '../../model/changes'
 import { shortcutOf } from '../../model/shortcuts'
-import { PageProps } from '../page-props'
+import { PanelState } from '../ports'
 import { Compartment, EditorState, StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import {
@@ -137,7 +137,7 @@ export function CodeEditor({
   const historyKey = shortcutOf(
     'line-history',
     platform,
-    useContext(PageProps)?.hotkeys,
+    useContext(PanelState).hotkeys,
   )
   const historyShortcut = historyKey ? formatShortcut(historyKey, platform) : ''
   const { documents, openChanges, review, navigation } = useContext(TabActions)
