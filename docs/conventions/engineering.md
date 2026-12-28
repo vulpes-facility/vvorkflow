@@ -87,6 +87,9 @@ A file that the code replaces MUST take its place at once, so that a reader neve
 2. The new file has a unique name in the folder of the file, so two writers never share a temporary file.\
    It is synced to the disk before the rename, and only the user can read it on Unix (0600).
 3. The engine does not depend on the engine process, so it writes its one such file, a workspace file, the same way in `workspaces.rs`.
+4. A file that the code writes again after each small change, as the state of a workspace and the local backup of a remote workspace, MUST keep a journal of its changes with `vvorkflow_protocol::journal` (`crates/vvorkflow-protocol/src/journal.rs`).\
+   A save adds a record to the journal and syncs it, a record counts only with its end, and a compaction replaces the file at once as in rule 1.\
+   The engine and the app core give their folders to it through its `Folder` port.
 
 ## Match each kind of message once
 

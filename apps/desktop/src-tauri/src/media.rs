@@ -23,6 +23,11 @@ use vvorkflow_protocol::{
 /// The largest file that a request with no range gets whole: 64 MiB.
 const WHOLE_LIMIT: u64 = 64 * 1024 * 1024;
 
+/// The whole files that the app core reads at a time, each into one buffer
+/// of its size, so that the images of a preview cannot fill the memory with
+/// buffers of up to 64 MiB.
+static WHOLE_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
 /// A file of the scheme is never a document and never active content.
 const POLICY: &str = "sandbox; default-src 'none'";
 
@@ -65,7 +70,8 @@ pub enum Read {
 ///
 /// - A request with a range gets 206 with at most 1 MiB from the start of
 ///   that range, and a range that is not in the file gets 416.
-/// - A request with no range gets the whole file, up to 64 MiB.
+/// - A request with no range gets the whole file, up to 64 MiB, and at most
+///   two such requests read at a time.
 /// - Each other method than GET gets 405.
 pub async fn answer<F, Fut>(request: &Request<Vec<u8>>, read: F) -> Response<Vec<u8>>
 where
@@ -216,11 +222,16 @@ where
     F: Fn(Read) -> Fut,
     Fut: Future<Output = Result<FileRange, EngineError>>,
 {
+    let _permit = WHOLE_READS
+        .acquire()
+        .await
+        .map_err(|error| EngineError::failed(error.to_string()))?;
     let first = read(target.range(0, MAX_RANGE)).await?;
     if first.size > WHOLE_LIMIT {
         return Ok(plain(StatusCode::PAYLOAD_TOO_LARGE, Some(target.name())));
     }
-    let mut bytes = decode(&first)?;
+    let mut bytes = Vec::with_capacity(usize::try_from(first.size).unwrap_or(0));
+    bytes.extend(decode(&first)?);
     while (bytes.len() as u64) < first.size {
         let part = read(target.range(bytes.len() as u64, MAX_RANGE)).await?;
         let more = decode(&part)?;
@@ -415,6 +426,40 @@ mod tests {
 
         let large = run(&get("photo.png", "r1", None), WHOLE_LIMIT + 1);
         assert_eq!(large.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn at_most_two_whole_files_are_read_at_a_time() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let size = 3 * u64::from(MAX_RANGE);
+        let (reading, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        // Each read waits once, so that the other requests can start theirs.
+        let read = |read: Read| {
+            let (reading, most) = (Arc::clone(&reading), Arc::clone(&most));
+            let part = engine(size)(read);
+            async move {
+                let now = reading.fetch_add(1, Ordering::SeqCst) + 1;
+                most.fetch_max(now, Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                reading.fetch_sub(1, Ordering::SeqCst);
+                part.await
+            }
+        };
+        let request = get("photo.png", "r1", None);
+        let answers = tauri::async_runtime::block_on(async {
+            tokio::join!(
+                answer(&request, &read),
+                answer(&request, &read),
+                answer(&request, &read),
+                answer(&request, &read),
+            )
+        });
+        for answer in [answers.0, answers.1, answers.2, answers.3] {
+            assert_eq!(answer.body().len() as u64, size);
+        }
+        let most = most.load(Ordering::SeqCst);
+        assert!((1..=2).contains(&most), "{most} whole reads at a time");
     }
 
     #[test]

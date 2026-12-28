@@ -14,6 +14,8 @@ export const baseKeys = {
   update: [...baseScope, 'update'],
   externalTerminals: [...baseScope, 'external-terminals'],
   localAccess: [...baseScope, 'local-access'],
+  /** The summaries of the engines that the app core keeps, for Engine settings. */
+  engineSummaries: [...baseScope, 'engine-summaries'],
   sharing: [...baseScope, 'local-sharing'],
   agentHome: [...baseScope, 'agent-home'],
   pagerHooks: [...baseScope, 'pager-hooks'],

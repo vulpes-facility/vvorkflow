@@ -110,21 +110,42 @@ export function rememberFacts(engine: string | null, facts: Facts) {
   }))
 }
 
-export function engineDisplay(cache: QueryClient, engine?: string | null) {
+type Snapshot = Bootstrap['display']
+
+/**
+ * The display values of an engine. `latest` is a newer snapshot of the app
+ * core, such as the summaries of the engines, whose values come first.
+ */
+export function engineDisplay(
+  cache: QueryClient,
+  engine?: string | null,
+  latest?: Snapshot,
+) {
   const catalog = cache.getQueryData<EngineList>(enginesKey)
   if (!catalog) return {}
   const id = engine === undefined ? catalog.current : engine
   if (!allowed(catalog, id)) return {}
   const { facts, profiles, reachability } = display.get()
+  const entries = latest?.entries.filter(
+    (entry) => (entry.engine ?? null) === id,
+  )
   return {
-    facts: facts.get(engineId(id)),
+    facts:
+      entries?.find((entry) => entry.value.kind === 'facts')?.value.data ??
+      facts.get(engineId(id)),
     profiles: profiles.get(engineId(id)),
-    reachability: reachability.get(engineId(id)),
+    reachability:
+      entries?.find((entry) => entry.value.kind === 'reachability')?.value
+        .data ?? reachability.get(engineId(id)),
   }
 }
 
-export function accessDisplay() {
-  return display.get().access
+export function accessDisplay(latest?: Snapshot) {
+  return (
+    latest?.entries.find(
+      (entry) => entry.engine == null && entry.value.kind === 'access',
+    )?.value.data ?? display.get().access
+  )
 }
 
 /** The last workspace rows and sharing list of the base. */

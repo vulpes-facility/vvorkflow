@@ -153,17 +153,27 @@ fn reflow_larger(buffer: &mut Buffer, old_columns: usize, columns: usize, rows: 
 }
 
 /// The lengths of the lines of a group of wrapped lines at the new width.
-fn new_line_lengths(lines: &[Line], old_columns: usize, columns: usize) -> Vec<usize> {
+fn new_line_lengths(
+    lines: &[Line],
+    old_columns: usize,
+    columns: usize,
+    keep: usize,
+) -> std::collections::VecDeque<usize> {
     let needed: usize = (0..lines.len())
         .map(|i| wrapped_length(lines, i, old_columns))
         .sum();
-    let mut lengths = Vec::new();
+    let mut lengths = std::collections::VecDeque::new();
     let mut src_col = 0;
     let mut src_line = 0;
     let mut available = 0;
     while available < needed {
+        // A 500-column wrapped group can expand to millions of rows.
+        // The copy runs backwards and only needs the tail that can fit.
+        if lengths.len() == keep {
+            lengths.pop_front();
+        }
         if needed - available < columns {
-            lengths.push(needed - available);
+            lengths.push_back(needed - available);
             break;
         }
         src_col += columns;
@@ -178,7 +188,7 @@ fn new_line_lengths(lines: &[Line], old_columns: usize, columns: usize) -> Vec<u
             src_col -= 1;
         }
         let length = if ends_wide { columns - 1 } else { columns };
-        lengths.push(length);
+        lengths.push_back(length);
         available += length;
     }
     lengths
@@ -189,6 +199,9 @@ fn reflow_smaller(buffer: &mut Buffer, old_columns: usize, columns: usize, rows:
     let mut count_to_insert = 0;
     let mut y = buffer.lines.len();
     while y > 0 {
+        if buffer.lines.len() - y + count_to_insert >= buffer.max_length {
+            break;
+        }
         y -= 1;
         let line = &buffer.lines[y];
         if !line.wrapped && line.trimmed_length() <= columns {
@@ -205,7 +218,7 @@ fn reflow_smaller(buffer: &mut Buffer, old_columns: usize, columns: usize, rows:
         }
         let mut lines: Vec<Line> = buffer.lines.range(y..end).cloned().collect();
         let last_length = lines[count - 1].trimmed_length();
-        let lengths = new_line_lengths(&lines, old_columns, columns);
+        let lengths = new_line_lengths(&lines, old_columns, columns, buffer.max_length);
         if lengths.len() < count {
             continue;
         }
@@ -216,8 +229,13 @@ fn reflow_smaller(buffer: &mut Buffer, old_columns: usize, columns: usize, rows:
         } else {
             (length + to_add).saturating_sub(buffer.max_length)
         };
+        // Split rows keep the age of the original group relative to
+        // other sessions when they enter the shared eviction order.
+        let age = lines[count - 1].age;
         for _ in 0..to_add {
-            lines.push(Line::new(columns, &null(), true));
+            let mut line = Line::new(columns, &null(), true);
+            line.age = age;
+            lines.push(line);
         }
 
         let mut dest_line = lengths.len() as isize - 1;
@@ -284,6 +302,11 @@ fn reflow_smaller(buffer: &mut Buffer, old_columns: usize, columns: usize, rows:
         }
         buffer.saved_y = (buffer.saved_y + to_add).min(buffer.ybase + rows - 1);
 
+        for line in &mut lines {
+            if line.age != 0 {
+                line.pack();
+            }
+        }
         let added = lines.split_off(count);
         for (k, line) in lines.into_iter().enumerate() {
             if let Some(slot) = buffer.lines.get_mut(y + k) {

@@ -119,6 +119,11 @@ The page applies the theme, puts the settings and the catalog in the query cache
 The app core allows up to 500 ms for the local display read and the counts of drafts in local backups.\
 It asks no remote engine and reads no credentials for this step.\
 It adds the current window claims to the answer for this page.\
+The [first answer](limits.md#desktop-display-values) contains only the lists for the open engines and the base, and facts and terminal profiles for the current engine.\
+An open Workspaces view can also request the saved sections and sharing.
+An open local Agents view can request local inventory.\
+Opening Workspaces or Engine settings later requests the display values for that view from the local engine.
+The app checks the catalog again before it gives the window these values.\
 When the base fails, Settings still opens and the status bar reports the problem.\
 The same call subscribes to changes of the base connection, including recovery and retirement.
 
