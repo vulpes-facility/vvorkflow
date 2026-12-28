@@ -35,6 +35,7 @@
     "src/pages/workbench/ui/editor-area/focus-tab.ts",
     "src/pages/workbench/ui/editor-area/panels.tsx",
     "src/pages/workbench/ui/editor-area/tabs.ts",
+    "src/pages/workbench/ui/editor-area/use-editor-dock.ts",
     "src/pages/workbench/ui/ports.ts",
     "src/pages/workbench/ui/side-bar/**",
     "src/pages/workbench/ui/status-bar/**",
