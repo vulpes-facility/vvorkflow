@@ -119,6 +119,7 @@
       "sources": [
         "src/pages/workbench/ui/terminal/**",
         "src/pages/workbench/ui/file/outside-file-dialog.tsx",
+        "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/terminal-*.ts",
         "src/pages/workbench/api/engine-terminals.ts",
         "src/pages/workbench/api/external-terminals.ts",
@@ -138,6 +139,7 @@
         "src/pages/workbench/ui/title-bar/**",
         "src/pages/workbench/model/menus.ts",
         "src/pages/workbench/model/command-table.ts",
+        "src/pages/workbench/model/use-command-table.ts",
         "src/pages/workbench/model/recent-menu.ts",
         "src/pages/workbench/api/menu-bar.ts",
         "src/shared/api/menu.ts"
@@ -418,7 +420,8 @@
         "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/commands.ts",
         "src/pages/workbench/model/palette-source.ts",
-        "src/pages/workbench/model/command-table.ts"
+        "src/pages/workbench/model/command-table.ts",
+        "src/pages/workbench/model/use-command-table.ts"
       ],
       "specs": [
         "e2e/command-palette.spec.ts",
@@ -432,6 +435,7 @@
       "sources": [
         "src/pages/workbench/ui/keyboard-shortcuts/**",
         "src/pages/workbench/model/shortcut-groups.ts",
+        "src/pages/workbench/model/use-command-table.ts",
         "src/pages/workbench/model/pointer-gestures.ts"
       ],
       "specs": [
@@ -454,6 +458,45 @@
         "fixtures/engines.ts"
       ],
       "specs": ["e2e/engines.spec.ts", "e2e/engine-windows.spec.ts"]
+    },
+    {
+      "sources": ["src/pages/workbench/ui/page-actions.ts"],
+      "specs": [
+        "e2e/welcome.spec.ts",
+        "e2e/workspaces.spec.ts",
+        "e2e/new-project.spec.ts",
+        "e2e/workbench.spec.ts",
+        "e2e/settings.spec.ts",
+        "e2e/pager.spec.ts",
+        "e2e/agent-launches.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/explorer/remove-project-dialog.tsx",
+        "src/pages/workbench/ui/explorer/use-project-removal.ts"
+      ],
+      "specs": ["e2e/workspaces.spec.ts", "e2e/explorer-menu.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/model/tab-content.ts",
+        "src/pages/workbench/ui/editor-area/active-tab-commands.ts"
+      ],
+      "specs": [
+        "e2e/command-palette.spec.ts",
+        "e2e/edit-menu.spec.ts",
+        "e2e/editor*.spec.ts",
+        "e2e/keyboard-shortcuts.spec.ts",
+        "e2e/line-blame.spec.ts",
+        "e2e/markdown-preview.spec.ts",
+        "e2e/preview-tabs.spec.ts",
+        "e2e/source-control.spec.ts",
+        "e2e/agents.spec.ts",
+        "e2e/tab-*.spec.ts",
+        "e2e/terminal-clear.spec.ts",
+        "e2e/terminal-find.spec.ts"
+      ]
     },
     {
       "sources": ["src/pages/workbench/model/use-engine-status.ts"],
