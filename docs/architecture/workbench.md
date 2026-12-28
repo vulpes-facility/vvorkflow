@@ -168,6 +168,12 @@ The workbench page reads the engine, the app core and the system only through it
    The state of the page that the panels read, such as the appearance and the zoom of the terminals, is in `PanelState`.
 4. The stories keep one argument for each port, and `apps/desktop/fixtures/workbench-ports.ts` puts the arguments in the groups.\
    `apps/desktop/tests/workbench-ports.test.ts` checks that each argument reaches one group.
+5. The page puts each concern of its state in a hook of `apps/desktop/src/pages/workbench/model/`, such as the notices, the settings of the window, the font tokens, the status of the engine, and the update of the app.\
+   A hook takes only the ports and the values of its concern.
+6. `commandTable` in `apps/desktop/src/pages/workbench/model/command-table.ts` makes the commands of the window from the facts of the page and its actions, with no state of its own.\
+   An action that the ports do not give is absent.\
+   The table decides from the facts, such as the kind of the active tab, which of the other commands can run now.\
+   `apps/desktop/tests/command-table.test.ts` checks these rules with no window.
 
 ## Workspaces view
 
