@@ -89,6 +89,7 @@ impl Permissions {
             | CancelSearch(_)
             | SearchFiles(_)
             | OpenWorkspace(_)
+            | ResumeWorkspace(_)
             | ListRecentWorkspaces(_)
             | WatchIde(_) => Permission::Read,
         };

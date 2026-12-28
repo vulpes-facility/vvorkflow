@@ -228,6 +228,24 @@ End terminals ends each terminal of the project, also after one that fails, and 
 The Welcome tab lists the terminals that the user kept.\
 A failed terminal close shows the error and leaves the tab available.
 
+### First visit
+
+The engine supports [workspace resume](protocol.md#workspace-resume) for startup and the first switch to a workspace on a desktop route.
+A command-line path takes precedence over the most recent workspace.
+A successful resume remembers the open once and keeps its version for subsequent writes.
+If there is no permitted recent workspace, the client shows Welcome.
+The session list includes unowned sessions and sessions of earlier engines.
+An engine that owns a session watches its end before it returns the ID.
+
+A client that uses resume MUST start collecting session events before the request.
+It MUST keep the outgoing workspace and its watch until the switch can commit.
+It MUST verify the active route and switch, claim the returned key, and reconcile the events before restoring terminals.
+An unavailable session list requires another `session.list` after the stream catches up.
+A deferred project needs only a separate `folder.open`.
+Neither fallback may repeat an approval.
+The client starts the normal workspace watch after the switch and reconciles any newer definition without restoring the tabs again.
+Save As, project changes, reconnection and Android keep their individual requests.
+
 ### Workspace switches
 
 A switch shows another workspace in the window.\
