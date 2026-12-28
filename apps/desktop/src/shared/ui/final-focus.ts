@@ -13,6 +13,11 @@ export class LastFocus<T extends object> {
     this.#element = new WeakRef(element)
   }
 
+  /** Forgets the element, as if none had the focus. */
+  forget() {
+    this.#element = undefined
+  }
+
   /** Whether an element had the focus, also one that left the page since. */
   get remembers() {
     return this.#element !== undefined

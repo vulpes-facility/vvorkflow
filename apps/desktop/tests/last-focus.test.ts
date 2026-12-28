@@ -39,7 +39,7 @@ async function collect() {
 }
 
 describe('the last element with the focus', () => {
-  it('gives the element back while the page keeps it', () => {
+  it('gives the element back while the page keeps it, until it forgets it', () => {
     const focus = new LastFocus<ContentElement>()
     expect(focus.remembers).toBe(false)
     expect(focus.recall()).toBeUndefined()
@@ -50,6 +50,9 @@ describe('the last element with the focus', () => {
     focus.remember(content)
     expect(focus.remembers).toBe(true)
     expect(focus.recall()).toBe(content)
+    focus.forget()
+    expect(focus.remembers).toBe(false)
+    expect(focus.recall()).toBeUndefined()
   })
 
   it('keeps no editor in memory after the editor closes', async () => {
