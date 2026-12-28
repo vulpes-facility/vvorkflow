@@ -287,12 +287,20 @@ impl Drop for Reservation {
     }
 }
 
+/// The refusal of a program from another computer. It is a rule of this app
+/// on a file in reach, not a missing access of the device, so it is
+/// `failedPrecondition`: a client shows its reason (`docs/architecture/files.md`,
+/// "Copies of remote files", rule 2).
+fn program_refusal() -> EngineError {
+    EngineError::failed(format!("{PROGRAMS}."))
+}
+
 /// The class of a remote file by what a probe read, with the reason that it
 /// does not open here, if it does not.
 fn judge(part: &CopyRange, head: &[u8], limits: &Limits) -> (Class, Option<EngineError>) {
     let class = classify(&part.name, head, part.executable, false);
     let refusal = if class == Class::Executable {
-        Some(EngineError::denied(format!("{PROGRAMS}.")))
+        Some(program_refusal())
     } else if let Err(reason) = names::copy_name(&part.name) {
         Some(EngineError::invalid(reason))
     } else if part.size > limits.file {
@@ -580,7 +588,7 @@ impl RemoteCopies {
             if offset == 0 {
                 class = classify(&probe.name, &bytes, part.executable, false);
                 if class == Class::Executable {
-                    return Err(EngineError::denied(format!("{PROGRAMS}.")).into());
+                    return Err(program_refusal().into());
                 }
             }
             offset += bytes.len() as u64;
