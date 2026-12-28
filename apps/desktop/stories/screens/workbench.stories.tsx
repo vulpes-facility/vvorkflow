@@ -14,6 +14,7 @@ import {
   type Switching,
 } from '../../src/pages/workbench/model/switch-progress'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
+import { workbenchPorts } from '../../fixtures/workbench-ports'
 import {
   expandedPaths,
   largeExpandedPaths,
@@ -522,18 +523,20 @@ export const LinkedWorktree: Story = {
     ]
     return (
       <WorkbenchPage
-        {...args}
-        settings={settings}
-        explorer={source}
-        repositories={[
-          {
-            name: 'app',
-            project,
-            git: true,
-            worktrees: trees,
-            pending: allowed ? [] : [path],
-          },
-        ]}
+        {...workbenchPorts({
+          ...args,
+          settings,
+          explorer: source,
+          repositories: [
+            {
+              name: 'app',
+              project,
+              git: true,
+              worktrees: trees,
+              pending: allowed ? [] : [path],
+            },
+          ],
+        })}
       />
     )
   },
