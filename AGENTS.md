@@ -35,6 +35,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
 - `apps/desktop/src/app/android.tsx` - The Android entry point, theme and query cache.
 - `apps/desktop/src/pages/android/` - PC pairing, workspace navigation, text editing and terminal controls on Android.
+- `apps/desktop/src/pages/android/model/ports.ts` - The ports of the Android UI to the PC, the app core and the system, which `api/ports.ts` builds.
 - `apps/desktop/src/shared/licenses/` - The read-only view of the third-party notices, which About opens on the desktop and Settings opens on Android.
 - `apps/desktop/src-tauri/src/notices.rs` - The reader of the third-party notices in the web bundle of the app, with no network.
 - `apps/desktop/src-tauri/src/blocking.rs` - The one way of the app core to run work that can wait, such as files and the credential store, off the main thread and the workers of the async runtime.

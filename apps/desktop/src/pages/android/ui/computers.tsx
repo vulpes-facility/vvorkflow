@@ -3,16 +3,9 @@ import { ArrowRight, Laptop, Plus, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { draftWarning } from '@/shared/lib'
 import { Button, Input, LogoMark } from '@/shared/ui'
-import {
-  connect,
-  decide,
-  forget,
-  pair,
-  type Connection,
-  type Computer,
-} from '../api/computers'
 import { useSystemBack } from '../model/back'
-import { baseKeys, computersQuery, draftsQuery } from '../api/queries'
+import { usePorts, type Computer, type Connection } from '../model/ports'
+import { baseKeys, computersQuery, draftsQuery } from '../model/queries'
 import { Failure, IconAction, Note, Row } from './controls'
 import { SettingsButton, type OpenSettings } from './settings'
 import { UpdateNotice } from './update-notice'
@@ -30,8 +23,10 @@ export function Computers({
    */
   refusal?: unknown
 }) {
+  const ports = usePorts()
+  const { pair, decide, connect, forget } = ports.computers
   const cache = useQueryClient()
-  const saved = useQuery(computersQuery)
+  const saved = useQuery(computersQuery(ports))
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<Computer>()
   const [busy, setBusy] = useState(false)
@@ -43,7 +38,7 @@ export function Computers({
   const attempt = useRef<string | undefined>(undefined)
   const form = adding || saved.data?.length === 0
   // Forgetting a PC also deletes its local drafts: count them for the question.
-  const drafts = useQuery(draftsQuery(removing?.id))
+  const drafts = useQuery(draftsQuery(ports, removing?.id))
   const warning =
     removing && !drafts.isPending
       ? draftWarning(drafts.isError ? null : drafts.data, 'PC')

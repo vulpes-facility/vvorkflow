@@ -12,8 +12,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from 'react'
-import { writeFile, type FileText, type WorktreeWatch } from '@/shared/api'
-import { textQuery } from '../api/queries'
+import type { FileText, WorktreeWatch } from '@/shared/api'
 import {
   detectIndent,
   detectLineSeparator,
@@ -29,9 +28,10 @@ import { ALargeSmall, Eye, Pencil, Undo2 } from 'lucide-react'
 import { isMarkdown } from '@/shared/markdown'
 import { MarkdownFile } from './markdown-file'
 import { Button } from '@/shared/ui'
-import { androidSettings } from '../api/settings-storage'
 import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
 import { useNarrowPhone } from '../model/narrow'
+import { usePorts } from '../model/ports'
+import { textQuery } from '../model/queries'
 import { useFileTextZoom } from '../model/text-zoom'
 import {
   Failure,
@@ -87,15 +87,16 @@ function Source({
   const base = useRef(version)
   const [access] = useState(() => new Compartment())
   const [wrapping] = useState(() => new Compartment())
+  const { settings } = usePorts()
   const wrap = useSyncExternalStore(
-    androidSettings.subscribe,
-    () => androidSettings.snapshot().editorWordWrap,
+    settings.subscribe,
+    () => settings.snapshot().editorWordWrap,
   )
   const edit = useEffectEvent(change)
-  const initial = useEffectEvent(() => ({ text, version, reveal }))
+  const initial = useEffectEvent(() => ({ text, version, reveal, wrap }))
   useEffect(() => {
     if (!host.current) return
-    const { text: doc, version: from, reveal: place } = initial()
+    const { text: doc, version: from, reveal: place, wrap: wrapped } = initial()
     displayed.current = doc
     base.current = from
     const syntax = new Compartment()
@@ -109,11 +110,7 @@ function Source({
         keep.extension,
         access.of([]),
         lineNumbers(),
-        wrapping.of(
-          androidSettings.snapshot().editorWordWrap
-            ? EditorView.lineWrapping
-            : [],
-        ),
+        wrapping.of(wrapped ? EditorView.lineWrapping : []),
         history(),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         indentUnit.of(indentUnitText(indent)),
@@ -246,7 +243,8 @@ export function FileEditor({
   const { worktree, path } = file
   const name = relativeName(path)
   const cache = useQueryClient()
-  const diskQuery = textQuery(useActiveEngine(), watch, worktree, path)
+  const ports = usePorts()
+  const diskQuery = textQuery(ports, useActiveEngine(), watch, worktree, path)
   const disk = useQuery({ ...diskQuery, enabled: !offline })
   const drafts = useSyncExternalStore(book.subscribe, book.snapshot)
   const draft = drafts.find((d) => sameFile(file, d))
@@ -295,7 +293,7 @@ export function FileEditor({
     setError(undefined)
     const { text, version } = draft
     await Promise.resolve()
-      .then(() => writeFile(worktree, path, text, version))
+      .then(() => ports.engine.writeFile(worktree, path, text, version))
       .then(async (written) => {
         const saved: FileText = { version: written, text }
         await cache.cancelQueries({ queryKey: diskQuery.queryKey })

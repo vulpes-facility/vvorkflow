@@ -15,14 +15,20 @@ import {
   type Welcome,
 } from '@/shared/api'
 import { createEmitter } from '@/shared/lib'
+import type {
+  Computer,
+  Connection,
+  CopyTarget,
+  Link as LinkPort,
+  LinkState,
+} from '../model/ports'
 
 const pc = z.object({
   name: z.string(),
   address: z.string(),
   id: z.string(),
-})
+}) satisfies z.ZodType<Computer>
 const code = z.object({ code: z.string().regex(/^\d{4} \d{4}$/) })
-export type Computer = z.infer<typeof pc>
 
 export function computers() {
   return command('pc_list', {}, pc.array())
@@ -48,12 +54,6 @@ export async function forget(id: string) {
 export function draftCount(id: string) {
   return command('pc_drafts', { id }, z.number().int().nonnegative())
 }
-export interface CopyTarget {
-  id: string
-  workspace: string
-  worktree: string
-  path: string
-}
 export async function checkCopy(target: CopyTarget) {
   await command('pc_check_copy', { target }, z.unknown())
 }
@@ -75,19 +75,12 @@ export function resume() {
   command('pc_resume', {}, z.unknown()).catch(() => {})
 }
 
-/** What the last probe found: the answer of the PC, or its refusal. */
-export interface LinkState {
-  readonly welcome: Welcome
-  /** The refusal of the last probe, such as for a revoked trust. */
-  readonly refused?: unknown
-}
-
 /**
  * The link to the PC. `hello` is the probe of the one recovery, as it is the
  * check of the connection of the app, and the link keeps its answer, so that
  * the page reads the permissions and a refusal of the PC in one place.
  */
-class Link implements RecoveryPart {
+class Link implements RecoveryPart, LinkPort {
   private state: LinkState
   private readonly changed = createEmitter()
   private readonly restorers = createEmitter()
@@ -129,7 +122,7 @@ class Link implements RecoveryPart {
   }
 }
 
-export async function connect(computer: Computer) {
+export async function connect(computer: Computer): Promise<Connection> {
   const reply = await command('pc_connect', { id: computer.id }, z.unknown())
   const hub = new SessionHub()
   const watch = new WorktreeWatch()
@@ -156,4 +149,3 @@ export async function connect(computer: Computer) {
     throw e
   }
 }
-export type Connection = Awaited<ReturnType<typeof connect>>

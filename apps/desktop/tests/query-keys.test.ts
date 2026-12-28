@@ -1,6 +1,6 @@
 import { partialMatchKey, type QueryKey } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
-import { baseKeys as androidBase, pcKeys } from '@/pages/android/api/queries'
+import { baseKeys as androidBase, pcKeys } from '@/pages/android/model/queries'
 import {
   baseKeys,
   engineKeys,

@@ -1,21 +1,18 @@
-import { openFolder, openWorkspace, type Workspace } from '@/shared/api'
+import {
+  openFolder,
+  openWorkspace,
+  saveWorkspaceState,
+  type Workspace,
+} from '@/shared/api'
 import { DraftBook } from '../model/drafts'
-
-export interface Checkout {
-  name: string
-  worktree: string
-  branch?: string | null
-}
-export interface Opened {
-  workspace: Workspace
-  trees: Checkout[]
-  drafts: DraftBook
-  unavailable: string[]
-}
+import type { Checkout, Opened } from '../model/ports'
 
 export async function openProjects(path: string): Promise<Opened> {
   const workspace = await openWorkspace(path)
-  return loadProjects(workspace, new DraftBook(workspace.key, workspace.state))
+  return loadProjects(
+    workspace,
+    new DraftBook(workspace.key, workspace.state, saveWorkspaceState),
+  )
 }
 
 export async function loadProjects(

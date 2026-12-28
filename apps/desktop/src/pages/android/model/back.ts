@@ -1,8 +1,8 @@
-import { onBackButtonPress } from '@tauri-apps/api/app'
 import { useEffect, useEffectEvent } from 'react'
+import { usePorts, type BackListener } from './ports'
 
 type BackAction = () => void
-type Listen = (back: BackAction) => Promise<{ unregister(): Promise<void> }>
+type Listen = BackListener
 
 /** Android handles Back at the root unless a layer is open over the PCs. */
 export function createBackStack(listen: Listen) {
@@ -34,17 +34,30 @@ export function createBackStack(listen: Listen) {
   }
 }
 
-const push = createBackStack(onBackButtonPress)
+type Push = ReturnType<typeof createBackStack>
+
+/** One stack for each listener of Back, which is one for each app. */
+const stacks = new WeakMap<Listen, Push>()
+
+function stackOf(listen: Listen) {
+  let push = stacks.get(listen)
+  if (!push) {
+    push = createBackStack(listen)
+    stacks.set(listen, push)
+  }
+  return push
+}
 
 function useBackAction(
   kind: 'screen' | 'layer',
   action: BackAction | undefined,
 ) {
+  const push = stackOf(usePorts().system.onBack)
   const back = useEffectEvent(() => action?.())
   const enabled = !!action
   useEffect(() => {
     if (enabled) return push(kind, () => back())
-  }, [enabled, kind])
+  }, [push, enabled, kind])
 }
 
 /** The most recently mounted screen takes Back after all layers close. */

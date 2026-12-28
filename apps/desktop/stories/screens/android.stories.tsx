@@ -3,14 +3,12 @@ import { useState } from 'react'
 import { fn, within } from 'storybook/test'
 import {
   AndroidApp,
+  AndroidPorts,
   AndroidTerminal,
   ExternalLinkSheet,
+  androidPorts,
 } from '../../src/pages/android'
-import {
-  openLink,
-  type SessionInfo,
-  type TerminalSession,
-} from '../../src/shared/api'
+import type { SessionInfo, TerminalSession } from '../../src/shared/api'
 import {
   phoneIPC,
   phoneSession,
@@ -26,7 +24,7 @@ function PhoneTerminal(props: { session: TerminalSession; info: SessionInfo }) {
       {link && (
         <ExternalLinkSheet
           url={link}
-          onOpen={openLink}
+          onOpen={androidPorts.system.openLink}
           onClose={() => setLink(undefined)}
         />
       )}
@@ -52,9 +50,12 @@ const meta = {
     ),
   decorators: [
     (Story) => (
-      <div className="flex h-dvh min-h-0 flex-col bg-background">
-        <Story />
-      </div>
+      // The real ports, on the IPC of the phone that `phoneIPC` fakes.
+      <AndroidPorts value={androidPorts}>
+        <div className="flex h-dvh min-h-0 flex-col bg-background">
+          <Story />
+        </div>
+      </AndroidPorts>
     ),
   ],
 } satisfies Meta<typeof AndroidApp>

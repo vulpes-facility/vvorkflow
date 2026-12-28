@@ -13,6 +13,12 @@ It MUST NOT expose the internal formats or conventions of the platform or tool t
 If the code requires behavior specific to a host, you MUST keep that dependency in one module.\
 Document the reason and test the interface to the host.
 
+The web UI applies these rules as follows:
+
+1. The UI and the model of the Android page MUST reach the PC, the app core and the system of the phone only through the ports of the page (`apps/desktop/src/pages/android/model/ports.ts`).\
+   `apps/desktop/src/pages/android/api/ports.ts` builds them, and the root of the app gives them, so that a story or a test can give other ports.\
+   A rule of oxlint refuses another import of the engine client or Tauri there: only types and the helpers that send no request.
+
 ## Start programs without a shell
 
 The code SHOULD start programs without a shell.\

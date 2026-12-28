@@ -30,8 +30,8 @@ import { Button } from '@/shared/ui'
 import { EngineRequestError } from '@/shared/api'
 import { cn, errorText } from '@/shared/lib'
 import type { ZoomStep } from '@/shared/text-size'
-import type { Checkout } from '../api/workspace'
 import { useBackLayer } from '../model/back'
+import type { Checkout } from '../model/ports'
 
 export function IconAction({
   label,

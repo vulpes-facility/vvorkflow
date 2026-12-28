@@ -7,8 +7,8 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/shared/ui'
-import { openCopy, cancelCopy, type CopyTarget } from '../api/computers'
-import { copyQuery } from '../api/queries'
+import { usePorts, type CopyTarget } from '../model/ports'
+import { copyQuery } from '../model/queries'
 import { Failure } from './controls'
 import { relativeName, useActiveEngine } from '@/shared/lib'
 
@@ -22,20 +22,22 @@ export function FileCopySheet({
   offline: boolean
   onClose: () => void
 }) {
+  const ports = usePorts()
+  const { copies } = ports
   const active = useRef<string | undefined>(undefined)
   useEffect(
     () => () => {
       if (active.current) {
-        void cancelCopy(active.current).catch(() => {})
+        void copies.cancel(active.current).catch(() => {})
         active.current = undefined
       }
     },
-    [],
+    [copies],
   )
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState<unknown>()
   const check = useQuery({
-    ...copyQuery(useActiveEngine(), target),
+    ...copyQuery(ports, useActiveEngine(), target),
     enabled: !offline,
   })
   async function open() {
@@ -45,7 +47,7 @@ export function FileCopySheet({
     setOpening(true)
     setError(undefined)
     try {
-      await openCopy(target, attempt)
+      await copies.open(target, attempt)
       if (active.current !== attempt) return
       active.current = undefined
       onClose()
