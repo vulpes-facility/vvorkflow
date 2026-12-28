@@ -41,6 +41,23 @@ pub(super) fn path(
     Ok(dir.join(format!("{}{agent:?}-{digest:x}", prefix(endpoint, profile))))
 }
 
+/// The file of a start whose registration a busy engine did not answer,
+/// which the next prompt hook gives again. It holds only the routing data of
+/// the start, and a cold start removes it with the credentials.
+pub(super) fn pending_path(
+    endpoint: &Endpoint,
+    profile: Option<&str>,
+    agent: Agent,
+    native: Uuid,
+) -> std::io::Result<PathBuf> {
+    let dir = endpoint.check()?;
+    let digest = Sha256::digest(native.as_bytes());
+    Ok(dir.join(format!(
+        "{}pending-{agent:?}-{digest:x}",
+        prefix(endpoint, profile)
+    )))
+}
+
 // This file lives in the same private, owner-checked directory as the local
 // socket. It is not part of the worktree, the plugin or the agent's context.
 pub(super) fn key(agent: Agent, native: Uuid) -> Result<Uuid, String> {
@@ -248,6 +265,7 @@ pub(crate) fn clear_stale_credentials(
         let Some((agent, digest)) = name
             .to_str()
             .and_then(|name| name.strip_prefix(&prefix))
+            .map(|name| name.strip_prefix("pending-").unwrap_or(name))
             .and_then(|name| name.split_once('-'))
         else {
             continue;
