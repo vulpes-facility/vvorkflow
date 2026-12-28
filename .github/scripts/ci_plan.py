@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -181,6 +182,29 @@ def screen_specs(paths, spec_map=None, files=None):
     return sorted(selected)
 
 
+def screen_selection(mode, paths):
+    if mode == "full":
+        return "full"
+    if mode != "changed":
+        return ""
+    specs = screen_specs(paths)
+    return specs if specs == "full" else " ".join(specs)
+
+
+def screen_shards(specs):
+    """Only full browser selections justify four runner setups."""
+    if not specs:
+        return []
+    return [1, 2, 3, 4] if specs == "full" else [1]
+
+
+def check_screens(specs, result, outputs):
+    """Require the matrix result and a distinct success from each expected runner."""
+    expected = {f"shard{i}": "success" for i in screen_shards(specs)}
+    if result != ("success" if expected else "skipped") or outputs != expected:
+        raise ValueError(f"Expected {expected}, got {result} with {outputs}")
+
+
 def engine(mode, paths):
     """Run both native Linux targets for a full suite or a change to their inputs."""
     return mode == "full" or (mode in ("changed", "native") and
@@ -263,17 +287,24 @@ def plan(event, is_pr, tree):
     return "full"
 
 
-if __name__ == "__main__":
+def write_plan():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     tree = git("rev-parse", "HEAD^{tree}").strip()
     is_pr = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
     mode = plan(event, is_pr, tree)
     base = base_of(event, is_pr)
     paths = changed(base) if mode in ("changed", "native") and base.strip("0") else None
-    specs = "full" if mode == "full" else screen_specs(paths) if mode == "changed" else []
-    specs = specs if specs == "full" else " ".join(specs)
+    specs = screen_selection(mode, paths)
     phone = "true" if android(mode, paths) else "false"
     packages = "true" if engine(mode, paths) else "false"
     print(f"CI plan: {mode} for tree {tree}, browser specs: {specs or 'none'}, Android: {phone}, engine: {packages}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print(f"shards={json.dumps(screen_shards(specs))}", file=output)
         print(f"mode={mode}\ntree={tree}\nspecs={specs}\nandroid={phone}\nengine={packages}", file=output)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--check-screens"]:
+        check_screens(os.environ["SPECS"], os.environ["RESULT"], json.loads(os.environ["SHARDS"]))
+    else:
+        write_plan()
