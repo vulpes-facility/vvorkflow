@@ -82,8 +82,9 @@ pub struct Workbenches {
     views: Mutex<HashMap<String, Workbench>>,
     next: AtomicU64,
     pub settings: PathBuf,
-    /// The draft counts of the local backups of the remote workspaces.
-    pub drafts: std::sync::Arc<crate::drafts::DraftCounts>,
+    /// The draft counts and the journals of the local backups of the remote
+    /// workspaces.
+    pub drafts: std::sync::Arc<crate::drafts::BackupCache>,
 }
 
 impl Workbenches {

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 mod display;
 pub use display::*;
+pub mod journal;
 pub mod locks;
 pub mod windows_names;
 

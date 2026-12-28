@@ -29,7 +29,7 @@ const STATE: &str = ".vvorkflow/state";
 const RECENT: &str = "recent.json";
 
 /// Allow several edited files, with room for the protocol envelope.
-const MAX_STATE: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_STATE: u64 = 16 * 1024 * 1024;
 
 /// The most bytes of a workspace file.
 const MAX_BYTES: u64 = 1024 * 1024;
@@ -573,17 +573,23 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let SaveWorkspaceState { key, state, drafts } = request;
         let file = scoped_state_file(&key, peer);
-        let text = serde_json::to_string(&Kept {
-            key: key.clone(),
-            state,
-        })
-        .map_err(|failure| EngineError::invalid(failure.to_string()))?;
-        if text.len() as u64 > MAX_STATE {
-            return Err(EngineError::too_large(
-                "The state of a workspace has at most 16 MiB.",
-            ));
+        // The fields of [`Kept`], with no copy of the state.
+        let kept = serde_json::Map::from_iter([
+            ("key".to_owned(), Value::String(key.clone())),
+            ("state".to_owned(), state),
+        ]);
+        {
+            let _changes = self.changes()?;
+            let folder = self.state_folder().map_err(state_failure)?;
+            self.journals
+                .write(&folder, &file, Value::Object(kept))
+                .map_err(|failure| match failure.kind() {
+                    std::io::ErrorKind::FileTooLarge => {
+                        EngineError::too_large("The state of a workspace has at most 16 MiB.")
+                    }
+                    _ => state_failure(failure),
+                })?;
         }
-        self.write_state(&file, &text)?;
         // Only a client on this computer keeps the drafts of the owner here.
         if peer.is_none()
             && let Some(drafts) = drafts
@@ -670,10 +676,15 @@ impl Engine {
             .collect())
     }
 
-    /// The state of a workspace that the engine kept, or none.
+    /// The state of a workspace that the engine kept, with the records of
+    /// its journal, or none.
     pub(crate) fn read_state(&self, key: &str, peer: Option<&[u8; 32]>) -> Option<Value> {
-        let text = self.read_in_state(&scoped_state_file(key, peer))?;
-        let kept: Kept = serde_json::from_str(&text).ok()?;
+        let folder = StateFolder(self.projects.dir.open_dir(STATE).ok()?);
+        let value = self
+            .journals
+            .read(&folder, &scoped_state_file(key, peer))
+            .ok()??;
+        let kept: Kept = serde_json::from_value(value).ok()?;
         (kept.key == key).then_some(kept.state)
     }
 
@@ -732,11 +743,6 @@ impl Engine {
         written
     }
 
-    fn write_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
-        let _changes = self.changes()?;
-        self.write_in_state(file, text)
-    }
-
     /// Reads a file of [`STATE`] through the handle of the projects root:
     /// none when it is missing, and an error when it is larger than the
     /// limit or cannot be read.
@@ -781,16 +787,44 @@ impl Engine {
     /// a new name and then a rename over the file. Call it with the lock of
     /// the changes held.
     pub(crate) fn write_in_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
-        let failed = |failure: std::io::Error| {
-            EngineError::failed(format!(
-                "The engine cannot keep the workspaces in {STATE} of the projects root: {failure}."
-            ))
-        };
-        self.projects.dir.create_dir_all(STATE).map_err(failed)?;
-        let state = self.projects.dir.open_dir(STATE).map_err(failed)?;
-        // A new name for each write, so that a file that a stopped engine
-        // left never stops a write.
-        let temporary = format!(".{file}.{}", uuid::Uuid::new_v4().simple());
+        use vvorkflow_protocol::journal::Folder as _;
+        self.state_folder()
+            .and_then(|folder| folder.replace(file, text.as_bytes()))
+            .map_err(state_failure)
+    }
+
+    /// The folder [`STATE`], which it makes when it is missing.
+    fn state_folder(&self) -> std::io::Result<StateFolder> {
+        self.projects.dir.create_dir_all(STATE)?;
+        Ok(StateFolder(self.projects.dir.open_dir(STATE)?))
+    }
+}
+
+/// A write in [`STATE`] that failed.
+fn state_failure(failure: std::io::Error) -> EngineError {
+    EngineError::failed(format!(
+        "The engine cannot keep the workspaces in {STATE} of the projects root: {failure}."
+    ))
+}
+
+/// The folder [`STATE`] through the handle of the projects root, for the
+/// journals of the states of the workspaces.
+struct StateFolder(cap_std::fs::Dir);
+
+impl vvorkflow_protocol::journal::Folder for StateFolder {
+    fn read(&self, name: &str, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
+        match self.0.open(name) {
+            Ok(file) => vvorkflow_protocol::journal::read_at_most(file, limit).map(Some),
+            Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(failure) => Err(failure),
+        }
+    }
+
+    /// A new name for each write, so that a file that a stopped engine left
+    /// never stops a write.
+    fn replace(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let state = &self.0;
+        let temporary = format!(".{name}.{}", uuid::Uuid::new_v4().simple());
         let mut options = cap_std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -798,20 +832,27 @@ impl Engine {
             use cap_std::fs::OpenOptionsExt as _;
             options.mode(0o600);
         }
-        let mut output = state.open_with(&temporary, &options).map_err(failed)?;
+        let mut output = state.open_with(&temporary, &options)?;
         output
-            .write_all(text.as_bytes())
+            .write_all(bytes)
             .and_then(|()| output.sync_all())
             .and_then(|()| {
                 drop(output);
-                state.rename(&temporary, &state, file)
+                state.rename(&temporary, state, name)
             })
-            .map_err(|failure| {
+            .inspect_err(|_| {
                 let _ = state.remove_file(&temporary);
-                failed(failure)
             })?;
-        sync_folder(&state);
+        sync_folder(state);
         Ok(())
+    }
+
+    fn append(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.append(true);
+        let mut output = self.0.open_with(name, &options)?;
+        output.write_all(bytes)?;
+        output.sync_data()
     }
 }
 
