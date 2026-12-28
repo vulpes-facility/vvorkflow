@@ -71,6 +71,7 @@ import { AgentsSection } from './agents/agents-section'
 import { SourceControlSection } from './source-control/source-control-section'
 import { SearchSection } from './search/search-section'
 import { RemoveProjectDialog } from './explorer/remove-project-dialog'
+import { paletteSource } from '../model/palette-source'
 import { NewWorkspaceDialog } from './workspaces/new-workspace-dialog'
 import type { SaveFolder } from '../model/untitled'
 import {
@@ -127,10 +128,7 @@ import { PagerPanel } from './mail/pager-panel'
 import { usePager, PagerContext } from './mail/use-pager'
 import type { SearchRequest } from './search/search-view'
 import { focusContent, focusTab } from './editor-area/focus-tab'
-import {
-  CommandPalette,
-  type PaletteSource,
-} from './command-palette/command-palette'
+import { CommandPalette } from './command-palette/command-palette'
 import { recentMenu } from '../model/recent-menu'
 import { menusFor } from '../model/menus'
 import {
@@ -149,7 +147,6 @@ import {
 } from '../model/engines'
 import {
   choiceId,
-  workspaceChoices,
   workspacesFocus,
   type FolderSource,
   type WorkspaceGroup,
@@ -175,7 +172,7 @@ import {
   CloseGuardContext,
   type CloseRequest,
 } from '../model/close-guard'
-import { languageChoices, languageOf } from '../model/languages'
+import { languageOf } from '../model/languages'
 import { isTextFile } from '../model/documents'
 import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments, TabActions, tabFile } from '../model/tab-actions'
@@ -1501,61 +1498,37 @@ function Page(ports: WorkbenchPorts) {
       )}
     </>
   )
-  let paletteSource: PaletteSource | undefined
-  if (palette === 'commands') paletteSource = { commands, platform }
-  if (palette === 'files' && listFiles) {
-    paletteSource = {
-      files: {
-        source: ports.files.explorer!.id,
+  const shownPalette = paletteSource({
+    kind: palette,
+    commands,
+    platform,
+    files: explorer &&
+      listFiles && {
+        source: explorer.id,
         worktrees,
         list: listFiles,
-        open: (worktree, path) => {
-          if (worktrees.includes(worktree))
-            opener.file(worktree, path, 'preview')
-        },
+        open: (worktree, path) => opener.file(worktree, path, 'preview'),
       },
-    }
-  }
-  if (palette === 'workspaces' && workspaceList) {
-    const choices = workspaceChoices(workspaceList.groups, nameOfEngine)
-    const shown = choices.find(
-      ({ group, entry }) => group.current && entry.window === 'this',
-    )
-    paletteSource = {
-      choices: {
-        label: commandName('switch-workspace').replace('…', ''),
-        value: shown ? choiceId(shown.group, shown.entry) : '',
-        options: choices,
-        choose: (id) => {
-          const chosen = choices.find((choice) => choice.id === id)
-          if (chosen)
-            void workspaceList
-              .switchTo(chosen.group, chosen.entry)
-              .catch((error: unknown) => reportError('Workspace', error))
-        },
-      },
-    }
-  }
-  if (palette === 'language' && code && activePanel) {
-    paletteSource = {
-      choices: {
-        label: 'Language mode',
-        value: code.language ?? '',
-        options: [
-          {
-            id: '',
-            name: 'Automatic (' + languageOf(code.path, associations) + ')',
-          },
-          ...languageChoices,
-        ],
+    workspaces: workspaceList && {
+      groups: workspaceList.groups,
+      engineName: nameOfEngine,
+      switchTo: (group, entry) =>
+        void workspaceList
+          .switchTo(group, entry)
+          .catch((error: unknown) => reportError('Workspace', error)),
+    },
+    language: code &&
+      activePanel && {
+        path: code.path,
+        language: code.language,
+        associations,
         choose: (language) => {
           activePanel.api.updateParameters({ language })
           journal.changed()
           focusTab(activePanel)
         },
       },
-    }
-  }
+  })
   const menuBar = !menuBarSource && platform !== 'macos' && (
     <MenuBar
       menus={menus}
@@ -2034,7 +2007,7 @@ function Page(ports: WorkbenchPorts) {
                                   />
                                   <CommandPalette
                                     key={workspace?.key}
-                                    source={paletteSource}
+                                    source={shownPalette}
                                     onClose={() => setPalette(undefined)}
                                   />
                                 </TooltipProvider>

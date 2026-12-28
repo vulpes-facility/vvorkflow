@@ -1,10 +1,9 @@
 import { Check, ChevronDown } from 'lucide-react'
-import type { ExplorerSource } from '../../model/explorer'
 import { localKey } from '../../model/command-input'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { FileTypeIcon } from '@/shared/file-icon'
-import { cn, errorText, type Platform, useQuickOpen } from '@/shared/lib'
+import { cn, errorText, useQuickOpen } from '@/shared/lib'
 import {
   Button,
   Dialog,
@@ -17,28 +16,10 @@ import {
 import {
   matchChoices,
   matchCommands,
-  type Choice,
+  type Choices,
   type Command,
+  type PaletteSource,
 } from '../../model/commands'
-
-interface FilePicker {
-  source: string
-  worktrees: string[]
-  list: NonNullable<ExplorerSource['searchFiles']>
-  open: (worktree: string, path: string) => void
-}
-
-interface Choices {
-  label: string
-  value: string
-  options: Choice[]
-  choose: (id: string) => void
-}
-
-export type PaletteSource =
-  | { commands: Command[]; platform: Platform }
-  | { files: FilePicker }
-  | { choices: Choices }
 
 interface CommandPaletteProps {
   source?: PaletteSource

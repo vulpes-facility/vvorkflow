@@ -414,6 +414,7 @@
         "src/pages/workbench/ui/command-palette/**",
         "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/commands.ts",
+        "src/pages/workbench/model/palette-source.ts",
         "src/pages/workbench/model/command-table.ts"
       ],
       "specs": [
