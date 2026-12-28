@@ -361,6 +361,8 @@ pub struct Engine {
     /// changes, and each other change of Git in its worktree waits for it
     /// (`source_control.rs`).
     commits: source_control::Commits,
+    /// The journals of the states of the workspaces (`workspaces.rs`).
+    journals: vvorkflow_protocol::journal::Journals,
 }
 
 /// The projects root, opened as a handle when the engine starts.
@@ -404,6 +406,7 @@ impl Engine {
             changes: RwLock::default(),
             sharing: sharing::Sharing::default(),
             commits: source_control::Commits::default(),
+            journals: vvorkflow_protocol::journal::Journals::new(workspaces::MAX_STATE),
         })
         .inspect(Engine::refresh_sharing)
     }

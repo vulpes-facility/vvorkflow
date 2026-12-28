@@ -4,12 +4,20 @@
 //! A client does not know if the engine is local or remote (core value 2), so
 //! each type is plain data that serializes to JSON. `schema/protocol.schema.json`
 //! is generated from these types, and the TypeScript client is generated from it.
+//!
+//! The engine, the engine process and the app core of each system depend on
+//! this crate, so it also holds what they share: on-disk formats, such as the
+//! journal of the workspace states (`journal`), and small helpers, such as the
+//! lock helpers (`locks`). It stays light: it does no I/O of its own (the
+//! journal reads and writes through a port that each process implements),
+//! and it depends on nothing beyond serde, serde_json and schemars.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod display;
 pub use display::*;
+pub mod journal;
 pub mod locks;
 pub mod windows_names;
 

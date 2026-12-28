@@ -1051,12 +1051,14 @@ async fn a_direct_device_reads_its_workspace_state_after_it_reconnects() {
             drafts: None,
         })
     };
+    // The state files, and not their journals.
     let remote_files = || {
         std::fs::read_dir(place.root.join(".vvorkflow/state"))
             .unwrap()
             .filter(|entry| {
                 let name = entry.as_ref().unwrap().file_name();
-                name.to_string_lossy().starts_with("remote-")
+                let name = name.to_string_lossy();
+                name.starts_with("remote-") && name.ends_with(".json")
             })
             .count()
     };
