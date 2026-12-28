@@ -58,10 +58,18 @@ export class WorkspaceDisplay {
   private rows = new Map<Id, WorkspaceGroup>()
 
   constructor(last?: Last) {
+    this.seed(last)
+  }
+
+  // A delayed snapshot can fill a gap, but cannot replace a live answer
+  // (even an empty list), a refusal or an explicit removal.
+  seed(last?: Last) {
     if (!last?.display) return
     for (const { engine, value } of last.display.entries) {
       if (value.kind !== 'workspaces') continue
       const id = engine ?? null
+      const prior = this.rows.get(id)
+      if (prior && (!prior.error || prior.settings || prior.retained)) continue
       const rows: WorkspaceSection['workspaces'] = value.data
       const workspaces = rows.map((row) => {
         const overlay = last.overlays.find(
@@ -74,17 +82,20 @@ export class WorkspaceDisplay {
           terminals: row.terminals ?? 0,
         }
       })
-      this.rows.set(
-        id,
-        group({
+      this.rows.set(id, {
+        ...group({
           engine: id,
           current: false,
           settings: false,
           error: null,
           workspaces,
         }),
-      )
+        error: prior?.error,
+        retained: prior?.error ? true : undefined,
+        refreshing: this.pending.has(id),
+      })
     }
+    this.changed()
   }
 
   subscribe = (listener: () => void) => {

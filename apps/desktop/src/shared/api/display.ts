@@ -54,24 +54,38 @@ export function seedEngineDisplay(cache: QueryClient, initial: Bootstrap) {
   }
 }
 
-export function engineDisplay(cache: QueryClient, engine?: string | null) {
+type Snapshot = Bootstrap['display']
+
+export function engineDisplay(
+  cache: QueryClient,
+  engine?: string | null,
+  latest?: Snapshot,
+) {
   const catalog = cache.getQueryData<EngineList>(['engines'])
   if (!catalog) return {}
   const id = engine === undefined ? catalog.current : engine
   if (!allowed(catalog, id)) return {}
+  const entries = latest?.entries.filter(
+    (entry) => (entry.engine ?? null) === id,
+  )
   return {
-    facts: cache.getQueryData<Facts>(['display', 'facts', id]),
+    facts:
+      entries?.find((entry) => entry.value.kind === 'facts')?.value.data ??
+      cache.getQueryData<Facts>(['display', 'facts', id]),
     profiles: cache.getQueryData<Profiles>(['display', 'profiles', id]),
-    reachability: cache.getQueryData<'online' | 'offline'>([
-      'display',
-      'reachability',
-      id,
-    ]),
+    reachability:
+      entries?.find((entry) => entry.value.kind === 'reachability')?.value
+        .data ??
+      cache.getQueryData<'online' | 'offline'>(['display', 'reachability', id]),
   }
 }
 
-export function accessDisplay(cache: QueryClient) {
-  return cache.getQueryData<Access>(['display', 'access'])
+export function accessDisplay(cache: QueryClient, latest?: Snapshot) {
+  return (
+    latest?.entries.find(
+      (entry) => entry.engine == null && entry.value.kind === 'access',
+    )?.value.data ?? cache.getQueryData<Access>(['display', 'access'])
+  )
 }
 
 export function localInventory(cache: QueryClient, engine: string | undefined) {
