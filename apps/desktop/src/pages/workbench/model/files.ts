@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import type { ChangeSource } from './changes'
 import { documentKey } from './editor-documents'
@@ -154,6 +154,38 @@ export function looseFile(
   }
 }
 
+/**
+ * The text of the disk of an open file. Each read watches its worktree
+ * first, so that no change is lost. The text goes from the cache when the
+ * last view of the file closes, so that a closed tab, such as a preview tab
+ * that the next one replaced, keeps no text (`docs/architecture/limits.md`).
+ */
+export function fileTextQuery(file: TabFile) {
+  return queryOptions({
+    queryKey: ['file', ...file.key],
+    queryFn: async () => {
+      await file.watch?.()
+      return file.read()
+    },
+    gcTime: 0,
+  })
+}
+
+/**
+ * The text of an open file in `HEAD`, for its diff, which goes from the
+ * cache with the last view of the file, as {@link fileTextQuery}.
+ */
+export function headTextQuery(file: TabFile) {
+  return queryOptions({
+    queryKey: ['head', ...file.key],
+    queryFn: async () => {
+      await file.watch?.()
+      return file.head ? file.head() : null
+    },
+    gcTime: 0,
+  })
+}
+
 /** The answer of one save in the order of the saves. */
 type Saved = { ok: true; version: string } | { ok: false }
 
@@ -176,23 +208,12 @@ export function useOpenFile(
   diff = false,
 ) {
   const queryClient = useQueryClient()
-  // Each read watches its worktree first, so that no change is lost.
-  const queryKey = ['file', ...file.key]
-  const query = useQuery({
-    queryKey,
-    queryFn: async () => {
-      await file.watch?.()
-      return file.read()
-    },
-  })
-  const { head } = file
+  const text = fileTextQuery(file)
+  const { queryKey } = text
+  const query = useQuery(text)
   const committed = useQuery({
-    queryKey: ['head', ...file.key],
-    queryFn: async () => {
-      await file.watch?.()
-      return head!()
-    },
-    enabled: diff && head !== undefined,
+    ...headTextQuery(file),
+    enabled: diff && file.head !== undefined,
   })
   /** The text of a save that found another version on the disk. */
   const [conflict, setConflict] = useState<string>()

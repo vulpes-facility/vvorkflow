@@ -16,7 +16,7 @@ import {
 } from 'react'
 import { useSettledValue } from '@/shared/lib'
 import { EmptyState } from '@/shared/ui'
-import type { TabFile } from '../../model/files'
+import { fileTextQuery, type TabFile } from '../../model/files'
 import { mediaKind } from '../../model/media'
 import { useViewer } from './use-viewer'
 
@@ -63,13 +63,9 @@ export function MarkdownFile({
 }: MarkdownFileProps) {
   const { remember } = useViewer(panel, initial)
   const file = useQuery({
-    queryKey: ['file', ...tabFile.key],
+    ...fileTextQuery(tabFile),
     // An editor in the same panel already watches and reads this query.
     enabled: !inPlace,
-    queryFn: async () => {
-      await tabFile.watch?.()
-      return tabFile.read()
-    },
   })
   const [remoteImages, setRemoteImages] = useState(false)
   const { documents } = useContext(TabActions)
