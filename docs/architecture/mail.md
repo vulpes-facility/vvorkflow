@@ -136,6 +136,7 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    This stays under the 30 seconds that Antigravity gives a `SessionStart` hook by default; Claude Code and Codex give it 10 minutes.\
    When an engine that listens does not answer in time, the hook exits with success and tells the agent that its mail is not registered yet.\
    The next prompt hook registers the conversation again: `UserPromptSubmit` of Claude Code and Codex, and `PreToolUse` of Antigravity, which has no prompt hook.\
+   This retry has the same 20 seconds, which stay under the 30 seconds that Claude Code gives `UserPromptSubmit` and Antigravity gives `PreToolUse` by default.\
    The hook keeps the routing data of that start in a file beside the credentials, which a cold start removes with them, and the other hooks stay silent until the registration succeeds.\
    A listener, a Claude Code monitor and a Codex owner carry the last batch ID through the redirect.\
    A pending Codex hook MAY resume only the same active turn. It MUST NOT replace a later turn.\

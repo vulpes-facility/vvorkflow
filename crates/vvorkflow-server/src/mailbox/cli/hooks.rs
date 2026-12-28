@@ -217,7 +217,9 @@ const APPEAR: Duration = Duration::from_secs(4);
 /// The time for an engine that listens to answer a registration on a busy
 /// computer, from the start of the registration. Antigravity gives a
 /// SessionStart hook 30 seconds by default, and Claude Code and Codex give it
-/// 10 minutes, so this leaves room for the start of the owner process.
+/// 10 minutes, so this leaves room for the start of the owner process. The
+/// retry at the next prompt has the same time: Claude Code gives
+/// UserPromptSubmit 30 seconds, and Antigravity gives PreToolUse 30 seconds.
 const ANSWER: Duration = Duration::from_secs(20);
 
 /// What the agent reads when a busy engine did not answer its registration.
