@@ -18,6 +18,9 @@ The web UI applies these rules as follows:
 1. The UI and the model of the Android page MUST reach the PC, the app core and the system of the phone only through the ports of the page (`apps/desktop/src/pages/android/model/ports.ts`).\
    `apps/desktop/src/pages/android/api/ports.ts` builds them, and the root of the app gives them, so that a story or a test can give other ports.\
    A rule of oxlint refuses another import of the engine client or Tauri there: only types and the helpers that send no request.
+2. Only `apps/desktop/src/shared/ui/xterm-internals.ts` MUST read or change the private parts of xterm.js, which the terminal needs where the public API has no way.\
+   It checks each part and gives nothing when the installed xterm.js does not have it, so that the terminal falls back to xterm.js.\
+   `apps/desktop/tests/xterm-internals.test.ts` fails when an upgrade of xterm.js removes a part.
 
 ## Start programs without a shell
 

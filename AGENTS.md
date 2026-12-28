@@ -39,6 +39,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/shared/licenses/` - The read-only view of the third-party notices, which About opens on the desktop and Settings opens on Android.
 - `apps/desktop/src-tauri/src/notices.rs` - The reader of the third-party notices in the web bundle of the app, with no network.
 - `apps/desktop/src-tauri/src/blocking.rs` - The one way of the app core to run work that can wait, such as files and the credential store, off the main thread and the workers of the async runtime.
+- `apps/desktop/src/shared/ui/xterm-internals.ts` - The only module that uses the private parts of xterm.js, with a check of each part.
 - `apps/desktop/src/shared/editor/` - The common CodeMirror theme, indentation, line endings, and the diff of the diff views.
 - `apps/desktop/src/shared/file-icon/` - The icon and the color of each file type, with the generated icons of the Material Icon Theme and their MIT license.
 - `apps/desktop/src-tauri/src/android.rs` - The native commands available to the Android WebView.

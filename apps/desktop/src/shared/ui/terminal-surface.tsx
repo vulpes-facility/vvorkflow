@@ -43,6 +43,7 @@ import {
   type FileLinkActions,
 } from './terminal-links'
 import { limitRepeat } from './terminal-repeat'
+import { onUserInput } from './xterm-internals'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
 function terminalTheme(): ITheme {
@@ -460,18 +461,9 @@ export function TerminalSurface({
     // xterm emits onUserInput immediately before onData for keys, IME,
     // paste and mouse reports. onData alone cannot tell a pasted reply
     // from a real one. If the private event goes away, preserve all input.
-    const core = (
-      terminal as unknown as {
-        _core?: {
-          coreService?: {
-            onUserInput?: (listener: () => void) => { dispose(): void }
-          }
-        }
-      }
-    )._core?.coreService
     let userInput = false
     let passive = false
-    const user = core?.onUserInput?.(() => {
+    const user = onUserInput(terminal, () => {
       userInput = true
       if (!paused.current) grid.activate()
     })
