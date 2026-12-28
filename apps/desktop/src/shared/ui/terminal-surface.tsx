@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -121,7 +122,7 @@ export interface TerminalSurfaceProps {
    * Gets the find of the terminal after the terminal opens, and undefined
    * when the terminal closes. Without it, the terminal has no find.
    */
-  onFind?: (find: TerminalFind | undefined) => void
+  onFind?: (find: RefObject<TerminalFind | undefined> | undefined) => void
   /**
    * Gets the input of the terminal for the keys of the page, and undefined
    * when the terminal closes.
@@ -412,6 +413,8 @@ export function TerminalSurface({
     )
 
     const find = findChange.current && terminalFind(terminal)
+    // A parent can retain its last rendered state after unmount.
+    const findRef: RefObject<TerminalFind | undefined> = { current: find }
 
     const bindings = new AbortController()
     // The scheme changes the class of the root, so follow it.
@@ -661,7 +664,7 @@ export function TerminalSurface({
           () => openLink.current,
           bindings.signal,
         )
-      if (find) findChange.current?.(find)
+      if (find) findChange.current?.(findRef)
       // A paused terminal must let Tab reach the resume button.
       element.addEventListener('keydown', tabWhilePaused, true)
       loadRenderer()
@@ -765,6 +768,7 @@ export function TerminalSurface({
       user?.dispose()
       focusMode.dispose()
       if (find) {
+        findRef.current = undefined
         find.dispose()
         findChange.current?.(undefined)
       }
@@ -777,6 +781,14 @@ export function TerminalSurface({
       binary.dispose()
       title.dispose()
       repeat.dispose()
+      // Shrink the backing ring before resetting both buffers. clear()
+      // alone keeps the rows outside the logical length of the ring.
+      terminal.options.scrollback = 0
+      terminal.reset()
+      // A reset updates the public view of the newly active normal
+      // buffer. Refresh the cached view of the alternate buffer too.
+      // The minifier drops an unused property read without Reflect.get.
+      Reflect.get(terminal.buffer, 'alternate')
       terminal.dispose()
       terminalRef.current = undefined
     }
