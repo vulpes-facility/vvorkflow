@@ -48,6 +48,80 @@ export function firstNotice(notices: readonly (Notice | undefined)[]) {
   }
 }
 
+/** The state of the connection of the window, which the status bar tells. */
+export interface ConnectionState {
+  /**
+   * The window restores its connection to the engine, after a probe that
+   * did not reach it.
+   */
+  reconnecting?: boolean
+  /**
+   * The refusal of the connection that ended the probes of the window, such
+   * as by an engine of another protocol, with the action that probes again.
+   */
+  refused?: { message: string; retry: () => void }
+  baseProblem?: string
+  terminalProblem?: string
+  /** A problem with the workspace file; `info` is a notice, not an error. */
+  syncProblem?: {
+    message: string
+    tone?: 'error' | 'info'
+    retry?: () => void
+    dismiss?: () => void
+  }
+}
+
+/**
+ * The state notices of the window, in their order in the status bar: the
+ * connection to the engine, then `offline`, an engine of the Workspaces view
+ * that does not answer, then `paired`, a problem of the paired devices, then
+ * the workspace file and the terminals.
+ */
+export function stateNotices(
+  connection: ConnectionState,
+  offline?: Notice,
+  paired?: Notice,
+): Notice[] {
+  const states: Notice[] = []
+  if (connection.baseProblem)
+    states.push({
+      source: 'Engine',
+      message: connection.baseProblem,
+      level: 'state',
+    })
+  if (connection.reconnecting)
+    states.push({
+      source: 'Engine',
+      message: 'Reconnecting…',
+      tone: 'info',
+      level: 'state',
+    })
+  // A refused connection gets no more probes: the notice tells why, and
+  // Retry probes again.
+  if (connection.refused)
+    states.push({
+      source: 'Engine',
+      message: connection.refused.message,
+      level: 'state',
+      retry: connection.refused.retry,
+    })
+  if (offline) states.push(offline)
+  if (paired) states.push(paired)
+  if (connection.syncProblem)
+    states.push({
+      source: 'Workspace',
+      ...connection.syncProblem,
+      level: 'state',
+    })
+  if (connection.terminalProblem)
+    states.push({
+      source: 'Terminal',
+      message: connection.terminalProblem,
+      level: 'state',
+    })
+  return states
+}
+
 const none: readonly Notice[] = []
 
 export interface NoticeEntry extends NoticeText {

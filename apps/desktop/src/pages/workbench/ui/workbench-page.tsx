@@ -38,10 +38,7 @@ import {
   type ReactNode,
 } from 'react'
 import {
-  enginesKey,
   enginesQuery,
-  settingsKey,
-  settingsQuery,
   type Menu,
   type PickedFolder,
   type TerminalSession,
@@ -50,7 +47,6 @@ import {
   absoluteName,
   ActiveEngine,
   engineId,
-  errorText,
   formatShortcut,
   readPixelToken,
   useActiveEngine,
@@ -147,18 +143,9 @@ import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { AboutDialog } from './about/about-dialog'
 import { KeyboardShortcuts } from './keyboard-shortcuts/keyboard-shortcuts'
-import { serverUpdateAvailable } from '../model/server-update'
 import { aboutQuery } from '../model/about'
-import { updateQuery } from '../model/updates'
-import { baseKeys, engineKeys, inExplorer } from '../model/query-keys'
-import {
-  applySettingsPatch,
-  DEFAULT_SETTINGS,
-  settingsPatch,
-  type Settings as AppSettings,
-  type SettingsPatch,
-  type SettingsRequest,
-} from '../model/settings'
+import { engineKeys, inExplorer } from '../model/query-keys'
+import { DEFAULT_SETTINGS, type SettingsRequest } from '../model/settings'
 import { Agents, AgentsRefresh } from './agents/agents'
 import { PagerPanel } from './mail/pager-panel'
 import { usePager, PagerContext } from './mail/use-pager'
@@ -183,7 +170,6 @@ import { mainEditor, selectedText } from './editor/main-editor'
 import { showLineHistory } from './editor/line-blame'
 import {
   currentEngineName,
-  engineName,
   engineStatus,
   pairedDevicesNotice,
 } from '../model/engines'
@@ -203,11 +189,10 @@ import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import {
   firstNotice,
-  NoticeHistory,
   PanelNotices,
   PanelNoticesContext,
+  stateNotices,
   type Notice,
-  type NoticeSource,
 } from '../model/notices'
 import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
@@ -237,6 +222,11 @@ import {
 import { agentActionMessage } from '../model/ide-actions'
 import { ChangesContext, useReadAfterChanges } from '../model/changes'
 import { useWorkbenchCommands } from '../model/use-workbench-commands'
+import { useWorkbenchNotices } from '../model/use-workbench-notices'
+import { useWindowSettings } from '../model/use-window-settings'
+import { useFontTokens } from '../model/use-font-tokens'
+import { useEngineStatus } from '../model/use-engine-status'
+import { useAppUpdate } from '../model/use-app-update'
 import { useFocusRescue } from '../model/use-focus-rescue'
 import { useNarrowWindow } from '../model/use-narrow-window'
 import { useRegionShortcuts } from '../model/use-region-shortcuts'
@@ -253,7 +243,7 @@ import {
 import { OutsideFileDialog } from './file/outside-file-dialog'
 import type { Reveal } from './editor/reveal'
 import type { TerminalZoom } from './terminal/terminal-view'
-import { windowZoomLabel, zoomEvent, zoomWindow } from '../model/zoom'
+import { windowZoomLabel, zoomEvent } from '../model/zoom'
 import { terminalFindEvent } from '../model/terminal-find'
 const sideBarId = 'workbench-side-bar'
 
@@ -311,51 +301,23 @@ function Page(ports: WorkbenchPorts) {
   const [guard] = useState(() => new CloseGuard(setCloseRequest))
   const [ownJournal] = useState(() => new WorkspaceJournal())
   const journal = ports.workspaces.journal ?? ownJournal
-  const [history] = useState(() => new NoticeHistory())
-  const [backupError, setBackupError] = useState<Notice>()
-  const [actionError, setActionError] = useState<Notice>()
-  const reportError = useCallback(
-    (source: NoticeSource, reason: unknown) => {
-      setActionError(
-        history.add({
-          source,
-          message: errorText(reason),
-          level: 'action',
-          dismiss: () => setActionError(undefined),
-        }),
-      )
-    },
-    [history],
-  )
-  // The result of the last drop of files from the system.
-  const [dropNotice, setDropNotice] = useState<Notice>()
-  const reportDrop = useCallback(
-    (notice?: Notice) => {
-      setDropNotice(notice && history.add(notice))
-    },
-    [history],
-  )
-  // The last action of an agent, until the user shows or dismisses its tab.
-  const [agentNotice, setAgentNotice] = useState<Notice & { panel: string }>()
+  const {
+    history,
+    backupError,
+    actionError,
+    reportError,
+    dropNotice,
+    reportDrop,
+    agentNotice,
+    setAgentNotice,
+  } = useWorkbenchNotices(journal)
   const [tabAsked, setTabAsked] = useState<{ panel: string }>()
   const [panelNotices] = useState(() => new PanelNotices(history))
   useLayoutEffect(() => {
-    journal.onFailure((problem) => {
-      if (problem === undefined) return setBackupError(undefined)
-      setBackupError(
-        history.add({
-          source: 'Workspace',
-          message: `Workspace backup failed. ${problem}`,
-          level: 'edits',
-          retry: () => void journal.flush(),
-          dismiss: () => setBackupError(undefined),
-        }),
-      )
-    })
     guard.configure(workspace ? journal.flush : undefined, (error) =>
       reportError('Workspace', error),
     )
-  }, [journal, guard, workspace, history, reportError])
+  }, [journal, guard, workspace, reportError])
   // The ids of the panels of the editor area.
   const [tabIds, setTabIds] = useState<ReadonlySet<string>>(new Set())
   const onOpenFolder =
@@ -392,45 +354,13 @@ function Page(ports: WorkbenchPorts) {
     })
   // The Settings tab, when the page has the settings; else the open handler
   // of the settings ports.
-  const settings = useQuery({
-    ...settingsQuery(() => ports.settings.source!.read()),
-    enabled: ports.settings.source !== undefined,
-  })
+  const settingsSource = ports.settings.source
+  const { settings, patchSettings, zoomWindows } = useWindowSettings(
+    settingsSource,
+    reportError,
+  )
+  useFontTokens(settings.data)
   // A request opens the tab in an effect, which reaches the editor area.
-  const {
-    editorFontFamily,
-    editorFontSize,
-    editorLineHeight,
-    terminalFontFamily,
-    terminalFontSize,
-    terminalLineHeight,
-  } = settings.data ?? {}
-  useLayoutEffect(() => {
-    const style = document.documentElement.style
-    const values = {
-      '--vv-editor-font-family':
-        editorFontFamily && editorFontFamily + ', var(--vv-font-mono)',
-      '--vv-terminal-font-family':
-        terminalFontFamily && terminalFontFamily + ', var(--vv-font-mono)',
-      '--vv-editor-font-size': editorFontSize && editorFontSize + 'px',
-      '--vv-terminal-font-size': terminalFontSize && terminalFontSize + 'px',
-      '--vv-editor-line-height': editorLineHeight,
-      '--vv-terminal-line-height': terminalLineHeight,
-    }
-    for (const [token, value] of Object.entries(values)) {
-      if (value != null && value !== '') style.setProperty(token, String(value))
-    }
-    return () => {
-      for (const token of Object.keys(values)) style.removeProperty(token)
-    }
-  }, [
-    editorFontFamily,
-    editorFontSize,
-    editorLineHeight,
-    terminalFontFamily,
-    terminalFontSize,
-    terminalLineHeight,
-  ])
   const [settingsAsked, setSettingsAsked] = useState<SettingsRequest>()
   const [browserAsked, setBrowserAsked] = useState(0)
   const [untitledAsked, setUntitledAsked] = useState(0)
@@ -453,13 +383,6 @@ function Page(ports: WorkbenchPorts) {
   }>({ open: false })
   const engines = ports.engines.source
   const queryCache = useQueryClient()
-  useEffect(
-    () =>
-      ports.settings.source?.subscribe?.(
-        () => void queryCache.invalidateQueries({ queryKey: settingsKey }),
-      ),
-    [ports.settings.source, queryCache],
-  )
   // The facts come before the dialog opens, so that it opens whole. A menu
   // item or the palette opens it, so the focus goes back to the element
   // before them.
@@ -473,20 +396,12 @@ function Page(ports: WorkbenchPorts) {
         .catch(() => undefined)
         .finally(() => setAboutOpen({ open: true, origin }))
     })
-  useEffect(
-    () =>
-      engines?.access?.subscribe?.(() => {
-        void queryCache.invalidateQueries({ queryKey: enginesKey })
-        void queryCache.invalidateQueries({ queryKey: baseKeys.localAccess })
-      }),
-    [engines, queryCache],
-  )
-  const engineList = useQuery({
-    ...enginesQuery(() => engines!.list()),
-    enabled: engines !== undefined,
-  })
-  // Wait for the engine list before offering actions on this computer.
-  const local = !engines || engineList.data?.current === null
+  const { engineList, local, remote, serverUpdate, nameOfEngine } =
+    useEngineStatus(engines, {
+      release: ports.engines.release,
+      about,
+      reconnecting: ports.connection.reconnecting,
+    })
   // Only a window of the local engine opens a file outside the worktrees in
   // a tab (docs/architecture/files.md, "Files outside the worktrees").
   const looseFiles = local ? ports.files.loose : undefined
@@ -514,15 +429,6 @@ function Page(ports: WorkbenchPorts) {
     [agentUsage, engine, queryCache],
   )
   const openExternalTerminal = local ? ports.terminals.openExternal : undefined
-  const remote = engineList.data?.current
-  const app = useQuery({
-    ...aboutQuery(about),
-    enabled: !!remote && !!about && !!ports.engines.release,
-  })
-  const serverUpdate =
-    !ports.connection.reconnecting &&
-    !engineList.isError &&
-    serverUpdateAvailable(remote, ports.engines.release, app.data?.version)
   // A switch to another workspace writes the backup of this one first, or
   // asks about the edits of a window with no workspace, as the Welcome tab
   // does before it opens a workspace. The focus of another window changes
@@ -553,10 +459,6 @@ function Page(ports: WorkbenchPorts) {
       }
     }
   }, [guard, ports.workspaces.openRecent, workspaceList, reportError])
-  const nameOfEngine = useCallback(
-    (id: string | null) => engineName(engineList.data, id),
-    [engineList.data],
-  )
   const workspaceItem: StatusItem[] = workspaceList
     ? [
         {
@@ -600,10 +502,7 @@ function Page(ports: WorkbenchPorts) {
   const toggleSideBar = useLayout((state) => state.toggleSideBar)
   const narrow = useNarrowWindow(setSideBarOpen)
   // Wait for the workspace backup before an update restarts the app.
-  const { updates } = ports.app
-  const update = useQuery(updateQuery(updates))
-  const [installing, setInstalling] = useState(false)
-  const [updateProblem, setUpdateProblem] = useState<string>()
+  const update = useAppUpdate(ports.app.updates, () => guard.confirmAll())
   const editor = useRef<DockviewApi | undefined>(undefined)
   const [documents] = useState(() => new LiveDocuments())
   // The editors of each file, whose panes show one text.
@@ -694,35 +593,6 @@ function Page(ports: WorkbenchPorts) {
   const hotkeys = settings.data?.hotkeys
   const [terminalFocused, setTerminalFocused] = useState(false)
   const windowZoom = settings.data?.windowZoom ?? 0
-  const settingsSource = ports.settings.source
-  // The window sends only what it changes, which the app core applies to
-  // the settings of now (docs/architecture/workbench.md, "Settings", rule 2).
-  const patchSettings = useCallback(
-    (patch: SettingsPatch) => {
-      const current = queryCache.getQueryData<AppSettings>(settingsKey)
-      if (!settingsSource || !current) return
-      const next = applySettingsPatch(current, patch)
-      const change = settingsPatch(current, next)
-      if (Object.keys(change).length === 0) return
-      queryCache.setQueryData(settingsKey, next)
-      // The settings source keeps the order of the writes of the window.
-      void settingsSource.write(change).catch((error: unknown) => {
-        reportError('Window', error)
-        void queryCache.invalidateQueries({ queryKey: settingsKey })
-      })
-    },
-    [queryCache, reportError, settingsSource],
-  )
-  const zoomWindows = useCallback(
-    (step: ZoomStep) => {
-      const current = queryCache.getQueryData<AppSettings>(settingsKey)
-      if (current)
-        patchSettings({
-          windowZoom: zoomWindow(current.windowZoom ?? 0, step) || null,
-        })
-    },
-    [patchSettings, queryCache],
-  )
   const zoom = useCallback(
     (step: ZoomStep) => {
       const terminal = document.activeElement?.closest('[data-terminal]')
@@ -822,53 +692,21 @@ function Page(ports: WorkbenchPorts) {
   const activeNotices = useSyncExternalStore(panelNotices.subscribe, () =>
     panelNotices.get(activeId),
   )
-  const states: Notice[] = []
-  if (ports.connection.baseProblem)
-    states.push({
-      source: 'Engine',
-      message: ports.connection.baseProblem,
-      level: 'state',
-    })
-  if (ports.connection.reconnecting)
-    states.push({
-      source: 'Engine',
-      message: 'Reconnecting…',
-      tone: 'info',
-      level: 'state',
-    })
-  // A refused connection gets no more probes: the notice tells why, and
-  // Retry probes again.
-  if (ports.connection.refused)
-    states.push({
-      source: 'Engine',
-      message: ports.connection.refused.message,
-      level: 'state',
-      retry: ports.connection.refused.retry,
-    })
   const offline = workspaceList?.groups.find(
     (group) => group.retained && group.error,
   )
-  if (offline?.error && view === 'workspaces' && sideBarOpen)
-    states.push({
-      source: 'Workspace',
-      message: nameOfEngine(offline.engine) + ' · ' + offline.error,
-      level: 'state',
-      retry: workspaceList?.refresh,
-    })
-  const pairedNotice = pairedDevicesNotice(engineList.data)
-  if (pairedNotice) states.push(pairedNotice)
-  if (ports.connection.syncProblem)
-    states.push({
-      source: 'Workspace',
-      ...ports.connection.syncProblem,
-      level: 'state',
-    })
-  if (ports.connection.terminalProblem)
-    states.push({
-      source: 'Terminal',
-      message: ports.connection.terminalProblem,
-      level: 'state',
-    })
+  const states = stateNotices(
+    ports.connection,
+    offline?.error && view === 'workspaces' && sideBarOpen
+      ? {
+          source: 'Workspace',
+          message: nameOfEngine(offline.engine) + ' · ' + offline.error,
+          level: 'state',
+          retry: workspaceList?.refresh,
+        }
+      : undefined,
+    pairedDevicesNotice(engineList.data),
+  )
   const previousStates = useRef<Notice[]>([])
   useLayoutEffect(() => {
     history.changes(previousStates.current, states)
@@ -1117,7 +955,7 @@ function Page(ports: WorkbenchPorts) {
         engines &&
         ports.settings.source &&
         (() => setSettingsAsked({ category: 'engine' })),
-      checkForUpdates: updates && (() => void update.refetch()),
+      checkForUpdates: update.check,
       newBrowserTab:
         ports.app.browser && (() => setBrowserAsked((count) => count + 1)),
       newTextFile: () => setUntitledAsked((count) => count + 1),
@@ -1185,7 +1023,7 @@ function Page(ports: WorkbenchPorts) {
     useWorkbenchCommands(
       platform,
       table,
-      removing || installing,
+      removing || update.installing,
       activePanel,
       workspace?.key,
       hotkeys,
@@ -1303,7 +1141,7 @@ function Page(ports: WorkbenchPorts) {
           }),
         )
       }),
-    [agentActions, history],
+    [agentActions, history, setAgentNotice],
   )
   useEffect(() => {
     if (!ports.terminals.requested) return
@@ -1336,22 +1174,16 @@ function Page(ports: WorkbenchPorts) {
         ]
       : []),
   ]
-  const updateItem: StatusItem[] = update.data
+  const updateItem: StatusItem[] = update.version
     ? [
         {
           id: 'update',
-          label: updateProblem ? 'Update failed' : `Update to ${update.data}`,
+          label: update.problem
+            ? 'Update failed'
+            : `Update to ${update.version}`,
           icon: Download,
-          description: updateProblem ?? 'Install it, and start the app again',
-          onClick: () => {
-            setUpdateProblem(undefined)
-            setInstalling(true)
-            void guard
-              .confirmAll()
-              .then((confirmed) => (confirmed ? updates?.install() : undefined))
-              .finally(() => setInstalling(false))
-              .catch((thrown: unknown) => setUpdateProblem(errorText(thrown)))
-          },
+          description: update.problem ?? 'Install it, and start the app again',
+          onClick: update.install,
         },
       ]
     : []
@@ -1437,7 +1269,7 @@ function Page(ports: WorkbenchPorts) {
       }
       openNewTerminals(api)
     },
-    [guard, journal, openNewTerminals, lastTabs],
+    [guard, journal, openNewTerminals, lastTabs, setAgentNotice],
   )
   const onEditorReady = useCallback(
     (event: DockviewReadyEvent) => {
@@ -1501,7 +1333,14 @@ function Page(ports: WorkbenchPorts) {
       // A drag or a move of a tab keeps it open, as a normal tab.
       api.onDidMovePanel(({ panel }) => keepTab(panel))
     },
-    [showWorkspace, openNewTerminals, journal, lastTabs, setPalette],
+    [
+      showWorkspace,
+      openNewTerminals,
+      journal,
+      lastTabs,
+      setPalette,
+      setAgentNotice,
+    ],
   )
   useLayoutEffect(() => {
     latestTerminals.current = terminals
@@ -2222,7 +2061,7 @@ function Page(ports: WorkbenchPorts) {
                                 <TooltipProvider delay={600}>
                                   <EditMenu platform={platform} />
                                   <div
-                                    inert={removing || installing}
+                                    inert={removing || update.installing}
                                     onKeyDownCapture={(event) => {
                                       // Holding Enter must not submit a second form or accept a
                                       // dialog that has just opened. Editors own their Enter.

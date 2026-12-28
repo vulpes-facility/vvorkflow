@@ -3,6 +3,7 @@ import {
   firstNotice,
   NoticeHistory,
   PanelNotices,
+  stateNotices,
   type Notice,
 } from '../src/pages/workbench/model/notices'
 
@@ -99,5 +100,50 @@ describe('the notices of a window', () => {
       'Save refused',
     ])
     expect(history.read()[2]?.tone).toBe('info')
+  })
+})
+
+describe('the state notices of the window', () => {
+  test('tell nothing while the connection has no problem', () => {
+    expect(stateNotices({})).toEqual([])
+  })
+
+  test('keep the order of the status bar: the engine, the other engines, the devices, the workspace and the terminals', () => {
+    const retry = () => {}
+    const offline = notice('build · Engine did not answer', 'state')
+    const paired = notice('A paired device has no key', 'state')
+    const states = stateNotices(
+      {
+        terminalProblem: 'Terminal lost',
+        syncProblem: { message: 'Workspace file changed', tone: 'info' },
+        refused: { message: 'Another protocol', retry },
+        reconnecting: true,
+        baseProblem: 'Base engine stopped',
+      },
+      offline,
+      paired,
+    )
+    expect(states.map((state) => state.message)).toEqual([
+      'Base engine stopped',
+      'Reconnecting…',
+      'Another protocol',
+      'build · Engine did not answer',
+      'A paired device has no key',
+      'Workspace file changed',
+      'Terminal lost',
+    ])
+    expect(states.every((state) => state.level === 'state')).toBe(true)
+    expect(states.map((state) => state.source)).toEqual([
+      'Engine',
+      'Engine',
+      'Engine',
+      'Workspace',
+      'Workspace',
+      'Workspace',
+      'Terminal',
+    ])
+    expect(states[1]?.tone).toBe('info')
+    expect(states[2]?.retry).toBe(retry)
+    expect(states[5]?.tone).toBe('info')
   })
 })
