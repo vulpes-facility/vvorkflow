@@ -1,5 +1,6 @@
 import { editWorkspace, ProfileConflict } from './workspace-edit'
-import { workspaceWatch } from './engine-stream'
+import { greeting, workspaceWatch } from './engine-stream'
+import { resumeOn } from './engine-resume'
 import { projectQuery } from './engine-explorer'
 import { workspaceChanges } from './engine-workspaces'
 import { useQueryClient } from '@tanstack/react-query'
@@ -12,7 +13,7 @@ import {
 } from '../model/switch-progress'
 import type { WorkspaceJournal } from '../model/workspace-journal'
 import type { RunSwitch } from '../model/workspace-list'
-import { WorkspaceSwitch } from '../model/workspace-switch'
+import { WorkspaceSwitch, type SessionProblem } from '../model/workspace-switch'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
 import {
   absoluteParent,
@@ -27,9 +28,8 @@ import {
   isTauri,
   type EngineList,
   type PickedFolder,
+  type ResumeTarget,
   listDirectory,
-  listRecentWorkspaces,
-  openWorkspace,
   removalMessage,
   sameDefinition,
   workspaceFailure,
@@ -167,6 +167,8 @@ export function useEngineWorkspace(
   const [starting, setStarting] = useState(tauri)
   /** The switch that runs for `PROGRESS_DELAY` or more. */
   const [switching, setSwitching] = useState<Switching>()
+  const [sessionProblem, setSessionProblem] = useState<SessionProblem>()
+  useEffect(() => greeting.subscribe(() => setSessionProblem(undefined)), [])
   const [openError, setOpenError] = useState<OpenError>()
   /** The failure of the reopen of the last workspace at start. */
   const [reopenError, setReopenError] = useState<string>()
@@ -176,6 +178,12 @@ export function useEngineWorkspace(
   const [switcher] = useState(
     () =>
       new WorkspaceSwitch({
+        resume: resumeOn(queryClient),
+        sessionProblem: setSessionProblem,
+        continued: (key, from) =>
+          setCurrent((last) =>
+            last?.workspace.key === key ? { ...last, from } : last,
+          ),
         open: (project) => {
           // The active engine of the window, as the catalog names it now.
           const catalog = queryClient.getQueryData<EngineList>(enginesKey)
@@ -248,30 +256,24 @@ export function useEngineWorkspace(
       }),
   )
 
-  useEffect(() => () => switcher.close(), [switcher])
+  useEffect(() => () => switcher.dispose(), [switcher])
 
-  /**
-   * Opens a workspace. Each open that the user asks for shares it with the
-   * devices that reach the engine of this computer; the restore of the last
-   * workspace passes `restore`, which shares nothing.
-   */
   const openPath = useCallback(
-    async (path: string, restore = false, picked?: PickedFolder) => {
+    async (path: string, picked?: PickedFolder) => {
       const request = switcher.next(workspaceName(path))
-      await Promise.resolve()
-        .then(() =>
-          openWorkspace(path, picked?.approve ?? !restore, picked?.version),
-        )
-        .then((next) => switcher.show(next, false, request))
-        .catch((thrown: unknown) => {
-          if (picked) throw thrown
-          if (switcher.isCurrent(request))
-            setOpenError({
-              project: path,
-              message: workspaceFailure(path, thrown),
-            })
-        })
-        .finally(() => switcher.end(request))
+      const target: ResumeTarget = {
+        kind: 'path',
+        path,
+        ...((picked?.approve ?? true) && { approve: true }),
+        ...(picked && { pickedFolderVersion: picked.version }),
+      }
+      try {
+        await switcher.resume(target, request)
+      } catch (thrown) {
+        if (!switcher.isCurrent(request)) return
+        if (picked) throw thrown
+        setOpenError({ project: path, message: workspaceFailure(path, thrown) })
+      }
     },
     [switcher],
   )
@@ -291,42 +293,30 @@ export function useEngineWorkspace(
     [switcher],
   )
 
-  /** Reopens the last workspace of the engine, while `wanted` holds. */
-  const reopenLast = useCallback(
-    (wanted: () => boolean) => {
-      setReopenError(undefined)
-      return listRecentWorkspaces().then(
-        ([last]) => {
-          const path = last?.file ?? last?.key
-          if (path && wanted()) return openPath(path, true)
-        },
-        (thrown: unknown) => {
-          if (wanted())
-            setReopenError(
-              `The last workspace did not reopen. ${errorText(thrown)}`,
-            )
-        },
-      )
-    },
-    [openPath],
-  )
+  const reopenLast = useCallback(async () => {
+    const request = switcher.next('Last workspace')
+    setReopenError(undefined)
+    try {
+      await switcher.resume({ kind: 'last' }, request)
+    } catch (thrown) {
+      if (switcher.isCurrent(request))
+        setReopenError(
+          `The last workspace did not reopen. ${errorText(thrown)}`,
+        )
+    }
+  }, [switcher])
 
   useEffect(() => {
     if (!tauri) return
     const unchanged = switcher.hold()
     let cancelled = false
-    // A folder of the command line opens at once, with no other request of
-    // the engine before it, and a failure of its open shows with the folder
-    // (`openPath`). Only a window with no such folder reopens the last
-    // workspace, and a failure of that reopen shows in the status bar.
     void startupFolders()
-      .then((folders) => {
-        if (folders === null) return
-        if (folders[0]) {
-          if (!cancelled && unchanged()) return openPath(folders[0])
-          return
-        }
-        return reopenLast(() => !cancelled && unchanged())
+      .then(async (folders) => {
+        if (cancelled || !unchanged()) return
+        if (folders === null) {
+          await refresh()
+        } else if (folders[0]) await openPath(folders[0])
+        else await reopenLast()
       })
       .catch(() => {})
       .finally(() => {
@@ -335,7 +325,7 @@ export function useEngineWorkspace(
     return () => {
       cancelled = true
     }
-  }, [tauri, openPath, switcher, reopenLast])
+  }, [tauri, openPath, switcher, reopenLast, refresh])
 
   async function openFromDialog(directory: boolean) {
     const path = await open(
@@ -430,16 +420,17 @@ export function useEngineWorkspace(
     return saveWorkspaceState(key, state)
   }, [])
 
-  const openFolderPath = useCallback(
-    (path: string, picked?: PickedFolder) => openPath(path, false, picked),
-    [openPath],
-  )
   const openLater = useCallback(
     (path: string) => void openPath(path),
     [openPath],
   )
 
   function syncProblem() {
+    if (sessionProblem)
+      return {
+        message: `Could not restore terminal sessions. ${errorText(sessionProblem.error)}`,
+        retry: sessionProblem.retry,
+      }
     if (legacy)
       return { message: legacyWorkspaceMessage, tone: 'info' as const }
     if (current?.failure)
@@ -474,7 +465,7 @@ export function useEngineWorkspace(
         message: reopenError,
         // A late answer never replaces a workspace that the user opened
         // since, and a second Retry before the answer opens nothing more.
-        retry: () => void reopenLast(switcher.hold()),
+        retry: () => void reopenLast(),
         dismiss: () => setReopenError(undefined),
       }
   }
@@ -485,7 +476,7 @@ export function useEngineWorkspace(
         starting: starting && !current,
         switching,
         runSwitch,
-        openFolderPath,
+        openFolderPath: openPath,
         workspace: current?.workspace,
         continues: current?.continues ?? false,
         from: current?.from,
@@ -505,7 +496,7 @@ export function useEngineWorkspace(
         starting: false,
         switching: undefined,
         runSwitch,
-        openFolderPath,
+        openFolderPath: openPath,
         workspace: undefined,
         continues: false,
         from: undefined,

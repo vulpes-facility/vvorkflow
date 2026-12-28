@@ -32,27 +32,39 @@ export class SessionList {
     this.set(info ? [...rest, info] : rest)
   }
 
-  /**
-   * Reads the list of the engine again.
-   *
-   * @returns The new list, or none when a later read replaced this one.
-   */
-  refresh = async (): Promise<readonly SessionInfo[] | undefined> => {
+  /** Stage a list read until its owner can publish it. A later read wins. */
+  capture() {
     const changes = new Map<string, SessionInfo | null>()
     this.loading = changes
-    try {
-      const listed = await this.list()
-      if (this.loading !== changes) return
+    const current = () => this.loading === changes
+    const close = () => {
+      if (current()) this.loading = undefined
+    }
+    const replay = (listed: readonly SessionInfo[]) => {
       const live = new Map(listed.map((item) => [item.id, item]))
       for (const [id, info] of changes) {
         if (info) live.set(id, info)
         else live.delete(id)
       }
-      const next = [...live.values()]
+      return [...live.values()]
+    }
+    const commit = (listed: readonly SessionInfo[]) => {
+      if (!current()) return
+      const next = replay(listed)
+      close()
       this.set(next)
       return next
+    }
+    return { current, close, replay, commit }
+  }
+
+  /** Reads the list again, unless a later read replaces this one. */
+  refresh = async (): Promise<readonly SessionInfo[] | undefined> => {
+    const read = this.capture()
+    try {
+      return read.commit(await this.list())
     } finally {
-      if (this.loading === changes) this.loading = undefined
+      read.close()
     }
   }
 

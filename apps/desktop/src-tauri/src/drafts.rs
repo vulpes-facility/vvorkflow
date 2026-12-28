@@ -313,6 +313,16 @@ impl Drafts {
             Request::SaveWorkspaceState(save) => {
                 crate::blocking::run(move || self.save(save)).await?
             }
+            Request::ResumeWorkspace(_) => {
+                let mut reply = send(request).await?;
+                crate::blocking::run(move || {
+                    if let Some(workspace) = reply.pointer_mut("/opened/workspace") {
+                        *workspace = self.restore(workspace.take())?;
+                    }
+                    Ok(reply)
+                })
+                .await?
+            }
             Request::OpenWorkspace(ref open) if open.watch == Some(true) => send(request).await,
             Request::OpenWorkspace(_) | Request::WriteWorkspace(_) => {
                 let workspace = send(request).await?;
@@ -378,6 +388,54 @@ mod tests {
         );
         std::fs::write(store("a").path(key), "damaged").unwrap();
         assert!(store("a").restore(workspace).is_err());
+    }
+
+    #[tokio::test]
+    async fn resume_uses_the_returned_key_and_the_devices_own_journal() {
+        use vvorkflow_protocol::{ResumeTarget, ResumeWorkspace};
+        let temp = tempfile::tempdir().unwrap();
+        let store = |id: &str| Drafts::new(temp.path().to_owned(), id.into());
+        let resume = |device: Drafts| async move {
+            let request = Request::ResumeWorkspace(ResumeWorkspace {
+                target: ResumeTarget::Last,
+                worktree_root: None,
+                approvals: Vec::new(),
+            });
+            device
+                .request(request, |_| async {
+                    Ok(json!({
+                        "opened": {
+                            "workspace": {"key": "canonical", "state": "host"},
+                            "projects": {"entries": []}
+                        },
+                        "sessions": {"value": []}
+                    }))
+                })
+                .await
+        };
+        let state = |n| json!({"text":"x".repeat(8000),"revision":n});
+        let writer = store("a");
+        keep(&writer, "canonical", state(1));
+        keep(&writer, "canonical", state(2));
+        // Keep the last complete record even if the next write was interrupted.
+        let log = temp
+            .path()
+            .join(journal::journal_name(&writer.name("canonical")));
+        let mut bytes = std::fs::read(&log).unwrap();
+        bytes.extend_from_slice(b"{");
+        std::fs::write(&log, &bytes).unwrap();
+        let reply = resume(store("a")).await.unwrap();
+        assert_eq!(reply["opened"]["workspace"]["state"], state(2));
+        assert_eq!(reply["sessions"], json!({"value":[]}));
+        assert_eq!(std::fs::read(log).unwrap(), bytes);
+        assert_eq!(
+            resume(store("b")).await.unwrap()["opened"]["workspace"]["state"],
+            Value::Null
+        );
+        let path = store("a").path("canonical");
+        std::fs::write(&path, "damaged").unwrap();
+        assert!(resume(store("a")).await.is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "damaged");
     }
 
     fn keep(store: &Drafts, key: &str, state: Value) {
