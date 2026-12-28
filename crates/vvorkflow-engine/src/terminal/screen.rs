@@ -116,6 +116,8 @@ struct Writer {
     /// The length of the output at the start of each line of the normal
     /// buffer.
     starts: Vec<usize>,
+    limit: usize,
+    discarded: usize,
 }
 
 impl Writer {
@@ -315,7 +317,13 @@ fn write_lines(
     let mut fill = 0;
     for index in skip..count {
         if scrolls {
-            writer.starts.push(writer.out.len());
+            // If it cannot fit, keep counting bytes for the retry without
+            // allocating the entire styled history as escape sequences.
+            if writer.discarded != 0 || writer.out.len() > writer.limit {
+                writer.discarded += writer.out.len();
+                writer.out.clear();
+            }
+            writer.starts.push(writer.discarded + writer.out.len());
         }
         let line = &buffer.lines[index];
         let written = index - skip;
@@ -557,8 +565,14 @@ fn push_kitty_alternate(out: &mut Vec<u8>, emulator: &Emulator) {
 
 /// The screen bytes of `emulator`, with the oldest `skip` lines of the
 /// scrollback left out, then `pending`, and the length of the output at the
-/// start of each line of the normal buffer.
-fn write(emulator: &Emulator, pending: &[u8], skip: usize) -> (Vec<u8>, Vec<usize>) {
+/// start of each line of the normal buffer. Above the limit the byte
+/// count and offsets still describe all rows but the bytes are incomplete.
+fn write(
+    emulator: &Emulator,
+    pending: &[u8],
+    skip: usize,
+    limit: usize,
+) -> (Vec<u8>, Vec<usize>, usize) {
     let columns = emulator.columns;
     let rows = emulator.rows;
     let mut writer = Writer {
@@ -568,6 +582,8 @@ fn write(emulator: &Emulator, pending: &[u8], skip: usize) -> (Vec<u8>, Vec<usiz
         rows,
         x: 0,
         starts: Vec::new(),
+        limit,
+        discarded: 0,
     };
 
     let normal = &emulator.normal;
@@ -620,12 +636,13 @@ fn write(emulator: &Emulator, pending: &[u8], skip: usize) -> (Vec<u8>, Vec<usiz
     }
     print_last(&mut writer, emulator, buffer);
     writer.out.extend_from_slice(pending);
-    (writer.out, writer.starts)
+    let bytes = writer.discarded + writer.out.len();
+    (writer.out, writer.starts, bytes)
 }
 
 /// The screen bytes with no line of the scrollback.
 pub(super) fn snapshot(emulator: &Emulator, pending: &[u8]) -> Vec<u8> {
-    write(emulator, pending, emulator.normal.ybase).0
+    write(emulator, pending, emulator.normal.ybase, usize::MAX).0
 }
 
 /// The screen bytes, at most `limit` bytes: the writer leaves out the oldest
@@ -633,19 +650,30 @@ pub(super) fn snapshot(emulator: &Emulator, pending: &[u8]) -> Vec<u8> {
 /// leaves out are about the bytes that the output loses, so one more write is
 /// usually enough.
 pub(super) fn screen(emulator: &Emulator, pending: &[u8], limit: usize) -> Vec<u8> {
-    let (out, starts) = write(emulator, pending, 0);
-    if out.len() <= limit {
+    let most = emulator.normal.ybase;
+    let (out, starts, bytes) = write(
+        emulator,
+        pending,
+        0,
+        if most == 0 { usize::MAX } else { limit },
+    );
+    if bytes <= limit || most == 0 {
         return out;
     }
-    let most = emulator.normal.ybase;
+    drop(out);
     let mut skip = starts
         .iter()
         .take(most + 1)
-        .position(|&start| out.len() - start <= limit)
+        .position(|&start| bytes - start <= limit)
         .unwrap_or(most);
     loop {
-        let (out, _) = write(emulator, pending, skip);
-        if out.len() <= limit || skip >= most {
+        let (out, _, bytes) = write(
+            emulator,
+            pending,
+            skip,
+            if skip == most { usize::MAX } else { limit },
+        );
+        if bytes <= limit || skip >= most {
             return out;
         }
         skip = (skip + (skip / 8).max(1)).min(most);

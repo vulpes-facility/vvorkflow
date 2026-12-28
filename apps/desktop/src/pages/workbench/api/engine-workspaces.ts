@@ -22,6 +22,7 @@ import {
   browseEngineFolder,
   type PickedFolder,
   listWorkspaces,
+  readSurfaceDisplay,
   listEngines,
   localSharing,
   onWorkspaceClaims,
@@ -110,7 +111,18 @@ export function useEngineWorkspaces(
   useLayoutEffect(() => {
     if (!tauri || !catalog || !visible) return
     display.open(catalog, includeSaved, listWorkspaces)
-    return () => display.close()
+    let active = true
+    if (includeSaved) {
+      void readSurfaceDisplay('workspaces')
+        .then((last) => {
+          if (active && last) display.seed(last)
+        })
+        .catch(() => undefined)
+    }
+    return () => {
+      active = false
+      display.close()
+    }
   }, [catalog, display, includeSaved, tauri, visible])
   useEffect(() => {
     if (!tauri) return

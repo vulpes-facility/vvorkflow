@@ -8,11 +8,31 @@ use serde::{Deserialize, Serialize};
 pub const MAX_DISPLAY_PEERS: usize = 64;
 pub const MAX_RECENT: usize = 20;
 
+/// Maximum encoded size of the first answer to a window, in bytes.
+pub const MAX_DISPLAY_BOOTSTRAP: usize = 1024 * 1024;
+
 /// The saved engines whose rows the desktop can show, in addition to the base.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadDisplay {
     pub sources: Vec<String>,
+    /// Without a view, return all values of the requested sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<DisplayView>,
+}
+
+/// A local desktop can ask for a bounded subset before decoding the values.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum DisplayView {
+    Version,
+    Window {
+        current: Option<String>,
+        sharing: bool,
+        inventory: bool,
+    },
+    Engines,
+    Workspaces,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
