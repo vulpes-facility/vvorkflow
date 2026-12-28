@@ -148,7 +148,7 @@ impl Access {
                 let Response::RecentWorkspaces(recent) =
                     self.read(Request::ListRecentWorkspaces(ListRecentWorkspaces {}))?
                 else {
-                    unreachable!()
+                    return Err(EngineError::failed("Unexpected reply to workspace.recent."));
                 };
                 let Some(entry) = recent.into_iter().next() else {
                     return Ok(None);
@@ -170,7 +170,7 @@ impl Access {
                 watch: None,
             }))?
         else {
-            unreachable!()
+            return Err(EngineError::failed("Unexpected reply to workspace.open."));
         };
         if self.remote.is_some() {
             workspace.state = None;
@@ -211,7 +211,9 @@ impl Access {
                     self.worker(move |access| {
                         let value = match access.read(Request::OpenFolder(open)) {
                             Ok(Response::Repository(value)) => ResumeProject::Opened { value },
-                            Ok(_) => unreachable!(),
+                            Ok(_) => ResumeProject::Failed {
+                                error: EngineError::failed("Unexpected reply to folder.open."),
+                            },
                             Err(error) => ResumeProject::Failed { error },
                         };
                         Ok((i, size(&value), value))
