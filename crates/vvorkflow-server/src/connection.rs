@@ -123,9 +123,9 @@ pub(crate) struct Shared {
     pub(crate) launch: Arc<crate::agent_tools::launch::LaunchPolicy>,
     pub(crate) catalog: Arc<crate::agent_tools::catalog::Catalog>,
     pub(crate) ide: Arc<crate::ide::Ide>,
-    /// The settings file of the app (`--app-settings`), with the commands of
-    /// the agent programs that the owner set, or none.
-    pub(crate) settings: Option<std::path::PathBuf>,
+    /// The commands of the agent programs that the owner set
+    /// (`agent.setCommands`).
+    pub(crate) commands: Arc<crate::agent_tools::owner_commands::OwnerCommands>,
     pub(crate) engine: Arc<Engine>,
     /// Changes after each contraction of what the engine shares with remote
     /// clients, which ends each remote connection (`sharing.rs` of the

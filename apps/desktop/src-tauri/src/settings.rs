@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use vvorkflow_protocol::{EditorWhitespace, EngineError};
+// The protocol owns the schema of an agent command, which the local engine
+// also keeps (`agent.setCommands`).
+use vvorkflow_protocol::{AgentCommand, AgentCommands, EditorWhitespace, EngineError};
 
 /// How Pager groups the live agents in the side bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,21 +36,6 @@ pub struct WorktreeApproval {
     pub engine: Option<String>,
     pub project: String,
     pub path: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentCommand {
-    pub program: String,
-    pub args: AgentArguments,
-}
-
-// Keep old per-argument settings intact until the user edits them. Only the
-// connected engine knows which shell will interpret the combined line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum AgentArguments {
-    Line(String),
-    List(Vec<String>),
 }
 
 /// The shape of a terminal cursor. It does not blink.
@@ -215,6 +202,13 @@ impl Settings {
     /// The zoom factor of the workbench windows.
     pub fn zoom_factor(&self) -> f64 {
         1.2_f64.powi(self.window_zoom.unwrap_or(0).into())
+    }
+
+    /// The commands of the agent programs of the local engine (the entries
+    /// `local:<agent>`), which that engine keeps for its launches
+    /// (`agent.setCommands`).
+    pub fn local_agent_commands(&self) -> AgentCommands {
+        AgentCommands::of_entries(&self.agent_commands, "local:")
     }
 
     /// Only app settings can grant access. A repository or workspace file cannot.
@@ -546,11 +540,9 @@ impl SettingsFile {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{
-        AgentArguments, AgentCommand, ColorTheme, Settings, SettingsFile, WorktreeApproval,
-    };
+    use super::{AgentCommand, ColorTheme, Settings, SettingsFile, WorktreeApproval};
     use serde_json::json;
-    use vvorkflow_protocol::ErrorCode;
+    use vvorkflow_protocol::{AgentArguments, ErrorCode};
 
     fn approval(engine: &str, path: &str) -> WorktreeApproval {
         WorktreeApproval {
@@ -558,6 +550,18 @@ mod tests {
             project: "/code/app".into(),
             path: path.into(),
         }
+    }
+
+    #[test]
+    fn the_local_engine_gets_only_its_own_agent_commands() {
+        let settings: Settings = serde_json::from_value(json!({"agentCommands": {
+            "local:codex": {"program": "/opt/codex", "args": "-m gpt"},
+            "remote-1:claude": {"program": "claude", "args": []},
+        }}))
+        .unwrap();
+        let commands = settings.local_agent_commands();
+        assert_eq!(commands.get("codex").unwrap().program, "/opt/codex");
+        assert_eq!(commands.get("claude"), None);
     }
 
     fn command(program: &str) -> AgentCommand {
@@ -984,7 +988,7 @@ mod tests {
         assert_eq!(settings.color_theme, ColorTheme::Dark);
         assert_eq!(
             settings.agent_commands["local:codex"].args,
-            super::AgentArguments::List(vec!["--profile".into(), "my profile".into()])
+            AgentArguments::List(vec!["--profile".into(), "my profile".into()])
         );
     }
 
@@ -1013,7 +1017,7 @@ mod tests {
                 "local:codex".into(),
                 super::AgentCommand {
                     program: "/usr/bin/codex".into(),
-                    args: super::AgentArguments::Line("--profile review".into()),
+                    args: AgentArguments::Line("--profile review".into()),
                 },
             )]
             .into(),

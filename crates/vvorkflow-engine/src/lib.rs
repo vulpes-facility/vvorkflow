@@ -544,6 +544,7 @@ impl Engine {
             | Request::ListRecentWorkspaces(_)
             | Request::ReadLaunchPolicy(_)
             | Request::SetLaunchPolicy(_)
+            | Request::SetAgentCommands(_)
             | Request::ReadAgentCatalog(_)
             // The connection checked the worktree when the search started.
             | Request::SearchMore(_)
@@ -846,6 +847,7 @@ impl Engine {
             | Request::ResizeSession(_)
             | Request::ReadLaunchPolicy(_)
             | Request::SetLaunchPolicy(_)
+            | Request::SetAgentCommands(_)
             | Request::ReadAgentCatalog(_)
             | Request::WatchIde(_)
             | Request::SearchFiles(_)

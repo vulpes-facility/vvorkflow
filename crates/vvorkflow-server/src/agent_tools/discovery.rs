@@ -11,6 +11,7 @@
 //!   aliases that its documentation names, as the source `aliases`.
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -20,6 +21,7 @@ use vvorkflow_protocol::{AgentCatalogSource, CatalogModel, MailAgent};
 
 use super::catalog::{Entry, Source};
 use super::launch::{is_effort, is_model};
+use super::owner_commands::OwnerCommands;
 
 /// The longest read of one program.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(10);
@@ -33,20 +35,20 @@ const HELP_ERRORS: usize = 64 * 1024;
 /// The model aliases of the documentation of Claude Code.
 const CLAUDE_ALIASES: [&str; 5] = ["opus", "sonnet", "haiku", "sonnet[1m]", "opusplan"];
 
-/// Runs the programs that the launches run: the commands of the owner in
-/// the settings of the app, or the programs that the engine finds.
+/// Runs the programs that the launches run: the commands of the owner
+/// (`agent.setCommands`), or the programs that the engine finds.
 pub(crate) struct Discovery {
-    settings: Option<PathBuf>,
+    commands: Arc<OwnerCommands>,
 }
 
 impl Discovery {
-    pub(crate) fn new(settings: Option<PathBuf>) -> Self {
-        Self { settings }
+    pub(crate) fn new(commands: Arc<OwnerCommands>) -> Self {
+        Self { commands }
     }
 
     fn program(&self, agent: MailAgent) -> PathBuf {
         let name = crate::ide::commands::agent_name(agent);
-        PathBuf::from(crate::ide::commands::owner_command(self.settings.as_deref(), name).0)
+        PathBuf::from(crate::ide::commands::owner_command(self.commands.get(name), name).0)
     }
 }
 
@@ -652,7 +654,7 @@ mod tests {
     #[test]
     #[ignore = "runs the agent programs of this computer"]
     fn the_programs_of_this_computer_list_their_models() {
-        let discovery = Discovery::new(None);
+        let discovery = Discovery::new(Arc::default());
         for agent in [MailAgent::Claude, MailAgent::Codex, MailAgent::Agy] {
             match discovery.read(agent) {
                 Ok(entry) => println!("{agent:?}: {entry:?}"),

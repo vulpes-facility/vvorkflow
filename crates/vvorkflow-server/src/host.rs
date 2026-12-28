@@ -285,6 +285,9 @@ async fn run_host(
     // The private files of the agent tools are beside `listener.json`, so an
     // isolated endpoint keeps its own copy.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
+    let owner_commands = Arc::new(crate::agent_tools::owner_commands::OwnerCommands::load(
+        beside(crate::agent_tools::owner_commands::FILE),
+    ));
     let shared = Arc::new(connection::Shared {
         retired: watch::channel(false).0,
         endpoint: endpoint.clone(),
@@ -299,11 +302,11 @@ async fn run_host(
         catalog: Arc::new(crate::agent_tools::catalog::Catalog::load(
             beside(crate::agent_tools::catalog::FILE),
             Some(Box::new(crate::agent_tools::discovery::Discovery::new(
-                settings.clone(),
+                Arc::clone(&owner_commands),
             ))),
         )),
         ide,
-        settings: settings.clone(),
+        commands: owner_commands,
         mail: Arc::new(
             mailbox::Mail::new(direct.as_ref().map(|d| d.device.clone()))
                 .with_profile(manager.profile.clone())

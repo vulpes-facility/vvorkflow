@@ -370,6 +370,11 @@ pub fn settings_changed(app: &AppHandle, writer: Option<&str>) {
     let Some(views) = app.try_state::<Workbenches>() else {
         return;
     };
+    if let Some(settings) = app.try_state::<SettingsFile>() {
+        views
+            .base
+            .set_commands(settings.read().local_agent_commands());
+    }
     for label in views.settings_recipients(writer) {
         let _ = app.emit_to(label.as_str(), "settings-changed", ());
     }

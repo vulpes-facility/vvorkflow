@@ -8,6 +8,7 @@ pub(crate) mod launch;
 mod pager;
 mod private_file;
 pub use pager::{PagerHooks, pager_hooks};
+pub(crate) mod owner_commands;
 mod plugin;
 mod status_line;
 pub use bundle::{MAIL_VERSION, mail_plugin};

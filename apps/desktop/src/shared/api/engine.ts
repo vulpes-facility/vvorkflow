@@ -94,6 +94,8 @@ export const methods = {
     params: types.agent_launch_policy,
     result: types.launch_policy_saved,
   },
+  // The app core sends the commands of the local engine; no page sends them.
+  'agent.setCommands': { params: types.agent_commands, result: types.done },
   'agent.catalog': {
     params: types.read_agent_catalog,
     result: types.agent_catalog.array(),

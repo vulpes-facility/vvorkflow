@@ -1,10 +1,12 @@
-//! The requests of the agent programs: the launch policy, the catalog of
-//! each program, and the usage of its account. A read of the policy or of
-//! the catalog arms its event.
+//! The requests of the agent programs: the launch policy, the commands of the
+//! owner, the catalog of each program, and the usage of its account. A read
+//! of the policy or of the catalog arms its event.
 
 use std::sync::Arc;
 
-use vvorkflow_protocol::{AgentLaunchPolicy, ReadAgentCatalog, ReadAgentUsage, Response};
+use vvorkflow_protocol::{
+    AgentCommands, AgentLaunchPolicy, Done, ReadAgentCatalog, ReadAgentUsage, Response,
+};
 
 use super::answer;
 use super::dispatch::{Handled, Reader};
@@ -18,6 +20,7 @@ use super::stopped;
 pub(super) enum AgentWork {
     ReadLaunchPolicy,
     SetLaunchPolicy(AgentLaunchPolicy),
+    SetCommands(AgentCommands),
     ReadCatalog(ReadAgentCatalog),
     ReadUsage(ReadAgentUsage),
 }
@@ -28,9 +31,10 @@ impl AgentWork {
     pub(super) fn takes_place(&self) -> bool {
         match self {
             AgentWork::ReadLaunchPolicy => false,
-            AgentWork::SetLaunchPolicy(_) | AgentWork::ReadCatalog(_) | AgentWork::ReadUsage(_) => {
-                true
-            }
+            AgentWork::SetLaunchPolicy(_)
+            | AgentWork::SetCommands(_)
+            | AgentWork::ReadCatalog(_)
+            | AgentWork::ReadUsage(_) => true,
         }
     }
 }
@@ -47,17 +51,26 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: AgentWork) ->
         // A write of a private file, or a refresh that runs the agent
         // programs, waits on a blocking thread.
         AgentWork::SetLaunchPolicy(policy) => {
-            let (launch, settings) = (Arc::clone(&shared.launch), shared.settings.clone());
+            let (launch, commands) = (Arc::clone(&shared.launch), Arc::clone(&shared.commands));
             reader.spawn(id, async move {
                 tokio::task::spawn_blocking(move || {
-                    // The arguments that the owner set for each agent program
-                    // in the settings of the app.
+                    // The arguments that the owner set for each agent program.
                     let owner = |agent: &str| {
-                        let settings = settings.as_deref();
-                        let (_, args) = crate::ide::commands::owner_command(settings, agent);
+                        let (_, args) =
+                            crate::ide::commands::owner_command(commands.get(agent), agent);
                         crate::ide::spawn::owner_choices(&args)
                     };
                     launch.set(policy, &owner).map(Response::LaunchPolicySaved)
+                })
+                .await
+                .unwrap_or_else(|error| Err(stopped(error)))
+            })
+        }
+        AgentWork::SetCommands(set) => {
+            let commands = Arc::clone(&shared.commands);
+            reader.spawn(id, async move {
+                tokio::task::spawn_blocking(move || {
+                    commands.set(set).map(|()| Response::Done(Done {}))
                 })
                 .await
                 .unwrap_or_else(|error| Err(stopped(error)))
