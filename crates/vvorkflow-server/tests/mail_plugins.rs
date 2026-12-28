@@ -1,6 +1,8 @@
 //! Exercise plugin hooks and CLI commands against an actual workspace shell.
 //! No agent account or external service participates in this test.
 
+#[path = "../../vvorkflow-engine/tests/support/programs.rs"]
+mod programs;
 #[path = "mail_plugins/recovery.rs"]
 mod recovery;
 
@@ -2947,15 +2949,12 @@ async fn optional_prompt_hooks_succeed_with_a_stale_registration_or_no_engine() 
 #[cfg(unix)]
 #[test]
 fn optional_hooks_are_silent_when_an_older_cli_rejects_the_event() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let cli = dir.path().join("old cli");
-    std::fs::write(
+    programs::write_program(
         &cli,
         "#!/bin/sh\ntouch called\necho 'Unsupported mailbox hook.' >&2\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let claude: Value = serde_json::from_str(include_str!("../mail/claude.json")).unwrap();
     let agy: Value = serde_json::from_str(include_str!("../mail/hooks.json")).unwrap();
     let codex: Value = serde_json::from_str(include_str!("../mail/codex.json")).unwrap();

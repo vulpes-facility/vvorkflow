@@ -4,6 +4,9 @@
 // A test thread is a caller of the engine, as a thread of the engine process is.
 #![allow(clippy::disallowed_methods)]
 
+#[path = "support/programs.rs"]
+mod programs;
+
 use std::time::{Duration, Instant};
 use std::{fs, process::Command};
 use vvorkflow_engine::Engine;
@@ -41,16 +44,10 @@ fn a_commit_that_waits_for_a_hook_holds_no_other_read_or_write() {
     }
     // The hook tells that it runs, and waits until the test lets it go.
     let hook = tree.join("hooks").join("pre-commit");
-    fs::write(
+    programs::write_program(
         &hook,
         "#!/bin/sh\n: > started\nwhile [ ! -f release ]; do sleep 0.05; done\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     fs::write(tree.join("a.txt"), "one\n").unwrap();
     let engine = Engine::new(&root).unwrap();
     let worktree = tree.to_string_lossy().into_owned();

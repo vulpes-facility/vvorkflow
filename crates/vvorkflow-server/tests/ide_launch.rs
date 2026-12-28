@@ -3,6 +3,9 @@
 //! fake agent program. The child gets its variables and its model, registers
 //! itself, names its parent, wakes on a Pager message and exits, which frees
 //! its place for the next launch.
+#[path = "../../vvorkflow-engine/tests/support/programs.rs"]
+mod programs;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -81,15 +84,13 @@ fn script(root: &Path, name: &str, lines: &[String]) -> PathBuf {
     {
         let path = root.join(format!("{name}.cmd"));
         let body: String = lines.iter().map(|line| format!("{line}\r\n")).collect();
-        std::fs::write(&path, format!("@echo off\r\n{body}")).unwrap();
+        programs::write_program(&path, &format!("@echo off\r\n{body}"));
         path
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         let path = root.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{}\n", lines.join("\n"))).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        programs::write_program(&path, &format!("#!/bin/sh\n{}\n", lines.join("\n")));
         path
     }
 }
@@ -180,7 +181,7 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     std::fs::create_dir(&bin).unwrap();
     let cli_path = bin.join(if cfg!(windows) { "vv.exe" } else { "vv" });
     if std::fs::hard_link(CLI, &cli_path).is_err() {
-        std::fs::copy(CLI, &cli_path).unwrap();
+        programs::copy_program(Path::new(CLI), &cli_path);
     }
     engine.sessions().set_cli_dir(&bin);
     let server = {

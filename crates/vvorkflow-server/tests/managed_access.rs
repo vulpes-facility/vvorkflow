@@ -381,17 +381,20 @@ async fn upgrade(pc: &mut Machine, release: &str) -> (Endpoint, Server) {
     let home = pc._home.path();
     let program = release_program(home, release);
     std::fs::create_dir(program.parent().unwrap()).unwrap();
-    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
-    let server = Server(support::start_copy(
-        Command::new(&program)
-            .args(["--exact", "release_fixture"])
-            .env_clear()
-            .env("VVORKFLOW_TEST_RELEASE", release)
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", home)
-            .env("XDG_RUNTIME_DIR", home)
-            .env("VVORKFLOW_ROOT", home.join("projects")),
-    ));
+    support::programs::copy_program(&std::env::current_exe().unwrap(), &program);
+    let server = Server(
+        support::start(
+            Command::new(&program)
+                .args(["--exact", "release_fixture"])
+                .env_clear()
+                .env("VVORKFLOW_TEST_RELEASE", release)
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", home)
+                .env("XDG_RUNTIME_DIR", home)
+                .env("VVORKFLOW_ROOT", home.join("projects")),
+        )
+        .expect("the copy of the test binary starts"),
+    );
     let next = pc.ep.of_version(release);
     let old = std::mem::replace(&mut pc.ep, next);
     let previous = pc.server.replace(server).unwrap();

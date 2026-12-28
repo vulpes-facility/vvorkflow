@@ -397,6 +397,7 @@ impl Source for Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::programs::write_program;
 
     /// The options around `--effort` in `claude --help` of Claude Code
     /// 2.1.355, as it prints them: the choices are on the next line, and the
@@ -542,17 +543,14 @@ mod tests {
                     format!("echo {kept}{to}\r\n")
                 })
                 .collect();
-            std::fs::write(&path, format!("@echo off\r\n{lines}")).unwrap();
+            write_program(&path, &format!("@echo off\r\n{lines}"));
             path
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let path = folder.join(name);
             let to = if errors { " >&2" } else { "" };
-            let script = format!("#!/bin/sh\ncat <<'EOF'{to}\n{text}\nEOF\n");
-            std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(&path, &format!("#!/bin/sh\ncat <<'EOF'{to}\n{text}\nEOF\n"));
             path
         }
     }
@@ -568,20 +566,18 @@ mod tests {
                 out.display(),
                 errors.display()
             );
-            std::fs::write(&path, script).unwrap();
+            write_program(&path, &script);
             path
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let path = folder.join("loud");
             let script = format!(
                 "#!/bin/sh\ncat '{}'\ncat '{}' >&2\n",
                 out.display(),
                 errors.display()
             );
-            std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(&path, &script);
             path
         }
     }

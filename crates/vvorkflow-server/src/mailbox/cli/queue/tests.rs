@@ -34,19 +34,17 @@ fn same_text_from_other_sources_and_edits_are_never_withdrawn() {
 #[tokio::test]
 #[ignore = "needs an installed Codex CLI with the experimental queue API"]
 async fn installed_codex_preserves_user_queue_and_removes_six_stale_notices() {
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::fs;
     let home = tempfile::tempdir().unwrap();
     let isolated = home.path().join("codex-fixture");
-    fs::write(
+    crate::programs::write_program(
         &isolated,
         r#"#!/bin/sh
 set -eu
 cd "$(dirname "$0")"
 exec env -i "PATH=$PATH" "HOME=$PWD" "CODEX_HOME=$PWD" codex "$@"
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&isolated, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     fs::write(
         home.path().join("config.toml"),
         r#"model_provider = "stub"
