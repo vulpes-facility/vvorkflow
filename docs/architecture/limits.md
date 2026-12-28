@@ -51,7 +51,7 @@ The requested line count and the 32 MiB frame limit still apply.
 On Linux with glibc, the server requests at most eight allocation arenas before the engine starts its worker threads.
 This keeps the threads of a terminal burst from leaving a separate heap for each worker.
 An explicit `MALLOC_ARENA_MAX` or `glibc.malloc.arena_max` setting takes precedence.
-When the last session releases its state after the total reached 8 MiB, the engine asks macOS or glibc on Linux to return unused pages.
+When the last session releases its state after the total reached 8 MiB, the engine asks the Windows process heap, macOS or glibc on Linux to return unused pages.
 The allocator and the operating system decide how many pages to release.
 
 ## Desktop display values

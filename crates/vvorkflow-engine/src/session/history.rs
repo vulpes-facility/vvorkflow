@@ -3,8 +3,9 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use super::{State, Turns, lock};
+use super::{State, Turns};
 use crate::terminal::Usage;
+use vvorkflow_protocol::locks;
 
 const LIMIT: usize = 256 * 1024 * 1024;
 const FLOOR: usize = 1024 * 1024;
@@ -39,7 +40,7 @@ impl Lease {
     }
 
     pub(super) fn balance(&self, changed: &Arc<Turns<State>>, limit: usize, floor: usize) {
-        let mut entries = lock(&self.0.entries);
+        let mut entries = locks::lock(&self.0.entries);
         entries.retain(|e| e.state.strong_count() != 0);
         let usage = changed.lock().terminal.history();
         if let Some(e) = entries
@@ -96,6 +97,29 @@ impl Drop for Lease {
 }
 
 fn release_pages() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::{
+            Memory::{GetProcessHeap, HeapOptimizeResources, HeapSetInformation},
+            SystemServices::{
+                HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
+            },
+        };
+        let info = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+            Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+            Flags: 0,
+        };
+        // SAFETY: the process owns its default heap. The versioned options
+        // live for the call, which may decommit unused heap pages.
+        unsafe {
+            HeapSetInformation(
+                GetProcessHeap(),
+                HeapOptimizeResources,
+                std::ptr::from_ref(&info).cast(),
+                size_of_val(&info),
+            );
+        }
+    }
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: glibc trims free pages in its arenas. No caller pointers.
     unsafe {
