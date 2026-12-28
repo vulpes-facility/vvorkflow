@@ -41,6 +41,7 @@
     "src/pages/workbench/ui/workbench-page.tsx",
     "src/pages/workbench/model/chords.ts",
     "src/pages/workbench/model/command-input.ts",
+    "src/pages/workbench/model/command-table.ts",
     "src/pages/workbench/model/display-path.ts",
     "src/pages/workbench/model/layout.ts",
     "src/pages/workbench/model/mouse-navigation.ts",
