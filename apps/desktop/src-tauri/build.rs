@@ -166,6 +166,7 @@ fn main() {
             "list_workspaces",
             "forget_workspace",
             "bootstrap",
+            "surface_display",
             "remember_layout",
             "read_settings",
             "write_settings",

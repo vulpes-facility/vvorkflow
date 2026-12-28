@@ -94,6 +94,7 @@ export {
   readFile,
   readSettings,
   readBootstrap,
+  readSurfaceDisplay,
   rememberLayout,
   type BaseStatus,
   type Bootstrap,

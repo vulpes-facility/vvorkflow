@@ -60,6 +60,7 @@
     "allow-forget-workspace",
     "allow-remove-engine",
     "allow-bootstrap",
+    "allow-surface-display",
     "allow-remember-layout",
     "allow-read-settings",
     "allow-write-settings",

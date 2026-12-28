@@ -1179,6 +1179,7 @@ pub fn run() {
             workspace_list::forget_workspace,
             remove_engine,
             base::bootstrap,
+            base::surface_display,
             base::remember_layout,
             read_settings,
             write_settings,

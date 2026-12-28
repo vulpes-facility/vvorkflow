@@ -3758,6 +3758,85 @@
           "items": {
             "type": "string"
           }
+        },
+        "view": {
+          "description": "Without a view, return all values of the requested sources.",
+          "anyOf": [
+            {
+              "description": "A local desktop can ask for a bounded subset before decoding the values.",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "version"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "current": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "inventory": {
+                      "type": "boolean"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "window"
+                    },
+                    "sharing": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "sharing",
+                    "inventory"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "engines"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "workspaces"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "kind"
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -4139,6 +4218,85 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "view": {
+                  "description": "Without a view, return all values of the requested sources.",
+                  "anyOf": [
+                    {
+                      "description": "A local desktop can ask for a bounded subset before decoding the values.",
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "version"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "current": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "inventory": {
+                              "type": "boolean"
+                            },
+                            "kind": {
+                              "type": "string",
+                              "const": "window"
+                            },
+                            "sharing": {
+                              "type": "boolean"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "kind",
+                            "sharing",
+                            "inventory"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "engines"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "workspaces"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "kind"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "additionalProperties": false,

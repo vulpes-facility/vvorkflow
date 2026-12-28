@@ -1484,6 +1484,7 @@ async fn even_an_administrator_cannot_use_the_display_store_of_a_paired_engine()
     let local = vvorkflow_server::EngineRouter::new(pc.ep.clone(), || panic!("engine is running"));
     let read = Request::ReadDisplay(ReadDisplay {
         sources: vec!["saved".into()],
+        view: None,
     });
     let empty = local.request(read.clone()).await.unwrap();
     let at: DisplayVersion = serde_json::from_value(
@@ -1542,7 +1543,7 @@ async fn a_new_primary_starts_with_an_empty_display_store() {
             let _ = events.send(());
         }
     });
-    let read = Request::ReadDisplay(ReadDisplay { sources: vec![] });
+    let read = Request::ReadDisplay(ReadDisplay::default());
     let before = old.request(read.clone()).await.unwrap();
     let publish = Request::PublishDisplay(PublishDisplay {
         at: serde_json::from_value(before["version"].clone()).unwrap(),

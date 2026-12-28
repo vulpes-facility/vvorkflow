@@ -14,9 +14,9 @@ use std::{
 use tauri::{Manager, State, Window, async_runtime::JoinHandle, ipc::Channel};
 use tokio::sync::{Notify, OnceCell, watch};
 use vvorkflow_protocol::{
-    DisplayScope, DisplaySlice, DisplaySnapshot, DisplayVersion, EngineError, ErrorCode, Event,
-    Hello, InvalidateDisplay, MAX_DISPLAY_PEERS, PROTOCOL_VERSION, PublishDisplay, ReadDisplay,
-    Request,
+    DisplayScope, DisplaySlice, DisplaySnapshot, DisplayVersion, DisplayView, EngineError,
+    ErrorCode, Event, Hello, InvalidateDisplay, MAX_DISPLAY_BOOTSTRAP, MAX_DISPLAY_PEERS,
+    PROTOCOL_VERSION, PublishDisplay, ReadDisplay, Request,
 };
 use vvorkflow_server::EngineRouter;
 
@@ -162,9 +162,15 @@ impl BaseEngine {
     // a live read from a remote window.
     pub async fn version(&self) -> Option<DisplayVersion> {
         let display = self.hold.lock().unwrap().as_ref()?.display.clone();
-        let snapshot = tokio::time::timeout(FIRST_PAINT, display.snapshot(vec![]))
-            .await
-            .ok()??;
+        let snapshot = tokio::time::timeout(
+            FIRST_PAINT,
+            display.snapshot(ReadDisplay {
+                sources: vec![],
+                view: Some(DisplayView::Version),
+            }),
+        )
+        .await
+        .ok()??;
         Some(snapshot.version)
     }
 
@@ -246,8 +252,8 @@ struct BaseDisplay {
     status: watch::Sender<Status>,
     paused: watch::Sender<bool>,
     wake: Arc<Notify>,
-    // Share concurrent reads of exactly the same catalog. No retained copy.
-    reading: Mutex<(Vec<String>, Weak<Read>)>,
+    // Share only identical projections, including the window and its sources.
+    reading: Mutex<(ReadDisplay, Weak<Read>)>,
 }
 
 impl BaseDisplay {
@@ -289,31 +295,28 @@ impl BaseDisplay {
         });
     }
 
-    fn pending(&self, sources: &[String]) -> Arc<Read> {
+    fn pending(&self, request: &ReadDisplay) -> Arc<Read> {
         let mut reading = self.reading.lock().unwrap();
-        if sources == reading.0
+        if request == &reading.0
             && let Some(read) = reading.1.upgrade()
         {
             return read;
         }
         let read = Arc::new(Read::new());
-        *reading = (sources.to_vec(), Arc::downgrade(&read));
+        *reading = (request.clone(), Arc::downgrade(&read));
         read
     }
 
-    async fn snapshot(&self, sources: Vec<String>) -> Option<DisplaySnapshot> {
+    async fn snapshot(&self, request: ReadDisplay) -> Option<DisplaySnapshot> {
         let mut status = self.status.subscribe();
         let ready = *status.wait_for(|s| *s != Status::Starting).await.ok()?;
         if ready != Status::Ready || !can_start() {
             return None;
         }
-        let read = self.pending(&sources);
+        let read = self.pending(&request);
         read.get_or_init(|| async {
             let client = self.router.as_ref().ok()?;
-            let value = client
-                .request(Request::ReadDisplay(ReadDisplay { sources }))
-                .await
-                .ok()?;
+            let value = client.request(Request::ReadDisplay(request)).await.ok()?;
             serde_json::from_value(value).ok()
         })
         .await;
@@ -417,6 +420,25 @@ fn eligible(catalog: &EngineList) -> Vec<String> {
         .collect()
 }
 
+fn window_read(catalog: &EngineList, layout: Option<Layout>) -> ReadDisplay {
+    let visible = layout
+        .filter(|layout| layout.side_bar_open)
+        .map(|layout| layout.view);
+    let sharing = matches!(visible, Some(View::Workspaces));
+    let mut sources = eligible(catalog);
+    sources.retain(|id| {
+        sharing || catalog.current.as_ref() == Some(id) || catalog.open_engines.contains(id)
+    });
+    ReadDisplay {
+        sources,
+        view: Some(DisplayView::Window {
+            current: catalog.current.clone(),
+            sharing,
+            inventory: matches!(visible, Some(View::Agents)) && catalog.current.is_none(),
+        }),
+    }
+}
+
 fn overlays(views: &Workbenches, label: &str, snapshot: &DisplaySnapshot) -> Vec<Overlay> {
     let mut result = Vec::new();
     for entry in &snapshot.entries {
@@ -448,13 +470,94 @@ fn overlays(views: &Workbenches, label: &str, snapshot: &DisplaySnapshot) -> Vec
     result
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum FirstPaint {
+    Complete(Box<Bootstrap>),
+    Deferred {
+        layout: Option<Layout>,
+        status: Status,
+    },
+}
+
+impl Bootstrap {
+    // Count the actual JSON including claims, draft counts and settings.
+    // Keep each list whole so an omitted answer never means an empty list.
+    fn bounded(mut self) -> FirstPaint {
+        let size = |v: &Self| serde_json::to_vec(v).expect("a bootstrap serializes").len();
+        if size(&self) > MAX_DISPLAY_BOOTSTRAP {
+            self.overlays.clear();
+            self.display = None;
+            if size(&self) > MAX_DISPLAY_BOOTSTRAP {
+                return FirstPaint::Deferred {
+                    layout: self.layout,
+                    status: self.status,
+                };
+            }
+        }
+        FirstPaint::Complete(Box::new(self))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Surface {
+    Engines,
+    Workspaces,
+}
+
+#[derive(Serialize)]
+pub struct SurfaceDisplay {
+    display: DisplaySnapshot,
+    overlays: Vec<Overlay>,
+}
+
+// A later read uses the current catalog. The page cannot supply source IDs.
+#[tauri::command]
+pub async fn surface_display(
+    window: Window,
+    views: State<'_, Workbenches>,
+    surface: Surface,
+) -> Result<Option<SurfaceDisplay>, EngineError> {
+    let label = window.label().to_owned();
+    let app = window.app_handle().clone();
+    let base = views
+        .base
+        .hold
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|hold| hold.display.clone());
+    let Some(base) = base else { return Ok(None) };
+    let request = ReadDisplay {
+        sources: eligible(&views.engine_list(&label, catalog(&app).await?)),
+        view: Some(match surface {
+            Surface::Engines => DisplayView::Engines,
+            Surface::Workspaces => DisplayView::Workspaces,
+        }),
+    };
+    let Ok(Some(mut display)) = tokio::time::timeout(FIRST_PAINT, base.snapshot(request)).await
+    else {
+        return Ok(None);
+    };
+    let allowed = eligible(&views.engine_list(&label, catalog(&app).await?));
+    display
+        .entries
+        .retain(|e| e.engine.as_ref().is_none_or(|id| allowed.contains(id)));
+    crate::blocking::run(move || {
+        let overlays = overlays(&app.state::<Workbenches>(), &label, &display);
+        Some(SurfaceDisplay { display, overlays })
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn bootstrap(
     window: Window,
     views: State<'_, Workbenches>,
     settings: State<'_, SettingsFile>,
     changes: Channel<Status>,
-) -> Result<Bootstrap, EngineError> {
+) -> Result<FirstPaint, EngineError> {
     let label = window.label();
     let app = window.app_handle().clone();
     let mut result = Bootstrap {
@@ -470,11 +573,12 @@ pub async fn bootstrap(
         overlays: Vec::new(),
     };
     let Some(base) = views.base.listen(label, changes) else {
-        return Ok(result);
+        return Ok(result.bounded());
     };
-    let sources = eligible(&result.engines);
+    let request = window_read(&result.engines, result.layout);
+    let current = result.engines.current.clone();
     let deadline = tokio::time::Instant::now() + FIRST_PAINT;
-    let snapshot = tokio::time::timeout_at(deadline, base.snapshot(sources))
+    let snapshot = tokio::time::timeout_at(deadline, base.snapshot(request))
         .await
         .ok()
         .flatten();
@@ -482,7 +586,11 @@ pub async fn bootstrap(
         result.status = Status::Retired;
     } else if let Some(mut snapshot) = snapshot {
         result.engines = views.engine_list(label, catalog(&app).await?);
-        let allowed = eligible(&result.engines);
+        if current != result.engines.current {
+            result.status = Status::Ready;
+            return Ok(result.bounded());
+        }
+        let allowed = window_read(&result.engines, result.layout).sources;
         snapshot.entries.retain(|e| {
             if matches!(e.value, DisplaySlice::Inventory(_)) {
                 return result.engines.current.is_none() && e.engine.is_none();
@@ -505,7 +613,7 @@ pub async fn bootstrap(
         // A stalled snapshot must not leave a permanent error after recovery.
         base.wake.notify_one();
     }
-    Ok(result)
+    Ok(result.bounded())
 }
 
 #[cfg(test)]
@@ -514,6 +622,87 @@ mod tests {
     use super::*;
     use tokio::time::timeout;
     use vvorkflow_server::{Endpoint, Limits, serve_configured};
+
+    #[test]
+    fn windows_only_request_open_sections_until_workspaces_is_visible() {
+        let mut catalog = EngineList {
+            remote_enabled: Some(true),
+            current: Some("active".into()),
+            open_engines: vec!["open".into()],
+            engines: ["active", "open", "saved"]
+                .map(|id| RemoteEngine {
+                    id: id.into(),
+                    name: id.into(),
+                    address: "private".into(),
+                })
+                .to_vec(),
+            ..EngineList::default()
+        };
+        assert_eq!(window_read(&catalog, None).sources, ["active", "open"]);
+        let mut layout = Layout {
+            view: View::Workspaces,
+            side_bar_open: false,
+        };
+        assert_eq!(
+            window_read(&catalog, Some(layout)).sources,
+            ["active", "open"]
+        );
+        layout.side_bar_open = true;
+        assert_eq!(
+            window_read(&catalog, Some(layout)).sources,
+            ["active", "open", "saved"]
+        );
+        layout.view = View::Agents;
+        let inventory = |catalog: &EngineList| {
+            matches!(
+                window_read(catalog, Some(layout)).view,
+                Some(DisplayView::Window {
+                    inventory: true,
+                    ..
+                })
+            )
+        };
+        assert!(!inventory(&catalog));
+        catalog.current = None;
+        assert!(inventory(&catalog));
+    }
+
+    #[test]
+    fn first_paint_counts_overlays_and_can_defer_oversized_configuration() {
+        let answer = |settings| {
+            Bootstrap {
+                settings,
+                engines: EngineList::default(),
+                layout: None,
+                status: Status::Ready,
+                display: Some(DisplaySnapshot {
+                    version: DisplayVersion {
+                        epoch: "one".into(),
+                        revision: 1,
+                    },
+                    entries: vec![],
+                }),
+                overlays: vec![Overlay {
+                    engine: None,
+                    key: "x".repeat(MAX_DISPLAY_BOOTSTRAP),
+                    window: None,
+                    drafts: None,
+                }],
+            }
+            .bounded()
+        };
+        let small = answer(Settings::default());
+        assert!(serde_json::to_vec(&small).unwrap().len() <= MAX_DISPLAY_BOOTSTRAP);
+        assert!(
+            matches!(small,FirstPaint::Complete(v) if v.display.is_none() && v.overlays.is_empty())
+        );
+        let huge = answer(Settings {
+            terminal_profile: Some("x".repeat(MAX_DISPLAY_BOOTSTRAP)),
+            ..Settings::default()
+        });
+        assert!(serde_json::to_vec(&huge).unwrap().len() <= MAX_DISPLAY_BOOTSTRAP);
+        assert!(matches!(huge, FirstPaint::Deferred { .. }));
+    }
 
     #[test]
     fn only_display_fields_leave_a_live_response() {
@@ -559,20 +748,34 @@ mod tests {
         assert_eq!(allowed.len(), MAX_DISPLAY_PEERS);
         assert_eq!(allowed[0], "1");
         let base = BaseDisplay::new(Err(super::super::browser_error("offline".into())));
+        let allowed = ReadDisplay {
+            sources: allowed,
+            view: Some(DisplayView::Engines),
+        };
         let read = base.pending(&allowed);
         assert!(Arc::ptr_eq(&read, &base.pending(&allowed)));
-        assert!(!Arc::ptr_eq(&read, &base.pending(&[])));
+        assert!(!Arc::ptr_eq(
+            &read,
+            &base.pending(&ReadDisplay {
+                view: Some(DisplayView::Workspaces),
+                ..allowed.clone()
+            })
+        ));
         assert_eq!(Arc::strong_count(&read), 1);
     }
 
     #[tokio::test]
     async fn a_slow_start_does_not_hold_the_page_or_cancel_startup() {
         let base = BaseDisplay::new(Err(super::super::browser_error("offline".into())));
-        assert!(timeout(FIRST_PAINT, base.snapshot(vec![])).await.is_err());
+        assert!(
+            timeout(FIRST_PAINT, base.snapshot(ReadDisplay::default()))
+                .await
+                .is_err()
+        );
         assert_eq!(*base.status.borrow(), Status::Starting);
         let base = Arc::new(base);
         supervise(base.clone()).await;
-        assert!(base.snapshot(vec![]).await.is_none());
+        assert!(base.snapshot(ReadDisplay::default()).await.is_none());
         assert_eq!(*base.status.borrow(), Status::Unavailable);
     }
 
@@ -633,7 +836,7 @@ mod tests {
             );
             base.open(|| panic!("a second window must share the hold"));
             let display = base.hold.lock().unwrap().as_ref().unwrap().display.clone();
-            let snapshot = display.snapshot(vec![]).await.unwrap();
+            let snapshot = display.snapshot(ReadDisplay::default()).await.unwrap();
             assert!(snapshot.entries.is_empty());
             let id = Some("peer".to_owned());
             let value = DisplaySlice::Workspaces(vec![vvorkflow_protocol::DisplayWorkspace {
@@ -648,9 +851,22 @@ mod tests {
                     .publish(&snapshot.version, id.clone(), value.clone())
                     .await
             );
-            let warm = display.snapshot(vec!["peer".into()]).await.unwrap();
+            let warm = display
+                .snapshot(ReadDisplay {
+                    sources: vec!["peer".into()],
+                    view: None,
+                })
+                .await
+                .unwrap();
             assert_eq!(warm.entries[0].value, value);
-            assert!(display.snapshot(vec![]).await.unwrap().entries.is_empty());
+            assert!(
+                display
+                    .snapshot(ReadDisplay::default())
+                    .await
+                    .unwrap()
+                    .entries
+                    .is_empty()
+            );
             base.invalidate(DisplayScope::Workspace {
                 engine: id.clone(),
                 key: "/web".into(),
@@ -658,7 +874,15 @@ mod tests {
             .await;
             assert!(base.publish(&warm.version, id, value).await);
             assert_eq!(
-                display.snapshot(vec!["peer".into()]).await.unwrap().entries[0].value,
+                display
+                    .snapshot(ReadDisplay {
+                        sources: vec!["peer".into()],
+                        view: None
+                    })
+                    .await
+                    .unwrap()
+                    .entries[0]
+                    .value,
                 DisplaySlice::Workspaces(vec![])
             );
             drop(display);

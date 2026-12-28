@@ -1,11 +1,10 @@
 //! The base engine's local display values. Only the app core knows the
 //! catalog, holds credentials and asks the other engines for these values.
 
-use std::mem::{Discriminant, discriminant};
 use vvorkflow_protocol::{
-    DisplayEntry, DisplayScope, DisplaySlice, DisplaySnapshot, DisplayVersion, EngineError,
-    ErrorCode, InvalidateDisplay, MAX_DISPLAY_PEERS, MAX_RECENT, PublishDisplay, ReadDisplay,
-    Response,
+    DisplayEntry, DisplayScope, DisplaySlice, DisplaySnapshot, DisplayVersion, DisplayView,
+    EngineError, ErrorCode, InvalidateDisplay, MAX_DISPLAY_BOOTSTRAP, MAX_DISPLAY_PEERS,
+    MAX_RECENT, PublishDisplay, ReadDisplay, Response,
 };
 
 // Keep entries in their exact wire size. Leave room for the version, envelope,
@@ -20,12 +19,61 @@ const SLOTS: usize = (MAX_DISPLAY_PEERS + 1) * 4 + 3;
 
 struct Slot {
     source: Option<Box<str>>,
-    kind: Discriminant<DisplaySlice>,
+    kind: Kind,
     revision: u64,
     bytes: Box<[u8]>,
 }
 
+// Select entries from metadata before allocating any decoded values.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Workspaces,
+    Reachability,
+    Facts,
+    Profiles,
+    Access,
+    Sharing,
+    Inventory,
+}
+
+impl Kind {
+    fn of(value: &DisplaySlice) -> Self {
+        match value {
+            DisplaySlice::Workspaces(_) => Self::Workspaces,
+            DisplaySlice::Reachability(_) => Self::Reachability,
+            DisplaySlice::Facts(_) => Self::Facts,
+            DisplaySlice::Profiles(_) => Self::Profiles,
+            DisplaySlice::Access(_) => Self::Access,
+            DisplaySlice::Sharing(_) => Self::Sharing,
+            DisplaySlice::Inventory(_) => Self::Inventory,
+        }
+    }
+}
+
 impl Slot {
+    fn shown(&self, view: &DisplayView) -> bool {
+        match view {
+            DisplayView::Version => false,
+            DisplayView::Engines => {
+                matches!(self.kind, Kind::Access | Kind::Facts | Kind::Reachability)
+            }
+            DisplayView::Workspaces => matches!(self.kind, Kind::Workspaces | Kind::Sharing),
+            DisplayView::Window {
+                current,
+                sharing,
+                inventory,
+            } => match self.kind {
+                Kind::Workspaces => true,
+                Kind::Sharing => *sharing,
+                Kind::Inventory => *inventory && current.is_none(),
+                Kind::Access => false,
+                Kind::Facts | Kind::Reachability | Kind::Profiles => {
+                    self.source.as_deref() == current.as_deref()
+                }
+            },
+        }
+    }
+
     fn entry(&self) -> DisplayEntry {
         DisplayEntry {
             engine: self.source.as_deref().map(str::to_owned),
@@ -42,7 +90,7 @@ impl Slot {
         }
         Ok(Self {
             source: entry.engine.map(String::into_boxed_str),
-            kind: discriminant(&entry.value),
+            kind: Kind::of(&entry.value),
             revision: entry.revision,
             bytes: bytes.into_boxed_slice(),
         })
@@ -133,7 +181,7 @@ impl Store {
         if !read.sources.iter().all(|s| valid_source(s)) {
             return Err(invalid());
         }
-        let entries = self
+        let mut slots: Vec<_> = self
             .slots
             .iter()
             .filter(|slot| {
@@ -141,11 +189,26 @@ impl Store {
                     .as_ref()
                     .is_none_or(|source| read.sources.iter().any(|s| s == source.as_ref()))
             })
-            .map(Slot::entry)
             .collect();
+        if let Some(view) = &read.view {
+            slots.retain(|slot| slot.shown(view));
+            // Prefer the small answers. The epoch is 32 ASCII bytes and
+            // each source is at most 128 unescaped bytes. Reserve room
+            // for both JSON envelopes, revisions and separators.
+            slots.sort_by_key(|slot| slot.bytes.len());
+            let mut remaining = MAX_DISPLAY_BOOTSTRAP - 128;
+            slots.retain(|slot| {
+                let size = slot.bytes.len() + MAX_SOURCE + 64;
+                if size > remaining {
+                    return false;
+                }
+                remaining -= size;
+                true
+            });
+        }
         Ok(DisplaySnapshot {
             version: self.version.clone(),
-            entries,
+            entries: slots.into_iter().map(Slot::entry).collect(),
         })
     }
 
@@ -178,7 +241,7 @@ impl Store {
             _ => {}
         }
         let prior = self.slots.iter().position(|slot| {
-            slot.source.as_deref() == source && slot.kind == discriminant(&write.value)
+            slot.source.as_deref() == source && slot.kind == Kind::of(&write.value)
         });
         // Different sections from a parallel refresh share a starting revision.
         if write.at.epoch != self.version.epoch
@@ -236,9 +299,7 @@ impl Store {
             _ => {}
         }
         match drop.scope {
-            DisplayScope::Sharing => self
-                .slots
-                .retain(|s| s.kind != discriminant(&DisplaySlice::Sharing(Vec::new()))),
+            DisplayScope::Sharing => self.slots.retain(|s| s.kind != Kind::Sharing),
             DisplayScope::Peers => self.slots.retain(|s| s.source.is_none()),
             DisplayScope::Engine { engine } => {
                 self.slots
@@ -294,6 +355,7 @@ mod tests {
         store
             .snapshot(ReadDisplay {
                 sources: names.iter().map(|s| s.to_string()).collect(),
+                view: None,
             })
             .unwrap()
     }
@@ -523,6 +585,71 @@ mod tests {
                     < BUDGET - SPACE
             );
         }
+    }
+
+    #[test]
+    fn a_full_store_only_sends_the_visible_slices_that_fit() {
+        use vvorkflow_protocol::DisplayProfile;
+        let mut store = Store::default();
+        let sources: Vec<_> = (0..64).map(|i| format!("peer{i}")).collect();
+        let start = store.version.clone();
+        let profiles = || {
+            DisplaySlice::Profiles(vec![DisplayProfile {
+                name: "x".repeat(1_040_000),
+                default: true,
+            }])
+        };
+        for id in &sources[..32] {
+            store.publish(write(&start, Some(id), profiles())).unwrap();
+        }
+        assert_eq!(
+            store
+                .publish(write(&start, Some(&sources[32]), profiles()))
+                .unwrap_err()
+                .code,
+            ErrorCode::TooLarge
+        );
+        let local = DisplaySlice::Workspaces(vec![row("local")]);
+        store.publish(write(&start, None, local.clone())).unwrap();
+        let view = |current| ReadDisplay {
+            sources: sources.clone(),
+            view: Some(DisplayView::Window {
+                current,
+                sharing: false,
+                inventory: false,
+            }),
+        };
+        let local_window = store.snapshot(view(None)).unwrap();
+        assert_eq!(local_window.entries.len(), 1);
+        assert_eq!(local_window.entries[0].value, local);
+        let active = Some(sources[2].clone());
+        let remote = store.snapshot(view(active.clone())).unwrap();
+        assert_eq!(remote.entries.len(), 2);
+        assert!(remote.entries.iter().any(|entry| entry.engine == active));
+        assert!(serde_json::to_vec(&remote).unwrap().len() <= MAX_DISPLAY_BOOTSTRAP);
+        let mut large = row("large");
+        large.name = "z".repeat(9_000);
+        store
+            .publish(write(
+                &remote.version,
+                None,
+                DisplaySlice::Workspaces(vec![large]),
+            ))
+            .unwrap();
+        let bounded = store.snapshot(view(active)).unwrap();
+        assert_eq!(bounded.entries.len(), 1);
+        assert!(serde_json::to_vec(&bounded).unwrap().len() <= MAX_DISPLAY_BOOTSTRAP);
+        assert_eq!(snapshot(&store, &["peer2"]).entries.len(), 2);
+        assert!(
+            store
+                .snapshot(ReadDisplay {
+                    sources,
+                    view: Some(DisplayView::Version)
+                })
+                .unwrap()
+                .entries
+                .is_empty()
+        );
     }
 
     #[test]

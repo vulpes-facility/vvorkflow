@@ -370,13 +370,29 @@ const bootstrap = z.object({
 export type BaseStatus = z.infer<typeof baseStatus>
 export type Bootstrap = z.infer<typeof bootstrap>
 
-export function readBootstrap(changed: (status: BaseStatus) => void) {
+const deferred = bootstrap.pick({ layout: true, status: true }).strict()
+const surfaceDisplay = bootstrap.pick({ display: true, overlays: true })
+
+export function readSurfaceDisplay(surface: 'engines' | 'workspaces') {
+  return command('surface_display', { surface }, surfaceDisplay.nullable())
+}
+
+export async function readBootstrap(
+  changed: (status: BaseStatus) => void,
+): Promise<Bootstrap> {
   const changes = new Channel<unknown>()
   changes.onmessage = (message) => {
     const status = baseStatus.safeParse(message)
     if (status.success) changed(status.data)
   }
-  return command('bootstrap', { changes }, bootstrap)
+  const first = await command(
+    'bootstrap',
+    { changes },
+    z.union([bootstrap, deferred]),
+  )
+  if ('settings' in first) return first
+  const [settings, engines] = await Promise.all([readSettings(), listEngines()])
+  return { ...first, settings, engines, display: null, overlays: [] }
 }
 
 export function rememberLayout(layout: NonNullable<Bootstrap['layout']>) {
