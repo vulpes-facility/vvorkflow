@@ -92,7 +92,7 @@ declare global {
       attachments: number
       failWatch: boolean
       legacy: boolean
-      /** The local backup of the workspace, which `workspace.open` gives. */
+      /** The local backup of the workspace, which the app core restores. */
       state?: unknown
       /** The text of each save of the app. */
       written: string[]
@@ -313,8 +313,21 @@ export function phoneIPC(
   }
   let projects = [path]
   window.phoneLink = link
+  const repository = (folder: string) => ({
+    git: true,
+    name: folder.split(/[/\\]/).at(-1),
+    worktrees: [{ path: folder, branch: 'develop', current: true }],
+  })
+  const workspace = () => ({
+    key: path,
+    name: 'atlas-api',
+    projects,
+    settings: {},
+    file: link.legacy ? path + '.vvorkflow-workspace' : null,
+    state: link.state,
+  })
   const welcome = {
-    protocol: 12,
+    protocol: 21,
     root: projectsRoot,
     permissions: readOnly
       ? ['files.read']
@@ -438,28 +451,34 @@ export function phoneIPC(
       case 'workspace.saveState':
         link.state = (request.params as { state: unknown }).state
         return {}
+      case 'workspace.resume':
+        return {
+          opened: {
+            workspace: workspace(),
+            projects: {
+              entries: projects.map((project) => ({
+                value: repository(project),
+              })),
+            },
+          },
+          sessions: readOnly
+            ? {
+                error: {
+                  code: 'permissionDenied',
+                  message: 'No terminal access.',
+                },
+              }
+            : { value: [terminal] },
+        }
       case 'workspace.open':
         if (link.failWatch && (request.params as { watch?: boolean }).watch)
           throw {
             code: 'failedPrecondition',
             message: 'Cannot read the workspace.',
           }
-        return {
-          key: path,
-          name: 'atlas-api',
-          projects,
-          settings: {},
-          file: link.legacy ? path + '.vvorkflow-workspace' : null,
-          state: link.state,
-        }
-      case 'folder.open': {
-        const folder = request.params.path ?? path
-        return {
-          git: true,
-          name: folder.split(/[/\\]/).at(-1),
-          worktrees: [{ path: folder, branch: 'develop', current: true }],
-        }
-      }
+        return workspace()
+      case 'folder.open':
+        return repository(request.params.path ?? path)
       case 'directory.list':
         return request.params.path
           ? [

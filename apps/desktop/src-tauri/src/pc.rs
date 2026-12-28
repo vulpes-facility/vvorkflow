@@ -327,9 +327,15 @@ impl Computers {
     pub async fn request(&self, mut request: Request) -> Result<Value, EngineError> {
         crate::pc_requests::admit(&mut request)?;
         let (id, client, _) = self.current.lock().unwrap().clone().ok_or_else(offline)?;
-        self.drafts(&id)
+        let opening = matches!(request, Request::ResumeWorkspace(_));
+        let reply = self
+            .drafts(&id)
             .request(request, |r| client.request(r))
-            .await
+            .await?;
+        if opening && !Arc::ptr_eq(&client, &self.client()?) {
+            return Err(offline());
+        }
+        Ok(reply)
     }
 }
 

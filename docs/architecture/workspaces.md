@@ -230,7 +230,8 @@ A failed terminal close shows the error and leaves the tab available.
 
 ### First visit
 
-The engine supports [workspace resume](protocol.md#workspace-resume) for startup and the first switch to a workspace on a desktop route.
+The desktop uses [workspace resume](protocol.md#workspace-resume) at startup and when switching workspaces.
+[Android](android.md#workspaces-and-files) uses it when the user selects a workspace or project.
 A command-line path takes precedence over the most recent workspace.
 A successful resume remembers the open once and keeps its version for subsequent writes.
 If there is no permitted recent workspace, the client shows Welcome.
@@ -238,13 +239,14 @@ The session list includes unowned sessions and sessions of earlier engines.
 An engine that owns a session watches its end before it returns the ID.
 
 A client that uses resume MUST start collecting session events before the request.
-It MUST keep the outgoing workspace and its watch until the switch can commit.
-It MUST verify the active route and switch, claim the returned key, and reconcile the events before restoring terminals.
+It MUST verify the active connection and reconcile events before restoring terminals.
+The desktop MUST keep the outgoing workspace and its watch until the switch can commit.
+It MUST verify the active route and switch and claim the returned key.
 An unavailable session list requires another `session.list` after the stream catches up.
 A deferred project needs only a separate `folder.open`.
 Neither fallback may repeat an approval.
 The client starts the normal workspace watch after the switch and reconciles any newer definition without restoring the tabs again.
-Save As, project changes, reconnection and Android keep their individual requests.
+Save As, project changes and reconnection keep their individual requests.
 
 ### Workspace switches
 

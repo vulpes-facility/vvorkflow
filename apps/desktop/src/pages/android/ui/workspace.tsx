@@ -256,6 +256,7 @@ export function Workspace({
           />
         ) : (
           <Terminals
+            list={connection.sessions}
             workspace={workspace}
             trees={trees}
             selected={folder?.tree}

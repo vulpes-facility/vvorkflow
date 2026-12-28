@@ -133,6 +133,11 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   A workspace can have multiple projects and worktrees.\
   Use paths from the PC and the protocol's relative paths for entries.\
   Each row, top bar and option shows a path of a PC on Windows in its plain form, without `\\?\` ([Engineering](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 6).
+- On selection, the workspace port sends one [workspace resume](protocol.md#workspace-resume) request with the selected path.\
+  The app core MUST reject a last-workspace target, approval, picker identity, worktree root or linked-worktree approvals from the phone.\
+  It restores the local backup by PC and returned workspace key.\
+  Keep project order, list unavailable projects and open only deferred projects separately.\
+  A new connection invalidates an unfinished open.
 - Watch an open worktree before reading its contents.\
   File changes invalidate the relevant queries.\
   A clean editor takes the new text and line endings.\
@@ -275,6 +280,10 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
 ## Terminals and recovery
 
 - Show the sessions of the current workspace only.\
+  Track session ends from before the open request and show the remaining sessions when **Terminal** opens.\
+  Read the list again on entry for sessions that started on the PC.\
+  A denied list on a read-only phone MUST NOT show an error or offer **Retry**.\
+  A temporary failure of the list MUST keep Files available.\
   Start new sessions in the selected worktree on the PC.\
   When the workspace no longer has the selected worktree, a new session starts in its first worktree.\
   Prefer an available shell from the project, then from the workspace, then the default PC shell.\

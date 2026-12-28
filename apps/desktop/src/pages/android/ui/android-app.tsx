@@ -281,7 +281,7 @@ function Projects({
     setError(undefined)
     setBusy(true)
     try {
-      open(await ports.workspaces.open(path))
+      open(await ports.workspaces.open(path, connection))
     } catch (e) {
       setError(e)
       setBusy(false)
