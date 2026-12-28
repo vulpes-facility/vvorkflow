@@ -1733,6 +1733,22 @@ async fn a_client_with_the_token_browses_each_folder_but_the_private_one() {
         "approve": true,
         "pickedFolderVersion": listing["folderVersion"],
     });
+    let wrong = json!({"target":{"kind":"path","path":listing["key"],"approve":true,"pickedFolderVersion":"stale"}});
+    let refused = request(&mut remote, 40, "workspace.resume", wrong).await;
+    assert_eq!(refused["error"]["code"], "conflict", "{refused}");
+    let mut picked = open.clone();
+    picked["kind"] = json!("path");
+    let resumed = request(
+        &mut remote,
+        41,
+        "workspace.resume",
+        json!({"target":picked}),
+    )
+    .await;
+    assert_eq!(
+        resumed["result"]["opened"]["workspace"]["key"], listing["key"],
+        "{resumed}"
+    );
     let opened = request(&mut remote, 4, "workspace.open", open).await;
     assert!(opened["result"]["key"].is_string(), "{opened}");
     assert_eq!(opened["result"]["key"], listing["key"], "{opened}");
@@ -2854,4 +2870,50 @@ async fn a_remote_token_never_gives_access_to_the_display_store() {
     }
     request(&mut remote, 3, "shutdown", json!({})).await;
     server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn resume_opens_once_and_preserves_the_state_and_project_order() {
+    let place = place();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let last = json!({"target":{"kind":"last"}});
+    let none = local(&mut socket, 2, "workspace.resume", last.clone()).await;
+    assert_eq!(
+        none["result"],
+        json!({"opened":null, "sessions":{"value":[]}})
+    );
+
+    let path = place.root.join("test.vvorkflow-workspace");
+    std::fs::create_dir(place.root.join("app")).unwrap();
+    std::fs::write(&path, r#"{"projects":[{"path":"missing"},{"path":"app"}]}"#).unwrap();
+    let request = json!({"target":{"kind":"path","path":path,"approve":true}});
+    let cold = local(&mut socket, 3, "workspace.resume", request).await;
+    let opened = &cold["result"]["opened"];
+    assert_eq!(opened["workspace"]["key"], json!(path), "{cold}");
+    let entries = &opened["projects"]["entries"];
+    assert_eq!(entries[0]["error"]["code"], "notFound");
+    assert_eq!(entries[1]["value"]["name"], "app");
+    let state = json!({"opaque":["draft", 7]});
+    let saved = local(
+        &mut socket,
+        4,
+        "workspace.saveState",
+        json!({"key":path,"state":state}),
+    )
+    .await;
+    assert_eq!(saved["result"], json!({}));
+    let warm = local(&mut socket, 5, "workspace.resume", last).await;
+    let workspace = &warm["result"]["opened"]["workspace"];
+    assert_eq!(workspace["state"], state);
+    assert_eq!(workspace["version"], opened["workspace"]["version"]);
+    assert_eq!(
+        local(&mut socket, 6, "workspace.recent", json!({})).await["result"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    server.abort();
 }

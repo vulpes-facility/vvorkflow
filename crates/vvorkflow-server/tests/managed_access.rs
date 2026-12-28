@@ -1574,3 +1574,45 @@ async fn a_new_primary_starts_with_an_empty_display_store() {
         ErrorCode::Conflict
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_filters_the_workspace_before_reading_repositories_and_sessions() {
+    use serde_json::{Value, json};
+    let host = Machine::start().await;
+    let guest = Machine::start().await;
+    exchange(&host, &guest, true).await;
+    host.update(&guest, Permissions([Permission::Read].into()))
+        .await;
+    let root = host._home.path().join("projects").canonicalize().unwrap();
+    let file = root.join("shared.vvorkflow-workspace");
+    std::fs::create_dir(root.join("shown")).unwrap();
+    std::fs::create_dir(root.parent().unwrap().join("outside")).unwrap();
+    std::fs::write(
+        &file,
+        r#"{"projects":[{"path":"../outside"},{"path":"shown"}]}"#,
+    )
+    .unwrap();
+    let request = |target: Value| {
+        serde_json::from_value(json!({"method":"workspace.resume", "params":{"target":target}}))
+            .unwrap()
+    };
+    let remote = guest.to(&host);
+    let answer = remote
+        .request(request(json!({"kind":"path","path":file})))
+        .await
+        .unwrap();
+    let opened = &answer["opened"];
+    assert_eq!(opened["workspace"]["projects"], json!([root.join("shown")]));
+    assert!(opened["workspace"]["version"].is_null());
+    assert!(opened["workspace"]["state"].is_null());
+    assert_eq!(opened["projects"]["entries"].as_array().unwrap().len(), 1);
+    assert!(!answer.to_string().contains("outside"));
+    assert_eq!(answer["sessions"]["error"]["code"], "permissionDenied");
+    let denied = remote
+        .request(request(
+            json!({"kind":"path","path":root.parent().unwrap().join("outside"),"approve":true}),
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(denied.code, ErrorCode::PermissionDenied);
+}

@@ -125,6 +125,7 @@ pub(super) fn route(request: Request) -> Routed {
         R::WatchWorktree(target) => Work::Workspace(WorkspaceWork::Watch(target)),
         R::UnwatchWorktree(target) => Work::Workspace(WorkspaceWork::Unwatch(target)),
         R::OpenWorkspace(open) => Work::Workspace(WorkspaceWork::Open(open)),
+        R::ResumeWorkspace(resume) => Work::Workspace(WorkspaceWork::Resume(resume)),
         R::WriteWorkspace(write) => Work::Workspace(WorkspaceWork::Write(write)),
         R::ForgetWorkspace(forget) => Work::Workspace(WorkspaceWork::Forget(forget)),
         R::ReadDisplay(read) => Work::Display(DisplayRequest::Read(read)),
