@@ -1,9 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { thirdPartyNotices } from '@/shared/api'
 import { ThirdPartyLicenses } from '@/shared/licenses'
 import { Button } from '@/shared/ui'
-import { buildVersion } from '../api/release'
-import { versionQuery } from '../api/queries'
+import { usePorts } from '../model/ports'
+import { versionQuery } from '../model/queries'
 
 /**
  * The last row of Settings keeps its height while the version loads.
@@ -16,12 +15,13 @@ export function AboutRow({
   open: boolean
   setOpen: (open: boolean) => void
 }) {
-  const version = useQuery(versionQuery)
+  const ports = usePorts()
+  const version = useQuery(versionQuery(ports))
   return (
     <div className="-mx-4 mt-6 flex min-h-14 shrink-0 flex-wrap items-center justify-around gap-x-2 border-t border-hairline px-4">
       <span className="py-2 text-sm text-muted-foreground tabular-nums">
         vvorkflow{' '}
-        {version.data ?? <span className="invisible">{buildVersion}</span>}
+        {version.data ?? <span className="invisible">{ports.app.build}</span>}
       </span>
       <Button
         variant="ghost"
@@ -38,7 +38,7 @@ export function AboutRow({
         sheet
         open={open}
         onClose={() => setOpen(false)}
-        read={thirdPartyNotices}
+        read={ports.app.thirdPartyNotices}
       />
     </div>
   )

@@ -1,18 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
-import {
-  listDirectory,
-  listProjects,
-  listRecentWorkspaces,
-  listSessions,
-  readFile,
-  readProjectSettings,
-  type DirectoryEntry,
-  type WorktreeWatch,
-} from '@/shared/api'
+import type { DirectoryEntry, WorktreeWatch } from '@/shared/api'
 import { baseScope, engineScope } from '@/shared/lib'
-import { checkCopy, computers, draftCount, type CopyTarget } from './computers'
-import { readChanges, readDiff } from './git'
-import { appVersion, checkRelease } from './release'
+import type { CopyTarget, Ports } from './ports'
 
 /**
  * The query keys of the Android app (`docs/architecture/workbench.md`,
@@ -50,42 +39,54 @@ export const pcKeys = {
     [...engineScope(pc), 'copy', target] as const,
 }
 
-export const computersQuery = queryOptions({
-  queryKey: baseKeys.computers,
-  queryFn: computers,
-})
+// Each query reads through the ports of the UI (`ports.ts`).
+
+export const computersQuery = (ports: Ports) =>
+  queryOptions({
+    queryKey: baseKeys.computers,
+    queryFn: ports.computers.list,
+  })
 
 /** The count of the drafts that forgetting the PC `computer` deletes. */
-export const draftsQuery = (computer: string | undefined) =>
+export const draftsQuery = (ports: Ports, computer: string | undefined) =>
   queryOptions({
     queryKey: baseKeys.drafts(computer),
-    queryFn: () => draftCount(computer!),
+    queryFn: () => ports.computers.drafts(computer!),
     enabled: computer !== undefined,
     gcTime: 0,
     retry: false,
   })
 
-export const releaseQuery = queryOptions({
-  queryKey: baseKeys.release,
-  queryFn: checkRelease,
-  staleTime: Infinity,
-})
+export const releaseQuery = (ports: Ports) =>
+  queryOptions({
+    queryKey: baseKeys.release,
+    queryFn: ports.app.checkRelease,
+    staleTime: Infinity,
+  })
 
-export const versionQuery = queryOptions({
-  queryKey: baseKeys.version,
-  queryFn: appVersion,
-  staleTime: Infinity,
-  retry: false,
-})
+export const versionQuery = (ports: Ports) =>
+  queryOptions({
+    queryKey: baseKeys.version,
+    queryFn: ports.app.version,
+    staleTime: Infinity,
+    retry: false,
+  })
 
-export const projectsQuery = (pc: string) =>
-  queryOptions({ queryKey: pcKeys.projects(pc), queryFn: listProjects })
+export const projectsQuery = (ports: Ports, pc: string) =>
+  queryOptions({
+    queryKey: pcKeys.projects(pc),
+    queryFn: ports.engine.listProjects,
+  })
 
-export const recentQuery = (pc: string) =>
-  queryOptions({ queryKey: pcKeys.recent(pc), queryFn: listRecentWorkspaces })
+export const recentQuery = (ports: Ports, pc: string) =>
+  queryOptions({
+    queryKey: pcKeys.recent(pc),
+    queryFn: ports.engine.listRecentWorkspaces,
+  })
 
 /** The entries of a folder in name order, after the watch of its worktree. */
 export const folderQuery = (
+  ports: Ports,
   pc: string,
   watch: WorktreeWatch,
   root: string | undefined,
@@ -97,23 +98,25 @@ export const folderQuery = (
     queryFn: async () => {
       if (!root) throw new Error('Select a project folder.')
       await watch.watch(root)
-      return (await listDirectory(root, path)).sort(byName)
+      return (await ports.engine.listDirectory(root, path)).sort(byName)
     },
   })
 
 /** The status of a worktree, which goes with its files. */
 export const statusQuery = (
+  ports: Ports,
   pc: string,
   watch: WorktreeWatch,
   worktree: string | undefined,
 ) =>
   queryOptions({
     queryKey: pcKeys.status(pc, worktree),
-    queryFn: () => readChanges(watch, worktree!),
+    queryFn: () => ports.git.changes(watch, worktree!),
   })
 
 /** The text of a file, after the watch of its worktree. */
 export const textQuery = (
+  ports: Ports,
   pc: string,
   watch: WorktreeWatch,
   worktree: string,
@@ -124,12 +127,13 @@ export const textQuery = (
     gcTime: 0,
     queryFn: async () => {
       await watch.watch(worktree)
-      return readFile(worktree, path)
+      return ports.engine.readFile(worktree, path)
     },
   })
 
 /** The two texts of the diff of a file, which Back lets go, as the editor does. */
 export const diffQuery = (
+  ports: Ports,
   pc: string,
   watch: WorktreeWatch,
   worktree: string,
@@ -137,35 +141,39 @@ export const diffQuery = (
 ) =>
   queryOptions({
     queryKey: pcKeys.diff(pc, worktree, path),
-    queryFn: () => readDiff(watch, worktree, path),
+    queryFn: () => ports.git.diff(watch, worktree, path),
     gcTime: 0,
   })
 
 /** The project settings of the folder of a new terminal. */
-export const settingsQuery = (pc: string, root: string | undefined) =>
+export const settingsQuery = (
+  ports: Ports,
+  pc: string,
+  root: string | undefined,
+) =>
   queryOptions({
     queryKey: pcKeys.settings(pc, root),
-    queryFn: () => (root ? readProjectSettings(root) : null),
+    queryFn: () => (root ? ports.engine.readProjectSettings(root) : null),
     gcTime: 0,
   })
 
 /** The terminal sessions of the workspace `workspace`. */
-export const sessionsQuery = (pc: string, workspace: string) =>
+export const sessionsQuery = (ports: Ports, pc: string, workspace: string) =>
   queryOptions({
     queryKey: pcKeys.sessions(pc, workspace),
     queryFn: async () =>
-      (await listSessions()).filter(
+      (await ports.engine.listSessions()).filter(
         (session) => session.workspace === workspace,
       ),
     gcTime: 0,
   })
 
 /** The check of a file before its read-only copy opens in a viewer. */
-export const copyQuery = (pc: string, target: CopyTarget) =>
+export const copyQuery = (ports: Ports, pc: string, target: CopyTarget) =>
   queryOptions({
     queryKey: pcKeys.copy(pc, target),
     queryFn: async () => {
-      await checkCopy(target)
+      await ports.copies.check(target)
       return true
     },
     retry: false,

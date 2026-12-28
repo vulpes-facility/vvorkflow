@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
-import { searchText } from '@/shared/api'
 import { withPage, type SearchFile, type SearchOptions } from '@/shared/search'
+import { usePorts, type Engine } from './ports'
+
+type Search = Engine['searchText']
 
 /** The options of a search that the phone has: no filters of files. */
 export type SearchFlags = Pick<
@@ -15,6 +17,7 @@ export type SearchFlags = Pick<
  * starts.
  */
 export async function* searchWorktrees(
+  search: Search,
   worktrees: string[],
   query: string,
   flags: SearchFlags,
@@ -22,7 +25,7 @@ export async function* searchWorktrees(
 ) {
   for (const worktree of worktrees) {
     if (signal.aborted) return
-    for await (const page of searchText(worktree, query, flags, signal))
+    for await (const page of search(worktree, query, flags, signal))
       yield { worktree, page }
   }
 }
@@ -46,6 +49,7 @@ type Kept = FoundText & { search: string }
  * until its end or the abort of `signal`.
  */
 async function follow(
+  search: Search,
   worktrees: string[],
   query: string,
   flags: SearchFlags,
@@ -54,6 +58,7 @@ async function follow(
 ) {
   try {
     for await (const { worktree, page } of searchWorktrees(
+      search,
       worktrees,
       query,
       flags,
@@ -95,6 +100,7 @@ export function useTextSearch({
   run: number
   enabled: boolean
 }): FoundText {
+  const { searchText } = usePorts().engine
   // Paths have no NUL, so one string stands for the list.
   const trees = worktrees.join('\0')
   // A workspace whose projects all went has nothing to search.
@@ -114,12 +120,18 @@ export function useTextSearch({
     if (!live) return
     const stop = new AbortController()
     // Only the matches of this search take its pages.
-    void follow(trees.split('\0'), query, flags, stop.signal, (change) =>
-      setFound((current) =>
-        current.search === search ? change(current) : current,
-      ),
+    void follow(
+      searchText,
+      trees.split('\0'),
+      query,
+      flags,
+      stop.signal,
+      (change) =>
+        setFound((current) =>
+          current.search === search ? change(current) : current,
+        ),
     )
     return () => stop.abort()
-  }, [trees, query, flags, live, search])
+  }, [searchText, trees, query, flags, live, search])
   return found
 }

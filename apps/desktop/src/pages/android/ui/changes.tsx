@@ -3,9 +3,9 @@ import { Folder } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type { ChangedPath, WorktreeWatch } from '@/shared/api'
 import { useActiveEngine } from '@/shared/lib'
-import { statusQuery } from '../api/queries'
-import type { Checkout } from '../api/workspace'
 import type { FileRef } from '../model/drafts'
+import { usePorts, type Checkout } from '../model/ports'
+import { statusQuery } from '../model/queries'
 import { Failure, Note, Row, Section, TopBar } from './controls'
 
 /**
@@ -30,10 +30,11 @@ export function Changes({
   open: (file: FileRef) => void
   openFolder: (tree: Checkout, path: string) => void
 }) {
+  const ports = usePorts()
   const pc = useActiveEngine()
   const statuses = useQueries({
     queries: trees.map((tree) => ({
-      ...statusQuery(pc, watch, tree.worktree),
+      ...statusQuery(ports, pc, watch, tree.worktree),
       enabled: !offline,
     })),
   })

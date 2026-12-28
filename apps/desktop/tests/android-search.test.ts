@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // The process boundary: the IPC of Tauri.
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke, Channel: class {} }))
-const { searchWorktrees } = await import('@/pages/android/api/search')
+const { searchWorktrees } = await import('@/pages/android/model/search')
+const { searchText } = await import('@/shared/api')
 
 const flags = { matchCase: false, wholeWord: false, regex: false }
 const sent = () =>
@@ -31,6 +32,7 @@ describe('the text search of the worktrees on a phone', () => {
       .mockResolvedValueOnce(page(2, true))
     const trees = []
     for await (const { worktree } of searchWorktrees(
+      searchText,
       ['/a', '/b'],
       'job',
       flags,
@@ -51,6 +53,7 @@ describe('the text search of the worktrees on a phone', () => {
     const trees: string[] = []
     const search = (async () => {
       for await (const { worktree } of searchWorktrees(
+        searchText,
         ['/a', '/b'],
         'job',
         flags,
@@ -71,6 +74,7 @@ describe('the text search of the worktrees on a phone', () => {
     // An aborted signal starts no search at all.
     invoke.mockReset()
     for await (const found of searchWorktrees(
+      searchText,
       ['/a', '/b'],
       'job',
       flags,

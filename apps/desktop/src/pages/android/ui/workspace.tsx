@@ -11,16 +11,21 @@ import {
   TextSearch as SearchText,
 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { openLink, type DirectoryEntry, type SessionInfo } from '@/shared/api'
+import type { DirectoryEntry, SessionInfo } from '@/shared/api'
 import { pathStatus } from '@/shared/git'
 import { displayPath, relativeName, useActiveEngine } from '@/shared/lib'
 import { Button } from '@/shared/ui'
 import { FileCopySheet } from './file-copy-sheet'
-import type { Connection, CopyTarget } from '../api/computers'
-import { folderQuery, pcKeys, statusQuery } from '../api/queries'
-import type { Checkout, Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
 import { sameFile, type FileRef } from '../model/drafts'
+import {
+  usePorts,
+  type Checkout,
+  type Connection,
+  type CopyTarget,
+  type Opened,
+} from '../model/ports'
+import { folderQuery, pcKeys, statusQuery } from '../model/queries'
 import { Failure, IconAction, Note, Row, Section, TopBar } from './controls'
 import { Changes } from './changes'
 import { DiffView } from './diff-view'
@@ -77,15 +82,16 @@ export function Workspace({
     setFolder(undefined)
   }
   const root = folder?.tree.worktree
+  const ports = usePorts()
   const pc = useActiveEngine()
   const path = folder?.path ?? ''
   const directory = useQuery({
-    ...folderQuery(pc, watch, root, path, byName),
+    ...folderQuery(ports, pc, watch, root, path, byName),
     enabled: !!root && !terminal && !file && !offline,
   })
   // The status of the folder gives the files the marks of the Explorer.
   const status = useQuery({
-    ...statusQuery(pc, watch, root ?? ''),
+    ...statusQuery(ports, pc, watch, root ?? ''),
     enabled: !!root && !terminal && !file && !offline,
   })
   useEffect(
@@ -214,7 +220,7 @@ export function Workspace({
       {link && (
         <ExternalLinkSheet
           url={link}
-          onOpen={openLink}
+          onOpen={ports.system.openLink}
           onClose={() => setLink(undefined)}
         />
       )}

@@ -432,8 +432,8 @@ It has no rule for one program, such as Claude Code or Codex.
    Plain CR is Enter in each mode, so the Pager and the paste still end a line with CR.\
    The terminal sends the [control keys](#control-keys) itself only without either mode, because each mode sends these keys.
 6. xterm.js 6.1 has both modes, but it sends records before the Kitty keys, its record has the code of the US position and no lock states, and it sends records for the keyups of the keys of an IME.\
-   `apps/desktop/src/shared/ui/terminal-keyboard.ts` changes these private parts of xterm.js once for each terminal of a session on Windows, as the limit of REP uses a private function (Screen state, rule 5).\
-   If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/terminal-keyboard.test.ts` fails for the installed xterm.js package.
+   `apps/desktop/src/shared/ui/terminal-keyboard.ts` changes these private parts of xterm.js once for each terminal of a session on Windows, through `apps/desktop/src/shared/ui/xterm-internals.ts`, as the limit of REP uses a private function (Screen state, rule 5).\
+   If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/xterm-internals.test.ts` fails for the installed xterm.js package.
 7. `apps/desktop/e2e/terminal-keyboard-modes.spec.ts` checks the records and the Kitty keys of Enter, Shift+Enter, Ctrl+Enter, and Alt+Enter in Chromium, with one layout for each class: English (US), German (AltGr text), French (AZERTY), and Korean (2-set) with a composition.\
    The `app-windows` job of CI runs a reader of key records and a Kitty program in the real app.
 8. Ctrl+C in a terminal on Windows does what it does in Windows Terminal.\
@@ -591,7 +591,7 @@ An existing shell keeps its host until the session ends.
    A program repeats a character in one line, so its output does not change.\
    Without the limit, one REP in the engine could print 2.6 million cells under the lock of the session, and xterm.js copies all the characters into one array before it prints them, so that a count of 2,147,483,647 blocks the window for about a minute.\
    For a larger count, xterm.js without the limit prints more lines, and moves more lines into the scrollback.\
-   For the limit, the terminal of the web UI uses the private function `_core._inputHandler.repeatPrecedingCharacter` of xterm.js: if a later version does not have it, a REP with a larger count prints nothing, so that the line can differ from the engine until the next screen frame, and `apps/desktop/tests/terminal-repeat.test.ts` fails for each installed xterm.js package.\
+   For the limit, the terminal of the web UI uses the private function `_core._inputHandler.repeatPrecedingCharacter` of xterm.js: if a later version does not have it, a REP with a larger count prints nothing, so that the line can differ from the engine until the next screen frame, and `apps/desktop/tests/xterm-internals.test.ts` fails for each installed xterm.js package.\
    The keys of a terminal of a session on Windows also use private parts of xterm.js, with the same kind of test ([Keys on Windows](#keys-on-windows), rule 6).
 6. For each block of output, the engine selects one attached client to answer the queries of the program.\
    The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\

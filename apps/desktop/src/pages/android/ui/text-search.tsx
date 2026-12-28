@@ -15,8 +15,8 @@ import {
   type SearchMatch,
 } from '@/shared/search'
 import { Button, Input } from '@/shared/ui'
-import { useTextSearch, type SearchFlags } from '../api/search'
-import type { Checkout } from '../api/workspace'
+import type { Checkout } from '../model/ports'
+import { useTextSearch, type SearchFlags } from '../model/search'
 import { Failure, IconAction, TopBar, WorktreeSelect } from './controls'
 import type { Place } from './file-editor'
 

@@ -94,6 +94,50 @@
       }
     },
     {
+      "files": ["src/pages/android/ui/**", "src/pages/android/model/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@tauri-apps/api/event",
+                "importNames": ["listen", "once"],
+                "message": "Use onWindowEvent of src/shared/api/window.ts: the global listener also hears the events that the app core sends to the other windows."
+              },
+              {
+                "name": "cn",
+                "message": "Use cn of @/shared/lib: it knows the names that the theme of the app adds, such as text-ui."
+              },
+              {
+                "name": "@/shared/api",
+                "allowTypeImports": true,
+                "allowImportNames": [
+                  "EngineRequestError",
+                  "legacyWorkspaceMessage",
+                  "removalMessage",
+                  "sameDefinition",
+                  "workspaceFailure"
+                ],
+                "message": "The Android UI reaches the PC, the app core and the system only through its ports: usePorts of model/ports.ts, which api/ports.ts builds."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "@tauri-apps/**",
+                  "@/shared/api/**",
+                  "../api",
+                  "../api/**"
+                ],
+                "message": "The Android UI reaches the PC, the app core and the system only through its ports: usePorts of model/ports.ts, which api/ports.ts builds."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["src/shared/ui/**"],
       "rules": {
         "react/only-export-components": "off"

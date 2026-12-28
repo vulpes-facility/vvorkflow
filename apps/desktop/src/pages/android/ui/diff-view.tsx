@@ -7,7 +7,8 @@ import { EditorView, lineNumbers } from '@codemirror/view'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { WorktreeWatch } from '@/shared/api'
 import { editorTheme, removedLines, unifiedDiffOptions } from '@/shared/editor'
-import { diffQuery } from '../api/queries'
+import { usePorts } from '../model/ports'
+import { diffQuery } from '../model/queries'
 import type { FileRef } from '../model/drafts'
 import {
   DIFF_LIMIT,
@@ -38,7 +39,13 @@ export function DiffView({
 }) {
   const name = relativeName(file.path)
   const diff = useQuery({
-    ...diffQuery(useActiveEngine(), watch, file.worktree, file.path),
+    ...diffQuery(
+      usePorts(),
+      useActiveEngine(),
+      watch,
+      file.worktree,
+      file.path,
+    ),
     enabled: !offline,
   })
   const shown = useMemo(

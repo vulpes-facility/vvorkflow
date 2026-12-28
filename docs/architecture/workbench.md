@@ -149,7 +149,7 @@ Each piece of data has one key.
    `apps/desktop/tests/query-keys.test.ts` checks this rule.
 3. A factory of each domain gives the key and the options of each query with `queryOptions`, such as `directoryQuery` in `apps/desktop/src/pages/workbench/model/explorer.ts`.\
    Each `useQuery`, `setQueryData`, and invalidation MUST take its key from a factory.\
-   The keys of the workbench are in `apps/desktop/src/pages/workbench/model/query-keys.ts`, the keys of the Android app are in `apps/desktop/src/pages/android/api/queries.ts`, and the keys that more than one page uses are in `apps/desktop/src/shared/api/queries.ts`.\
+   The keys of the workbench are in `apps/desktop/src/pages/workbench/model/query-keys.ts`, the keys of the Android app are in `apps/desktop/src/pages/android/model/queries.ts`, and the keys that more than one page uses are in `apps/desktop/src/shared/api/queries.ts`.\
    Code MUST NOT write a key as an array literal outside these files.
 4. The query cache keeps only the answers of the app core and the engines.\
    A value that the page keeps for itself, such as the state of the base connection, the display values, or the count of the changes of the workspace, MUST be in a store of `createStore` in `apps/desktop/src/shared/lib/state/emitter.ts`.\

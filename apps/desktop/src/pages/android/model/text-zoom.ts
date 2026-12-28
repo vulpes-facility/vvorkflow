@@ -12,24 +12,30 @@ import {
   zoomText,
   type ZoomStep,
 } from '@/shared/text-size'
-import { androidSettings } from '../api/settings-storage'
+import { usePorts, type SettingsStore } from './ports'
 
 type ZoomKey = 'terminalZoom' | 'textZoom'
 
 /** Read each step from the store, even for several pinch steps in one frame. */
-export function zoomView(key: ZoomKey, base: number, step: ZoomStep) {
-  const size = textSize(base, androidSettings.snapshot()[key])
-  androidSettings.update({ [key]: zoomText(base, size - base, step) })
+export function zoomView(
+  settings: SettingsStore,
+  key: ZoomKey,
+  base: number,
+  step: ZoomStep,
+) {
+  const size = textSize(base, settings.snapshot()[key])
+  settings.update({ [key]: zoomText(base, size - base, step) })
 }
 
 function useTextZoom(key: ZoomKey, base: number) {
+  const { settings } = usePorts()
   const steps = useSyncExternalStore(
-    androidSettings.subscribe,
-    () => androidSettings.snapshot()[key],
+    settings.subscribe,
+    () => settings.snapshot()[key],
   )
   const zoom = useCallback(
-    (step: ZoomStep) => zoomView(key, base, step),
-    [key, base],
+    (step: ZoomStep) => zoomView(settings, key, base, step),
+    [settings, key, base],
   )
   return { fontSize: textSize(base, steps), zoom }
 }

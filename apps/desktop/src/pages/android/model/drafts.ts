@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { saveWorkspaceState } from '@/shared/api'
+import type { saveWorkspaceState } from '@/shared/api'
 import { createEmitter, errorText } from '@/shared/lib'
 
 const draft = z.object({
@@ -37,7 +37,7 @@ export class DraftBook {
   private error?: string
   private readonly listeners = createEmitter()
 
-  constructor(key: string, saved: unknown, save = saveWorkspaceState) {
+  constructor(key: string, saved: unknown, save: typeof saveWorkspaceState) {
     this.key = key
     this.save = save
     if (saved == null) return

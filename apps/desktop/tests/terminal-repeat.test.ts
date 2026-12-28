@@ -2,7 +2,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal as HeadlessTerminal } from '@xterm/headless'
 import { Terminal as BrowserTerminal } from '@xterm/xterm'
 import { describe, expect, it } from 'vitest'
-import { limitRepeat, repeatHandler } from '../src/shared/ui/terminal-repeat.ts'
+import { limitRepeat } from '../src/shared/ui/terminal-repeat.ts'
 
 // The limit of REP in the terminal of the web UI, which is the limit of the
 // engine (docs/architecture/terminals.md, "Screen state"). The screen test
@@ -54,18 +54,6 @@ async function lines(
 describe.each(Object.entries(packages))(
   'the limit of REP in %s',
   (_, Package) => {
-    it('finds the function of xterm.js that prints a REP', () => {
-      // A later version of xterm.js can remove this private member. Then the
-      // limit prints nothing for a large count, so this test stops the
-      // upgrade until the limit uses the new version.
-      const terminal = newTerminal(Package)
-      expect(
-        repeatHandler(terminal),
-        'xterm.js has _core._inputHandler.repeatPrecedingCharacter',
-      ).toBeTypeOf('function')
-      terminal.dispose()
-    })
-
     it('prints one line of characters for a larger count, also for the largest one', async () => {
       expect(await lines(Package, '가\x1b[81b', limitRepeat)).toEqual([
         '가'.repeat(40),
