@@ -461,6 +461,13 @@
     },
     {
       "sources": [
+        "src/pages/workbench/ui/explorer/remove-project-dialog.tsx",
+        "src/pages/workbench/ui/explorer/use-project-removal.ts"
+      ],
+      "specs": ["e2e/workspaces.spec.ts", "e2e/explorer-menu.spec.ts"]
+    },
+    {
+      "sources": [
         "src/pages/workbench/model/tab-content.ts",
         "src/pages/workbench/ui/editor-area/active-tab-commands.ts"
       ],

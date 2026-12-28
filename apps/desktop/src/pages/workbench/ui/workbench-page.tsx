@@ -51,6 +51,7 @@ import { AgentsSection } from './agents/agents-section'
 import { SourceControlSection } from './source-control/source-control-section'
 import { SearchSection } from './search/search-section'
 import { RemoveProjectDialog } from './explorer/remove-project-dialog'
+import { useProjectRemoval } from './explorer/use-project-removal'
 import { paletteSource } from '../model/palette-source'
 import { statusItems } from '../model/status-items'
 import { withStatusIcon } from './status-bar/status-icons'
@@ -122,11 +123,7 @@ import { CloseGuard, type CloseRequest } from '../model/close-guard'
 import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments } from '../model/tab-actions'
 import type { ExplorerRepository } from '../model/explorer'
-import {
-  endTerminals,
-  terminalWorktree,
-  worktreeOf,
-} from '../model/terminal-owner'
+import { terminalWorktree, worktreeOf } from '../model/terminal-owner'
 import { agentActionMessage } from '../model/ide-actions'
 import { useReadAfterChanges } from '../model/changes'
 import { useWorkbenchNotices } from '../model/use-workbench-notices'
@@ -827,7 +824,16 @@ function Page(ports: WorkbenchPorts) {
     reopenClosedTab: () => setReopenAsked((count) => count + 1),
   }
 
-  const [removing, setRemoving] = useState(false)
+  const removal = useProjectRemoval({
+    dock: () => editor.current,
+    terminals,
+    guard,
+    journal,
+    removeProject: ports.workspaces.removeProject,
+    kill: ports.terminals.kill,
+    reportError,
+  })
+  const removing = removal.removing
   const [editorFocused, setEditorFocused] = useState(false)
   const [recording, setRecording] = useState(false)
   const { table, commands, runCommand, action, menus, chordNotice } =
@@ -966,58 +972,6 @@ function Page(ports: WorkbenchPorts) {
     [workspace?.state],
   )
   const readKeptState = () => journal.side(workspace?.key) ?? initialState
-  const [removal, setRemoval] = useState<ExplorerRepository>()
-  async function remove(
-    repository: ExplorerRepository,
-    choice?: 'keep' | 'end',
-  ) {
-    const api = editor.current
-    if (!api) return
-    const paths = new Set(repository.worktrees.map((tree) => tree.path))
-    const related = (terminals ?? []).filter(
-      (t) => t.folder && paths.has(t.folder),
-    )
-    if (related.length && !choice) {
-      setRemoval(repository)
-      return
-    }
-    setRemoval(undefined)
-    const files = api.panels.filter((panel) =>
-      paths.has(panel.params?.worktree),
-    )
-    if (!(await guard.confirmEdits(new Set(files.map((panel) => panel.id)))))
-      return
-    const detach = async () => {
-      const detached = new Set(journal.detached)
-      for (const session of related) detached.add(session.id)
-      if (
-        (await ports.workspaces.removeProject?.(repository, [...detached])) ===
-        false
-      )
-        return
-      journal.detach(detached)
-      if (journal.expanded)
-        journal.expand(
-          journal.expanded.filter((id) => !paths.has(id.split('\0')[1] ?? '')),
-        )
-      for (const panel of files) guard.release(panel, 'project-removed')
-      for (const session of related)
-        guard.release(
-          api.getPanel(terminalPanelId(session.id)),
-          'project-removed',
-        )
-      await journal.flush()
-      if (choice === 'end' && ports.terminals.kill)
-        await endTerminals(
-          related.map((session) => session.id),
-          ports.terminals.kill,
-        )
-    }
-    setRemoving(true)
-    await detach()
-      .catch((error: unknown) => reportError('Workspace', error))
-      .finally(() => setRemoving(false))
-  }
   const activeView =
     views.find((candidate) => candidate.id === view) ?? views[0]
   const gitTrees = (repositories ?? []).flatMap((repo) =>
@@ -1117,7 +1071,7 @@ function Page(ports: WorkbenchPorts) {
           }}
           onRemoveRepository={
             ports.workspaces.removeProject &&
-            ((repository) => void remove(repository))
+            ((repository) => void removal.remove(repository))
           }
           onOpenInTerminal={openExternalTerminal}
           onSelect={(worktree, folder) => {
@@ -1579,9 +1533,11 @@ function Page(ports: WorkbenchPorts) {
         />
       </TooltipProvider>
       <RemoveProjectDialog
-        repository={removal}
-        onCancel={() => setRemoval(undefined)}
-        onChoose={(repository, choice) => void remove(repository, choice)}
+        repository={removal.asked}
+        onCancel={removal.cancel}
+        onChoose={(repository, choice) =>
+          void removal.remove(repository, choice)
+        }
       />
       <CloseDialog
         request={closeRequest}
