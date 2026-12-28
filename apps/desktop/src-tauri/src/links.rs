@@ -6,13 +6,16 @@
 //! gives another scheme to another app, which can act on the link.
 
 use tauri::Url;
+use vvorkflow_protocol::EngineError;
 
 /// The link as one canonical URL, when it can open outside the app: `http`
 /// and `https` with a host and no user name or password, and `mailto`.
 ///
-/// Refuses each other link, and a text that is not an absolute URL.
-pub fn checked(link: &str) -> Result<Url, String> {
-    let url = Url::parse(link).map_err(|error| format!("The link is not a URL: {error}."))?;
+/// Refuses each other link, and a text that is not an absolute URL
+/// (`invalidArgument`).
+pub fn checked(link: &str) -> Result<Url, EngineError> {
+    let url = Url::parse(link)
+        .map_err(|error| EngineError::invalid(format!("The link is not a URL: {error}.")))?;
     match url.scheme() {
         // The URL parser can supply missing slashes. Check the original
         // address before either platform opens the canonical URL.
@@ -21,23 +24,32 @@ pub fn checked(link: &str) -> Result<Url, String> {
                 .split_once(':')
                 .is_some_and(|(_, rest)| rest.starts_with("//")) =>
         {
-            Err("Only absolute HTTP and HTTPS links can open.".to_owned())
+            Err(EngineError::invalid(
+                "Only absolute HTTP and HTTPS links can open.",
+            ))
         }
-        "http" | "https" if url.host().is_none() => Err("The link has no host.".to_owned()),
-        "http" | "https" if !url.username().is_empty() || url.password().is_some() => {
-            Err("The link has a user name or a password.".to_owned())
+        "http" | "https" if url.host().is_none() => {
+            Err(EngineError::invalid("The link has no host."))
         }
+        "http" | "https" if !url.username().is_empty() || url.password().is_some() => Err(
+            EngineError::invalid("The link has a user name or a password."),
+        ),
         "http" | "https" | "mailto" => Ok(url),
-        scheme => Err(format!("A link with the scheme {scheme} does not open.")),
+        scheme => Err(EngineError::invalid(format!(
+            "A link with the scheme {scheme} does not open."
+        ))),
     }
 }
 
 /// Android passes only this canonical web URL to the external browser.
+/// Refuses each other link (`invalidArgument`).
 #[cfg(any(target_os = "android", test))]
-pub fn checked_web(link: &str) -> Result<Url, String> {
+pub fn checked_web(link: &str) -> Result<Url, EngineError> {
     let url = checked(link)?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err("Only absolute HTTP and HTTPS links can open.".into());
+        return Err(EngineError::invalid(
+            "Only absolute HTTP and HTTPS links can open.",
+        ));
     }
     Ok(url)
 }
@@ -105,7 +117,11 @@ mod tests {
             "https://user@example.com/",
             "https://",
         ] {
-            assert!(checked(link).is_err(), "{link}");
+            assert_eq!(
+                checked(link).unwrap_err().code,
+                vvorkflow_protocol::ErrorCode::InvalidArgument,
+                "{link}"
+            );
         }
     }
 }

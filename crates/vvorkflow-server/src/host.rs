@@ -5,6 +5,7 @@ use crate::endpoint::HeldLock;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use vvorkflow_protocol::locks;
 
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
@@ -342,7 +343,7 @@ async fn run_host(
         let draining = manager.secondary() && !manager.pending();
         // A release can still roll back until the new owner confirms.
         if draining && !*shared.retired.borrow() {
-            *shared.display.lock().unwrap() = Default::default();
+            *locks::lock(&shared.display) = Default::default();
             shared.retired.send_replace(true);
         }
         let idle = (draining || (alone && !keep_running))

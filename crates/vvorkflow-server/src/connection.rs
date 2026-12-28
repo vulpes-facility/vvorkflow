@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
+use vvorkflow_protocol::locks;
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
@@ -40,8 +41,8 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use vvorkflow_engine::Engine;
 use vvorkflow_engine::session::{ClientId, Delivery, Session};
 use vvorkflow_protocol::{
-    ClientMessage, EngineError, ErrorCode, Event, Frame, Request, Response, ServerMessage,
-    SessionEnded, SessionResized, WorktreeChanged,
+    ClientMessage, EngineError, Event, Frame, Request, Response, ServerMessage, SessionEnded,
+    SessionResized, WorktreeChanged,
 };
 
 use crate::{Client, MAX_MESSAGE, Stop, Token};
@@ -188,19 +189,13 @@ impl Lifetime {
     /// Runs `run` when the connection is still open, and keeps the cleanup
     /// waiting until it ends.
     fn while_open<T>(&self, run: impl FnOnce() -> T) -> Option<T> {
-        let open = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let open = locks::lock(&self.0);
         open.then(run)
     }
 
     /// Ends the connection for its workers, and then runs `cleanup`.
     fn close(&self, cleanup: impl FnOnce()) {
-        let mut open = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut open = locks::lock(&self.0);
         *open = false;
         cleanup();
     }
@@ -271,9 +266,7 @@ impl Attached {
     }
 
     fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        locks::lock(&self.sessions)
     }
 
     /// Tells the writer of the connection that something waits for it.
@@ -817,15 +810,7 @@ async fn read<S>(
             .as_ref()
             .is_some_and(|rights| !rights.allows(&request))
         {
-            answer(
-                send,
-                id,
-                Err(refusal(
-                    ErrorCode::PermissionDenied,
-                    "Device access denied.".into(),
-                )),
-            )
-            .await;
+            answer(send, id, Err(EngineError::denied("Device access denied."))).await;
             continue;
         }
         let target = match &request {
@@ -855,7 +840,7 @@ async fn read<S>(
             Routed::Shutdown(shutdown) => reader.shutdown(id, shutdown).await,
             Routed::Work(_) if !reader.greeted() => {
                 let message = "Send hello first.".to_owned();
-                let refused = Err(refusal(ErrorCode::FailedPrecondition, message));
+                let refused = Err(EngineError::failed(message));
                 reader.answer(id, refused).await
             }
             Routed::Work(work)
@@ -863,8 +848,7 @@ async fn read<S>(
                     && !work.lists_sessions()
                     && shared.profile.as_ref().is_some_and(|p| !p.active()) =>
             {
-                let message = crate::access::SECONDARY.into();
-                let refused = Err(refusal(ErrorCode::FailedPrecondition, message));
+                let refused = Err(EngineError::failed(crate::access::SECONDARY));
                 reader.answer(id, refused).await
             }
             Routed::Work(work) => reader.dispatch(id, work, display).await,
@@ -900,7 +884,7 @@ async fn request_of(message: Message, send: &mpsc::Sender<Message>) -> Read {
         Err(error) => match serde_json::from_str::<Id>(&text) {
             Ok(Id { id }) => {
                 let message = format!("The request is not valid: {error}.");
-                answer(send, id, Err(refusal(ErrorCode::InvalidArgument, message))).await;
+                answer(send, id, Err(EngineError::invalid(message))).await;
                 Read::Next
             }
             Err(_) => {
@@ -1047,16 +1031,9 @@ async fn close(send: &mpsc::Sender<Message>, code: CloseCode, reason: &'static s
     let _ = send.send(Message::Close(Some(frame))).await;
 }
 
-fn refusal(code: ErrorCode, message: String) -> EngineError {
-    EngineError { code, message }
-}
-
 /// The error of a request whose blocking thread stopped.
 fn stopped(error: tokio::task::JoinError) -> EngineError {
-    refusal(
-        ErrorCode::FailedPrecondition,
-        format!("The request stopped: {error}"),
-    )
+    EngineError::failed(format!("The request stopped: {error}"))
 }
 
 #[cfg(test)]

@@ -152,7 +152,7 @@ impl BaseEngine {
             .unwrap()
             .as_ref()
             .filter(|_| can_start())
-            .ok_or_else(|| super::browser_error("The base engine is unavailable.".into()))?
+            .ok_or_else(|| EngineError::failed("The base engine is unavailable."))?
             .display
             .router
             .clone()
@@ -558,7 +558,7 @@ mod tests {
         let allowed = eligible(&catalog);
         assert_eq!(allowed.len(), MAX_DISPLAY_PEERS);
         assert_eq!(allowed[0], "1");
-        let base = BaseDisplay::new(Err(super::super::browser_error("offline".into())));
+        let base = BaseDisplay::new(Err(vvorkflow_protocol::EngineError::failed("offline")));
         let read = base.pending(&allowed);
         assert!(Arc::ptr_eq(&read, &base.pending(&allowed)));
         assert!(!Arc::ptr_eq(&read, &base.pending(&[])));
@@ -567,7 +567,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_slow_start_does_not_hold_the_page_or_cancel_startup() {
-        let base = BaseDisplay::new(Err(super::super::browser_error("offline".into())));
+        let base = BaseDisplay::new(Err(vvorkflow_protocol::EngineError::failed("offline")));
         assert!(timeout(FIRST_PAINT, base.snapshot(vec![])).await.is_err());
         assert_eq!(*base.status.borrow(), Status::Starting);
         let base = Arc::new(base);

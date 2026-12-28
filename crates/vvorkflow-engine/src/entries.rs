@@ -13,17 +13,15 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use cap_std::fs::Dir;
-use vvorkflow_protocol::{EngineError, ErrorCode};
+use vvorkflow_protocol::EngineError;
 
-use crate::{error, io_error, same_folder};
+use crate::{io_error, same_folder};
 
 /// Makes a folder. Refuses a name that is there (`conflict`) and a folder
 /// that is not there for it (`notFound`).
 pub(crate) fn create_directory(dir: &Dir, path: &Path, shown: &str) -> Result<(), EngineError> {
     dir.create_dir(path).map_err(|made| match made.kind() {
-        io::ErrorKind::AlreadyExists => {
-            error(ErrorCode::Conflict, format!("{shown} is there already."))
-        }
+        io::ErrorKind::AlreadyExists => EngineError::conflict(format!("{shown} is there already.")),
         _ => io_error(made, shown),
     })
 }
@@ -34,7 +32,7 @@ pub(crate) fn create_directory(dir: &Dir, path: &Path, shown: &str) -> Result<()
 fn folder_of<'a>(dir: &Dir, path: &'a Path, shown: &str) -> Result<(Dir, &'a OsStr), EngineError> {
     let name = path
         .file_name()
-        .ok_or_else(|| error(ErrorCode::InvalidArgument, format!("{shown} has no name.")))?;
+        .ok_or_else(|| EngineError::invalid(format!("{shown} has no name.")))?;
     let folder = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => dir.open_dir(parent),
         _ => dir.try_clone(),
@@ -48,7 +46,7 @@ fn folder_of<'a>(dir: &Dir, path: &'a Path, shown: &str) -> Result<(Dir, &'a OsS
 fn system_path(dir: &Dir, root: &Path, path: &Path, shown: &str) -> Result<PathBuf, EngineError> {
     let name = path
         .file_name()
-        .ok_or_else(|| error(ErrorCode::InvalidArgument, format!("{shown} has no name.")))?;
+        .ok_or_else(|| EngineError::invalid(format!("{shown} has no name.")))?;
     let folder = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => dir
             .canonicalize(parent)
@@ -56,26 +54,22 @@ fn system_path(dir: &Dir, root: &Path, path: &Path, shown: &str) -> Result<PathB
         _ => PathBuf::new(),
     };
     if !same_folder(dir, root) {
-        return Err(error(
-            ErrorCode::PermissionDenied,
-            format!(
-                "{} is no longer the open folder.",
-                crate::paths::external(root).display()
-            ),
-        ));
+        return Err(EngineError::denied(format!(
+            "{} is no longer the open folder.",
+            crate::paths::external(root).display()
+        )));
     }
     Ok(root.join(folder).join(name))
 }
 
 fn conflict(shown: &str) -> EngineError {
-    error(ErrorCode::Conflict, format!("{shown} is another entry."))
+    EngineError::conflict(format!("{shown} is another entry."))
 }
 
 fn other_system(shown: &str) -> EngineError {
-    error(
-        ErrorCode::FailedPrecondition,
-        format!("{shown} is on another file system: the engine does not copy and delete."),
-    )
+    EngineError::failed(format!(
+        "{shown} is on another file system: the engine does not copy and delete."
+    ))
 }
 
 /// Gives an entry a new path, with an operation that cannot write over an
@@ -134,11 +128,8 @@ pub(crate) fn rename(
     result.map_err(|failed| match failed {
         Errno::EXIST | Errno::NOTEMPTY => conflict(to.1),
         Errno::XDEV => other_system(to.1),
-        Errno::NOENT => error(ErrorCode::NotFound, format!("{} does not exist.", from.1)),
-        Errno::INVAL => error(
-            ErrorCode::InvalidArgument,
-            format!("{} cannot move into itself.", from.1),
-        ),
+        Errno::NOENT => EngineError::not_found(format!("{} does not exist.", from.1)),
+        Errno::INVAL => EngineError::invalid(format!("{} cannot move into itself.", from.1)),
         _ => io_error(failed.into(), from.1),
     })
 }
@@ -166,10 +157,10 @@ pub(crate) fn rename(
     let old = system_path(dir, root, from.0, from.1)?;
     let new = system_path(dir, root, to.0, to.1)?;
     if into_itself(&old, &new, root) {
-        return Err(error(
-            ErrorCode::InvalidArgument,
-            format!("{} cannot move into itself.", from.1),
-        ));
+        return Err(EngineError::invalid(format!(
+            "{} cannot move into itself.",
+            from.1
+        )));
     }
     // `MoveFileExW` also moves an entry onto another name of the same file,
     // and removes the old name.
@@ -192,7 +183,7 @@ pub(crate) fn rename(
         Some(ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS) => conflict(to.1),
         Some(ERROR_NOT_SAME_DEVICE) => other_system(to.1),
         Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) => {
-            error(ErrorCode::NotFound, format!("{} does not exist.", from.1))
+            EngineError::not_found(format!("{} does not exist.", from.1))
         }
         _ => io_error(failed, from.1),
     })
@@ -271,12 +262,9 @@ pub(crate) fn delete(dir: &Dir, root: &Path, path: &Path, shown: &str) -> Result
         // The file manager of the system, which needs no Finder.
         trash.set_delete_method(DeleteMethod::NsFileManager);
     }
-    trash.delete(&entry).map_err(|failed| {
-        error(
-            ErrorCode::FailedPrecondition,
-            format!("The trash cannot take {shown}: {failed}."),
-        )
-    })
+    trash
+        .delete(&entry)
+        .map_err(|failed| EngineError::failed(format!("The trash cannot take {shown}: {failed}.")))
 }
 
 // Publish the completed copy with the same no-replace operation as a move.
@@ -294,10 +282,7 @@ pub(crate) fn copy(dir: &Dir, root: &Path, from: &Path, to: &Path) -> Result<(),
         for part in path.components() {
             prefix.push(part);
             if dir.symlink_metadata(&prefix).map_err(fail)?.is_symlink() {
-                return Err(error(
-                    ErrorCode::PermissionDenied,
-                    "Copy does not follow symbolic links.".into(),
-                ));
+                return Err(EngineError::denied("Copy does not follow symbolic links."));
             }
         }
     }
@@ -310,9 +295,8 @@ pub(crate) fn copy(dir: &Dir, root: &Path, from: &Path, to: &Path) -> Result<(),
                 same_file::Handle::from_file(dir.open_dir(ancestor).map_err(fail)?.into_std_file())
                     .map_err(fail)?;
             if dest == source {
-                return Err(error(
-                    ErrorCode::InvalidArgument,
-                    "A folder cannot contain its own copy.".into(),
+                return Err(EngineError::invalid(
+                    "A folder cannot contain its own copy.",
                 ));
             }
         }
@@ -335,10 +319,7 @@ fn copy_tree(dir: &Dir, from: &Path, to: &Path, depth: usize) -> Result<(), Engi
     let fail = |e| io_error(e, &shown);
     crate::files::refuse_git_name(from, &shown)?;
     if depth > 128 {
-        return Err(error(
-            ErrorCode::TooLarge,
-            "The folder is too deep to copy.".into(),
-        ));
+        return Err(EngineError::too_large("The folder is too deep to copy."));
     }
     let meta = dir.symlink_metadata(from).map_err(fail)?;
     if meta.is_dir() {
@@ -359,10 +340,9 @@ fn copy_tree(dir: &Dir, from: &Path, to: &Path, depth: usize) -> Result<(), Engi
         let mut output = dir.open_with(to, &options).map_err(fail)?;
         io::copy(&mut input, &mut output).map_err(fail)?;
     } else {
-        return Err(error(
-            ErrorCode::PermissionDenied,
-            format!("Cannot copy a link or special file at {shown}."),
-        ));
+        return Err(EngineError::denied(format!(
+            "Cannot copy a link or special file at {shown}."
+        )));
     }
     Ok(())
 }

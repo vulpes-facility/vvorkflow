@@ -79,7 +79,7 @@ fn run(_failure: &mut ExitCode) -> Result<(), String> {
         return service::run(group, args.collect(), _failure).map_err(|e| admin::display(&e));
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("device")) {
-        let device = Device::load()?;
+        let device = Device::load().map_err(|error| error.message)?;
         println!("Certificate: {}", device.certificate());
         println!("SHA-256: {}", device.fingerprint()?);
         println!("Trust file: {}", Device::trust_path()?.display());

@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{
-    CreateLoose, Done, EngineError, ErrorCode, LocateEntry, LooseRef, ReadCopyRange, Request,
-    ResolveLoose, Response, WriteLoose,
+    CreateLoose, Done, EngineError, LocateEntry, LooseRef, ReadCopyRange, Request, ResolveLoose,
+    Response, WriteLoose,
 };
 
 use super::dispatch::{Handled, Reader};
-use super::{Lifetime, admitted, refusal};
+use super::{Lifetime, admitted};
 
 /// A request of a file outside the worktrees, or of a copy of a file.
 pub(super) enum FileWork {
@@ -92,7 +92,7 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: FileWork) -> 
                 .while_open(|| loose_tab(&engine, &loose, tab, now))
                 .unwrap_or_else(|| {
                     let message = "The connection ended.".to_owned();
-                    Err(refusal(ErrorCode::FailedPrecondition, message))
+                    Err(EngineError::failed(message))
                 })
         }),
         FileWork::CopyRange(read) => {
@@ -117,12 +117,11 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: FileWork) -> 
 /// the error of a token that no longer holds.
 fn loose_entry(file: Option<vvorkflow_engine::locate::LooseFile>) -> Result<Response, EngineError> {
     let file = file.ok_or_else(loose_gone)?;
-    let path = file.path.as_path().to_str().ok_or_else(|| {
-        refusal(
-            ErrorCode::InvalidArgument,
-            "The path is not UTF-8.".to_owned(),
-        )
-    })?;
+    let path = file
+        .path
+        .as_path()
+        .to_str()
+        .ok_or_else(|| EngineError::invalid("The path is not UTF-8."))?;
     Ok(Response::Entry(vvorkflow_protocol::ResolvedEntry {
         path: path.to_owned(),
         kind: vvorkflow_protocol::EntryKind::File,
@@ -170,12 +169,7 @@ fn loose_tab(
             let name = file.name.clone();
             let token = loose
                 .keep_created(file, create.worktrees, now)
-                .ok_or_else(|| {
-                    refusal(
-                        ErrorCode::FailedPrecondition,
-                        "The connection ended.".to_owned(),
-                    )
-                })?;
+                .ok_or_else(|| EngineError::failed("The connection ended."))?;
             Ok(Response::LooseCreated(vvorkflow_protocol::LooseCreated {
                 token,
                 name,
@@ -220,24 +214,20 @@ fn copy_range(
         })
         .unwrap_or_else(|| {
             let message = "The connection ended.".to_owned();
-            Err(refusal(ErrorCode::FailedPrecondition, message))
+            Err(EngineError::failed(message))
         })
 }
 
 /// The error of a token of a loose file that no longer holds.
 fn loose_gone() -> EngineError {
-    refusal(
-        ErrorCode::NotFound,
-        "The file of this link changed, or the link is too old. Point at the link again."
-            .to_owned(),
+    EngineError::not_found(
+        "The file of this link changed, or the link is too old. Point at the link again.",
     )
 }
 
 /// The error of a token of a tab that no longer holds.
 fn tab_gone() -> EngineError {
-    refusal(
-        ErrorCode::NotFound,
-        "This tab no longer reaches its file: the file moved, another file replaced it, or the engine started again. Open it again from the terminal."
-            .to_owned(),
+    EngineError::not_found(
+        "This tab no longer reaches its file: the file moved, another file replaced it, or the engine started again. Open it again from the terminal.",
     )
 }

@@ -1,8 +1,6 @@
-import { invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
-import { EngineRequestError } from './engine'
+import { command } from './engine'
 import { onWindowEvent } from './window'
-import { errorText } from '../lib/error-text'
 
 /** The area of a page in the window, in CSS pixels. */
 export interface PageBounds {
@@ -14,19 +12,6 @@ export interface PageBounds {
 
 const navigated = z.object({ id: z.string(), url: z.string() })
 
-async function command(name: string, args: Record<string, unknown>) {
-  try {
-    return await invoke(name, args)
-  } catch (thrown) {
-    const refused = z
-      .object({ code: z.string(), message: z.string() })
-      .safeParse(thrown)
-    throw refused.success
-      ? new Error(refused.data.message)
-      : new EngineRequestError('invalidResponse', errorText(thrown))
-  }
-}
-
 /**
  * Opens the page of a browser tab at an address, over its area of the
  * window. Rejects, with the reason, an address that is not `http` or
@@ -37,7 +22,7 @@ export async function openPage(
   address: string,
   bounds: PageBounds,
 ): Promise<void> {
-  await command('browser_open', { id, address, bounds })
+  await command('browser_open', { id, address, bounds }, z.unknown())
 }
 
 /** Places the page of a browser tab over its area, and shows or hides it. */
@@ -46,7 +31,7 @@ export async function placePage(
   bounds: PageBounds,
   visible: boolean,
 ): Promise<void> {
-  await command('browser_place', { id, bounds, visible })
+  await command('browser_place', { id, bounds, visible }, z.unknown())
 }
 
 /** Opens an address in the page of a browser tab, and gives the URL that opens. */
@@ -54,7 +39,7 @@ export async function navigatePage(
   id: string,
   address: string,
 ): Promise<string> {
-  return z.string().parse(await command('browser_navigate', { id, address }))
+  return command('browser_navigate', { id, address }, z.string())
 }
 
 /** Goes back, forward, or loads the page of a browser tab again. */
@@ -62,12 +47,12 @@ export async function stepPage(
   id: string,
   step: 'back' | 'forward' | 'reload',
 ): Promise<void> {
-  await command('browser_history', { id, step })
+  await command('browser_history', { id, step }, z.unknown())
 }
 
 /** Closes the page of a browser tab. */
 export async function closePage(id: string): Promise<void> {
-  await command('browser_close', { id })
+  await command('browser_close', { id }, z.unknown())
 }
 
 /**

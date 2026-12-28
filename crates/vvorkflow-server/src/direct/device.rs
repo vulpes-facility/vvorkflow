@@ -2,6 +2,8 @@
 //! public certificate crosses the local IPC or leaves the computer.
 #[cfg(any(unix, feature = "host"))]
 use std::path::PathBuf;
+#[cfg(any(unix, feature = "host"))]
+use vvorkflow_protocol::EngineError;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
@@ -77,40 +79,50 @@ impl Device {
         Ok(folder.join("trusted.json"))
     }
 
+    /// The identity of this user. Each failure is `failedPrecondition`.
     #[cfg(all(unix, feature = "host"))]
-    pub fn load() -> Result<Self, String> {
-        Self::from_file(Self::trust_path()?.with_file_name("device.json"))
+    pub fn load() -> Result<Self, EngineError> {
+        Self::from_file(
+            Self::trust_path()
+                .map_err(EngineError::failed)?
+                .with_file_name("device.json"),
+        )
     }
 
+    /// Load the identity in an isolated app sandbox. Each failure is
+    /// `failedPrecondition`, also a key that other users can read: the
+    /// identity, not the user, has the wrong permissions.
     #[cfg(unix)]
-    /// Load the identity in an isolated app sandbox.
-    pub fn from_file(path: PathBuf) -> Result<Self, String> {
+    pub fn from_file(path: PathBuf) -> Result<Self, EngineError> {
         let data = crate::secret::file(&path, || {
             let device = Self::generate().map_err(std::io::Error::other)?;
             serde_json::to_vec(&device.0).map_err(std::io::Error::other)
         })
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::PermissionDenied => {
-                "The device key must be private to this user.".into()
+                EngineError::failed("The device key must be private to this user.")
             }
-            _ => io_error(e),
+            _ => EngineError::failed(io_error(e)),
         })?;
         serde_json::from_slice(&data)
             .map(Self)
-            .map_err(|_| "Invalid device identity.".into())
+            .map_err(|_| EngineError::failed("Invalid device identity."))
     }
 
+    /// The identity of this user. Each failure is `failedPrecondition`.
     #[cfg(all(windows, feature = "host"))]
-    pub fn load() -> Result<Self, String> {
-        let lock = Self::trust_path()?.with_file_name("device.lock");
+    pub fn load() -> Result<Self, EngineError> {
+        let lock = Self::trust_path()
+            .map_err(EngineError::failed)?
+            .with_file_name("device.lock");
         let data = crate::secret::system(&lock, "direct-device", || {
             let device = Self::generate().map_err(std::io::Error::other)?;
             serde_json::to_string(&device.0).map_err(std::io::Error::other)
         })
-        .map_err(io_error)?;
+        .map_err(|e| EngineError::failed(io_error(e)))?;
         serde_json::from_str(&data)
             .map(Self)
-            .map_err(|_| "Invalid device identity.".into())
+            .map_err(|_| EngineError::failed("Invalid device identity."))
     }
 }
 

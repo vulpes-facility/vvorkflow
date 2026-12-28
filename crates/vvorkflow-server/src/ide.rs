@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
+use vvorkflow_protocol::locks;
 use vvorkflow_protocol::{Event, IdeOpen, SessionInfo};
 
 /// The events that wait for a slow connection. A connection that falls
@@ -94,9 +95,7 @@ impl Drop for IdeWatch {
 
 impl Ide {
     fn scopes(&self) -> std::sync::MutexGuard<'_, HashMap<u64, IdeScope>> {
-        self.scopes
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        locks::lock(&self.scopes)
     }
 
     pub(crate) fn send(&self, event: IdeEvent) {

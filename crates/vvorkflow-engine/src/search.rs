@@ -10,7 +10,7 @@ use std::sync::{Mutex, mpsc};
 
 use cap_std::fs::{Dir, File};
 use regex::{Regex, RegexBuilder};
-use vvorkflow_protocol::{EngineError, ErrorCode, SearchMatch, SearchText};
+use vvorkflow_protocol::{EngineError, SearchMatch, SearchText};
 
 /// The most bytes of a file that the search reads: a larger file is left
 /// out.
@@ -44,20 +44,13 @@ const CONTEXT: usize = 200;
 /// The bytes at the start of a file in which a NUL byte tells a binary file.
 const BINARY_PROBE: usize = 8 * 1024;
 
-fn invalid(message: String) -> EngineError {
-    EngineError {
-        code: ErrorCode::InvalidArgument,
-        message,
-    }
-}
-
 /// The matcher of a query. Refuses a query of no character or of more than
 /// 1,000, and a regular expression that is not valid (`invalidArgument`).
 pub fn matcher(request: &SearchText) -> Result<Regex, EngineError> {
     let count = request.query.chars().count();
     if count == 0 || count > 1_000 {
-        return Err(invalid(
-            "The query must have 1 to 1,000 characters.".to_owned(),
+        return Err(EngineError::invalid(
+            "The query must have 1 to 1,000 characters.",
         ));
     }
     let pattern = if request.regex {
@@ -74,7 +67,9 @@ pub fn matcher(request: &SearchText) -> Result<Regex, EngineError> {
         .multi_line(true)
         .case_insensitive(!request.match_case)
         .build()
-        .map_err(|error| invalid(format!("The query is not a valid expression: {error}")))
+        .map_err(|error| {
+            EngineError::invalid(format!("The query is not a valid expression: {error}"))
+        })
 }
 
 pub struct Filter {
@@ -85,12 +80,14 @@ pub struct Filter {
 
 fn globs(text: &str) -> Result<globset::GlobSet, EngineError> {
     if text.len() > 4096 {
-        return Err(invalid("Path filters are limited to 4096 bytes.".into()));
+        return Err(EngineError::invalid(
+            "Path filters are limited to 4096 bytes.",
+        ));
     }
     let mut set = globset::GlobSetBuilder::new();
     // Commas inside braces and character classes belong to the glob.
     let mut depth = 0usize;
-    let fail = |e: globset::Error| invalid(format!("Invalid file pattern. {e}"));
+    let fail = |e: globset::Error| EngineError::invalid(format!("Invalid file pattern. {e}"));
     for part in text.split(|ch| match ch {
         '{' | '[' => {
             depth += 1;
@@ -399,7 +396,7 @@ pub fn replace(
     let matcher = matcher(&edit.search)?;
     let normalized = original.replace("\r\n", "\n");
     let replacement = &edit.replacement;
-    let too_large = || invalid("The replacement is too large.".into());
+    let too_large = || EngineError::invalid("The replacement is too large.");
     if edit.count == 0
         || edit.count as usize > MATCH_LIMIT
         || original.len() > FILE_LIMIT
@@ -408,7 +405,7 @@ pub fn replace(
         return Err(too_large());
     }
     if edit.index.is_some_and(|index| index >= edit.count) {
-        return Err(invalid("The match is not in the results.".into()));
+        return Err(EngineError::invalid("The match is not in the results."));
     }
     let crlf = original.contains("\r\n");
     let mut breaks = original.match_indices("\r\n").map(|(at, _)| at).peekable();
@@ -462,7 +459,7 @@ pub fn replace(
         }
     }
     if count != edit.count {
-        return Err(invalid("The results changed. Search again.".into()));
+        return Err(EngineError::invalid("The results changed. Search again."));
     }
     result.push_str(&original[last..]);
     Ok(result)
