@@ -371,12 +371,14 @@ function Page(ports: WorkbenchPorts) {
     ports.settings.open ??
     (ports.settings.source ? () => setSettingsAsked({}) : undefined)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
+  // Keyboard shortcuts and About, each with the element that gets the focus
+  // back after it closes. Each one forgets its element when it closed and
+  // gave the focus back, so that a closed editor does not stay in memory
+  // through it.
   const [shortcuts, setShortcuts] = useState<{
     open: boolean
     origin?: HTMLElement
   }>({ open: false })
-  // The About dialog, and the element that gets the focus back after it
-  // closes, which it keeps until its next opening.
   const [aboutOpen, setAboutOpen] = useState<{
     open: boolean
     origin?: HTMLElement
@@ -2288,6 +2290,11 @@ function Page(ports: WorkbenchPorts) {
                                         open: false,
                                       })
                                     }
+                                    onClosed={() =>
+                                      setShortcuts((state) =>
+                                        state.open ? state : { open: false },
+                                      )
+                                    }
                                     commands={table}
                                     platform={platform}
                                   />
@@ -2300,6 +2307,11 @@ function Page(ports: WorkbenchPorts) {
                                           ...aboutOpen,
                                           open: false,
                                         })
+                                      }
+                                      onClosed={() =>
+                                        setAboutOpen((state) =>
+                                          state.open ? state : { open: false },
+                                        )
                                       }
                                       read={about}
                                       notices={ports.app.notices}

@@ -11,6 +11,7 @@ import {
   focusOrigin,
   DialogContent,
   DialogTitle,
+  LastFocus,
   Shortcut,
 } from '@/shared/ui'
 import {
@@ -95,11 +96,14 @@ export function ChoiceButton({
  * active command after the palette closes.
  */
 export function CommandPalette({ source, onClose }: CommandPaletteProps) {
-  // The element that had the focus before the palette took it.
-  const before = useRef<HTMLElement | null>(null)
-  const remember = useCallback((element: HTMLElement) => {
-    before.current = element
-  }, [])
+  // The element that had the focus before the palette took it. A focus
+  // that moves while the palette closes skips `finalFocus`, so the element
+  // stays until the next opening: only weakly.
+  const before = useRef(new LastFocus<HTMLElement>())
+  const remember = useCallback(
+    (element: HTMLElement) => before.current.remember(element),
+    [],
+  )
   return (
     <Dialog
       open={!!source}
@@ -121,8 +125,8 @@ export function CommandPalette({ source, onClose }: CommandPaletteProps) {
         finalFocus={() => {
           // As Base UI does for `true`, a focus that a command moved out of
           // the palette stays there.
-          const target = before.current
-          before.current = null
+          const target = before.current.recall()
+          before.current.forget()
           const active = document.activeElement
           if (
             active instanceof HTMLElement &&
