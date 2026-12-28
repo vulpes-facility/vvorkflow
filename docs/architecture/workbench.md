@@ -175,7 +175,9 @@ The workbench page reads the engine, the app core and the system only through it
 6. `commandTable` in `apps/desktop/src/pages/workbench/model/command-table.ts` makes the commands of the window from the facts of the page and its actions, with no state of its own.\
    An action that the ports do not give is absent.\
    The table decides from the facts, such as the kind of the active tab, which of the other commands can run now.\
-   `apps/desktop/tests/command-table.test.ts` checks these rules with no window.
+   `apps/desktop/tests/command-table.test.ts` checks these rules with no window.\
+   `tabContent` in `apps/desktop/src/pages/workbench/model/tab-content.ts` finds what the active tab shows, and `activeTabCommands` in `apps/desktop/src/pages/workbench/ui/editor-area/active-tab-commands.ts` gives the facts and the actions of the active tab and the groups to the table.\
+   `useCommandTable` in `apps/desktop/src/pages/workbench/model/use-command-table.ts` makes the table, its keys, the menus of the window and of the system, and the notice of a chord.
 7. Each view of the side bar is a section component next to the view, such as `apps/desktop/src/pages/workbench/ui/explorer/explorer-section.tsx`.\
    A section takes only the values and the actions of its view, and opens tabs through `TabOpener` in `apps/desktop/src/pages/workbench/ui/editor-area/tab-opener.ts`, with no access to dockview.
 8. `paletteSource` and `statusItems` in `apps/desktop/src/pages/workbench/model/` make the lists of the command palette and the items of the status bar from the facts of the page.\
@@ -183,6 +185,12 @@ The workbench page reads the engine, the app core and the system only through it
    `apps/desktop/tests/palette-source.test.ts` and `apps/desktop/tests/status-items.test.ts` check them with no window.
 9. `WorkbenchLayout` in `apps/desktop/src/pages/workbench/ui/workbench-layout.tsx` is the window shell, which places the activity bar, the side bar or its drawer, the title bar, the editor area, and the status bar.\
    `WorkbenchProviders` in `apps/desktop/src/pages/workbench/ui/workbench-providers.tsx` gives the contexts of rule 3 and the other contexts of the panels.
+10. A flow of the page that changes state in more than one part is a hook next to the part that starts it, and it takes only the ports and the values of the flow:
+    - `useTerminalFiles` in `apps/desktop/src/pages/workbench/ui/terminal/use-terminal-files.ts` gives the file links of the terminals and the question for a file outside the worktrees, and opens their tabs through `TabOpener`.
+    - `useProjectRemoval` in `apps/desktop/src/pages/workbench/ui/explorer/use-project-removal.ts` is Remove from workspace.\
+      `apps/desktop/tests/project-removal.test.ts` checks which tabs and terminals go, and that a refusal of the engine changes nothing.
+    - `usePageActions` in `apps/desktop/src/pages/workbench/ui/page-actions.ts` gives the actions of the Welcome and Settings tabs, with the availability of their commands.\
+      `apps/desktop/tests/page-actions.test.ts` checks it with no window.
 
 ## Workspaces view
 
