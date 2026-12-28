@@ -26,6 +26,7 @@ function recorder() {
     hide: async (session: string) => void sent.push(`hide ${session}`),
     write: async (session: string, data: string, binary: boolean) =>
       void sent.push(`write ${session} ${JSON.stringify(data)} ${binary}`),
+    kill: async (session: string) => void sent.push(`kill ${session}`),
     clear: async (session: string) => void sent.push(`clear ${session}`),
     resize: async (session: string, columns: number, rows: number) =>
       void sent.push(`resize ${session} ${columns}x${rows}`),
@@ -452,15 +453,99 @@ describe('the session hub', () => {
     ])
   })
 
+  const finalScreen = {
+    frame: {
+      kind: 'screen' as const,
+      session: info.id,
+      columns: 80,
+      rows: 24,
+      bytes: new Uint8Array(5),
+    },
+    size: 26,
+  }
+  const exit = {
+    event: {
+      event: 'session.ended' as const,
+      params: { session: info.id, exitCode: 0, signal: null },
+    },
+    size: 80,
+  }
+
+  it.each([true, false])(
+    'skips the final screen only on the client that closes the tab (shown %s)',
+    async (shown) => {
+      const request = pendingRequest()
+      const closing = recorder()
+      const hub = new SessionHub({
+        ...closing.requests,
+        kill: () => request.promise,
+      })
+      const other = new SessionHub(recorder().requests)
+      const one = terminal()
+      const two = terminal()
+      for (const [client, sink] of [
+        [hub, one.sink],
+        [other, two.sink],
+      ] as const) {
+        const session = client.session(info)
+        session.subscribe(sink)
+        session.setShown?.(sink, shown)
+      }
+      await flush()
+      const killed = hub.kill(info.id)
+      for (const client of [hub, other]) {
+        client.receive(finalScreen)
+        client.receive(exit)
+      }
+      expect(one.got).toEqual(['end 0 null'])
+      expect(closing.acknowledged).toEqual([26, 80])
+      expect(two.got).toEqual(['screen 80x24 5', 'end 0 null'])
+      request.resolve()
+      await killed
+    },
+  )
+
+  it('restores a hidden terminal after a refused close and accepts a retry', async () => {
+    const { requests, sent } = recorder()
+    const request = pendingRequest()
+    const kill = vi
+      .fn()
+      .mockReturnValueOnce(request.promise)
+      .mockResolvedValue(undefined)
+    const hub = new SessionHub({ ...requests, kill })
+    const session = hub.session(info)
+    const one = terminal()
+    const stop = session.subscribe(one.sink)
+    session.setShown?.(one.sink, false)
+    await flush()
+    const killed = hub.kill(info.id)
+    expect(hub.kill(info.id)).toBe(killed)
+    hub.receive(finalScreen)
+    request.reject(new Error('refused'))
+    await expect(killed).rejects.toThrow('refused')
+    await flush()
+    const hide = [`attach ${info.id}`, `hide ${info.id}`]
+    expect(sent).toEqual([...hide, ...hide])
+    hub.receive(finalScreen)
+    expect(one.got).toEqual(['screen 80x24 5'])
+    await hub.kill(info.id)
+    hub.receive(finalScreen)
+    expect(one.got).toEqual(['screen 80x24 5'])
+    expect(kill).toHaveBeenCalledTimes(2)
+    stop()
+    await flush()
+    expect(sent).toEqual([...hide, ...hide])
+  })
+
   it('keeps a closing terminal attached until the earlier engine sends its end', async () => {
     const { requests, sent } = recorder()
     const hub = new SessionHub(requests)
     const unsubscribe = hub.session(info).subscribe(terminal().sink)
     await flush()
-    hub.keepUntilEnd(info.id)
+    await hub.kill(info.id)
     unsubscribe()
     await flush()
-    expect(sent).toEqual([`attach ${info.id}`])
+    expect(sent).toEqual([`attach ${info.id}`, `kill ${info.id}`])
     const ended: string[] = []
     hub.onEnd((id) => ended.push(id))
     hub.receive({

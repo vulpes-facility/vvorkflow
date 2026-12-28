@@ -207,8 +207,7 @@ export function useEngineTerminals(
   )
   const killTerminal = useCallback(
     async (session: string) => {
-      await killSession(session)
-      hub.keepUntilEnd(session)
+      await hub.kill(session)
       change(session, null)
     },
     [change],

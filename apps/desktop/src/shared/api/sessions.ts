@@ -5,6 +5,7 @@ import {
   detachSession,
   EngineRequestError,
   hideSession,
+  killSession,
   resizeSession,
   writeSession,
   type SessionInfo,
@@ -101,6 +102,7 @@ export interface SessionRequests {
   detach: (session: string) => Promise<unknown>
   hide: (session: string) => Promise<unknown>
   write: (session: string, data: string, binary: boolean) => Promise<unknown>
+  kill: typeof killSession
   clear: typeof clearSession
   resize: typeof resizeSession
   acknowledge: (bytes: number) => void
@@ -122,7 +124,7 @@ interface Entry {
   pendingBytes: number
   generation: number
   inputError?: string
-  ending: boolean
+  ending?: Promise<void>
   ended: boolean
 }
 
@@ -131,6 +133,7 @@ const engineRequests: SessionRequests = {
   detach: detachSession,
   hide: hideSession,
   write: writeSession,
+  kill: killSession,
   clear: clearSession,
   resize: resizeSession,
   acknowledge,
@@ -190,7 +193,6 @@ export class SessionHub implements RecoveryPart {
       sizes: Promise.resolve(),
       pendingBytes: 0,
       generation: 0,
-      ending: false,
       ended: false,
       session: {
         id,
@@ -215,7 +217,7 @@ export class SessionHub implements RecoveryPart {
             else if (entry.sinks.size === 0 && !entry.ending) {
               entry.hidden = false
               this.barrier(entry, () => this.requests.detach(id))
-            } else this.showOrHide(entry)
+            } else if (entry.sinks.size) this.showOrHide(entry)
             // A terminal that stops takes no more: its frames count as taken.
             for (const done of [...untaken]) done()
           }
@@ -281,11 +283,27 @@ export class SessionHub implements RecoveryPart {
     return entry.session
   }
 
-  /** A successful kill can close the tab before the shell actually exits.
-   * Older engines send the end only while the session is attached. */
-  keepUntilEnd(id: string) {
+  /**
+   * The final screen can arrive before the answer to the kill. Skip its
+   * restore only here. Older engines still need the attachment for the end.
+   */
+  kill(id: string): Promise<void> {
     const entry = this.entries.get(id)
-    if (entry) entry.ending = true
+    if (!entry) return this.requests.kill(id)
+    entry.ending ??= this.requests.kill(id).catch((error: unknown) => {
+      entry.ending = undefined
+      // A refused close leaves the tab open. Recover any skipped screen.
+      if (!entry.ended) {
+        if (entry.sinks.size === 0)
+          this.barrier(entry, () => this.requests.detach(id))
+        else {
+          this.attach(entry)
+          if (entry.hidden) this.hide(entry)
+        }
+      }
+      throw error
+    })
+    return entry.ending
   }
 
   /** Takes one message of the stream. */
@@ -293,11 +311,12 @@ export class SessionHub implements RecoveryPart {
     const { size } = message
     if ('frame' in message) {
       const { frame } = message
-      const sinks = [...(this.entries.get(frame.session)?.sinks ?? [])]
-      if (sinks.length === 0) {
+      const entry = this.entries.get(frame.session)
+      if (!entry?.sinks.size || (entry.ending && frame.kind === 'screen')) {
         this.requests.acknowledge(size)
         return
       }
+      const sinks = [...entry.sinks]
       // Only the first terminal answers the queries of the program.
       const [[responder]] = sinks
       let left = sinks.length
