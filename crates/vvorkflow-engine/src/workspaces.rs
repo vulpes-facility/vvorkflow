@@ -676,6 +676,19 @@ impl Engine {
             .collect())
     }
 
+    /// Writes the whole state of each workspace whose journal has records,
+    /// so that a reader that knows only the file, such as an engine of an
+    /// earlier version, reads the last state. The engine process calls it
+    /// when it stops and when it hands its workspaces over to a newer engine.
+    pub fn compact_states(&self) {
+        let _changes = self.changes_unchecked();
+        if let Ok(folder) = self.projects.dir.open_dir(STATE)
+            && let Err(failure) = self.journals.compact(&StateFolder(folder))
+        {
+            eprintln!("{}", state_failure(failure).message);
+        }
+    }
+
     /// The state of a workspace that the engine kept, with the records of
     /// its journal, or none.
     pub(crate) fn read_state(&self, key: &str, peer: Option<&[u8; 32]>) -> Option<Value> {

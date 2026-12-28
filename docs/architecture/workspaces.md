@@ -170,7 +170,7 @@ If the backups contain one or more unsaved drafts, the question before the remov
 Without drafts, the question stays the same.\
 The app MUST NOT delete anything before the user confirms.\
 **Cancel** keeps the engine and its backups.\
-The app deletes the backups first, and then removes the engine.\
+The app deletes the backups first, each one with its journal, and then removes the engine.\
 If a backup stays, the engine also stays, and the app MUST show how many backups stay.\
 A backup that the app cannot read stays, because the app cannot find its engine.\
 The app MUST NOT delete the backups of an engine that an earlier version removed without a question to the user.
@@ -194,6 +194,9 @@ A record counts only with its end, and only in the journal with the generation o
 So a stop during a save leaves the state of the last save that returned, and the next save compacts.\
 The engine is the only writer of its state folder, and it keeps the states of its last saves in memory, up to 16 MiB, so that a save compares the new state with the last one and reads no file.\
 An engine of an earlier version reads only the file, so it reads the state of the last compaction.\
+So the engine also compacts each state with records when it stops and when it hands its workspaces over to a newer engine, and before it forgets a state from its memory.\
+The app core compacts a local backup when no window shows its workspace any more and when the app quits, and Android compacts its backups when it leaves a PC.\
+After a normal exit, a reader that knows only the file reads the last state; after an unexpected exit, it can read the state of the last compaction.\
 For a compaction, the engine writes a new file with a new name, syncs it to the disk, and replaces the old file by rename; on Unix it then syncs the folder, so that the new name is on the disk too.\
 A folder that refuses that sync, as some file systems do, does not fail the write, because the file is already on the disk under its new name; the engine logs the first such refusal.\
 So a file that a stopped engine left never stops a later write.\

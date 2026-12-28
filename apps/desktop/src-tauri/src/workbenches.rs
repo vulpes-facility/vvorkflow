@@ -358,6 +358,14 @@ impl Workbenches {
             .collect()
     }
 
+    /// The remote engine of the window `label` and the workspaces that the
+    /// window shows on it, or none for a window of the local engine.
+    fn shown(&self, label: &str) -> Option<(String, Vec<String>)> {
+        let views = self.views.lock().unwrap();
+        let view = views.get(label)?;
+        Some((view.current.clone()?, view.workspaces.clone()))
+    }
+
     pub fn remove(&self, label: &str) {
         let mut views = self.views.lock().unwrap();
         if views.remove(label).is_some() {
@@ -623,11 +631,11 @@ pub fn claim_workspace(
     key: Option<String>,
     continues: Vec<String>,
 ) -> Result<Option<Vec<String>>, EngineError> {
-    match window
-        .state::<Workbenches>()
-        .claim(window.label(), key, continues)?
-    {
+    let views = window.state::<Workbenches>();
+    let before = views.shown(window.label());
+    match views.claim(window.label(), key, continues)? {
         Claim::Owned(kept) => {
+            compact_hidden(&views, before, window.label());
             claims_changed(&app);
             Ok(Some(kept))
         }
@@ -635,8 +643,36 @@ pub fn claim_workspace(
     }
 }
 
+/// Writes the whole local backup of each workspace of a remote engine that
+/// the window `label` showed in `before` and shows no more, off the thread
+/// of the caller, so that an app of an earlier version reads the last
+/// backup (`docs/architecture/workspaces.md`, "Workspace backups").
+fn compact_hidden(views: &Workbenches, before: Option<(String, Vec<String>)>, label: &str) {
+    let Some((engine, shown)) = before else {
+        return;
+    };
+    let now = views
+        .shown(label)
+        .filter(|(current, _)| *current == engine)
+        .map(|(_, keys)| keys)
+        .unwrap_or_default();
+    let hidden: Vec<String> = shown.into_iter().filter(|key| !now.contains(key)).collect();
+    if hidden.is_empty() {
+        return;
+    }
+    let drafts = super::drafts_of(views, engine);
+    tauri::async_runtime::spawn(crate::blocking::run(move || {
+        for key in hidden {
+            drafts.compact(&key);
+        }
+    }));
+}
+
 pub fn destroyed(window: &Window) {
-    window.state::<Workbenches>().remove(window.label());
+    let views = window.state::<Workbenches>();
+    let before = views.shown(window.label());
+    views.remove(window.label());
+    compact_hidden(&views, before, window.label());
     window.state::<access::Pairing>().close(window.label());
     claims_changed(window.app_handle());
 }

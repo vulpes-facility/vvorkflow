@@ -437,6 +437,46 @@ fn a_save_writes_only_the_changes_of_the_state_and_a_later_engine_reads_them() {
     assert_eq!(opened.state, Some(state(&draft, at)));
 }
 
+/// An engine that stops leaves whole state files, so that an engine of an
+/// earlier version, which reads only the file, reads the last state.
+#[test]
+fn a_stop_leaves_the_last_state_in_the_file_alone() {
+    let place = place();
+    let api = place.root.join("api");
+    let key = open(&place, &api).key;
+    let save = |text: &str| {
+        place
+            .engine
+            .save_workspace_state(SaveWorkspaceState {
+                key: key.clone(),
+                // A long state with a small change, which goes to the journal.
+                state: json!({"groups": [{"tabs": [], "note": format!("{}{text}", "x".repeat(2000))}]}),
+                drafts: None,
+            })
+            .unwrap();
+    };
+    save("first");
+    save("second");
+    let file_alone = || {
+        let file = std::fs::read_dir(place.root.join(".vvorkflow/state"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+                    && path.file_name().is_some_and(|name| name != "recent.json")
+            })
+            .unwrap();
+        let kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        kept["state"]["groups"][0]["note"].clone()
+    };
+    let note = |text: &str| json!(format!("{}{text}", "x".repeat(2000)));
+    assert_eq!(file_alone(), note("first"));
+    place.engine.compact_states();
+    assert_eq!(file_alone(), note("second"));
+}
+
 /// A temporary file that a stopped engine with the same process id left in
 /// the state folder never stops a write: each write takes a new name.
 #[test]

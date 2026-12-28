@@ -216,7 +216,7 @@ impl Journals {
         if let Some(mut last) = last {
             let changes = diff(&last.value, &value);
             if changes.is_empty() {
-                remember(&mut cache, name, last);
+                self.remember(&mut cache, folder, name, last);
                 return Ok(());
             }
             let mut record = serde_json::to_vec(&changes).map_err(invalid)?;
@@ -234,38 +234,67 @@ impl Journals {
                 last.size = size;
                 last.journal += length;
                 last.records += 1;
-                remember(&mut cache, name, last);
+                self.remember(&mut cache, folder, name, last);
                 return Ok(());
             }
         }
-        let mut value = value;
-        if let Value::Object(object) = &mut value {
-            object.insert(GENERATION.into(), next.into());
-        }
-        let bytes = serde_json::to_vec(&value).map_err(invalid)?;
-        if let Value::Object(object) = &mut value {
-            object.remove(GENERATION);
-        }
-        folder.replace(name, &bytes)?;
-        // The file has the value now. A journal that is not replaced keeps
-        // the generation of the last file, so it never counts, and the next
-        // save compacts again.
-        let first = serde_json::to_vec(&Header { journal: next }).map_err(invalid)?;
-        let first = [first.as_slice(), b"\n"].concat();
-        let open = folder.replace(&journal_name(name), &first).is_ok();
-        remember(
-            &mut cache,
-            name,
-            Kept {
-                value,
-                size,
-                next: next + 1,
-                journal: first.len() as u64,
-                records: 0,
-                open,
-            },
-        );
+        let mut kept = Kept {
+            value,
+            size,
+            next,
+            journal: 0,
+            records: 0,
+            open: false,
+        };
+        whole(folder, name, &mut kept)?;
+        self.remember(&mut cache, folder, name, kept);
         Ok(())
+    }
+
+    /// Writes the whole value of each file whose journal has records, so that
+    /// a reader that knows only the file, such as a process of an earlier
+    /// version, reads the last value. The owner calls it when it stops, when
+    /// it gives its folder to another process, and when it closes the
+    /// workspace of a file. Gives the first failure, after it tried each
+    /// file.
+    pub fn compact(&self, folder: &dyn Folder) -> io::Result<()> {
+        self.compact_where(folder, |_| true)
+    }
+
+    /// Writes the whole value of the file `name`, as [`Journals::compact`].
+    pub fn compact_file(&self, folder: &dyn Folder, name: &str) -> io::Result<()> {
+        self.compact_where(folder, |file| file == name)
+    }
+
+    fn compact_where(&self, folder: &dyn Folder, chosen: impl Fn(&str) -> bool) -> io::Result<()> {
+        let mut result = Ok(());
+        for (name, kept) in self.lock().iter_mut() {
+            if kept.records > 0
+                && chosen(name)
+                && let Err(error) = whole(folder, name, kept)
+                && result.is_ok()
+            {
+                result = Err(error);
+            }
+        }
+        result
+    }
+
+    /// Keeps `kept` as the last used value. A value that the cache forgets
+    /// gets its whole file first when its journal has records, so that each
+    /// file that the cache does not keep is whole.
+    fn remember(
+        &self,
+        cache: &mut Vec<(String, Kept)>,
+        folder: &dyn Folder,
+        name: &str,
+        kept: Kept,
+    ) {
+        for (name, mut gone) in remember(cache, name, kept) {
+            if gone.records > 0 {
+                let _ = whole(folder, &name, &mut gone);
+            }
+        }
     }
 
     /// Forgets the last value of the file `name`, after its owner deletes it.
@@ -359,9 +388,37 @@ impl Journals {
     }
 }
 
+/// Writes the whole value of `kept` as the file `name`, with the generation
+/// `kept.next`, and then a new journal with that generation. A journal that
+/// is not replaced keeps the generation of the last file, so it never
+/// counts, and the next save compacts again. A failure to write the file
+/// changes nothing.
+fn whole(folder: &dyn Folder, name: &str, kept: &mut Kept) -> io::Result<()> {
+    let generation = kept.next;
+    if let Value::Object(object) = &mut kept.value {
+        object.insert(GENERATION.into(), generation.into());
+    }
+    let bytes = serde_json::to_vec(&kept.value).map_err(invalid);
+    if let Value::Object(object) = &mut kept.value {
+        object.remove(GENERATION);
+    }
+    folder.replace(name, &bytes?)?;
+    let first = serde_json::to_vec(&Header {
+        journal: generation,
+    })
+    .map_err(invalid)?;
+    let first = [first.as_slice(), b"\n"].concat();
+    kept.open = folder.replace(&journal_name(name), &first).is_ok();
+    kept.next = generation + 1;
+    kept.journal = first.len() as u64;
+    kept.records = 0;
+    Ok(())
+}
+
 /// Keeps `kept` as the last used value, and forgets the values used least
-/// recently while they have more than [`CACHE`] bytes.
-fn remember(cache: &mut Vec<(String, Kept)>, name: &str, kept: Kept) {
+/// recently while they have more than [`CACHE`] bytes. Gives the values that
+/// it forgot.
+fn remember(cache: &mut Vec<(String, Kept)>, name: &str, kept: Kept) -> Vec<(String, Kept)> {
     cache.insert(0, (name.to_owned(), kept));
     let mut total = 0;
     let keep = cache
@@ -371,7 +428,7 @@ fn remember(cache: &mut Vec<(String, Kept)>, name: &str, kept: Kept) {
             total > CACHE
         })
         .map_or(cache.len(), |at| at.max(1));
-    cache.truncate(keep);
+    cache.split_off(keep)
 }
 
 /// The changes from `old` to `new`, as few and as small as a single pass
@@ -818,6 +875,58 @@ mod tests {
             .write(&folder, "a.json", state(&format!("y{text}"), 1, ""))
             .unwrap();
         assert_eq!(fresh(&folder), Some(state(&format!("y{text}"), 1, "")));
+    }
+
+    /// The file alone, as a reader of an earlier version reads it.
+    fn file_only(folder: &Memory) -> Value {
+        let mut value: Value = serde_json::from_slice(&folder.files.borrow()["a.json"]).unwrap();
+        value.as_object_mut().unwrap().remove(GENERATION);
+        value
+    }
+
+    #[test]
+    fn a_compaction_gives_a_reader_of_the_file_alone_the_last_value() {
+        let folder = Memory::default();
+        let journals = Journals::new(1024 * 1024);
+        let text = "x".repeat(1000);
+        journals
+            .write(&folder, "a.json", state(&text, 0, ""))
+            .unwrap();
+        journals
+            .write(&folder, "a.json", state(&format!("y{text}"), 1, ""))
+            .unwrap();
+        assert_eq!(file_only(&folder), state(&text, 0, ""));
+        journals.compact_file(&folder, "b.json").unwrap();
+        assert_eq!(file_only(&folder), state(&text, 0, ""));
+        journals.compact(&folder).unwrap();
+        assert_eq!(file_only(&folder), state(&format!("y{text}"), 1, ""));
+        // A journal with no record writes nothing again.
+        let before = folder.counts();
+        journals.compact(&folder).unwrap();
+        assert_eq!(folder.counts(), before);
+        // The journal goes on after the compaction.
+        journals
+            .write(&folder, "a.json", state(&format!("zy{text}"), 2, ""))
+            .unwrap();
+        assert_eq!(fresh(&folder), Some(state(&format!("zy{text}"), 2, "")));
+    }
+
+    #[test]
+    fn a_value_that_the_cache_forgets_gets_its_whole_file() {
+        let folder = Memory::default();
+        let journals = Journals::new(16 * 1024 * 1024);
+        let large = "x".repeat(9 * 1024 * 1024);
+        journals
+            .write(&folder, "a.json", state(&large, 0, ""))
+            .unwrap();
+        journals
+            .write(&folder, "a.json", state(&large, 5, ""))
+            .unwrap();
+        assert_eq!(file_only(&folder), state(&large, 0, ""));
+        journals
+            .write(&folder, "b.json", state(&large, 0, ""))
+            .unwrap();
+        assert_eq!(file_only(&folder), state(&large, 5, ""));
     }
 
     #[test]

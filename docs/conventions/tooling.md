@@ -44,7 +44,9 @@ This file gives only the rules that are different from that plugin, or that it d
     A Rust test and a Vitest test fail when the schema or the client is out of date.\
     The generator types the union of the requests as `any`, so `engine.ts` keeps a map of each method to its params and its value, and a Vitest test checks the map and the protocol version against the schema.\
     The envelope of a connection, `ClientMessage` and `ServerMessage`, is not in the schema, because only the app core reads it; a Rust test checks its shape.\
-    The client parses each answer of the engine at run time, because a value from another process can be wrong.
+    The client parses each answer of the engine at run time, because a value from another process can be wrong.\
+    The crate MAY also hold the on-disk formats and the small helpers that the engine, the engine process and the app core share, such as the journal of the workspace states and the lock helpers.\
+    It MUST stay light: it does no I/O of its own, so the journal reads and writes through a port that each process implements, and it depends on nothing beyond serde, serde_json and schemars.
 13. `apps/desktop/scripts/build-server.mjs` builds `vvorkflow-server` before `tauri dev` and `tauri build`, so that the app finds it next to its own executable.\
     `pnpm --filter @vvorkflow/desktop bundle` adds `src-tauri/tauri.bundle.json`, which puts the binary in the installer as a sidecar.\
     The sidecar is only in that file, because `tauri-build` copies each sidecar at each build of the app, also for the lint.\

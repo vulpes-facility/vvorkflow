@@ -260,7 +260,14 @@ impl Computers {
         direct.prime(addresses);
         let client = Arc::new(EngineClient::direct(direct.clone()));
         let welcome = check(&client).await?;
-        *self.current.lock().unwrap() = Some((id.to_owned(), client, direct));
+        let previous = self
+            .current
+            .lock()
+            .unwrap()
+            .replace((id.to_owned(), client, direct));
+        if previous.is_some() {
+            self.compact_backups().await;
+        }
         Ok(welcome)
     }
 
@@ -269,7 +276,17 @@ impl Computers {
         let current = self.current.lock().unwrap().take();
         if let Some((_, client, _)) = current {
             client.set_remote_enabled(false).await;
+            self.compact_backups().await;
         }
+    }
+
+    /// Writes the whole local backup of each workspace whose journal has
+    /// records, when the app leaves a PC, so that an app of an earlier
+    /// version reads the last backups (`docs/architecture/workspaces.md`,
+    /// "Workspace backups").
+    async fn compact_backups(&self) {
+        let (backups, folder) = (Arc::clone(&self.backups), self.root.join("peer-workspaces"));
+        let _ = crate::blocking::run(move || backups.compact(&folder)).await;
     }
 
     /// Connects again to the current PC. `permit` works as in [`Self::pair`].

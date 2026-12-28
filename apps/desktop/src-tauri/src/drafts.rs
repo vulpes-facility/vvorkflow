@@ -42,6 +42,15 @@ impl BackupCache {
     fn counts(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), usize>> {
         self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Writes the whole backup of each workspace whose journal has records,
+    /// in `folder`, so that an app of an earlier version, which reads only
+    /// the files, reads the last backups. The app calls it when it quits.
+    pub fn compact(&self, folder: &Path) {
+        if let Err(e) = self.journals.compact(&BackupFolder(folder)) {
+            eprintln!("{}", unusable(e).message);
+        }
+    }
 }
 
 /// The folder of the backups through the file APIs of the system, for their
@@ -126,6 +135,15 @@ impl Drafts {
             .map_or(0, |saved| unsaved(&saved.state));
         self.cache.counts().insert(id, count);
         count
+    }
+
+    /// Writes the whole backup of `key`, as [`BackupCache::compact`], when no
+    /// window shows its workspace any more.
+    pub fn compact(&self, key: &str) {
+        let folder = BackupFolder(&self.folder);
+        if let Err(e) = self.cache.journals.compact_file(&folder, &self.name(key)) {
+            eprintln!("{}", unusable(e).message);
+        }
     }
 
     /// The name of the file of the backup of `key`.
@@ -400,6 +418,12 @@ mod tests {
             state(&text)
         );
         assert_eq!(later.drafts_in("one"), 1);
+        // When no window shows the workspace, the file alone has the last
+        // backup, as an app of an earlier version reads it.
+        store.compact("one");
+        let alone: SaveWorkspaceState =
+            serde_json::from_slice(&std::fs::read(store.path("one")).unwrap()).unwrap();
+        assert_eq!(alone.state, state(&text));
     }
 
     /// An untitled tab with text is a draft, and an empty one is none.
