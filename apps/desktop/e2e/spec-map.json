@@ -49,6 +49,7 @@
     "src/pages/workbench/model/notices.ts",
     "src/pages/workbench/model/settings.ts",
     "src/pages/workbench/model/shortcuts.ts",
+    "src/pages/workbench/model/status-items.ts",
     "src/pages/workbench/model/use-focus-rescue.ts",
     "src/pages/workbench/model/use-font-tokens.ts",
     "src/pages/workbench/model/use-narrow-window.ts",

@@ -11,15 +11,7 @@ import type {
   IDockviewPanelProps,
 } from 'dockview-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  CircleArrowUp,
-  Download,
-  Laptop,
-  Layers,
-  ListX,
-  Server,
-  Settings,
-} from 'lucide-react'
+import { ListX, Settings } from 'lucide-react'
 import {
   useCallback,
   useEffectEvent,
@@ -72,6 +64,8 @@ import { SourceControlSection } from './source-control/source-control-section'
 import { SearchSection } from './search/search-section'
 import { RemoveProjectDialog } from './explorer/remove-project-dialog'
 import { paletteSource } from '../model/palette-source'
+import { statusItems } from '../model/status-items'
+import { withStatusIcon } from './status-bar/status-icons'
 import { NewWorkspaceDialog } from './workspaces/new-workspace-dialog'
 import type { SaveFolder } from '../model/untitled'
 import {
@@ -140,11 +134,7 @@ import {
 } from '../model/command-table'
 import { mainEditor, selectedText } from './editor/main-editor'
 import { showLineHistory } from './editor/line-blame'
-import {
-  currentEngineName,
-  engineStatus,
-  pairedDevicesNotice,
-} from '../model/engines'
+import { currentEngineName, pairedDevicesNotice } from '../model/engines'
 import {
   choiceId,
   workspacesFocus,
@@ -156,7 +146,7 @@ import {
 } from '../model/workspace-list'
 import { FolderPicker } from './workspaces/folder-picker'
 import { CloseDialog } from './editor-area/close-dialog'
-import { StatusBar, type StatusItem } from './status-bar/status-bar'
+import { StatusBar } from './status-bar/status-bar'
 import {
   firstNotice,
   PanelNotices,
@@ -172,7 +162,6 @@ import {
   CloseGuardContext,
   type CloseRequest,
 } from '../model/close-guard'
-import { languageOf } from '../model/languages'
 import { isTextFile } from '../model/documents'
 import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments, TabActions, tabFile } from '../model/tab-actions'
@@ -202,7 +191,7 @@ import { looseTabOf, parseTabs, tabOf } from '../model/workspace-tabs'
 import { OutsideFileDialog } from './file/outside-file-dialog'
 import type { Reveal } from './editor/reveal'
 import type { TerminalZoom } from './terminal/terminal-view'
-import { windowZoomLabel, zoomEvent } from '../model/zoom'
+import { zoomEvent } from '../model/zoom'
 import { terminalFindEvent } from '../model/terminal-find'
 const sideBarId = 'workbench-side-bar'
 
@@ -402,17 +391,6 @@ function Page(ports: WorkbenchPorts) {
       }
     }
   }, [guard, ports.workspaces.openRecent, workspaceList, reportError])
-  const workspaceItem: StatusItem[] = workspaceList
-    ? [
-        {
-          id: 'workspace',
-          label: ports.app.context?.project ?? 'No workspace',
-          icon: Layers,
-          description: commandName('reveal-workspace'),
-          onClick: () => runCommand('reveal-workspace'),
-        },
-      ]
-    : []
   const onNewProject = onCreateProject
     ? () => setNewProjectOpen(true)
     : undefined
@@ -618,24 +596,6 @@ function Page(ports: WorkbenchPorts) {
   const activeTerminal = terminals?.find(
     (session) => terminalPanelId(session.id) === activeId,
   )
-  // The engine item names the release of the engine that runs the terminal
-  // of the active tab, when an earlier engine runs it
-  // (docs/architecture/workbench.md, "Workspaces view", rule 11).
-  const engineItem: StatusItem[] = engines
-    ? [
-        {
-          id: 'engine',
-          ...engineStatus(
-            currentEngineName(engineList.data),
-            ports.engines.version,
-            activeTerminal?.engineVersion,
-            serverUpdate,
-          ),
-          icon: serverUpdate ? CircleArrowUp : remote ? Server : Laptop,
-          onClick: () => runCommand('reveal-engine'),
-        },
-      ]
-    : []
   const activeUnsaved = useSyncExternalStore(guard.subscribe, () =>
     activeId === undefined ? false : guard.has(activeId),
   )
@@ -1082,41 +1042,39 @@ function Page(ports: WorkbenchPorts) {
   )
   const getEditor = useCallback(() => editor.current, [editor])
   const terminalZoom = activePanel && terminalZooms[activePanel.id]
-  const zoomItems: StatusItem[] = [
-    ...(windowZoom
-      ? [
-          {
-            id: 'window-zoom',
-            label: windowZoomLabel(windowZoom),
-            description: `Window zoom. ${commandName('zoom-reset')}`,
-            onClick: () => zoomWindows(0),
-          },
-        ]
-      : []),
-    ...(terminalZoom
-      ? [
-          {
-            id: 'terminal-zoom',
-            label: `${terminalZoom.fontSize}px`,
-            description: `Terminal font size. ${commandName('zoom-reset')}`,
-            onClick: terminalZoom.reset,
-          },
-        ]
-      : []),
-  ]
-  const updateItem: StatusItem[] = update.version
-    ? [
-        {
-          id: 'update',
-          label: update.problem
-            ? 'Update failed'
-            : `Update to ${update.version}`,
-          icon: Download,
-          description: update.problem ?? 'Install it, and start the app again',
-          onClick: update.install,
-        },
-      ]
-    : []
+  const statusBar = statusItems(
+    {
+      engine: engines && {
+        name: currentEngineName(engineList.data),
+        version: ports.engines.version,
+        terminalVersion: activeTerminal?.engineVersion,
+        remote: !!remote,
+        serverUpdate,
+        reveal: () => runCommand('reveal-engine'),
+      },
+      workspace: workspaceList && {
+        project: ports.app.context?.project,
+        reveal: () => runCommand('reveal-workspace'),
+      },
+      language: code && {
+        path: code.path,
+        override: code.language,
+        associations,
+        choose: action('language-mode'),
+      },
+      windowZoom,
+      resetWindowZoom: () => zoomWindows(0),
+      terminalZoom,
+      update: update.version
+        ? {
+            version: update.version,
+            problem: update.problem,
+            install: update.install,
+          }
+        : undefined,
+    },
+    status,
+  )
   useReadAfterChanges(ports.files.changes, engine)
   const onKillTerminal = ports.terminals.kill
   useEffect(
@@ -1868,36 +1826,12 @@ function Page(ports: WorkbenchPorts) {
                                             <StatusBar
                                               history={history}
                                               notice={chordNotice ?? notice}
-                                              start={[
-                                                ...engineItem,
-                                                ...workspaceItem,
-                                                ...(status?.start ?? []),
-                                              ]}
-                                              end={[
-                                                ...(code
-                                                  ? [
-                                                      {
-                                                        id: 'language',
-                                                        label: languageOf(
-                                                          code.path,
-                                                          associations,
-                                                          code.language,
-                                                        ),
-                                                        description:
-                                                          commandName(
-                                                            'language-mode',
-                                                          ),
-                                                        onClick:
-                                                          action(
-                                                            'language-mode',
-                                                          ),
-                                                      },
-                                                    ]
-                                                  : []),
-                                                ...(status?.end ?? []),
-                                                ...zoomItems,
-                                                ...updateItem,
-                                              ]}
+                                              start={statusBar.start.map(
+                                                withStatusIcon,
+                                              )}
+                                              end={statusBar.end.map(
+                                                withStatusIcon,
+                                              )}
                                             />
                                           </div>
                                         </ResizablePanel>
