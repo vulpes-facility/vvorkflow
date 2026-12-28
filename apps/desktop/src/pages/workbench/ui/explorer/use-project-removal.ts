@@ -29,7 +29,7 @@ export interface ProjectRemovalPorts {
 export function projectParts(
   repository: ExplorerRepository,
   panels: readonly IDockviewPanel[],
-  terminals: readonly TerminalSession[],
+  terminals: readonly Pick<TerminalSession, 'id' | 'folder'>[],
 ) {
   const paths = new Set(repository.worktrees.map((tree) => tree.path))
   return {

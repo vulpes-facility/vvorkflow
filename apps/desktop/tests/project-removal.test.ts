@@ -25,10 +25,10 @@ const panels = [
   panel(terminalPanelId('s1'), { kind: 'terminal', sessionId: 's1' }),
 ]
 
-const sessions: TerminalSession[] = [
-  { id: 's1', title: 'one', folder: '/p/app-fix' },
-  { id: 's2', title: 'two', folder: '/p/other' },
-  { id: 's3', title: 'three' },
+const sessions: Pick<TerminalSession, 'id' | 'folder'>[] = [
+  { id: 's1', folder: '/p/app-fix' },
+  { id: 's2', folder: '/p/other' },
+  { id: 's3' },
 ]
 
 function ports(removed: boolean | void = true) {
