@@ -986,6 +986,33 @@ test('the paths of a PC on Windows show in their plain form in each row, top bar
   await plain()
 })
 
+test('a read-only PC opens Files without a terminal failure or a retry', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(
+    '/iframe.html?id=screens-android--read-only&viewMode=story&globals=a11y.manual:!true',
+  )
+  await expect(
+    page.getByRole('textbox', { name: 'job-queue.ts' }),
+  ).toBeVisible()
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(page.getByText('worker.ts', { exact: true })).toBeVisible()
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(page.getByText(/To use a terminal/)).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'Terminal', exact: true }),
+  ).toBeDisabled()
+  const calls = await page.evaluate(() => window.phoneLink!.requests)
+  expect(
+    calls.filter((method) =>
+      ['workspace.resume', 'folder.open', 'session.list'].includes(method),
+    ),
+  ).toEqual(['workspace.resume'])
+})
+
 // The terminal folder is one of the worktrees of the workspace: when another
 // client removes the chosen one, a new terminal starts in the first one.
 test('a new terminal starts in a worktree of the workspace after another client removes the chosen one', async ({
@@ -1004,6 +1031,12 @@ test('a new terminal starts in a worktree of the workspace after another client 
     .first()
     .click()
   await expect(page.getByText('Projects and worktrees')).toBeVisible()
+  const calls = await page.evaluate(() => window.phoneLink!.requests)
+  expect(
+    calls.filter((method) =>
+      ['workspace.resume', 'folder.open', 'session.list'].includes(method),
+    ),
+  ).toEqual(['workspace.resume'])
   await page.getByRole('button', { name: 'Terminal', exact: true }).click()
   await page.getByLabel('Terminal folder').selectOption(web)
 

@@ -3,6 +3,9 @@ import { z } from 'zod'
 import {
   command,
   hello,
+  EngineRequestError,
+  listSessions,
+  SessionList,
   openStream,
   Recovery,
   routeStream,
@@ -125,6 +128,20 @@ class Link implements RecoveryPart, LinkPort {
 export async function connect(computer: Computer): Promise<Connection> {
   const reply = await command('pc_connect', { id: computer.id }, z.unknown())
   const hub = new SessionHub()
+  // The connection owns the list even when the terminal screen is closed.
+  const sessions = new SessionList(async () => {
+    try {
+      return await listSessions()
+    } catch (error) {
+      if (
+        error instanceof EngineRequestError &&
+        error.code === 'permissionDenied'
+      )
+        return []
+      throw error
+    }
+  })
+  hub.onEnd((id) => sessions.change(id, null))
   const watch = new WorktreeWatch()
   const workspaceWatch = new WorkspaceWatch()
   try {
@@ -132,7 +149,13 @@ export async function connect(computer: Computer): Promise<Connection> {
     const recovery = new Recovery(link.probe, [
       watch,
       hub,
-      { restored: workspaceWatch.changed },
+      {
+        // Invalidate any in-flight open before the first hello probe.
+        closed: () => {
+          sessions.capture().commit([])
+        },
+        restored: workspaceWatch.changed,
+      },
       link,
     ])
     await openStream(
@@ -143,7 +166,7 @@ export async function connect(computer: Computer): Promise<Connection> {
         workspaceChanged: workspaceWatch.changed,
       }),
     )
-    return { computer, hub, watch, workspaceWatch, recovery, link }
+    return { computer, hub, sessions, watch, workspaceWatch, recovery, link }
   } catch (e) {
     await disconnect()
     throw e

@@ -11,7 +11,12 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useRef, useState } from 'react'
-import type { SessionInfo, TerminalSession, Workspace } from '@/shared/api'
+import type {
+  SessionInfo,
+  SessionList,
+  TerminalSession,
+  Workspace,
+} from '@/shared/api'
 import { displayPath, useActiveEngine } from '@/shared/lib'
 import {
   Button,
@@ -43,6 +48,7 @@ declare global {
 }
 
 export function Terminals({
+  list,
   workspace,
   trees,
   selected,
@@ -51,6 +57,7 @@ export function Terminals({
   disabled,
   lock,
 }: {
+  list: SessionList
   workspace: Workspace
   trees: Checkout[]
   selected?: Checkout
@@ -62,7 +69,7 @@ export function Terminals({
   const ports = usePorts()
   const { terminalProfileFromSettings, createSession } = ports.engine
   const pc = useActiveEngine()
-  const sessions = useQuery(sessionsQuery(ports, pc, workspace.key))
+  const sessions = useQuery(sessionsQuery(list, pc, workspace.key))
   // The chosen folder, while the workspace still has it; else the first one.
   const [chosen, setRoot] = useState(selected?.worktree)
   const root = trees.some((tree) => tree.worktree === chosen)

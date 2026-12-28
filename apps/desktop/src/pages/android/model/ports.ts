@@ -4,6 +4,7 @@ import type {
   ChangedPath,
   Recovery,
   SessionHub,
+  SessionList,
   Welcome,
   Workspace,
   WorkspaceWatch,
@@ -52,7 +53,7 @@ export interface Ports {
   }
   /** The workspaces of the PC, with the local backups of their drafts. */
   workspaces: {
-    open(path: string): Promise<Opened>
+    open(path: string, connection: Connection): Promise<Opened>
     /** Reads the projects of a workspace again, and keeps its drafts. */
     load(workspace: Workspace, drafts: DraftBook): Promise<Opened>
   }
@@ -100,7 +101,6 @@ export type Engine = Pick<
   | 'searchText'
   | 'readProjectSettings'
   | 'terminalProfileFromSettings'
-  | 'listSessions'
   | 'createSession'
 >
 
@@ -161,6 +161,7 @@ export interface Link {
 export interface Connection {
   computer: Computer
   hub: SessionHub
+  sessions: SessionList
   watch: WorktreeWatch
   workspaceWatch: WorkspaceWatch
   recovery: Recovery

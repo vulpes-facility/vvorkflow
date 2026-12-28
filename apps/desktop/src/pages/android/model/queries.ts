@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
-import type { DirectoryEntry, WorktreeWatch } from '@/shared/api'
+import type { DirectoryEntry, SessionList, WorktreeWatch } from '@/shared/api'
 import { baseScope, engineScope } from '@/shared/lib'
 import type { CopyTarget, Ports } from './ports'
 
@@ -157,16 +157,26 @@ export const settingsQuery = (
     gcTime: 0,
   })
 
-/** The terminal sessions of the workspace `workspace`. */
-export const sessionsQuery = (ports: Ports, pc: string, workspace: string) =>
-  queryOptions({
+// Show the surviving sessions immediately and revalidate on entry for
+// sessions started on the PC while the user was in Files.
+export const sessionsQuery = (
+  list: SessionList,
+  pc: string,
+  workspace: string,
+) => {
+  const current = () =>
+    list.get().filter((session) => session.workspace === workspace)
+  const initial = current()
+  return queryOptions({
     queryKey: pcKeys.sessions(pc, workspace),
-    queryFn: async () =>
-      (await ports.engine.listSessions()).filter(
-        (session) => session.workspace === workspace,
-      ),
+    initialData: initial.length ? initial : undefined,
+    queryFn: async () => {
+      await list.refresh()
+      return current()
+    },
     gcTime: 0,
   })
+}
 
 /** The check of a file before its read-only copy opens in a viewer. */
 export const copyQuery = (ports: Ports, pc: string, target: CopyTarget) =>

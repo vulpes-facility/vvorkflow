@@ -4,7 +4,6 @@ import {
   listDirectory,
   listProjects,
   listRecentWorkspaces,
-  listSessions,
   openLink,
   readFile,
   readProjectSettings,
@@ -55,7 +54,6 @@ export const androidPorts: Ports = {
     searchText,
     readProjectSettings,
     terminalProfileFromSettings,
-    listSessions,
     createSession,
   },
   computers: {
