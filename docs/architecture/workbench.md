@@ -181,6 +181,8 @@ The workbench page reads the engine, the app core and the system only through it
 8. `paletteSource` and `statusItems` in `apps/desktop/src/pages/workbench/model/` make the lists of the command palette and the items of the status bar from the facts of the page.\
    The status bar draws the icon that each item names.\
    `apps/desktop/tests/palette-source.test.ts` and `apps/desktop/tests/status-items.test.ts` check them with no window.
+9. `WorkbenchLayout` in `apps/desktop/src/pages/workbench/ui/workbench-layout.tsx` is the window shell, which places the activity bar, the side bar or its drawer, the title bar, the editor area, and the status bar.\
+   `WorkbenchProviders` in `apps/desktop/src/pages/workbench/ui/workbench-providers.tsx` gives the contexts of rule 3 and the other contexts of the panels.
 
 ## Workspaces view
 

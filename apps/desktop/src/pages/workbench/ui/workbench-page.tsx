@@ -35,9 +35,6 @@ import type { ZoomStep } from '@/shared/text-size'
 import {
   focusBeforePopups,
   IconButton,
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
   TooltipProvider,
   usePanelRef,
 } from '@/shared/ui'
@@ -66,6 +63,8 @@ import { RemoveProjectDialog } from './explorer/remove-project-dialog'
 import { paletteSource } from '../model/palette-source'
 import { statusItems } from '../model/status-items'
 import { withStatusIcon } from './status-bar/status-icons'
+import { WorkbenchLayout } from './workbench-layout'
+import { WorkbenchProviders } from './workbench-providers'
 import { NewWorkspaceDialog } from './workspaces/new-workspace-dialog'
 import type { SaveFolder } from '../model/untitled'
 import {
@@ -96,19 +95,8 @@ import {
 } from './editor-area/editor-group-sizes'
 import { ClosedTabHistory, closedTab } from '../model/closed-tabs'
 import { documentKey, EditorDocumentHub } from '../model/editor-documents'
-import { EditorDocuments, type DocumentEdit } from './editor/shared-document'
-import {
-  AgentPorts,
-  AppPorts,
-  EnginePorts,
-  FilePorts,
-  PageActions,
-  PanelState,
-  SettingsPorts,
-  TerminalPorts,
-  WorkspacePorts,
-  type WorkbenchPorts,
-} from './ports'
+import type { DocumentEdit } from './editor/shared-document'
+import { PageActions, PanelState, type WorkbenchPorts } from './ports'
 
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
@@ -150,21 +138,16 @@ import { StatusBar } from './status-bar/status-bar'
 import {
   firstNotice,
   PanelNotices,
-  PanelNoticesContext,
   stateNotices,
   type Notice,
 } from '../model/notices'
 import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
 import { useLayout, pendingFocusRequest } from '../model/layout'
-import {
-  CloseGuard,
-  CloseGuardContext,
-  type CloseRequest,
-} from '../model/close-guard'
+import { CloseGuard, type CloseRequest } from '../model/close-guard'
 import { isTextFile } from '../model/documents'
 import { localKey, hasModal } from '../model/command-input'
-import { LiveDocuments, TabActions, tabFile } from '../model/tab-actions'
+import { LiveDocuments, tabFile } from '../model/tab-actions'
 import { directoryQuery, type ExplorerRepository } from '../model/explorer'
 import type { TerminalFileHost } from '../model/terminal-files'
 import {
@@ -173,7 +156,7 @@ import {
   worktreeOf,
 } from '../model/terminal-owner'
 import { agentActionMessage } from '../model/ide-actions'
-import { ChangesContext, useReadAfterChanges } from '../model/changes'
+import { useReadAfterChanges } from '../model/changes'
 import { useWorkbenchCommands } from '../model/use-workbench-commands'
 import { useWorkbenchNotices } from '../model/use-workbench-notices'
 import { useWindowSettings } from '../model/use-window-settings'
@@ -186,7 +169,7 @@ import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
 import { commandName, shortcutOf } from '../model/shortcuts'
 import { views } from '../model/views'
-import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
+import { WorkspaceJournal } from '../model/workspace-journal'
 import { looseTabOf, parseTabs, tabOf } from '../model/workspace-tabs'
 import { OutsideFileDialog } from './file/outside-file-dialog'
 import type { Reveal } from './editor/reveal'
@@ -1625,392 +1608,234 @@ function Page(ports: WorkbenchPorts) {
     ],
   )
   return (
-    <AppPorts value={ports.app}>
-      <EnginePorts value={ports.engines}>
-        <WorkspacePorts value={ports.workspaces}>
-          <FilePorts value={panelFiles}>
-            <TerminalPorts value={ports.terminals}>
-              <AgentPorts value={panelAgents}>
-                <SettingsPorts value={ports.settings}>
-                  <PanelState value={panelState}>
-                    <JournalContext.Provider
-                      value={workspace ? journal : undefined}
-                    >
-                      <ChangesContext.Provider value={ports.files.changes}>
-                        <CloseGuardContext.Provider value={guard}>
-                          <PanelNoticesContext.Provider value={panelNotices}>
-                            <TabActions.Provider value={tabActions}>
-                              <EditorDocuments.Provider value={editorDocuments}>
-                                <TooltipProvider delay={600}>
-                                  <EditMenu platform={platform} />
-                                  <div
-                                    inert={removing || update.installing}
-                                    onKeyDownCapture={(event) => {
-                                      // Holding Enter must not submit a second form or accept a
-                                      // dialog that has just opened. Editors own their Enter.
-                                      if (
-                                        event.repeat &&
-                                        event.key === 'Enter' &&
-                                        event.target instanceof Element &&
-                                        event.target.closest(
-                                          'button,form input,[role=menuitem]',
-                                        )
-                                      ) {
-                                        event.preventDefault()
-                                        event.stopPropagation()
-                                      }
-                                    }}
-                                    ref={root}
-                                    className="relative flex h-full bg-chrome text-foreground"
-                                    data-platform={platform}
-                                    onFocus={(event) => {
-                                      setRecording(
-                                        !!event.target.closest(
-                                          '[data-record-key]',
-                                        ),
-                                      )
-                                      setTerminalFocused(
-                                        event.target.closest(
-                                          '[data-terminal]',
-                                        ) !== null,
-                                      )
-                                      setEditorFocused(
-                                        event.target.closest('.cm-editor') !==
-                                          null,
-                                      )
-                                    }}
-                                    onBlur={(event) => {
-                                      setRecording(false)
-                                      if (
-                                        !event.currentTarget.contains(
-                                          event.relatedTarget,
-                                        )
-                                      ) {
-                                        setTerminalFocused(false)
-                                        setEditorFocused(false)
-                                      }
-                                    }}
-                                  >
-                                    <ActivityBar
-                                      platform={platform}
-                                      showLogo={!windowButtons}
-                                      activities={views.map((activity) => ({
-                                        ...activity,
-                                        shortcut: shortcutOf(
-                                          'show-' + activity.id,
-                                          platform,
-                                          hotkeys,
-                                        ),
-                                      }))}
-                                      activeId={view}
-                                      open={sideBarOpen}
-                                      onSelect={(id) =>
-                                        selectView(id as typeof view)
-                                      }
-                                      onNavigate={(id) =>
-                                        showView(id as typeof view)
-                                      }
-                                      panelId={sideBarId}
-                                      footer={
-                                        onOpenSettings && (
-                                          <ActivityAction
-                                            platform={platform}
-                                            label="Settings"
-                                            notice={pluginStatus.summary}
-                                            icon={Settings}
-                                            shortcut={
-                                              hotkeys?.settings ?? 'mod+,'
-                                            }
-                                            onClick={action('settings')}
-                                          />
-                                        )
-                                      }
-                                    />
-                                    {drawer && (
-                                      // The drawer starts under the header row, so that the window buttons stay usable.
-                                      <div
-                                        data-drawer
-                                        className="absolute top-titlebar bottom-0 left-(--vv-activitybar-w) z-30 w-[min(var(--vv-sidebar-w),calc(100%-var(--vv-activitybar-w)))] border-r border-hairline shadow-overlay"
-                                      >
-                                        {sideBarDrawer}
-                                      </div>
-                                    )}
-                                    <div className="flex min-w-0 flex-1">
-                                      <ResizablePanelGroup
-                                        orientation="horizontal"
-                                        className="min-w-0 flex-1"
-                                      >
-                                        <ResizablePanel
-                                          panelRef={sideBarPanel}
-                                          disabled={narrow}
-                                          collapsible
-                                          collapsedSize={0}
-                                          onResize={(size) => {
-                                            // In a narrow window the panel stays collapsed under the drawer.
-                                            if (!narrow)
-                                              setSideBarOpen(size.inPixels > 0)
-                                          }}
-                                          defaultSize={readPixelToken(
-                                            '--vv-sidebar-w',
-                                            300,
-                                          )}
-                                          minSize={readPixelToken(
-                                            '--vv-sidebar-min-w',
-                                            240,
-                                          )}
-                                          maxSize={readPixelToken(
-                                            '--vv-sidebar-max-w',
-                                            560,
-                                          )}
-                                        >
-                                          {!narrow && sideBar}
-                                        </ResizablePanel>
-                                        {/* The line starts at the border of the header row, so that the header row looks like one row. */}
-                                        <ResizableHandle
-                                          // In a narrow window the side bar is a drawer, so the separator does nothing.
-                                          disabled={narrow}
-                                          withHandle={!narrow}
-                                          className="w-px bg-transparent before:absolute before:inset-x-0 before:top-[calc(var(--vv-titlebar-h)-var(--vv-hairline-w))] before:bottom-0 before:bg-hairline before:transition-colors before:delay-(--vv-delay-sash) before:duration-(--vv-duration-fast) after:w-2 data-[separator=active]:before:bg-indicator data-[separator=hover]:before:bg-indicator"
-                                        />
-                                        <ResizablePanel
-                                          className="flex min-w-0 flex-col"
-                                          // The side bar cannot squeeze the editor area below a usable width.
-                                          minSize={
-                                            narrow
-                                              ? undefined
-                                              : readPixelToken(
-                                                  '--vv-editor-min-w',
-                                                  320,
-                                                )
-                                          }
-                                        >
-                                          <TitleBar
-                                            platform={platform}
-                                            context={context}
-                                            windowControls={windowControls}
-                                            besideWindowButtons={
-                                              windowButtons && !docked
-                                            }
-                                            menuBar={
-                                              docked ? undefined : menuBar
-                                            }
-                                          />
-                                          {/* Under the drawer, the editor area and the status bar are inert. */}
-                                          <div
-                                            inert={drawer}
-                                            className="flex min-h-0 flex-1 flex-col"
-                                          >
-                                            <div className="min-h-0 flex-1">
-                                              <PagerContext value={pager}>
-                                                <PageActions.Provider
-                                                  value={pageActions}
-                                                >
-                                                  <EditorArea
-                                                    busy={
-                                                      !!ports.connection
-                                                        .switching
-                                                    }
-                                                    components={panelComponents}
-                                                    onReady={onEditorReady}
-                                                    onNewTab={(group) => {
-                                                      if (editor.current)
-                                                        openUntitled(
-                                                          editor.current,
-                                                          group,
-                                                        )
-                                                    }}
-                                                  />
-                                                </PageActions.Provider>
-                                              </PagerContext>
-                                            </div>
-                                            <StatusBar
-                                              history={history}
-                                              notice={chordNotice ?? notice}
-                                              start={statusBar.start.map(
-                                                withStatusIcon,
-                                              )}
-                                              end={statusBar.end.map(
-                                                withStatusIcon,
-                                              )}
-                                            />
-                                          </div>
-                                        </ResizablePanel>
-                                      </ResizablePanelGroup>
-                                    </div>
-                                  </div>
-                                  <KeyboardShortcuts
-                                    open={shortcuts.open}
-                                    origin={shortcuts.origin}
-                                    onClose={() =>
-                                      setShortcuts({
-                                        ...shortcuts,
-                                        open: false,
-                                      })
-                                    }
-                                    onClosed={() =>
-                                      setShortcuts((state) =>
-                                        state.open ? state : { open: false },
-                                      )
-                                    }
-                                    commands={table}
-                                    platform={platform}
-                                  />
-                                  {about && (
-                                    <AboutDialog
-                                      open={aboutOpen.open}
-                                      origin={aboutOpen.origin}
-                                      onClose={() =>
-                                        setAboutOpen({
-                                          ...aboutOpen,
-                                          open: false,
-                                        })
-                                      }
-                                      onClosed={() =>
-                                        setAboutOpen((state) =>
-                                          state.open ? state : { open: false },
-                                        )
-                                      }
-                                      read={about}
-                                      notices={ports.app.notices}
-                                      onOpenLink={ports.app.openLink}
-                                      engine={
-                                        ports.engines.protocol === undefined
-                                          ? undefined
-                                          : {
-                                              version: ports.engines.version,
-                                              protocol: ports.engines.protocol,
-                                            }
-                                      }
-                                    />
-                                  )}
-                                  {untitled.dialog}
-                                  {onCreateProject && (
-                                    <NameDialog
-                                      open={newProjectOpen}
-                                      onOpenChange={setNewProjectOpen}
-                                      title="New project"
-                                      action="Create"
-                                      onSubmit={onCreateProject}
-                                    />
-                                  )}
-                                  {folderPicker && (
-                                    <FolderPicker
-                                      engine={nameOfEngine(
-                                        folderPicker.group.engine,
-                                      )}
-                                      source={folderPicker.source}
-                                      offline={
-                                        folderPicker.group.current &&
-                                        ports.connection.reconnecting
-                                      }
-                                      platform={platform}
-                                      onClose={() => setFolderPicker(undefined)}
-                                      onOpen={(path, picked) =>
-                                        showFolder(
-                                          folderPicker.group,
-                                          path,
-                                          picked,
-                                        )
-                                      }
-                                      onCreate={
-                                        workspaceList?.create
-                                          ? () => {
-                                              setFolderPicker(undefined)
-                                              setNewWorkspace({
-                                                group: folderPicker.group,
-                                                open: true,
-                                              })
-                                            }
-                                          : undefined
-                                      }
-                                      onError={(error) =>
-                                        reportError('Workspace', error)
-                                      }
-                                    />
-                                  )}
-                                  <NewWorkspaceDialog
-                                    list={workspaceList}
-                                    request={newWorkspace}
-                                    onOpenChange={(open) =>
-                                      setNewWorkspace(
-                                        (last) => last && { ...last, open },
-                                      )
-                                    }
-                                    engineName={nameOfEngine}
-                                    confirm={() => guard.confirmAll()}
-                                  />
-                                  <CommandPalette
-                                    key={workspace?.key}
-                                    source={shownPalette}
-                                    onClose={() => setPalette(undefined)}
-                                  />
-                                </TooltipProvider>
-                                <RemoveProjectDialog
-                                  repository={removal}
-                                  onCancel={() => setRemoval(undefined)}
-                                  onChoose={(repository, choice) =>
-                                    void remove(repository, choice)
-                                  }
-                                />
-                                <CloseDialog
-                                  request={closeRequest}
-                                  onDone={() => setCloseRequest(undefined)}
-                                />
-                                <OutsideFileDialog
-                                  path={outside?.path}
-                                  onOpen={openAsked}
-                                  onCancel={() => setOutside(undefined)}
-                                />
-                                {ports.files.drops && (
-                                  <FileDrop
-                                    source={ports.files.drops}
-                                    context={{
-                                      local,
-                                      worktrees,
-                                      workspace: workspace !== undefined,
-                                      platform,
-                                    }}
-                                    onOpenFiles={(files, at) =>
-                                      openTab((api) => {
-                                        // The files open in the group under the drop.
-                                        api.groups
-                                          .find((group) =>
-                                            group.element.contains(at),
-                                          )
-                                          ?.api.setActive()
-                                        for (const { worktree, path } of files)
-                                          openFile(api, worktree, path)
-                                      })
-                                    }
-                                    onOpenFolder={onOpenPath}
-                                    onAddFolder={onAddFolder}
-                                    onCopied={(worktree) =>
-                                      void queryCache.invalidateQueries({
-                                        predicate: ({ queryKey }) =>
-                                          inExplorer(
-                                            engine,
-                                            worktree,
-                                            queryKey,
-                                          ),
-                                      })
-                                    }
-                                    onNotice={reportDrop}
-                                  />
-                                )}
-                              </EditorDocuments.Provider>
-                            </TabActions.Provider>
-                          </PanelNoticesContext.Provider>
-                        </CloseGuardContext.Provider>
-                      </ChangesContext.Provider>
-                    </JournalContext.Provider>
-                  </PanelState>
-                </SettingsPorts>
-              </AgentPorts>
-            </TerminalPorts>
-          </FilePorts>
-        </WorkspacePorts>
-      </EnginePorts>
-    </AppPorts>
+    <WorkbenchProviders
+      ports={{ ...ports, files: panelFiles, agents: panelAgents }}
+      panelState={panelState}
+      journal={workspace ? journal : undefined}
+      guard={guard}
+      panelNotices={panelNotices}
+      tabActions={tabActions}
+      editorDocuments={editorDocuments}
+    >
+      <TooltipProvider delay={600}>
+        <EditMenu platform={platform} />
+        <WorkbenchLayout
+          root={root}
+          platform={platform}
+          inert={removing || update.installing}
+          onFocus={(event) => {
+            setRecording(!!event.target.closest('[data-record-key]'))
+            setTerminalFocused(event.target.closest('[data-terminal]') !== null)
+            setEditorFocused(event.target.closest('.cm-editor') !== null)
+          }}
+          onBlur={(event) => {
+            setRecording(false)
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              setTerminalFocused(false)
+              setEditorFocused(false)
+            }
+          }}
+          activityBar={
+            <ActivityBar
+              platform={platform}
+              showLogo={!windowButtons}
+              activities={views.map((activity) => ({
+                ...activity,
+                shortcut: shortcutOf('show-' + activity.id, platform, hotkeys),
+              }))}
+              activeId={view}
+              open={sideBarOpen}
+              onSelect={(id) => selectView(id as typeof view)}
+              onNavigate={(id) => showView(id as typeof view)}
+              panelId={sideBarId}
+              footer={
+                onOpenSettings && (
+                  <ActivityAction
+                    platform={platform}
+                    label="Settings"
+                    notice={pluginStatus.summary}
+                    icon={Settings}
+                    shortcut={hotkeys?.settings ?? 'mod+,'}
+                    onClick={action('settings')}
+                  />
+                )
+              }
+            />
+          }
+          drawer={sideBarDrawer}
+          narrow={narrow}
+          sideBarPanel={sideBarPanel}
+          onSideBarOpen={setSideBarOpen}
+          sideBar={sideBar}
+          titleBar={
+            <TitleBar
+              platform={platform}
+              context={context}
+              windowControls={windowControls}
+              besideWindowButtons={windowButtons && !docked}
+              menuBar={docked ? undefined : menuBar}
+            />
+          }
+          editorArea={
+            <PagerContext value={pager}>
+              <PageActions.Provider value={pageActions}>
+                <EditorArea
+                  busy={!!ports.connection.switching}
+                  components={panelComponents}
+                  onReady={onEditorReady}
+                  onNewTab={(group) => {
+                    if (editor.current) openUntitled(editor.current, group)
+                  }}
+                />
+              </PageActions.Provider>
+            </PagerContext>
+          }
+          statusBar={
+            <StatusBar
+              history={history}
+              notice={chordNotice ?? notice}
+              start={statusBar.start.map(withStatusIcon)}
+              end={statusBar.end.map(withStatusIcon)}
+            />
+          }
+        />
+        <KeyboardShortcuts
+          open={shortcuts.open}
+          origin={shortcuts.origin}
+          onClose={() =>
+            setShortcuts({
+              ...shortcuts,
+              open: false,
+            })
+          }
+          onClosed={() =>
+            setShortcuts((state) => (state.open ? state : { open: false }))
+          }
+          commands={table}
+          platform={platform}
+        />
+        {about && (
+          <AboutDialog
+            open={aboutOpen.open}
+            origin={aboutOpen.origin}
+            onClose={() =>
+              setAboutOpen({
+                ...aboutOpen,
+                open: false,
+              })
+            }
+            onClosed={() =>
+              setAboutOpen((state) => (state.open ? state : { open: false }))
+            }
+            read={about}
+            notices={ports.app.notices}
+            onOpenLink={ports.app.openLink}
+            engine={
+              ports.engines.protocol === undefined
+                ? undefined
+                : {
+                    version: ports.engines.version,
+                    protocol: ports.engines.protocol,
+                  }
+            }
+          />
+        )}
+        {untitled.dialog}
+        {onCreateProject && (
+          <NameDialog
+            open={newProjectOpen}
+            onOpenChange={setNewProjectOpen}
+            title="New project"
+            action="Create"
+            onSubmit={onCreateProject}
+          />
+        )}
+        {folderPicker && (
+          <FolderPicker
+            engine={nameOfEngine(folderPicker.group.engine)}
+            source={folderPicker.source}
+            offline={
+              folderPicker.group.current && ports.connection.reconnecting
+            }
+            platform={platform}
+            onClose={() => setFolderPicker(undefined)}
+            onOpen={(path, picked) =>
+              showFolder(folderPicker.group, path, picked)
+            }
+            onCreate={
+              workspaceList?.create
+                ? () => {
+                    setFolderPicker(undefined)
+                    setNewWorkspace({
+                      group: folderPicker.group,
+                      open: true,
+                    })
+                  }
+                : undefined
+            }
+            onError={(error) => reportError('Workspace', error)}
+          />
+        )}
+        <NewWorkspaceDialog
+          list={workspaceList}
+          request={newWorkspace}
+          onOpenChange={(open) =>
+            setNewWorkspace((last) => last && { ...last, open })
+          }
+          engineName={nameOfEngine}
+          confirm={() => guard.confirmAll()}
+        />
+        <CommandPalette
+          key={workspace?.key}
+          source={shownPalette}
+          onClose={() => setPalette(undefined)}
+        />
+      </TooltipProvider>
+      <RemoveProjectDialog
+        repository={removal}
+        onCancel={() => setRemoval(undefined)}
+        onChoose={(repository, choice) => void remove(repository, choice)}
+      />
+      <CloseDialog
+        request={closeRequest}
+        onDone={() => setCloseRequest(undefined)}
+      />
+      <OutsideFileDialog
+        path={outside?.path}
+        onOpen={openAsked}
+        onCancel={() => setOutside(undefined)}
+      />
+      {ports.files.drops && (
+        <FileDrop
+          source={ports.files.drops}
+          context={{
+            local,
+            worktrees,
+            workspace: workspace !== undefined,
+            platform,
+          }}
+          onOpenFiles={(files, at) =>
+            openTab((api) => {
+              // The files open in the group under the drop.
+              api.groups
+                .find((group) => group.element.contains(at))
+                ?.api.setActive()
+              for (const { worktree, path } of files)
+                openFile(api, worktree, path)
+            })
+          }
+          onOpenFolder={onOpenPath}
+          onAddFolder={onAddFolder}
+          onCopied={(worktree) =>
+            void queryCache.invalidateQueries({
+              predicate: ({ queryKey }) =>
+                inExplorer(engine, worktree, queryKey),
+            })
+          }
+          onNotice={reportDrop}
+        />
+      )}
+    </WorkbenchProviders>
   )
 }
 
