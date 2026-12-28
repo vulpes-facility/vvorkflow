@@ -153,6 +153,7 @@ async fn request(
     if let Request::SaveWorkspaceState(save) = &mut request {
         save.drafts = Some(u32::try_from(drafts::unsaved(&save.state)).unwrap_or(u32::MAX));
     }
+    let resuming = matches!(request, Request::ResumeWorkspace(_));
     let refresh = matches!(request, Request::Hello(_) | Request::CreateSession(_));
     let observation = match base::Observation::of(&request) {
         Some(kind) => views.base.version().await.map(|at| (at, kind)),
@@ -165,6 +166,9 @@ async fn request(
     } else {
         router.request(request).await?
     };
+    if resuming && !Arc::ptr_eq(&router, &views.router(window.label())?) {
+        return Err(EngineError::unavailable("The window changed engines."));
+    }
     if let Some((at, kind)) = observation
         && views
             .router(window.label())

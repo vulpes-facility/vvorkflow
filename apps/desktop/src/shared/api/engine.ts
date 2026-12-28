@@ -188,6 +188,15 @@ export type TerminalPixels = NonNullable<
 >
 export type TerminalProfile = z.infer<typeof types.terminal_profile>
 export type Workspace = z.infer<typeof types.workspace>
+export type ResumeTarget =
+  | { kind: 'last' }
+  | {
+      kind: 'path'
+      path: string
+      approve?: boolean
+      pickedFolderVersion?: string
+    }
+export type Resumed = z.infer<typeof types.resumed>
 export type WorkspaceSettings = z.infer<typeof types.workspace_settings>
 export type RecentWorkspace = z.infer<typeof types.recent_workspace>
 export type EngineEvent = z.infer<typeof types.event>
@@ -1381,6 +1390,30 @@ export function openWorkspace(
     ...(approve && { approve }),
     ...(pickedFolderVersion !== undefined && { pickedFolderVersion }),
   })
+}
+
+// The generated schema cannot check the correspondence between the target,
+// the ordered projects and their results.
+export async function resumeWorkspace(target: ResumeTarget): Promise<Resumed> {
+  const result = await request('workspace.resume', { target })
+  const { opened } = result
+  const projects = opened?.projects
+  if (
+    opened === undefined ||
+    (!opened && target.kind === 'path') ||
+    (projects &&
+      ('entries' in projects
+        ? projects.entries.length !== opened.workspace.projects.length ||
+          projects.entries.some(
+            (entry) => 'deferred' in entry && !entry.deferred,
+          )
+        : !projects.deferred))
+  )
+    throw new EngineRequestError(
+      'invalidResponse',
+      'Invalid workspace resume result.',
+    )
+  return result
 }
 
 export function watchWorkspace(path: string): Promise<Workspace> {

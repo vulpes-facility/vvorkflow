@@ -126,6 +126,14 @@ export class FakeEngine {
     }
   }
 
+  private repository(path: string) {
+    return {
+      git: false,
+      name: name(path),
+      worktrees: [{ path, current: true }],
+    }
+  }
+
   private workspace(path: string) {
     const file = this.files.get(path)
     return {
@@ -176,13 +184,20 @@ export class FakeEngine {
           name: name(path),
           git: false,
         }))
-      case 'folder.open': {
-        const path = String(params.path)
-        return {
-          git: false,
-          name: name(path),
-          worktrees: [{ path, current: true }],
-        }
+      case 'folder.open':
+        return this.repository(String(params.path))
+      case 'workspace.resume': {
+        const target = params.target as
+          { kind: 'last' } | { kind: 'path'; path: string }
+        const key = target.kind === 'last' ? this.recent[0] : target.path
+        const sessions = { value: [...this.sessions] }
+        if (!key) return { opened: null, sessions }
+        this.visit(key)
+        const workspace = this.workspace(key)
+        const entries = workspace.projects.map((path) => ({
+          value: this.repository(path),
+        }))
+        return { opened: { workspace, projects: { entries } }, sessions }
       }
       case 'directory.list':
       case 'git.status':
@@ -270,6 +285,11 @@ export class FakeEngine {
         const answer = this.request(method, params)
         // A refusal waits for the hold too, with no unhandled rejection.
         answer.catch(() => {})
+        if (
+          method === 'workspace.resume' &&
+          (params.target as { kind: string }).kind === 'last'
+        )
+          await this.holds.get('resume.last')
         await this.holds.get(method)
         try {
           return await answer

@@ -1,4 +1,9 @@
-import type { Repository, SessionInfo, Workspace } from '@/shared/api'
+import type {
+  Repository,
+  ResumeTarget,
+  SessionInfo,
+  Workspace,
+} from '@/shared/api'
 import { SwitchProgress, type Switching } from './switch-progress'
 import { continuedKeys } from './terminal-owner'
 import type { WorkspaceTabs } from './workspace-tabs'
@@ -19,8 +24,30 @@ export interface Shown {
   detached?: string[]
 }
 
+/**
+ * The live state of one visit. The switch can inspect it before it owns
+ * the workspace, but only install it while it owns the final claim.
+ */
+export interface Visit {
+  workspace?: Workspace
+  current: () => boolean
+  projects: () => Promise<(Repository | undefined)[]>
+  sessions: () => readonly SessionInfo[] | undefined
+  install: () => void
+  close: () => void
+  retrySessions?: () => Promise<readonly SessionInfo[] | undefined>
+}
+
+export type ResumePort = (
+  target: ResumeTarget,
+  current: () => boolean,
+) => Promise<Visit | undefined>
+
 /** What a switch needs from the engine, the app core and the page. */
 export interface SwitchSteps {
+  resume: ResumePort
+  /** A late session list can add owners without replaying the saved tabs. */
+  continued: (key: string, from: string[]) => void
   /** Opens a project of the workspace, or gives none when it does not open. */
   open: (project: string) => Promise<Repository | undefined>
   /** The saved tabs whose files are still in the worktrees `roots`. */
@@ -178,6 +205,32 @@ export class WorkspaceSwitch {
     return () => request === this.generation && key === this.selected
   }
 
+  /** A path or the last accessible workspace, including an empty Welcome. */
+  async resume(target: ResumeTarget, request: number): Promise<boolean> {
+    const current = () => this.isCurrent(request)
+    let visit: Visit | undefined
+    try {
+      visit = await this.steps.resume(target, current)
+      if (!visit || !current() || !visit.current()) return false
+      const { workspace, retrySessions } = visit
+      if (!workspace) {
+        visit.install()
+        if (retrySessions) void retrySessions().catch(() => {})
+        return true
+      }
+      return await this.show(workspace, false, request, undefined, visit)
+    } finally {
+      visit?.close()
+      this.end(request)
+    }
+  }
+
+  /** The window went away, including any switch still waiting on the engine. */
+  dispose(): void {
+    this.next()
+    this.close()
+  }
+
   /**
    * Shows `workspace` for `request`: it takes the tabs of the window when it
    * `continues` the last workspace.
@@ -189,8 +242,10 @@ export class WorkspaceSwitch {
     continues: boolean,
     request: number,
     detached?: string[],
+    visit?: Visit,
   ): Promise<boolean> {
-    if (!this.isCurrent(request)) return false
+    const current = () => this.isCurrent(request) && (!visit || visit.current())
+    if (!current()) return false
     this.mark(request, 'read')
     const { key } = workspace
     const same = key === this.selected
@@ -198,10 +253,17 @@ export class WorkspaceSwitch {
     let committed = false
     try {
       const first = await this.claim(request, key, shown)
-      if (!first) return false
+      if (!first || !current()) return false
       this.mark(request, 'claim')
-      const opened = await this.open(workspace, continues, request, same)
-      if (!opened) return false
+      const opened = await this.open(
+        workspace,
+        continues,
+        request,
+        same,
+        current,
+        visit,
+      )
+      if (!opened || !current()) return false
       // A workspace continues the last one when it takes its tabs, and the
       // workspaces of the sessions that its saved tabs name when it opens.
       let from = first
@@ -213,10 +275,15 @@ export class WorkspaceSwitch {
             : continuedKeys(opened.state, opened.sessions, key)
         // The window keeps what it shows until it shows the new workspace.
         const owned = await this.claim(request, key, [...wanted, ...shown])
-        if (!owned || !this.isCurrent(request)) return false
+        if (!owned || !current()) return false
         kept = owned
-        from = owned.filter((each) => wanted.includes(each))
+        // An end can overtake the final claim. Release its owner with the
+        // outgoing keys instead of continuing a session that already ended.
+        const live = visit?.sessions()
+        const keep = live ? continuedKeys(opened.state, live, key) : wanted
+        from = owned.filter((each) => keep.includes(each))
       }
+      visit?.install()
       this.selected = key
       this.continued = from
       if (this.claimedBy === request) this.claimedBy = undefined
@@ -233,6 +300,13 @@ export class WorkspaceSwitch {
         this.steps.afterPaint(() => this.mark(request, 'render'))
       this.end(request)
       this.follow(workspace)
+      if (visit?.retrySessions)
+        void this.recoverSessions(
+          visit.retrySessions,
+          request,
+          key,
+          opened.state,
+        ).catch(() => {})
       // Then it lets go of the workspaces that it no longer shows.
       if (kept.length > from.length)
         await this.inOrder(() => this.take(key, from))
@@ -243,6 +317,25 @@ export class WorkspaceSwitch {
         await this.giveBack(request)
       }
     }
+  }
+
+  private async recoverSessions(
+    retry: NonNullable<Visit['retrySessions']>,
+    request: number,
+    key: string,
+    state: WorkspaceTabs | undefined,
+  ) {
+    const sessions = await retry()
+    if (!sessions || !this.isCurrent(request)) return
+    const wanted = continuedKeys(state, sessions, key)
+    if (!wanted.length) return
+    await this.inOrder(async () => {
+      if (!this.isCurrent(request) || this.selected !== key) return
+      const from = await this.take(key, [...this.continued, ...wanted])
+      if (!from) return
+      this.continued = from
+      this.steps.continued(key, from)
+    })
   }
 
   /** Stops the watch of the workspace file, when the window goes. */
@@ -264,14 +357,18 @@ export class WorkspaceSwitch {
     continues: boolean,
     request: number,
     same: boolean,
+    current: () => boolean,
+    visit?: Visit,
   ) {
     const { steps } = this
     // The projects open first, so that the Explorer has them at once, and
     // so that the engine can list the folders of the file tabs.
-    const repositories = await Promise.all(
-      workspace.projects.map((project) => steps.open(project)),
-    )
-    if (!this.isCurrent(request)) return undefined
+    const repositories = visit
+      ? await visit.projects()
+      : await Promise.all(
+          workspace.projects.map((project) => steps.open(project)),
+        )
+    if (!current()) return undefined
     const roots = new Set(
       repositories.flatMap(
         (repository) => repository?.worktrees.map((tree) => tree.path) ?? [],
@@ -279,13 +376,13 @@ export class WorkspaceSwitch {
     )
     const [state, sessions] = await Promise.all([
       continues || same ? undefined : steps.tabs(workspace.state, roots),
-      continues || same ? undefined : steps.sessions(),
+      continues || same || visit ? undefined : steps.sessions(),
     ])
-    if (!this.isCurrent(request)) return undefined
+    if (!current()) return undefined
     this.mark(request, 'open')
-    if (!(await steps.flush()) || !this.isCurrent(request)) return undefined
+    if (!(await steps.flush()) || !current()) return undefined
     this.mark(request, 'flush')
-    return { state, sessions: sessions ?? [] }
+    return { state, sessions: visit?.sessions() ?? sessions ?? [] }
   }
 
   /**

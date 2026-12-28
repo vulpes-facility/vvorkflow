@@ -461,6 +461,7 @@
         "src/pages/workbench/model/workspace-list.ts",
         "src/pages/workbench/model/workspace-switch.ts",
         "src/pages/workbench/api/engine-projects.ts",
+        "src/pages/workbench/api/engine-resume.ts",
         "src/pages/workbench/api/engine-workspace.ts",
         "src/pages/workbench/api/engine-workspaces.ts",
         "src/pages/workbench/api/workspace-edit.ts",

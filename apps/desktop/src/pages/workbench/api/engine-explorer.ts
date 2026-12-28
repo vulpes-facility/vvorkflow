@@ -94,6 +94,7 @@ export function useEngineExplorer(engine: string, projects: string[]) {
     queries: projects.map((path) => ({
       ...projectQuery(engine, path),
       staleTime: Infinity,
+      retryOnMount: false,
       enabled: tauri,
     })),
   })
