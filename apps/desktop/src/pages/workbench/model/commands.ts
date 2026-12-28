@@ -1,3 +1,5 @@
+import type { Platform } from '@/shared/lib'
+import type { ExplorerSource } from './explorer'
 /** A command of the window, as the command palette lists it. */
 export interface Command {
   id: string
@@ -77,3 +79,25 @@ export function dispatchCommand(
   command.run()
   return true
 }
+
+/** The files of Quick Open, which the palette lists and opens. */
+export interface FilePicker {
+  source: string
+  worktrees: string[]
+  list: NonNullable<ExplorerSource['searchFiles']>
+  open: (worktree: string, path: string) => void
+}
+
+/** A list of choices in the command palette, such as the language modes. */
+export interface Choices {
+  label: string
+  value: string
+  options: Choice[]
+  choose: (id: string) => void
+}
+
+/** What the command palette lists: the commands, the files, or choices. */
+export type PaletteSource =
+  | { commands: Command[]; platform: Platform }
+  | { files: FilePicker }
+  | { choices: Choices }
