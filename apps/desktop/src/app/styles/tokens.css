@@ -416,3 +416,5 @@
   --ansi-bright-cyan: var(--vv-teal-300);
   --ansi-bright-white: var(--vv-gray-0);
 }
+
+/* CI check of sharded screen tests; this branch never merges. */
