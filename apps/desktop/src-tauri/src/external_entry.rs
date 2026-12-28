@@ -9,8 +9,7 @@ use std::path::Path;
 use tauri::State;
 use tauri_plugin_opener::{open_path, reveal_item_in_dir};
 use vvorkflow_protocol::{
-    CopySource, EngineError, EntryKind, ErrorCode, Request, ResolveEntry, ResolveLoose,
-    ResolvedEntry,
+    CopySource, EngineError, EntryKind, Request, ResolveEntry, ResolveLoose, ResolvedEntry,
 };
 use vvorkflow_server::EngineClient;
 
@@ -53,13 +52,6 @@ pub(crate) enum Action {
     Reveal,
 }
 
-fn failed(message: String) -> EngineError {
-    EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message,
-    }
-}
-
 #[tauri::command]
 pub(crate) async fn open_external_entry(
     window: tauri::Window,
@@ -74,7 +66,7 @@ pub(crate) async fn open_external_entry(
     // Resolve the file for launch only after the panel returns.
     #[cfg(target_os = "macos")]
     let chosen = if matches!(action, Action::OpenWith) {
-        let Some(bundle) = macos::pick(&window).await.map_err(failed)? else {
+        let Some(bundle) = macos::pick(&window).await.map_err(EngineError::failed)? else {
             return Ok(());
         };
         Some(bundle)
@@ -86,8 +78,8 @@ pub(crate) async fn open_external_entry(
     if !std::sync::Arc::ptr_eq(&router, &views.router(window.label())?)
         || workspace != views.workspace(window.label())
     {
-        return Err(failed(
-            "The workspace changed before the file opened.".into(),
+        return Err(EngineError::failed(
+            "The workspace changed before the file opened.",
         ));
     }
     let opener = SystemOpener {
@@ -109,17 +101,15 @@ async fn remote_copy(
     action: &Action,
 ) -> Result<ResolvedEntry, EngineError> {
     if matches!(action, Action::Reveal) {
-        return Err(EngineError {
-            code: ErrorCode::PermissionDenied,
-            message: "Only local files and folders show in the file manager of this computer."
-                .to_owned(),
-        });
+        return Err(EngineError::denied(
+            "Only local files and folders show in the file manager of this computer.",
+        ));
     }
     let copied = copies.copy(client, wanted).await?;
     let path = copied
         .path
         .to_str()
-        .ok_or_else(|| failed("The folder of the copies is not UTF-8.".to_owned()))?;
+        .ok_or_else(|| EngineError::failed("The folder of the copies is not UTF-8."))?;
     Ok(ResolvedEntry {
         path: path.to_owned(),
         kind: EntryKind::File,
@@ -136,7 +126,7 @@ async fn resolve(
 ) -> Result<ResolvedEntry, EngineError> {
     if !router.is_local() {
         let wanted = Wanted {
-            device: device.ok_or_else(|| failed("The window has no engine.".to_owned()))?,
+            device: device.ok_or_else(|| EngineError::failed("The window has no engine."))?,
             workspace: workspace.unwrap_or_default(),
             source: copy_source(entry),
         };
@@ -148,7 +138,7 @@ async fn resolve(
     };
     let value = router.request(request).await?;
     let resolved: ResolvedEntry = serde_json::from_value(value).map_err(|err| {
-        failed(format!(
+        EngineError::failed(format!(
             "The engine did not return a file or folder: {err}."
         ))
     })?;
@@ -170,7 +160,7 @@ pub(crate) async fn external_entry_apps(
         let probe = copies.probe(&router, &copy_source(entry)).await?;
         return crate::blocking::run(move || {
             let opener = SystemOpener { chosen: None };
-            probe.with_empty_file(|path| opener.apps(Some(path)).map_err(failed))
+            probe.with_empty_file(|path| opener.apps(Some(path)).map_err(EngineError::failed))
         })
         .await?;
     }
@@ -204,8 +194,8 @@ fn list_apps(opener: &impl Opener, entry: Option<&ResolvedEntry>) -> Result<Vec<
     let path = path
         .map(vvorkflow_engine::paths::for_shell)
         .transpose()
-        .map_err(|limit| failed(limit.to_string()))?;
-    opener.apps(path.as_deref()).map_err(failed)
+        .map_err(|limit| EngineError::failed(limit.to_string()))?;
+    opener.apps(path.as_deref()).map_err(EngineError::failed)
 }
 
 /// The class of a file on the engine of the window, by its name, first bytes
@@ -292,13 +282,10 @@ impl Opener for SystemOpener {
 fn validate(entry: &ResolvedEntry, file_only: bool) -> Result<&Path, EngineError> {
     let path = Path::new(&entry.path);
     if !path.is_absolute() || (file_only && entry.kind != EntryKind::File) {
-        return Err(EngineError {
-            code: ErrorCode::InvalidArgument,
-            message: format!(
-                "Cannot open {} with this action.",
-                vvorkflow_engine::paths::shown(&entry.path)
-            ),
-        });
+        return Err(EngineError::invalid(format!(
+            "Cannot open {} with this action.",
+            vvorkflow_engine::paths::shown(&entry.path)
+        )));
     }
     Ok(path)
 }
@@ -308,7 +295,7 @@ fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<()
     // A path with no plain form shows as it is: the plain text would name
     // another entry.
     let path = vvorkflow_engine::paths::for_shell(path)
-        .map_err(|limit| failed(format!("Cannot open {}: {limit}.", entry.path)))?;
+        .map_err(|limit| EngineError::failed(format!("Cannot open {}: {limit}.", entry.path)))?;
     match action {
         Action::Open => opener.open(&path),
         Action::OpenWith => opener.open_with(&path, None),
@@ -316,7 +303,7 @@ fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<()
         Action::Reveal => opener.reveal(&path),
     }
     .map_err(|err| {
-        failed(format!(
+        EngineError::failed(format!(
             "The system could not open {}: {err}.",
             path.display()
         ))
@@ -388,6 +375,7 @@ fn open_with(_window: &tauri::Window, _path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use vvorkflow_protocol::ErrorCode;
 
     /// The calls of the actions, in place of the apps of the system, with
     /// the path that each one gets.

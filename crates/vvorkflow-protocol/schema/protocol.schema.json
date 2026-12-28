@@ -117,6 +117,103 @@
         "efforts"
       ]
     },
+    "agent_commands": {
+      "description": "The [`AgentCommand`] of each agent program of an engine, or none for the\nprogram that the engine finds with no arguments.",
+      "type": "object",
+      "properties": {
+        "agy": {
+          "description": "The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, \"Agents\").\nAn empty program is the program that the engine finds.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "args": {
+              "description": "The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "program": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "program",
+            "args"
+          ]
+        },
+        "claude": {
+          "description": "The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, \"Agents\").\nAn empty program is the program that the engine finds.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "args": {
+              "description": "The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "program": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "program",
+            "args"
+          ]
+        },
+        "codex": {
+          "description": "The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, \"Agents\").\nAn empty program is the program that the engine finds.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "args": {
+              "description": "The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "program": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "program",
+            "args"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "agent_launch_policy": {
       "description": "What the owner lets agents launch through `vv ide`\n(`docs/architecture/limits.md`). Each field has a default, so the policy\nof an engine without a file is off.",
       "type": "object",
@@ -7140,6 +7237,117 @@
           ]
         },
         {
+          "description": "Replaces the [`AgentCommands`] that the engine runs for `vv ide\nlaunch` and for the catalog. Answers [`Done`]. Since protocol 21.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "agent.setCommands"
+            },
+            "params": {
+              "description": "The [`AgentCommand`] of each agent program of an engine, or none for the\nprogram that the engine finds with no arguments.",
+              "type": "object",
+              "properties": {
+                "agy": {
+                  "description": "The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, \"Agents\").\nAn empty program is the program that the engine finds.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "args": {
+                      "description": "The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    },
+                    "program": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "program",
+                    "args"
+                  ]
+                },
+                "claude": {
+                  "description": "The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, \"Agents\").\nAn empty program is the program that the engine finds.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "args": {
+                      "description": "The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    },
+                    "program": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "program",
+                    "args"
+                  ]
+                },
+                "codex": {
+                  "description": "The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, \"Agents\").\nAn empty program is the program that the engine finds.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "args": {
+                      "description": "The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    },
+                    "program": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "program",
+                    "args"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Answers each [`AgentCatalog`], and sends `agent.catalogChanged` once\nafter its next change. Since protocol 15.",
           "type": "object",
           "properties": {
@@ -8171,6 +8379,7 @@
     "read_launch_policy",
     "agent_launch_policy",
     "launch_policy_saved",
+    "agent_commands",
     "read_agent_catalog",
     "agent_catalog",
     "watch_ide",

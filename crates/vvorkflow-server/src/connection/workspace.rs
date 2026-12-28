@@ -1,15 +1,16 @@
 //! The requests of the workspaces and the watches of their worktrees.
 
 use std::sync::Arc;
+use vvorkflow_protocol::locks;
 
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{
-    Done, EngineError, ErrorCode, ForgetWorkspace, OpenWorkspace, Request, Response, WorktreeRef,
+    Done, EngineError, ForgetWorkspace, OpenWorkspace, Request, Response, WorktreeRef,
     WriteWorkspace,
 };
 
 use super::dispatch::{Handled, Reader};
-use super::{admitted, engine, refusal, stopped};
+use super::{admitted, engine, stopped};
 
 /// The key and the version of the workspace that the connection opened
 /// last: earlier protocol 12 clients do not echo the version they opened.
@@ -72,7 +73,7 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: WorkspaceWork
                         .while_open(|| engine.watch_worktree(&target.worktree, client, wake))
                         .unwrap_or_else(|| {
                             let message = "The connection ended.".to_owned();
-                            Err(refusal(ErrorCode::FailedPrecondition, message))
+                            Err(EngineError::failed(message))
                         })
                         .map(|()| Response::Done(Done {}))
                 })
@@ -84,9 +85,7 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: WorkspaceWork
             let changed = Arc::clone(&reader.workspace_changed);
             reader.on_worker(id, move || {
                 admitted(&engine, admission, || {
-                    workspace
-                        .lock()
-                        .unwrap()
+                    locks::lock(&workspace)
                         .read(&engine, target, remote.is_some(), move || {
                             changed.notify_one()
                         })
@@ -127,7 +126,7 @@ fn remembered(
     let attached = reader.attached;
     let (remote, admission, grant) = (attached.remote, attached.admission, attached.grant());
     reader.on_worker(id, move || {
-        let mut last = last_open.lock().unwrap();
+        let mut last = locks::lock(&last_open);
         let request = request(&last);
         let response = engine::answer(&engine, request, remote, admission, &grant)?;
         if let Response::Workspace(current) = &response {
@@ -169,7 +168,7 @@ async fn forget_workspace(
         }))
         .await?;
     }
-    let refused = |message: &str| Err(refusal(ErrorCode::FailedPrecondition, message.into()));
+    let refused = |message: &str| Err(EngineError::failed(message));
     if ide.watched(&forget.key) {
         return refused("A workbench shows this workspace.");
     }

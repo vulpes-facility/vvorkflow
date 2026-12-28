@@ -121,7 +121,9 @@ Each new field is optional, so the primary reads the sessions of an earlier engi
    The checks are the limits of the policy, and, for an approved agent profile of a policy that is on, a model or an effort that the arguments of the owner set too ([IDE actions of agents](workbench.md#ide-actions-of-agents), rule 6).\
    A failed write of the file is an error, not a problem.
 2. `agent.catalog` answers the models and the efforts of each agent program: the last good read, and the error of the last read, if it failed.\
-   With `{"refresh": true}`, the engine reads the programs again before it answers.
+   With `{"refresh": true}`, the engine reads the programs again before it answers.\
+   From protocol 21, `agent.setCommands` replaces the program and the arguments of each agent program that the engine runs for a launch and for the catalog (`AgentCommands`), and answers `done` ([IDE actions of agents](workbench.md#ide-actions-of-agents), rule 6).\
+   An agent program with no command is the program that the engine finds, with no arguments.
 3. A read of the policy or of the catalog arms one `agent.launchPolicyChanged` or `agent.catalogChanged` event for that connection, as `mail.read` arms `mail.changed`.\
    The engine sends the event once after the next change, with no data, and sends no other one until the client reads again.
 4. `ide.watch` is a lasting subscription: it sends the IDE events of one workspace to the connection until it ends.\

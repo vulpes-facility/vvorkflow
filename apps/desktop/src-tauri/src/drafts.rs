@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use vvorkflow_protocol::{EngineError, ErrorCode, Request, SaveWorkspaceState};
+use vvorkflow_protocol::{EngineError, Request, SaveWorkspaceState};
 
 #[derive(Clone)]
 pub struct Drafts {
@@ -44,11 +44,9 @@ pub fn unsaved(state: &Value) -> usize {
         .count()
 }
 
-fn failed(error: impl std::fmt::Display) -> EngineError {
-    EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message: format!("Cannot use the local workspace backup. {error}"),
-    }
+/// A backup that the app cannot read or write.
+fn unusable(error: impl std::fmt::Display) -> EngineError {
+    EngineError::failed(format!("Cannot use the local workspace backup. {error}"))
 }
 
 impl Drafts {
@@ -96,15 +94,12 @@ impl Drafts {
     }
 
     fn save(&self, backup: SaveWorkspaceState) -> Result<Value, EngineError> {
-        let bytes = serde_json::to_vec(&backup).map_err(failed)?;
+        let bytes = serde_json::to_vec(&backup).map_err(unusable)?;
         if bytes.len() > 16 * 1024 * 1024 {
-            return Err(EngineError {
-                code: ErrorCode::TooLarge,
-                message: "Workspace backup exceeds 16 MiB.".into(),
-            });
+            return Err(EngineError::too_large("Workspace backup exceeds 16 MiB."));
         }
-        std::fs::create_dir_all(&self.folder).map_err(failed)?;
-        vvorkflow_server::atomic_file::write(&self.path(&backup.key), &bytes).map_err(failed)?;
+        std::fs::create_dir_all(&self.folder).map_err(unusable)?;
+        vvorkflow_server::atomic_file::write(&self.path(&backup.key), &bytes).map_err(unusable)?;
         self.counts
             .lock()
             .insert((self.device.clone(), backup.key), unsaved(&backup.state));
@@ -114,17 +109,17 @@ impl Drafts {
     fn restore(&self, mut workspace: Value) -> Result<Value, EngineError> {
         let key = workspace["key"]
             .as_str()
-            .ok_or_else(|| failed("Missing workspace key."))?;
+            .ok_or_else(|| unusable("Missing workspace key."))?;
         workspace["state"] = match std::fs::read(self.path(key)) {
             Ok(bytes) => {
-                let saved: SaveWorkspaceState = serde_json::from_slice(&bytes).map_err(failed)?;
+                let saved: SaveWorkspaceState = serde_json::from_slice(&bytes).map_err(unusable)?;
                 if saved.key != key {
-                    return Err(failed("The workspace key changed."));
+                    return Err(unusable("The workspace key changed."));
                 }
                 saved.state
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Null,
-            Err(e) => return Err(failed(e)),
+            Err(e) => return Err(unusable(e)),
         };
         Ok(workspace)
     }
@@ -132,17 +127,17 @@ impl Drafts {
     /// The backups of this device: each file whose name comes from this
     /// device and the key in the file. A file that does not decode belongs
     /// to no device that the app can name, so it stays.
-    fn backups(&self) -> Result<Vec<(PathBuf, Value)>, String> {
+    fn backups(&self) -> Result<Vec<(PathBuf, Value)>, EngineError> {
+        let unreadable =
+            |e: std::io::Error| EngineError::failed(format!("Cannot read the local backups. {e}"));
         let entries = match std::fs::read_dir(&self.folder) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(format!("Cannot read the local backups. {e}")),
+            Err(e) => return Err(unreadable(e)),
         };
         let mut found = Vec::new();
         for entry in entries {
-            let path = entry
-                .map_err(|e| format!("Cannot read the local backups. {e}"))?
-                .path();
+            let path = entry.map_err(unreadable)?.path();
             if path.extension().is_none_or(|extension| extension != "json") {
                 continue;
             }
@@ -160,7 +155,7 @@ impl Drafts {
 
     /// The unsaved drafts in the backups of this device, for the question
     /// before its removal. Deletes nothing.
-    pub fn count(&self) -> Result<usize, String> {
+    pub fn count(&self) -> Result<usize, EngineError> {
         Ok(self
             .backups()?
             .iter()
@@ -171,11 +166,12 @@ impl Drafts {
     /// Removes a device, a remote engine or a PC, with its local data: the
     /// backups first, and then the device and its other data with `remove`.
     /// So no backup stays without its device. When a backup does not go, the
-    /// device stays, and the error tells how many backups are left.
-    pub async fn forget<T, F: Future<Output = Result<T, String>>>(
+    /// device stays, and the error tells how many backups are left
+    /// (`failedPrecondition`).
+    pub async fn forget<T, F: Future<Output = Result<T, EngineError>>>(
         self,
         remove: impl FnOnce() -> F,
-    ) -> Result<T, String> {
+    ) -> Result<T, EngineError> {
         let counts = Arc::clone(&self.counts);
         let device = self.device.clone();
         crate::blocking::run(move || {
@@ -194,13 +190,12 @@ impl Drafts {
             counts.lock().retain(|(owner, _), _| *owner != device);
             match problem {
                 None => Ok(()),
-                Some(e) => Err(format!(
+                Some(e) => Err(EngineError::failed(format!(
                     "Cannot delete {left} of {total} local backups. The connection stays, so try again. {e}"
-                )),
+                ))),
             }
         })
-        .await
-        .map_err(|e| e.message)??;
+        .await??;
         remove().await
     }
 
@@ -235,10 +230,7 @@ impl Drafts {
                 let (this, key) = (self.clone(), forget.key.clone());
                 let drafts = crate::blocking::run(move || this.drafts_in(&key)).await?;
                 if drafts > 0 {
-                    return Err(EngineError {
-                        code: ErrorCode::FailedPrecondition,
-                        message: "This workspace has unsaved edits.".into(),
-                    });
+                    return Err(EngineError::failed("This workspace has unsaved edits."));
                 }
                 send(request).await
             }
@@ -251,6 +243,7 @@ impl Drafts {
 mod tests {
     use super::*;
     use serde_json::json;
+    use vvorkflow_protocol::ErrorCode;
     #[tokio::test]
     async fn offline_drafts_do_not_overwrite_the_host_or_another_device() {
         let temp = tempfile::tempdir().unwrap();
@@ -436,8 +429,11 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         }
+        assert_eq!(failure.code, ErrorCode::FailedPrecondition);
         assert!(
-            failure.starts_with("Cannot delete 1 of 1 local backups."),
+            failure
+                .message
+                .starts_with("Cannot delete 1 of 1 local backups."),
             "{failure}"
         );
         assert!(path.exists());

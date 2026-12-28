@@ -344,8 +344,12 @@ export function phoneIPC(
     }
     if (command === 'pc_check_copy' || command === 'pc_open_copy') {
       const { target } = args as { target: { path: string } }
+      // The refusal of the app core, as the classifier of the copies gives it.
       if (target.path === 'src/worker.ts')
-        throw new Error('Programs from another computer do not open here')
+        throw {
+          code: 'failedPrecondition',
+          message: 'Programs from another computer do not open here.',
+        }
       if (command === 'pc_open_copy' && target.path === 'LICENSE') {
         const { attempt } = args as { attempt: string }
         return new Promise<void>((finish) => {

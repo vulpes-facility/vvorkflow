@@ -4,7 +4,7 @@ use crate::pc_transfers::Transfers;
 use crate::remote_copies::{RemoteCopies, Wanted};
 use std::sync::Arc;
 use tauri::State;
-use vvorkflow_protocol::CopySource;
+use vvorkflow_protocol::{CopySource, EngineError};
 
 use super::{Computers, Network};
 
@@ -39,16 +39,13 @@ pub(super) async fn pc_check_copy(
     copies: State<'_, RemoteCopies>,
     pcs: State<'_, Computers>,
     target: Target,
-) -> Result<(), String> {
+) -> Result<(), EngineError> {
     let client = pcs.copy_client(&target.id)?;
-    let probe = copies
-        .probe(&client, &target.wanted().source)
-        .await
-        .map_err(|e| e.message)?;
-    if let Some(error) = probe.refusal {
-        return Err(error.message);
+    let probe = copies.probe(&client, &target.wanted().source).await?;
+    match probe.refusal {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 #[tauri::command]
@@ -59,16 +56,14 @@ pub(super) async fn pc_open_copy(
     transfers: State<'_, Transfers>,
     target: Target,
     attempt: String,
-) -> Result<(), String> {
+) -> Result<(), EngineError> {
     let client = pcs.copy_client(&target.id)?;
     let wanted = target.wanted();
     let copy = transfers
-        .run(attempt, async {
-            copies.copy(&client, &wanted).await.map_err(|e| e.message)
-        })
+        .run(attempt, copies.copy(&client, &wanted))
         .await?;
     if !Arc::ptr_eq(&client, &pcs.copy_client(&wanted.device)?) {
-        return Err("The PC connection changed.".into());
+        return Err(EngineError::failed("The PC connection changed."));
     }
     network
         .0
@@ -77,5 +72,5 @@ pub(super) async fn pc_open_copy(
             serde_json::json!({ "path":copy.path, "mime":copy.mime }),
         )
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| EngineError::failed(e.to_string()))
 }

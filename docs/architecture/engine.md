@@ -216,7 +216,8 @@ Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_serv
    Later installs MUST preserve an existing file and report a different value.\
    The shared template in `%E/systemd/user` runs the binary in `%h/.local/lib/vvorkflow/%i`.
    A package uses an override for its instance that selects `/usr/lib/vvorkflow/%i`.\
-   The unit clears the explicit listener variables and starts the engine with `--service --app-settings` and the desktop settings path.
+   The unit clears the explicit listener variables and starts the engine with `--service --app-settings` and the desktop settings path.\
+   The engine keeps its own files in the folder of that path, such as `listener.json`, `agent-launch.json` and `agent-commands.json` ([Limits](limits.md#agent-launches)), and reads no settings of the app in it.
    Exit 73 means another process holds the endpoint.
    Exit 78 means the launch settings need correction.
    Neither exit starts a restart loop.

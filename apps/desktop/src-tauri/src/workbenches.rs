@@ -8,7 +8,7 @@ mod drops;
 use super::{
     EngineState, MAIN_WEBVIEW, access,
     base::{BaseEngine, Layout},
-    browser_error, engine_client,
+    engine_client,
     engines::{EngineList, Engines},
     media_listener, read_range,
     settings::SettingsFile,
@@ -51,7 +51,7 @@ impl Workbench {
             let router = engine.clone();
             Some(
                 media_listener::start(move |read| read_range(router.clone(), read))
-                    .map_err(|e| browser_error(e.to_string()))?,
+                    .map_err(|e| EngineError::failed(e.to_string()))?,
             )
         } else {
             None
@@ -300,8 +300,8 @@ impl Workbenches {
                     owner == key || canonical.as_ref().is_some_and(|p| p.as_str() == owner)
                 })
         }) {
-            return Err(browser_error(
-                "This workspace is open in another window. Use that window or choose a different file.".into(),
+            return Err(EngineError::failed(
+                "This workspace is open in another window. Use that window or choose a different file.",
             ));
         }
         Ok(())
@@ -370,6 +370,11 @@ pub fn settings_changed(app: &AppHandle, writer: Option<&str>) {
     let Some(views) = app.try_state::<Workbenches>() else {
         return;
     };
+    if let Some(settings) = app.try_state::<SettingsFile>() {
+        views
+            .base
+            .set_commands(settings.read().local_agent_commands());
+    }
     for label in views.settings_recipients(writer) {
         let _ = app.emit_to(label.as_str(), "settings-changed", ());
     }
@@ -403,7 +408,7 @@ enum Claim {
 }
 
 fn closed() -> EngineError {
-    browser_error("The workspace window closed.".into())
+    EngineError::failed("The workspace window closed.")
 }
 
 /// The engine of a window, and the id of its remote engine.
@@ -542,7 +547,7 @@ fn build(
         }
         Err(error) => {
             views.remove(&label);
-            Err(browser_error(error.to_string()))
+            Err(EngineError::failed(error.to_string()))
         }
     }
 }
@@ -575,7 +580,7 @@ pub fn open_handed(app: &AppHandle, folders: Vec<String>) -> Result<(), String> 
 pub fn focus(app: &AppHandle, label: &str) -> Result<(), EngineError> {
     let target = app.get_window(label).ok_or_else(closed)?;
     let _ = target.unminimize();
-    take_foreground(&target).map_err(|err| browser_error(err.to_string()))
+    take_foreground(&target).map_err(|err| EngineError::failed(err.to_string()))
 }
 
 /// Brings a window to the foreground as the system allows, and never with a

@@ -1,25 +1,32 @@
 //! Read an immutable snapshot through the engine, including for remote worktrees.
 use base64::Engine as _;
 use tauri::{Manager, Window, ipc::Response};
-use vvorkflow_protocol::{MAX_RANGE, ReadRange};
+use vvorkflow_protocol::{EngineError, MAX_RANGE, ReadRange};
 
 const LIMIT: u64 = 64 * 1024 * 1024;
 
+/// The bytes of a PDF document, or of an Office document that LibreOffice
+/// converts to PDF. A refusal of the engine keeps its code, such as
+/// `notFound`; a type that has no preview gives `invalidArgument`, and a
+/// document of more than 64 MiB `tooLarge`.
 #[tauri::command]
 pub(crate) async fn read_document(
     window: Window,
     worktree: String,
     path: String,
-) -> Result<Response, String> {
+) -> Result<Response, EngineError> {
     let extension = path
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())
         .unwrap_or_default();
     if extension != "pdf" && !OFFICE.contains(&extension.as_str()) {
-        return Err("Unsupported document type.".into());
+        return Err(EngineError::invalid("Unsupported document type."));
     }
     // Bound concurrent snapshots before reading the first chunk.
-    let _permit = READERS.acquire().await.map_err(|e| e.to_string())?;
+    let _permit = READERS
+        .acquire()
+        .await
+        .map_err(|e| EngineError::failed(e.to_string()))?;
     let mut read = ReadRange {
         worktree,
         path,
@@ -30,21 +37,24 @@ pub(crate) async fn read_document(
     let engine = window.state::<super::Workbenches>().router(window.label());
     let mut data = Vec::new();
     loop {
-        let part = super::read_range(engine.clone(), super::media::Read::Range(read.clone()))
-            .await
-            .map_err(|error| error.message)?;
+        let part =
+            super::read_range(engine.clone(), super::media::Read::Range(read.clone())).await?;
         if part.size > LIMIT {
-            return Err("Document previews are limited to 64 MiB.".into());
+            return Err(EngineError::too_large(
+                "Document previews are limited to 64 MiB.",
+            ));
         }
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(part.data)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| EngineError::failed(e.to_string()))?;
         if bytes.is_empty()
             || bytes.len() > MAX_RANGE as usize
             || read.offset + bytes.len() as u64 > part.size
             || read.revision.as_ref().is_some_and(|r| r != &part.revision)
         {
-            return Err("The document is empty or changed during the read.".into());
+            return Err(EngineError::failed(
+                "The document is empty or changed during the read.",
+            ));
         }
         data.extend(bytes);
         read.offset = data.len() as u64;
@@ -99,27 +109,26 @@ fn office_input(ext: &str, bytes: &[u8]) -> bool {
         }
 }
 
-async fn convert(ext: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
+async fn convert(ext: &str, bytes: &[u8]) -> Result<Vec<u8>, EngineError> {
     if !office_input(ext, bytes) {
-        return Err("Unsupported, damaged or encrypted Office document.".into());
+        return Err(EngineError::failed(
+            "Unsupported, damaged or encrypted Office document.",
+        ));
     }
-    let stopped = |error: vvorkflow_protocol::EngineError| error.message;
-    let office = crate::blocking::run(libreoffice)
-        .await
-        .map_err(stopped)?
-        .ok_or("Install LibreOffice in its default location to preview Office documents.")?;
-    let temp = crate::blocking::run(preview_folder)
-        .await
-        .map_err(stopped)?
-        .map_err(io)?;
+    let office = crate::blocking::run(libreoffice).await?.ok_or_else(|| {
+        EngineError::failed(
+            "Install LibreOffice in its default location to preview Office documents.",
+        )
+    })?;
+    let temp = crate::blocking::run(preview_folder).await?.map_err(io)?;
     let converted = convert_in(temp.path(), office, ext, bytes).await;
     // The folder has the profile of LibreOffice, with many files.
     let _ = crate::blocking::run(move || drop(temp)).await;
     converted
 }
 
-fn io(error: std::io::Error) -> String {
-    format!("Cannot prepare the document preview. {error}")
+fn io(error: std::io::Error) -> EngineError {
+    EngineError::failed(format!("Cannot prepare the document preview. {error}"))
 }
 
 /// A new private folder for one conversion.
@@ -140,7 +149,7 @@ async fn convert_in(
     office: std::path::PathBuf,
     ext: &str,
     bytes: &[u8],
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, EngineError> {
     use std::{process::Stdio, time::Duration};
     use tokio::{fs, process::Command, time::timeout};
     let profile = dir.join("profile");
@@ -149,8 +158,8 @@ async fn convert_in(
     fs::write(user.join("registrymodifications.xcu"), PROFILE)
         .await
         .map_err(io)?;
-    let url =
-        tauri::Url::from_directory_path(profile).map_err(|_| "Invalid temporary directory.")?;
+    let url = tauri::Url::from_directory_path(profile)
+        .map_err(|_| EngineError::failed("Invalid temporary directory."))?;
     let input = dir.join(format!("input.{ext}"));
     fs::write(&input, bytes).await.map_err(io)?;
     let mut command = Command::from(vvorkflow_engine::process::helper(office));
@@ -174,24 +183,29 @@ async fn convert_in(
         .kill_on_drop(true);
     let status = timeout(Duration::from_secs(60), command.status())
         .await
-        .map_err(|_| "LibreOffice did not finish within one minute.")?
+        .map_err(|_| EngineError::failed("LibreOffice did not finish within one minute."))?
         .map_err(io)?;
     let output = dir.join("input.pdf");
-    let failure =
-        "LibreOffice could not preview this document. Check its format and password protection.";
+    let failure = || {
+        EngineError::failed(
+            "LibreOffice could not preview this document. Check its format and password protection.",
+        )
+    };
     let produced = fs::metadata(&output)
         .await
         .ok()
         .filter(|data| status.success() && data.is_file());
     let Some(produced) = produced else {
-        return Err(failure.into());
+        return Err(failure());
     };
     if produced.len() > LIMIT {
-        return Err("The converted PDF exceeds the 64 MiB limit.".into());
+        return Err(EngineError::too_large(
+            "The converted PDF exceeds the 64 MiB limit.",
+        ));
     }
     let data = fs::read(output).await.map_err(io)?;
     if !data.starts_with(b"%PDF-") {
-        return Err(failure.into());
+        return Err(failure());
     }
     Ok(data)
 }

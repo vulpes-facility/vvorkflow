@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use vvorkflow_protocol::{EditorWhitespace, EngineError, ErrorCode};
+// The protocol owns the schema of an agent command, which the local engine
+// also keeps (`agent.setCommands`).
+use vvorkflow_protocol::{AgentCommand, AgentCommands, EditorWhitespace, EngineError};
 
 /// How Pager groups the live agents in the side bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,21 +36,6 @@ pub struct WorktreeApproval {
     pub engine: Option<String>,
     pub project: String,
     pub path: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentCommand {
-    pub program: String,
-    pub args: AgentArguments,
-}
-
-// Keep old per-argument settings intact until the user edits them. Only the
-// connected engine knows which shell will interpret the combined line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum AgentArguments {
-    Line(String),
-    List(Vec<String>),
 }
 
 /// The shape of a terminal cursor. It does not blink.
@@ -154,16 +141,14 @@ impl Settings {
     }
 
     fn validate(&self) -> Result<(), EngineError> {
-        let invalid = |message: &str| EngineError {
-            code: ErrorCode::InvalidArgument,
-            message: message.to_owned(),
-        };
         for font in [&self.editor_font_family, &self.terminal_font_family]
             .into_iter()
             .flatten()
         {
             if font.chars().count() > 256 {
-                return Err(invalid("Use at most 256 characters for a font family."));
+                return Err(EngineError::invalid(
+                    "Use at most 256 characters for a font family.",
+                ));
             }
         }
         for size in [self.editor_font_size, self.terminal_font_size]
@@ -171,35 +156,43 @@ impl Settings {
             .flatten()
         {
             if !(10..=32).contains(&size) {
-                return Err(invalid("Use a font size from 10 to 32 pixels."));
+                return Err(EngineError::invalid(
+                    "Use a font size from 10 to 32 pixels.",
+                ));
             }
         }
         if self
             .editor_line_height
             .is_some_and(|h| !(1.0..=2.5).contains(&h))
         {
-            return Err(invalid("Use an editor line height from 1 to 2.5."));
+            return Err(EngineError::invalid(
+                "Use an editor line height from 1 to 2.5.",
+            ));
         }
         if self
             .terminal_line_height
             .is_some_and(|h| !(1.0..=2.0).contains(&h))
         {
-            return Err(invalid("Use a terminal line height from 1 to 2."));
+            return Err(EngineError::invalid(
+                "Use a terminal line height from 1 to 2.",
+            ));
         }
         if self
             .window_zoom
             .is_some_and(|level| !WINDOW_ZOOM.contains(&level))
         {
-            return Err(invalid("Use a window zoom level from -4 to 5."));
+            return Err(EngineError::invalid(
+                "Use a window zoom level from -4 to 5.",
+            ));
         }
         if self.editor_tab_size.is_some_and(|n| !(1..=8).contains(&n)) {
-            return Err(invalid("Use a tab size from 1 to 8 columns."));
+            return Err(EngineError::invalid("Use a tab size from 1 to 8 columns."));
         }
         if self
             .terminal_scrollback
             .is_some_and(|n| !(500..=50_000).contains(&n))
         {
-            return Err(invalid(
+            return Err(EngineError::invalid(
                 "Keep from 500 to 50000 lines in terminal scrollback.",
             ));
         }
@@ -209,6 +202,13 @@ impl Settings {
     /// The zoom factor of the workbench windows.
     pub fn zoom_factor(&self) -> f64 {
         1.2_f64.powi(self.window_zoom.unwrap_or(0).into())
+    }
+
+    /// The commands of the agent programs of the local engine (the entries
+    /// `local:<agent>`), which that engine keeps for its launches
+    /// (`agent.setCommands`).
+    pub fn local_agent_commands(&self) -> AgentCommands {
+        AgentCommands::of_entries(&self.agent_commands, "local:")
     }
 
     /// Only app settings can grant access. A repository or workspace file cannot.
@@ -224,13 +224,6 @@ impl Settings {
             .filter(|entry| entry.engine.as_deref() == engine && entry.project == open.path)
             .map(|entry| entry.path.clone())
             .collect();
-    }
-}
-
-fn invalid(message: &str) -> EngineError {
-    EngineError {
-        code: ErrorCode::InvalidArgument,
-        message: message.to_owned(),
     }
 }
 
@@ -321,10 +314,13 @@ fn exact<T: Serialize + serde::de::DeserializeOwned>(
     value: serde_json::Value,
     prefix: &str,
 ) -> Result<T, EngineError> {
-    let read: T = serde_json::from_value(value.clone()).map_err(|e| invalid(&e.to_string()))?;
-    let kept = serde_json::to_value(&read).map_err(|e| invalid(&e.to_string()))?;
+    let read: T =
+        serde_json::from_value(value.clone()).map_err(|e| EngineError::invalid(e.to_string()))?;
+    let kept = serde_json::to_value(&read).map_err(|e| EngineError::invalid(e.to_string()))?;
     match unknown_member(&value, &kept) {
-        Some(path) => Err(invalid(&format!("The settings have no {prefix}{path}."))),
+        Some(path) => Err(EngineError::invalid(format!(
+            "The settings have no {prefix}{path}."
+        ))),
         None => Ok(read),
     }
 }
@@ -400,7 +396,9 @@ impl SettingsFile {
         writer: Writer<'_>,
     ) -> Result<Settings, EngineError> {
         let serde_json::Value::Object(mut members) = patch else {
-            return Err(invalid("Send the changes of the settings as an object."));
+            return Err(EngineError::invalid(
+                "Send the changes of the settings as an object.",
+            ));
         };
         // An array, also an empty one, would replace the approvals of all
         // engines, so only an object of changes passes.
@@ -408,21 +406,26 @@ impl SettingsFile {
             .remove("approvedWorktrees")
             .map(|value| {
                 if !value.is_object() {
-                    return Err(invalid("Add or remove approved worktrees one by one."));
+                    return Err(EngineError::invalid(
+                        "Add or remove approved worktrees one by one.",
+                    ));
                 }
                 exact::<ApprovalChange>(value, "approvedWorktrees.")
             })
             .transpose()?;
         self.change(writer, |settings| {
-            let mut value =
-                serde_json::to_value(&*settings).map_err(|e| invalid(&e.to_string()))?;
+            let mut value = serde_json::to_value(&*settings)
+                .map_err(|e| EngineError::invalid(e.to_string()))?;
             let patch = serde_json::Value::Object(members);
             merge(&mut value, patch.clone());
             let next: Settings =
-                serde_json::from_value(value).map_err(|e| invalid(&e.to_string()))?;
-            let kept = serde_json::to_value(&next).map_err(|e| invalid(&e.to_string()))?;
+                serde_json::from_value(value).map_err(|e| EngineError::invalid(e.to_string()))?;
+            let kept =
+                serde_json::to_value(&next).map_err(|e| EngineError::invalid(e.to_string()))?;
             if let Some(path) = unknown_in_patch(&patch, &kept) {
-                return Err(invalid(&format!("The settings have no {path}.")));
+                return Err(EngineError::invalid(format!(
+                    "The settings have no {path}."
+                )));
             }
             *settings = next;
             if let Some(change) = approvals {
@@ -492,13 +495,10 @@ impl SettingsFile {
     }
 
     fn failed(&self, message: std::io::Error) -> EngineError {
-        EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: format!(
-                "The app cannot keep the settings in {}: {message}.",
-                self.file.display()
-            ),
-        }
+        EngineError::failed(format!(
+            "The app cannot keep the settings in {}: {message}.",
+            self.file.display()
+        ))
     }
 
     /// Gives a new folder of the linked worktrees as the real path that the
@@ -509,7 +509,9 @@ impl SettingsFile {
         {
             let path = vvorkflow_engine::RealPath::resolve(&*base).map_err(|e| self.failed(e))?;
             if !path.as_path().is_dir() {
-                return Err(invalid("Select a folder for linked worktrees."));
+                return Err(EngineError::invalid(
+                    "Select a folder for linked worktrees.",
+                ));
             }
             *base = path.as_str().to_owned();
         }
@@ -538,11 +540,9 @@ impl SettingsFile {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{
-        AgentArguments, AgentCommand, ColorTheme, Settings, SettingsFile, WorktreeApproval,
-    };
+    use super::{AgentCommand, ColorTheme, Settings, SettingsFile, WorktreeApproval};
     use serde_json::json;
-    use vvorkflow_protocol::ErrorCode;
+    use vvorkflow_protocol::{AgentArguments, ErrorCode};
 
     fn approval(engine: &str, path: &str) -> WorktreeApproval {
         WorktreeApproval {
@@ -550,6 +550,18 @@ mod tests {
             project: "/code/app".into(),
             path: path.into(),
         }
+    }
+
+    #[test]
+    fn the_local_engine_gets_only_its_own_agent_commands() {
+        let settings: Settings = serde_json::from_value(json!({"agentCommands": {
+            "local:codex": {"program": "/opt/codex", "args": "-m gpt"},
+            "remote-1:claude": {"program": "claude", "args": []},
+        }}))
+        .unwrap();
+        let commands = settings.local_agent_commands();
+        assert_eq!(commands.get("codex").unwrap().program, "/opt/codex");
+        assert_eq!(commands.get("claude"), None);
     }
 
     fn command(program: &str) -> AgentCommand {
@@ -976,7 +988,7 @@ mod tests {
         assert_eq!(settings.color_theme, ColorTheme::Dark);
         assert_eq!(
             settings.agent_commands["local:codex"].args,
-            super::AgentArguments::List(vec!["--profile".into(), "my profile".into()])
+            AgentArguments::List(vec!["--profile".into(), "my profile".into()])
         );
     }
 
@@ -1005,7 +1017,7 @@ mod tests {
                 "local:codex".into(),
                 super::AgentCommand {
                     program: "/usr/bin/codex".into(),
-                    args: super::AgentArguments::Line("--profile review".into()),
+                    args: AgentArguments::Line("--profile review".into()),
                 },
             )]
             .into(),

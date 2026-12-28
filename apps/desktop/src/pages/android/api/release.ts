@@ -1,5 +1,6 @@
 import { getVersion } from '@tauri-apps/api/app'
-import { invoke } from '@tauri-apps/api/core'
+import { z } from 'zod'
+import { command } from '@/shared/api'
 import { releaseTag } from '../model/version-notice'
 
 /** Reserve the width of this build's version until the app core answers. */
@@ -11,12 +12,12 @@ export function appVersion() {
 }
 
 /** The tag of a release that is newer than this app, or null. */
-export async function checkRelease() {
-  return releaseTag.parse(await invoke<unknown>('check_release'))
+export function checkRelease() {
+  return command('check_release', {}, releaseTag)
 }
 /** Opens the page of the release with this tag, or the list of releases. */
-export function openReleasePage(tag?: string) {
-  return invoke<void>('open_release_page', { tag })
+export async function openReleasePage(tag?: string) {
+  await command('open_release_page', { tag }, z.unknown())
 }
 
 // The WebView keeps the dismissed notice between starts of the app.

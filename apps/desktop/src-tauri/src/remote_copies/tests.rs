@@ -63,7 +63,7 @@ impl RangeReader for Remote {
                 self.probes.fetch_add(1, Ordering::SeqCst);
             }
             if revision.is_some_and(|revision| revision != file.revision) {
-                Err(refused(ErrorCode::Conflict, "changed"))
+                Err(EngineError::conflict("changed"))
             } else {
                 let start = (offset as usize).min(file.bytes.len());
                 let end = (start + length as usize).min(file.bytes.len());
@@ -96,7 +96,7 @@ impl RangeReader for Refusing {
         _length: u32,
         _revision: Option<String>,
     ) -> impl Future<Output = Result<CopyRange, EngineError>> + Send {
-        std::future::ready(Err(refused(ErrorCode::PermissionDenied, "revoked")))
+        std::future::ready(Err(EngineError::denied("revoked")))
     }
 }
 
@@ -336,7 +336,7 @@ async fn a_program_never_gets_a_copy() {
             .copy_with(&entry(name), &remote)
             .await
             .unwrap_err();
-        assert_eq!(error.code, ErrorCode::PermissionDenied, "{name}");
+        assert_eq!(error.code, ErrorCode::FailedPrecondition, "{name}");
         assert_eq!(error.message, format!("{PROGRAMS}."));
         assert_eq!(remote.parts.load(Ordering::SeqCst), 0, "{name}");
     }
@@ -354,7 +354,7 @@ async fn a_program_never_gets_a_copy() {
             .copy_with(&entry("photo.jpg"), &remote)
             .await
             .unwrap_err();
-        assert_eq!(error.code, ErrorCode::PermissionDenied, "{head:?}");
+        assert_eq!(error.code, ErrorCode::FailedPrecondition, "{head:?}");
         assert_eq!(remote.parts.load(Ordering::SeqCst), 0, "{head:?}");
     }
     // By the execute bit of Unix.
@@ -365,7 +365,7 @@ async fn a_program_never_gets_a_copy() {
         .copy_with(&entry("notes.md"), &remote)
         .await
         .unwrap_err();
-    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(error.code, ErrorCode::FailedPrecondition);
     // A program after the probe, as the first bytes of a download tell.
     let mut late = Remote::new("notes.md", b"# Notes");
     late.on_part = Box::new(|file| file.bytes = b"MZ\x90\x00".to_vec());
@@ -374,7 +374,7 @@ async fn a_program_never_gets_a_copy() {
         .copy_with(&entry("notes.md"), &late)
         .await
         .unwrap_err();
-    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(error.code, ErrorCode::FailedPrecondition);
     // Windows has no execute bit: the name and the bytes decide.
     remote.file().executable = None;
     setup

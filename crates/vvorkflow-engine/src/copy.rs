@@ -4,7 +4,7 @@
 //! connection. An answer gives the name and the execute bit of the file,
 //! for the checks of the client, and never its path.
 
-use vvorkflow_protocol::{CopyRange, EngineError, ErrorCode};
+use vvorkflow_protocol::{CopyRange, EngineError};
 
 use crate::locate::LooseFile;
 use crate::{Engine, files};
@@ -84,8 +84,5 @@ impl Engine {
 }
 
 fn changed(shown: &str) -> EngineError {
-    EngineError {
-        code: ErrorCode::Conflict,
-        message: format!("{shown} changed after the app read it."),
-    }
+    EngineError::conflict(format!("{shown} changed after the app read it."))
 }

@@ -14,6 +14,7 @@ mod tests;
 use super::*;
 use std::sync::OnceLock;
 use store::{Kind, Shard, Store};
+use vvorkflow_protocol::locks;
 
 pub(super) const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const AGENT_MESSAGES: usize = 512;
@@ -621,10 +622,6 @@ struct Queued {
     waited: Waiting,
 }
 
-fn lock(waiting: &Mutex<Waiting>) -> std::sync::MutexGuard<'_, Waiting> {
-    waiting.lock().unwrap_or_else(|p| p.into_inner())
-}
-
 /// The thread of the files of the history. The queue and what waits change
 /// under one lock, so that what waits goes after each job that the queue
 /// took before it: with the next job that the queue takes, or when the
@@ -647,7 +644,7 @@ impl Writer {
                 let mut unwritten = HashMap::new();
                 loop {
                     let next = {
-                        let mut waiting = lock(&shared);
+                        let mut waiting = locks::lock(&shared);
                         let next = queue.try_recv();
                         next.map_err(|end| (end, std::mem::take(&mut *waiting)))
                     };
@@ -714,7 +711,7 @@ impl Writer {
         let Some(jobs) = &self.jobs else {
             return true;
         };
-        let mut waiting = lock(&self.waiting);
+        let mut waiting = locks::lock(&self.waiting);
         let waited = std::mem::take(&mut *waiting);
         let Err(TrySendError::Full(queued)) = jobs.try_send(Queued { time, job, waited }) else {
             return true;

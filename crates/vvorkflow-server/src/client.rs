@@ -8,6 +8,7 @@
 //! web UI did not take 1 MiB of them (`docs/architecture.md`, "Protocol").
 
 use std::collections::HashMap;
+use vvorkflow_protocol::locks;
 
 use std::io;
 
@@ -217,18 +218,12 @@ pub(crate) struct Flow {
 
 impl Flow {
     fn sink(&self) -> Option<Sink> {
-        self.sink
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        locks::lock(&self.sink).clone()
     }
 
     /// Sets the stream of the web UI, which starts with no bytes to take.
     pub(crate) fn stream(&self, sink: Sink) {
-        *self
-            .sink
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sink);
+        *locks::lock(&self.sink) = Some(sink);
         self.unread.store(0, Ordering::Release);
         self.room.notify_waiters();
     }
@@ -287,20 +282,14 @@ struct Relay {
 
 impl Relay {
     fn pass(&self, bytes: Vec<u8>) {
-        let closed = self
-            .closed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let closed = locks::lock(&self.closed);
         if !*closed {
             self.flow.pass(bytes);
         }
     }
 
     fn close(&self) {
-        let mut closed = self
-            .closed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut closed = locks::lock(&self.closed);
         if *closed {
             return;
         }
@@ -318,10 +307,7 @@ impl Relay {
     /// Ends the relay with no `connection.closed`: the connection closes on
     /// purpose, with no session of the web UI on it.
     fn silence(&self) {
-        *self
-            .closed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        *locks::lock(&self.closed) = true;
     }
 }
 
@@ -719,8 +705,8 @@ impl EngineClient {
                 Ok(answer) => answer,
                 Err(_) => {
                     self.close().await;
-                    Err(unreachable(
-                        "The earlier engine did not answer in time.".into(),
+                    Err(EngineError::unavailable(
+                        "The earlier engine did not answer in time.",
                     ))
                 }
             };
@@ -741,12 +727,12 @@ impl EngineClient {
         let place = Arc::clone(places)
             .acquire_owned()
             .await
-            .map_err(|_| refused("The client is closed.".to_owned()))?;
+            .map_err(|_| EngineError::failed("The client is closed."))?;
         let stops = matches!(request, Request::Shutdown(_));
         let (outbox, pending, id) = {
             let mut slot = self.connection.lock().await;
             if slot.paused {
-                return Err(unreachable("Remote connections are off.".into()));
+                return Err(EngineError::unavailable("Remote connections are off."));
             }
             if slot.current.as_ref().is_none_or(Connection::is_gone) {
                 slot.current = Some(self.establish().await?);
@@ -755,8 +741,9 @@ impl EngineClient {
             let id = open.next.fetch_add(1, Ordering::Relaxed);
             (open.outbox.clone(), Arc::clone(&open.pending), id)
         };
-        let text = serde_json::to_string(&ClientMessage { id, request })
-            .map_err(|error| refused(format!("The request does not serialize: {error}.")))?;
+        let text = serde_json::to_string(&ClientMessage { id, request }).map_err(|error| {
+            EngineError::failed(format!("The request does not serialize: {error}."))
+        })?;
         // The place in the queue of the writer comes first. Then nothing
         // waits between the entry of the request and its send, so a caller
         // that drops this future leaves no entry without a request.
@@ -766,7 +753,7 @@ impl EngineClient {
         };
         let (answer, wait) = oneshot::channel();
         {
-            let mut waiting = pending.lock().expect("the pending lock is never poisoned");
+            let mut waiting = locks::lock(&pending);
             if waiting.gone {
                 return Err(stopped());
             }
@@ -783,10 +770,7 @@ impl EngineClient {
                 // The engine closes this connection now: the next request
                 // opens a new one at once.
                 if stops {
-                    pending
-                        .lock()
-                        .expect("the pending lock is never poisoned")
-                        .gone = true;
+                    locks::lock(&pending).gone = true;
                 }
                 Ok(result)
             }
@@ -817,8 +801,10 @@ impl EngineClient {
             #[cfg(feature = "host")]
             Target::Other { endpoint, .. } => self.open().await.map_err(|refusal| match refusal {
                 Refused::Failed(error) => error,
-                Refused::Absent => unreachable(format!("The engine {} stopped.", endpoint.name())),
-                Refused::OtherVersion(_) => refused(format!(
+                Refused::Absent => {
+                    EngineError::unavailable(format!("The engine {} stopped.", endpoint.name()))
+                }
+                Refused::OtherVersion(_) => EngineError::failed(format!(
                     "The engine {} takes no protocol version of this app.",
                     endpoint.name()
                 )),
@@ -831,7 +817,7 @@ impl EngineClient {
     async fn establish_peer(&self, address: &str) -> Result<Connection, EngineError> {
         self.open().await.map_err(|refusal| match refusal {
             Refused::Failed(error) => error,
-            Refused::Absent => unreachable(format!(
+            Refused::Absent => EngineError::unavailable(format!(
                 "No engine answers at {address}. Check the engine and the local port."
             )),
             Refused::OtherVersion(refusal) => {
@@ -846,8 +832,8 @@ impl EngineClient {
         tokio::time::timeout(ANSWER, self.greet())
             .await
             .unwrap_or_else(|_| {
-                Err(Refused::Failed(unreachable(
-                    "The engine does not answer.".to_owned(),
+                Err(Refused::Failed(EngineError::unavailable(
+                    "The engine does not answer.",
                 )))
             })
     }
@@ -943,10 +929,10 @@ impl EngineClient {
                 let (stream, _) = peer.connect().await.map_err(|failure| {
                     Refused::Failed(match failure {
                         crate::direct::ConnectFailure::Unreachable(e) => {
-                            unreachable(format!("Cannot connect to {address}: {e}"))
+                            EngineError::unavailable(format!("Cannot connect to {address}: {e}"))
                         }
                         crate::direct::ConnectFailure::Refused(e) => {
-                            refused(format!("Cannot connect to {address}: {e}"))
+                            EngineError::failed(format!("Cannot connect to {address}: {e}"))
                         }
                     })
                 })?;
@@ -958,7 +944,7 @@ impl EngineClient {
             #[cfg(feature = "host")]
             Target::Remote { address, token } => {
                 let endpoint = crate::loopback_endpoint(address)
-                    .map_err(|reason| Refused::Failed(refused(reason.to_owned())))?;
+                    .map_err(|reason| Refused::Failed(EngineError::failed(reason.to_owned())))?;
                 let stream = if address.starts_with("localhost:") {
                     // Keep IPv6-only local forwards working without a DNS lookup.
                     let v6 = std::net::SocketAddr::from((
@@ -985,7 +971,7 @@ impl EngineClient {
             }
         };
         let request = request.map_err(|error| {
-            Refused::Failed(refused(format!(
+            Refused::Failed(EngineError::failed(format!(
                 "The address of the engine is not valid: {error}."
             )))
         })?;
@@ -1002,12 +988,14 @@ impl EngineClient {
             tokio_tungstenite::tungstenite::Error::Http(response)
                 if response.status() == StatusCode::UNAUTHORIZED =>
             {
-                Refused::Failed(refused("The remote engine refuses the token.".to_owned()))
+                Refused::Failed(EngineError::failed("The remote engine refuses the token."))
             }
             tokio_tungstenite::tungstenite::Error::Http(response)
                 if response.status() == StatusCode::FORBIDDEN =>
             {
-                Refused::Failed(refused("This device cannot open the workbench.".into()))
+                Refused::Failed(EngineError::failed(
+                    "This device cannot open the workbench.",
+                ))
             }
             _ => Refused::Absent,
         })?;
@@ -1030,10 +1018,7 @@ impl EngineClient {
 
 impl Connection {
     fn is_gone(&self) -> bool {
-        self.pending
-            .lock()
-            .expect("the pending lock is never poisoned")
-            .gone
+        locks::lock(&self.pending).gone
     }
 
     /// Starts the writer and the reader of an open socket.
@@ -1133,11 +1118,7 @@ impl Connection {
                 let id = match &answer {
                     ServerMessage::Result { id, .. } | ServerMessage::Error { id, .. } => *id,
                 };
-                let open = answers
-                    .lock()
-                    .expect("the pending lock is never poisoned")
-                    .answers
-                    .remove(&id);
+                let open = locks::lock(&answers).answers.remove(&id);
                 if let Some(open) = open {
                     let _ = open.answer.send(answer);
                     if let Some(queued) = open.queued {
@@ -1172,7 +1153,7 @@ impl Drop for Connection {
 /// The end of a connection: each waiting request fails, and the next request
 /// opens a new connection.
 fn end(pending: &Pending) {
-    let mut waiting = pending.lock().expect("the pending lock is never poisoned");
+    let mut waiting = locks::lock(pending);
     waiting.gone = true;
     waiting.answers.clear();
 }
@@ -1196,13 +1177,6 @@ async fn receive(socket: &mut Socket) -> Option<ServerMessage<Value>> {
     None
 }
 
-fn refused(message: String) -> EngineError {
-    EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message,
-    }
-}
-
 /// Whether the engine does `request` when it reads it, in the order of the
 /// requests of its session (`docs/architecture/protocol.md`, rule 10): such a
 /// request never waits for a worker of the engine, and it has places of its
@@ -1219,23 +1193,13 @@ fn keeps_order(request: &Request) -> bool {
     )
 }
 
-/// The client cannot reach the engine now, and the same request can succeed
-/// later (`unavailable`): the web UI waits for the engine, and does not show
-/// a refusal (`docs/architecture/protocol.md`, rule 14).
-fn unreachable(message: String) -> EngineError {
-    EngineError {
-        code: ErrorCode::Unavailable,
-        message,
-    }
-}
-
 fn stopped() -> EngineError {
-    unreachable("The engine stopped before it answered.".to_owned())
+    EngineError::unavailable("The engine stopped before it answered.")
 }
 
 #[cfg(feature = "host")]
 fn lost(error: io::Error) -> EngineError {
-    unreachable(format!("The connection to the engine failed: {error}."))
+    EngineError::unavailable(format!("The connection to the engine failed: {error}."))
 }
 
 /// The refusal of an engine that takes no protocol version of this client
@@ -1251,7 +1215,7 @@ fn other_protocol(refusal: Option<&EngineError>, engine: &str) -> EngineError {
         Some(theirs) if theirs > ours => "Update this app.".to_owned(),
         _ => format!("This app uses protocol {ours}: update the older one."),
     };
-    refused(match theirs {
+    EngineError::failed(match theirs {
         Some(theirs) => format!("The protocols differ: client {ours}, engine {theirs}. {side}"),
         None => match refusal {
             Some(refusal) => format!("{} {side}", refusal.message),
@@ -1412,10 +1376,7 @@ mod tests {
     /// of this client.
     #[test]
     fn a_refusal_with_no_protocol_keeps_its_text() {
-        let refusal = EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: "Another refusal.".into(),
-        };
+        let refusal = EngineError::failed("Another refusal.");
         let said = other_protocol(Some(&refusal), "the engine").message;
         assert_eq!(
             said,
@@ -1449,7 +1410,7 @@ mod tests {
             fn send(&self, _bytes: Vec<u8>) {}
 
             fn taken(&self, bytes: usize) {
-                self.0.lock().unwrap().push(bytes);
+                locks::lock(&self.0).push(bytes);
             }
         }
         let flow = Flow::default();
@@ -1457,7 +1418,7 @@ mod tests {
         flow.stream(taken.clone());
         flow.ack(5);
         flow.ack(7);
-        assert_eq!(*taken.0.lock().unwrap(), [5, 7]);
+        assert_eq!(*locks::lock(&taken.0), [5, 7]);
     }
 
     fn is_closed(bytes: &[u8]) -> bool {

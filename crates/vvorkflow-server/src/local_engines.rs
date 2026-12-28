@@ -9,7 +9,7 @@ use std::io;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use vvorkflow_protocol::{EngineError, ErrorCode, ListSessions, Request, Shutdown};
+use vvorkflow_protocol::{EngineError, ListSessions, Request, Shutdown};
 
 use crate::{Endpoint, EngineClient};
 
@@ -104,10 +104,9 @@ impl LocalEngine {
             .client()
             .request(Request::ListSessions(ListSessions::default()))
             .await?;
-        list.as_array().map(Vec::len).ok_or_else(|| EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: "The engine answered no list of sessions.".into(),
-        })
+        list.as_array()
+            .map(Vec::len)
+            .ok_or_else(|| EngineError::failed("The engine answered no list of sessions."))
     }
 
     /// Stops the engine through one connection. Without `force`, an engine
