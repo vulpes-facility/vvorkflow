@@ -460,6 +460,18 @@
       "specs": ["e2e/engines.spec.ts", "e2e/engine-windows.spec.ts"]
     },
     {
+      "sources": ["src/pages/workbench/ui/page-actions.ts"],
+      "specs": [
+        "e2e/welcome.spec.ts",
+        "e2e/workspaces.spec.ts",
+        "e2e/new-project.spec.ts",
+        "e2e/workbench.spec.ts",
+        "e2e/settings.spec.ts",
+        "e2e/pager.spec.ts",
+        "e2e/agent-launches.spec.ts"
+      ]
+    },
+    {
       "sources": [
         "src/pages/workbench/ui/explorer/remove-project-dialog.tsx",
         "src/pages/workbench/ui/explorer/use-project-removal.ts"

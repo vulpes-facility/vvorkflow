@@ -57,6 +57,7 @@ import { statusItems } from '../model/status-items'
 import { withStatusIcon } from './status-bar/status-icons'
 import { WorkbenchLayout } from './workbench-layout'
 import { WorkbenchProviders } from './workbench-providers'
+import { usePageActions } from './page-actions'
 import { useTerminalFiles } from './terminal/use-terminal-files'
 import { activeTabCommands } from './editor-area/active-tab-commands'
 import { tabContent } from '../model/tab-content'
@@ -1294,60 +1295,26 @@ function Page(ports: WorkbenchPorts) {
     onSaveUntitled: untitled.save,
   }
 
-  // The actions of the Welcome and Settings tabs keep their identity while
-  // their inputs stay, so those tabs do not render again with the page.
-  const onNewTerminalWith = ports.terminals.openWith
-  const pageActions = useMemo(
-    (): ContextType<typeof PageActions> => ({
-      // The same availability as the command, so that no button does nothing.
-      openFolder:
-        remoteFolders || (local && ports.workspaces.openFolder)
-          ? action('open-folder')
-          : undefined,
+  const actionsOfPage = usePageActions({
+    workspaces: {
+      ...ports.workspaces,
       openProject: onOpenProject,
-      openWorkspace:
-        local && ports.workspaces.openWorkspace
-          ? action('open-workspace')
-          : undefined,
       openRecent: onOpenRecentWorkspace,
-      settingsRequest,
-      pluginNotices: pluginStatus.notices,
-      harnesses:
-        ports.agents.list && (!engines || engineList.data)
-          ? {
-              engine,
-              name: currentEngineName(engineList.data),
-              list: ports.agents.list,
-            }
-          : undefined,
-      newProject: ports.workspaces.createProject && action('new-project'),
-      newTerminal: ports.terminals.open && action('new-terminal'),
-      // The Start of a harness in Settings opens in the viewed worktree,
-      // as New terminal does.
-      newTerminalWith:
-        onNewTerminalWith &&
-        ((start, worktree) => onNewTerminalWith(start, worktree ?? viewed)),
-    }),
-    [
-      ports.workspaces.openFolder,
-      ports.workspaces.openWorkspace,
-      local,
-      remoteFolders,
-      ports.workspaces.createProject,
-      ports.terminals.open,
-      ports.agents.list,
-      onNewTerminalWith,
-      viewed,
-      action,
-      onOpenProject,
-      onOpenRecentWorkspace,
-      settingsRequest,
-      pluginStatus.notices,
-      engines,
-      engineList.data,
-      engine,
-    ],
-  )
+    },
+    terminals: ports.terminals,
+    agents: ports.agents,
+    local,
+    remoteFolders,
+    action,
+    settingsRequest,
+    pluginNotices: pluginStatus.notices,
+    engine: {
+      id: engine,
+      name: currentEngineName(engineList.data),
+      known: !engines || !!engineList.data,
+    },
+    viewed,
+  })
   return (
     <WorkbenchProviders
       ports={{ ...ports, files: panelFiles, agents: panelAgents }}
@@ -1419,7 +1386,7 @@ function Page(ports: WorkbenchPorts) {
           }
           editorArea={
             <PagerContext value={pager}>
-              <PageActions.Provider value={pageActions}>
+              <PageActions.Provider value={actionsOfPage}>
                 <EditorArea
                   busy={!!ports.connection.switching}
                   components={panelComponents}
