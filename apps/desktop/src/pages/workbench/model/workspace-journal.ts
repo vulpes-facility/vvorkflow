@@ -21,13 +21,17 @@ function same(a: unknown, b: unknown): boolean {
   return [...keys].every((key) => same(left[key], right[key]))
 }
 
+/** The time from the first change to its backup, and between two backups. */
+const INTERVAL = 750
+
 /**
- * Keep only one write in flight. A change during a write needs another
- * snapshot before the window can leave. Each write is of the workspace that
- * is current when it starts, so that a switch during a write gets its own
- * write after it. Never drop an editor on a refusal. The state of the side
- * bar is a change only when it differs, so a view that reports the state that
- * it restored writes nothing.
+ * Keep only one write in flight, and start a backup at most once in each
+ * interval: a change during a timed write waits for the next interval. A
+ * flush, before the window leaves, writes the changes during its write at
+ * once. Each write is of the workspace that is current when it starts, so
+ * that a switch during a write gets its own write after it. Never drop an
+ * editor on a refusal. The state of the side bar is a change only when it
+ * differs, so a view that reports the state that it restored writes nothing.
  */
 export class WorkspaceJournal {
   private workspace?: WorkspaceView
@@ -35,6 +39,8 @@ export class WorkspaceJournal {
   private pending?: Promise<boolean>
   private timer?: ReturnType<typeof setTimeout>
   private revision = 0
+  /** A flush waits for the write in flight: it writes until no change is left. */
+  private urgent = false
   private readers = new Map<string, () => EditorSnapshot>()
   private unavailable?: WorkspaceTabs['unavailable']
   expanded?: string[]
@@ -101,30 +107,46 @@ export class WorkspaceJournal {
   changed = () => {
     if (!this.workspace) return
     this.revision++
-    if (this.timer === undefined && !this.pending)
-      this.timer = setTimeout(() => {
-        void this.flush()
-      }, 750)
+    this.arm()
   }
 
+  private arm() {
+    if (this.timer === undefined && !this.pending)
+      this.timer = setTimeout(() => {
+        void this.write()
+      }, INTERVAL)
+  }
+
+  /** Writes now, and again until no change is left: before the window leaves. */
   flush = (): Promise<boolean> => {
+    this.urgent = true
+    return this.write()
+  }
+
+  private write(): Promise<boolean> {
     clearTimeout(this.timer)
     this.timer = undefined
-    if (!this.workspace || !this.capture) return Promise.resolve(true)
+    if (!this.workspace || !this.capture) {
+      this.urgent = false
+      return Promise.resolve(true)
+    }
     this.pending ??= Promise.resolve().then(async () => {
+      let written = this.revision
+      let saved = false
       try {
         for (;;) {
           const { workspace, capture } = this
           if (!workspace || !capture) break
-          const revision = this.revision
+          written = this.revision
           const state = capture()
           if (this.unavailable?.length) state.unavailable = this.unavailable
           if (this.expanded) state.expanded = this.expanded
           if (this.search) state.search = this.search
           if (this.detached.size) state.detached = [...this.detached]
           await workspace.save(workspace.key, state)
-          if (revision === this.revision) break
+          if (written === this.revision || !this.urgent) break
         }
+        saved = true
         this.report()
         return true
       } catch (error) {
@@ -132,6 +154,9 @@ export class WorkspaceJournal {
         return false
       } finally {
         this.pending = undefined
+        this.urgent = false
+        // A refusal waits for the next change or for Retry.
+        if (saved && written !== this.revision) this.arm()
       }
     })
     return this.pending

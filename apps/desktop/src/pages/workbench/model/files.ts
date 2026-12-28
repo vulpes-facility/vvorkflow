@@ -115,7 +115,12 @@ export interface TabFile {
   mediaUrl?: () => Promise<string>
 }
 
-/** The text of the file of a tab. Each read watches its worktree first, so that no change is lost. */
+/**
+ * The text of the disk of the file of a tab. Each read watches its worktree
+ * first, so that no change is lost. The text goes from the cache when the
+ * last view of the file closes, so that a closed tab, such as a preview tab
+ * that the next one replaced, keeps no text (`docs/architecture/limits.md`).
+ */
 export function fileQuery(
   engine: string,
   file: Pick<TabFile, 'key' | 'read' | 'watch'>,
@@ -126,10 +131,15 @@ export function fileQuery(
       await file.watch?.()
       return file.read()
     },
+    gcTime: 0,
   })
 }
 
-/** The text in `HEAD` of the file of a tab, for its diff, after the watch of its worktree. */
+/**
+ * The text in `HEAD` of the file of a tab, for its diff, after the watch of
+ * its worktree. It goes from the cache with the last view of the file, as
+ * {@link fileQuery}.
+ */
 export function headQuery(
   engine: string,
   file: Pick<TabFile, 'key' | 'head' | 'watch'>,
@@ -140,6 +150,7 @@ export function headQuery(
       await file.watch?.()
       return file.head!()
     },
+    gcTime: 0,
   })
 }
 

@@ -24,6 +24,8 @@ import {
 import { baseKeys } from '../../model/query-keys'
 import {
   accessDisplay,
+  isTauri,
+  readSurfaceDisplay,
   engineDisplay,
   enginesKey,
   enginesQuery,
@@ -66,6 +68,13 @@ export function EngineSettings({
   source: EngineSource
 }) {
   const list = useQuery(enginesQuery(source.list))
+  const latest = useQuery({
+    queryKey: baseKeys.engineSummaries,
+    queryFn: () => readSurfaceDisplay('engines'),
+    enabled: isTauri(),
+    retry: false,
+    gcTime: 0,
+  }).data?.display
   const { access } = source
   const local = useQuery(localAccessQuery(access))
   const cache = useQueryClient()
@@ -100,7 +109,7 @@ export function EngineSettings({
     removing && source.drafts && !counting
       ? draftWarning(drafts.isError ? null : drafts.data!, 'engine')
       : undefined
-  const summary = access && accessDisplay()
+  const summary = access && accessDisplay(latest)
   const preview =
     summary && !local.data
       ? {
@@ -345,7 +354,11 @@ export function EngineSettings({
                   engine.id === null
                     ? (localState?.buildLabel ?? localState?.version)
                     : undefined
-                const { facts, reachability } = engineDisplay(cache, engine.id)
+                const { facts, reachability } = engineDisplay(
+                  cache,
+                  engine.id,
+                  latest,
+                )
                 const release =
                   (selected ? version : undefined) ??
                   localVersion ??

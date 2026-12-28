@@ -30,6 +30,7 @@ use crate::terminal::{COLUMNS, ROWS, Terminal};
 
 #[cfg(windows)]
 mod console_job;
+mod history;
 
 /// The most sessions of an engine.
 pub const MAX_SESSIONS: usize = 64;
@@ -337,6 +338,21 @@ impl Queue {
     }
 }
 
+// The parser has already extracted complete queries. A mixed block
+// stays together for a single terminal to answer in order.
+fn cursor_reports(mut bytes: &[u8]) -> bool {
+    while !bytes.is_empty() {
+        let Some(rest) = bytes
+            .strip_prefix(b"\x1b[6n")
+            .or_else(|| bytes.strip_prefix(b"\x1b[?6n"))
+        else {
+            return false;
+        };
+        bytes = rest;
+    }
+    true
+}
+
 struct State {
     terminal: Terminal,
     clients: Vec<Queue>,
@@ -423,9 +439,9 @@ impl State {
     /// no client takes it before its end.
     ///
     /// When no client can take the part, a client that waits for a screen, is
-    /// behind, or hid its terminal still answers its queries: it gets a
+    /// behind, or hid its terminal can answer its queries: it gets a
     /// snapshot of the state and then the queries, so that each query gets
-    /// exactly one answer.
+    /// exactly one answer. Hidden cursor reports can use the engine instead.
     ///
     /// Returns the answers to the queries in the part, and the answers that no
     /// client gives, for the input of the program.
@@ -498,7 +514,10 @@ impl State {
     /// Gives `queries` to a client that waits for a screen, is behind, or
     /// hid its terminal, after a snapshot of the state, so that its terminal
     /// answers them from that state. A terminal that shows comes first.
-    /// Returns false when no such client is attached.
+    /// A hidden terminal needs a screen restore to answer each query. If
+    /// only hidden terminals can answer cursor reports, let the engine
+    /// reply directly at the cursor position where it read each request.
+    /// Returns false when the engine should supply its answers.
     fn ask(&mut self, queries: Vec<u8>) -> bool {
         let Some(queue) = self
             .clients
@@ -510,6 +529,9 @@ impl State {
         else {
             return false;
         };
+        if queue.hidden && cursor_reports(&queries) {
+            return false;
+        }
         queue.items.push_back(Delivery::Screen {
             columns: self.terminal.columns(),
             rows: self.terminal.rows(),
@@ -687,7 +709,7 @@ pub struct Session {
     language: SessionShell,
     workspace: Option<String>,
     launched: Option<LaunchOrigin>,
-    state: Turns<State>,
+    state: Arc<Turns<State>>,
     ended: Condvar,
     input: Arc<Input>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -700,6 +722,8 @@ pub struct Session {
     /// session is gone ([`console_job`]).
     #[cfg(windows)]
     job: Option<console_job::ConsoleJob>,
+    // Drop the screen and queues before this lease can release unused pages.
+    history: history::Lease,
 }
 
 /// A lock that the reader of the output takes for one part at a time, and
@@ -826,6 +850,7 @@ impl Session {
                 }
             }
         }
+        self.history.update(&self.state);
     }
 
     /// Adds a client, or asks for a screen again for an attached client.
@@ -846,13 +871,35 @@ impl Session {
         wake: Waker,
         accepts_passive: bool,
     ) -> Result<Info, EngineError> {
+        self.attach_with_history(client, wake, accepts_passive, None)
+    }
+
+    /// The most recent explicit setting also applies while detached.
+    pub fn attach_with_history(
+        &self,
+        client: ClientId,
+        wake: Waker,
+        accepts_passive: bool,
+        scrollback: Option<u32>,
+    ) -> Result<Info, EngineError> {
+        if scrollback.is_some_and(|lines| !(500..=50_000).contains(&lines)) {
+            return Err(EngineError::invalid(
+                "Expected 500 to 50000 scrollback lines.",
+            ));
+        }
         {
             let mut state = self.state.lock();
             if state.ended {
                 return Err(self.gone());
             }
+            if let Some(lines) = scrollback {
+                state.terminal.set_scrollback(lines as usize);
+            }
             // The caller takes the screen after the answer.
             state.attach(client, wake, accepts_passive);
+        }
+        if scrollback.is_some() {
+            self.history.update(&self.state);
         }
         Ok(self.info())
     }
@@ -971,6 +1018,8 @@ impl Session {
             return Err(self.gone());
         }
         state.clear_buffer();
+        drop(state);
+        self.history.update(&self.state);
         Ok(())
     }
 
@@ -997,6 +1046,8 @@ impl Session {
             });
         }
         state.resize(columns, rows);
+        drop(state);
+        self.history.update(&self.state);
         Ok(())
     }
 
@@ -1147,6 +1198,7 @@ pub struct Sessions {
     cli_dir: std::sync::OnceLock<std::path::PathBuf>,
     mail_profile: std::sync::OnceLock<String>,
     list: Mutex<Vec<Arc<Session>>>,
+    history: Arc<history::Budget>,
     changed: Condvar,
     on_ended: Mutex<Option<Waker>>,
     on_created: Mutex<Option<Created>>,
@@ -1416,7 +1468,8 @@ impl Sessions {
             workspace,
             launched: launch.as_ref().map(|launch| launch.origin.clone()),
             ended: Condvar::new(),
-            state: Turns::new(State {
+            history: self.history.lease(),
+            state: Arc::new(Turns::new(State {
                 terminal: Terminal::new(columns, rows),
                 clients: Vec::new(),
                 titles: 0,
@@ -1424,7 +1477,7 @@ impl Sessions {
                 #[cfg(windows)]
                 shell_output: false,
                 ended: false,
-            }),
+            })),
             input: Arc::new(Input {
                 queue: Mutex::new((VecDeque::new(), false)),
                 ready: Condvar::new(),
@@ -2262,6 +2315,74 @@ mod tests {
     }
 
     /// A state whose only client hid its terminal after 30 numbered lines.
+    #[cfg(unix)]
+    #[test]
+    fn reattach_restores_the_requested_history_and_rejects_invalid_limits() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(Sessions::default());
+        let profile = TerminalProfile {
+            name: "cat".into(),
+            program: "/bin/cat".into(),
+            arguments: vec![],
+            default: false,
+        };
+        let info = sessions
+            .create(root.path(), 80, 24, &profile, None)
+            .unwrap();
+        let session = sessions.get(&info.id).unwrap();
+        let attach = |lines| session.attach_with_history(1, Arc::new(|| {}), true, lines);
+        for limit in [499, 50_001] {
+            assert_eq!(
+                attach(Some(limit)).unwrap_err().code,
+                vvorkflow_protocol::ErrorCode::InvalidArgument
+            );
+            assert!(session.take(1).is_empty());
+        }
+        attach(Some(50_000)).unwrap();
+        session.detach(1);
+        session.output(b"first\r\n");
+        session.output(&b"row\r\n".repeat(6000));
+        let restored = |limit| {
+            attach(limit).unwrap();
+            let deliveries = session.take(1);
+            let Delivery::Screen { bytes, .. } = &deliveries[0] else {
+                panic!("no screen")
+            };
+            bytes.windows(5).any(|s| s == b"first")
+        };
+        assert!(restored(None));
+        assert!(!restored(Some(500)));
+        assert!(!restored(Some(50_000)));
+        sessions.end_all();
+    }
+
+    #[test]
+    fn the_oldest_history_goes_first_across_sessions_above_the_floor() {
+        let budget = Arc::new(history::Budget::default());
+        let lease = budget.lease();
+        let session = || {
+            let (mut state, _) = attached();
+            state.terminal = Terminal::new(20, 1);
+            Arc::new(Turns::new(state))
+        };
+        let first = session();
+        let second = session();
+        let fill = |state: &Arc<Turns<State>>| {
+            state.lock().terminal.write(b"a\r\nb\r\n");
+            lease.update(state);
+        };
+        fill(&first);
+        fill(&second);
+        fill(&first);
+        let line = second.lock().terminal.history().first_bytes;
+        lease.balance(&first, 3 * line, line);
+        assert_eq!(first.lock().terminal.history().lines, 2);
+        assert_eq!(second.lock().terminal.history().lines, 1);
+        drop(second);
+        lease.balance(&first, 2 * line, line);
+        assert_eq!(first.lock().terminal.history().lines, 2);
+    }
+
     fn hidden() -> State {
         let (mut state, _) = attached();
         let lines: String = (1..=30).map(|n| format!("\r\nline {n:03}")).collect();
@@ -2324,6 +2445,20 @@ mod tests {
         assert_eq!(taken.len(), 2, "{taken:?}");
         assert!(!screen_of(&taken[0]).contains("line 001"));
         assert_eq!(taken[1], output(b"\x1b]11;?\x07"));
+    }
+
+    #[test]
+    fn hidden_cursor_reports_use_the_position_of_each_query_without_screens() {
+        let mut state = hidden();
+        let (_, replies) = state.read(b"\x1b[3;7H\x1b[6n\x1b[5;1H\x1b[?6n", false);
+        assert_eq!(replies, b"\x1b[3;7R\x1b[?5;1R");
+        assert!(state.take(1, Instant::now()).is_empty());
+        let mixed = b"\x1b[6n\x1b]11;?\x07";
+        let (_, replies) = state.read(mixed, false);
+        assert!(replies.is_empty());
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 2);
+        assert_eq!(taken[1], output(mixed));
     }
 
     /// Each title that the program sets goes to a hidden terminal, as the

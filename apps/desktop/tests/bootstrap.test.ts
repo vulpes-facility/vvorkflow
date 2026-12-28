@@ -65,6 +65,20 @@ it('seeds one desktop response before the first observers', async () => {
   })
 })
 
+it('reads omitted settings and catalog separately without a second bootstrap', async () => {
+  invoke
+    .mockResolvedValueOnce({ layout: initial.layout, status: initial.status })
+    .mockResolvedValueOnce(initial.settings)
+    .mockResolvedValueOnce(initial.engines)
+  const loaded = await readBootstrap(() => {})
+  expect(loaded).toMatchObject({ ...initial, display: null, overlays: [] })
+  expect(invoke.mock.calls.slice(-3).map(([name]) => name)).toEqual([
+    'bootstrap',
+    'read_settings',
+    'list_engines',
+  ])
+})
+
 it('keeps settings when the engine fails and takes recovery over the earlier reply', async () => {
   const { root, layout, cache, status } = page()
   await seedDesktop(

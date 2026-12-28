@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import type { Nearness } from './nearness'
 
 /** What the elements of a document read from the preview that holds them. */
 export interface PreviewState {
@@ -10,6 +11,8 @@ export interface PreviewState {
   remoteImages: boolean
   resolveImage?: (path: string) => string | undefined
   onOpenLink?: (url: string) => void
+  /** Which images are near the visible part of the preview. */
+  nearness?: Nearness
 }
 
 export const PreviewContext = createContext<PreviewState | null>(null)

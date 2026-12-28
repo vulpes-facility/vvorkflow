@@ -723,6 +723,69 @@ async fn a_program_in_a_terminal_of_a_detached_engine_gets_ctrl_c() {
     shutdown(&client).await;
 }
 
+/// Withhold every WebView acknowledgment through the kill response. A
+/// hidden tab must not fill the shared stream with cursor snapshots.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_web_view_can_close_a_hidden_terminal_under_output() {
+    use base64::Engine as _;
+    let place = place();
+    let _engine = engine(&place, Limits::default());
+    let client = client_only(&place);
+    let mut stream = stream_of(&client);
+    hello_when_free(&client).await;
+    let created = client.request(create_session()).await.unwrap();
+    let id = created["id"].as_str().unwrap();
+    client
+        .request(Request::AttachSession(session(id).into()))
+        .await
+        .unwrap();
+    client
+        .request(Request::HideSession(session(id)))
+        .await
+        .unwrap();
+    // Fill the viewport. Each cursor query would otherwise send it again.
+    let ready = place.root.join("ready");
+    let script = format!(
+        "stty -echo; awk 'BEGIN {{ for (i=0;i<4096;i++) printf \"\\033]2;frame%d\\007\\033[6n%075d\\n\",i,i }}'; touch '{}'; yes output\r",
+        ready.display()
+    );
+    client
+        .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: id.into(),
+            data: base64::engine::general_purpose::STANDARD.encode(script),
+        }))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !ready.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the shell completed the query burst");
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        client.request(Request::KillSession(session(id))),
+    )
+    .await
+    .expect("kill reply before the WebView resumes")
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let message = next(&mut stream).await;
+            client.ack(message.len());
+            if message[0] == b'{'
+                && serde_json::from_slice::<Value>(&message).unwrap()["event"] == "session.ended"
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the WebView gets the end after it resumes");
+}
+
 /// While the web UI did not take 1 MiB of the stream, the client stops to
 /// read the connection; it reads on when the web UI tells what it took.
 #[cfg(unix)]
@@ -1051,12 +1114,14 @@ async fn a_direct_device_reads_its_workspace_state_after_it_reconnects() {
             drafts: None,
         })
     };
+    // The state files, and not their journals.
     let remote_files = || {
         std::fs::read_dir(place.root.join(".vvorkflow/state"))
             .unwrap()
             .filter(|entry| {
                 let name = entry.as_ref().unwrap().file_name();
-                name.to_string_lossy().starts_with("remote-")
+                let name = name.to_string_lossy();
+                name.starts_with("remote-") && name.ends_with(".json")
             })
             .count()
     };

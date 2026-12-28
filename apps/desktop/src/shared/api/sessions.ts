@@ -71,6 +71,8 @@ export interface TerminalSession {
    * (`docs/architecture/engine.md`, "Engine versions").
    */
   engineVersion?: string
+  /** Ask the engine to keep this much history on the next screen. */
+  setScrollback?: (lines: number) => void
   /**
    * Sends the screen and the output of the session to `sink`, until the
    * returned function stops it.
@@ -98,7 +100,7 @@ export interface TerminalSession {
 
 /** The requests of a session that the hub sends, which a test can replace. */
 export interface SessionRequests {
-  attach: (session: string) => Promise<unknown>
+  attach: (session: string, scrollback?: number) => Promise<unknown>
   detach: (session: string) => Promise<unknown>
   hide: (session: string) => Promise<unknown>
   write: (session: string, data: string, binary: boolean) => Promise<unknown>
@@ -109,6 +111,7 @@ export interface SessionRequests {
 
 /** One session of the engine, and the terminals that show it. */
 interface Entry {
+  scrollback?: number
   session: TerminalSession
   /** Each terminal, and the `done` of each frame that it did not take yet. */
   sinks: Map<TerminalSink, Set<() => void>>
@@ -197,6 +200,17 @@ export class SessionHub implements RecoveryPart {
         fromAgent: Boolean(info.launched),
         shell: info.shell ?? undefined,
         engineVersion: info.engineVersion ?? undefined,
+        setScrollback: (lines) => {
+          if (entry.scrollback === lines) return
+          entry.scrollback = lines
+          if (
+            entry.sinks.size &&
+            !entry.hidden &&
+            !entry.ending &&
+            !entry.ended
+          )
+            this.attach(entry)
+        },
         subscribe: (sink) => {
           if (!entry.sinks.has(sink)) entry.sinks.set(sink, new Set())
           if (entry.inputError) sink.inputError?.(entry.inputError)
@@ -384,7 +398,7 @@ export class SessionHub implements RecoveryPart {
     const id = entry.session.id
     this.barrier(entry, async () => {
       try {
-        await this.requests.attach(id)
+        await this.requests.attach(id, entry.scrollback)
       } catch (error) {
         // The session ended while no terminal showed it.
         if (error instanceof EngineRequestError && error.code === 'notFound')

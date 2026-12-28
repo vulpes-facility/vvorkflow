@@ -103,7 +103,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 4. The app core answers only a read request for such a URL, only with `file.readRange`, and off the thread of the web UI.\
    For a request with a range, it answers 206 with at most 1 MiB from the start of that range, and with `Content-Range`, `Accept-Ranges`, and the size, as the asset protocol of Tauri does; the web UI asks for the next part.\
    For a range that is not in the file, it answers 416.\
-   For a request with no range, it answers the whole file when it has at most 64 MiB, and an error for a larger one.
+   For a request with no range, it answers the whole file when it has at most 64 MiB, and an error for a larger one.\
+   It reads at most two whole files at a time, each into one buffer of its size.
 5. A file from this scheme is never a document and never active content.\
    The app core answers with the media type of an image, a video, or a sound, from a list, by the name of the file; each other name gets `application/octet-stream` as an attachment.\
    Each answer has `X-Content-Type-Options: nosniff` and a content security policy of its own with `sandbox` and `default-src 'none'`, so that a file that the webview shows as a document, such as an SVG image, runs no script and loads nothing.\

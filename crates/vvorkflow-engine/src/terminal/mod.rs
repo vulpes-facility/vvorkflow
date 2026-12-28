@@ -30,7 +30,7 @@ mod screen;
 mod width_table;
 
 use buffer::{CellData, Line};
-use emulator::{Emulator, SCROLLBACK};
+use emulator::Emulator;
 use parser::Parser;
 
 /// The most columns and rows of a terminal, and the fewest.
@@ -48,7 +48,44 @@ pub struct Terminal {
     emulator: Emulator,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Usage {
+    pub bytes: usize,
+    pub oldest: u64,
+    pub first_bytes: usize,
+    pub lines: usize,
+}
+
 impl Terminal {
+    pub(crate) fn history(&self) -> Usage {
+        let b = &self.emulator.normal;
+        Usage {
+            bytes: b.history_bytes,
+            lines: b.ybase,
+            oldest: b.lines.front().map_or(0, |l| l.age),
+            first_bytes: b.first_bytes(),
+        }
+    }
+
+    pub(crate) fn set_scrollback(&mut self, lines: usize) {
+        let b = &mut self.emulator.normal;
+        b.max_length = lines + self.emulator.rows;
+        b.forget(b.ybase.saturating_sub(lines));
+    }
+
+    /// Remove only the oldest contiguous group, up to the next session's age.
+    pub(crate) fn trim_history(&mut self, target: usize, floor: usize, until: u64) -> Usage {
+        let b = &mut self.emulator.normal;
+        while b.history_bytes > target
+            && b.ybase != 0
+            && b.lines[0].age <= until
+            && b.history_bytes.saturating_sub(b.first_bytes()) >= floor
+        {
+            b.forget(1);
+        }
+        self.history()
+    }
+
     /// A terminal of `columns` and `rows`, which [`COLUMNS`] and [`ROWS`]
     /// limit.
     pub fn new(columns: u16, rows: u16) -> Self {
@@ -111,13 +148,14 @@ impl Terminal {
             return;
         }
         let (old_columns, old_rows) = (emulator.columns, emulator.rows);
+        let scrollback = emulator.normal.max_length - old_rows;
         resize_buffer(
             &mut emulator.normal,
             old_columns,
             old_rows,
             columns,
             rows,
-            SCROLLBACK,
+            scrollback,
         );
         resize_buffer(&mut emulator.alt, old_columns, old_rows, columns, rows, 0);
         emulator.columns = columns;
@@ -218,5 +256,58 @@ fn resize_buffer(
             }
         }
     }
+    buffer.repack();
     buffer.resize_tab_stops(columns);
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    #[test]
+    fn an_extended_history_survives_reattach_resize_and_reset() {
+        let mut term = Terminal::new(120, 3);
+        term.set_scrollback(50_000);
+        term.write(b"\x1bcfirst\r\n");
+        for _ in 0..6000 {
+            term.write(b"text\r\n");
+        }
+        assert_eq!(term.history().lines, 5999);
+        assert!(term.history().bytes < 2 * 1024 * 1024);
+        let screen = term.screen();
+        assert!(screen.windows(5).any(|s| s == b"first"));
+        term.resize(500, 3);
+        assert!(term.history().bytes < 2 * 1024 * 1024);
+        term.set_scrollback(500);
+        assert_eq!(term.history().lines, 500);
+        assert!(!term.screen().windows(5).any(|s| s == b"first"));
+        term.write(b"\x1b[3J");
+        assert_eq!(term.history().bytes, 0);
+    }
+
+    #[test]
+    fn a_narrow_resize_keeps_only_the_tail_of_one_large_wrapped_group() {
+        let mut term = Terminal::new(500, 2);
+        term.set_scrollback(500);
+        term.write(&vec![b'a'; 100_000]);
+        term.write(b"xy\r\n");
+        term.resize(2, 2);
+        assert_eq!(term.history().lines, 500);
+        assert!(term.screen().windows(2).any(|s| s == b"xy"));
+        assert!(term.emulator.normal.lines.capacity() <= 2 * 502);
+    }
+
+    #[test]
+    fn compact_history_restores_styles_widths_and_combined_text() {
+        let mut term = Terminal::new(24, 3);
+        term.write("\x1b[31mred\x1b[0m 한글 e\u{301}\x1b[44m\x1b[K\r\n".as_bytes());
+        term.write(b"two\r\nthree\r\nfour\r\n");
+        let before = term.screen();
+        term.resize(24, 8);
+        term.resize(24, 3);
+        assert_eq!(term.screen(), before);
+        let mut shown = Terminal::new(24, 3);
+        shown.write(&before);
+        assert_eq!(term.screen(), shown.screen());
+    }
 }
