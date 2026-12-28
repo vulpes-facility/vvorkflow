@@ -7,10 +7,10 @@
 use std::path::{Component, Path, PathBuf};
 
 use vvorkflow_protocol::{
-    BrowseFolder, EngineError, ErrorCode, FolderListing, FolderRow, OpenWorkspace, Workspace,
+    BrowseFolder, EngineError, FolderListing, FolderRow, OpenWorkspace, Workspace,
 };
 
-use crate::{Engine, RealPath, error, paths, sharing};
+use crate::{Engine, RealPath, paths, sharing};
 
 /// The most folders of one answer: the same count as the rows of a folder
 /// that the Explorer opens at once (`docs/architecture/limits.md`).
@@ -81,9 +81,8 @@ impl Reader {
 /// The refusal of a watch of a picked folder: a picked folder is one open.
 pub(crate) fn refuse_picked_watch(request: &OpenWorkspace) -> Result<(), EngineError> {
     if request.picked_folder_version.is_some() && request.watch == Some(true) {
-        return Err(error(
-            ErrorCode::InvalidArgument,
-            "A folder of the folder picker opens with no watch.".to_owned(),
+        return Err(EngineError::invalid(
+            "A folder of the folder picker opens with no watch.",
         ));
     }
     Ok(())
@@ -105,9 +104,8 @@ impl Engine {
     ) -> Result<(RealPath, cap_std::fs::Dir, String), EngineError> {
         refuse_picked_watch(request)?;
         let Some(stamp) = &request.picked_folder_version else {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                "The open names no folder of the folder picker.".to_owned(),
+            return Err(EngineError::invalid(
+                "The open names no folder of the folder picker.",
             ));
         };
         let reader = Reader::of_open(grant, request);
@@ -154,9 +152,8 @@ impl Engine {
         let approval = share.then(|| (&folder, self.folder_approval(&folder, identity)));
         // The one check of the grant, with no file system work after it.
         if share && grant.is_some_and(|grant| !grant.holds()) {
-            return Err(error(
-                ErrorCode::PermissionDenied,
-                "The permissions of this device changed. Connect again.".to_owned(),
+            return Err(EngineError::denied(
+                "The permissions of this device changed. Connect again.",
             ));
         }
         self.remember(held, &workspace, approval)?;
@@ -198,10 +195,10 @@ impl Engine {
         // carries the stamp of a folder that replaced it during the read.
         let folder_version = can_open.then(|| sharing::dir_identity(&dir)).flatten();
         if !crate::same_folder(&dir, folder.as_path()) {
-            return Err(error(
-                ErrorCode::Conflict,
-                format!("{} changed while it was read.", paths::shown(&name)),
-            ));
+            return Err(EngineError::conflict(format!(
+                "{} changed while it was read.",
+                paths::shown(&name)
+            )));
         }
         // An open needs its stamp.
         if can_open && folder_version.is_none() {
@@ -260,10 +257,10 @@ impl Engine {
             return Err(refused());
         }
         if !folder.as_path().is_dir() {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                format!("{} is not a folder.", paths::shown(name)),
-            ));
+            return Err(EngineError::invalid(format!(
+                "{} is not a folder.",
+                paths::shown(name)
+            )));
         }
         Ok(folder)
     }
@@ -364,13 +361,10 @@ impl Engine {
 /// The answer of the open of a picked folder that is no longer the folder
 /// that the folder picker read.
 fn picked_changed(path: &str) -> EngineError {
-    error(
-        ErrorCode::Conflict,
-        format!(
-            "{} changed after the folder picker read it. Read it again.",
-            paths::shown(path)
-        ),
-    )
+    EngineError::conflict(format!(
+        "{} changed after the folder picker read it. Read it again.",
+        paths::shown(path)
+    ))
 }
 
 /// The one name of a folder that a browse joins to its path: no separator,
@@ -389,10 +383,9 @@ fn child_name(name: &str) -> Result<PathBuf, EngineError> {
             || name.ends_with(['.', ' '])
             || vvorkflow_protocol::windows_names::is_device_name(name));
     if !one || windows || name.contains('\0') {
-        return Err(error(
-            ErrorCode::InvalidArgument,
-            format!("{name} is not the name of one folder."),
-        ));
+        return Err(EngineError::invalid(format!(
+            "{name} is not the name of one folder."
+        )));
     }
     Ok(path.to_path_buf())
 }

@@ -9,6 +9,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
+use vvorkflow_protocol::locks;
 
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -71,9 +72,7 @@ impl TextSearch {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .expect("the state of a search is never poisoned")
+        locks::lock(&self.state)
     }
 
     /// Keeps the matches of a file for the next page.
@@ -290,10 +289,7 @@ mod tests {
             async move { search.page().await }
         });
         tokio::task::yield_now().await;
-        search.end(Err(EngineError {
-            code: vvorkflow_protocol::ErrorCode::InvalidArgument,
-            message: "The query is not valid.".into(),
-        }));
+        search.end(Err(EngineError::invalid("The query is not valid.")));
         let refused = waiting.await.unwrap().unwrap_err();
         assert_eq!(refused.message, "The query is not valid.");
     }

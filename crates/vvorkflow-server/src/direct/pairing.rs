@@ -2,6 +2,8 @@
 //! Exchange public certificates first, then prove possession on this socket.
 //! The temporary TLS configuration has no grant until both owners confirm.
 use super::*;
+#[cfg(feature = "host")]
+use vvorkflow_protocol::locks;
 
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -19,14 +21,12 @@ pub(super) struct Slot(Arc<Mutex<Option<oneshot::Sender<TcpStream>>>>);
 #[cfg(feature = "host")]
 impl Slot {
     pub(super) fn waiting(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap()
+        locks::lock(&self.0)
             .as_ref()
             .is_some_and(|tx| !tx.is_closed())
     }
     pub(super) fn wait(&self) -> Result<oneshot::Receiver<TcpStream>, String> {
-        let mut slot = self.0.lock().unwrap();
+        let mut slot = locks::lock(&self.0);
         if slot.as_ref().is_some_and(|s| !s.is_closed()) {
             return Err("Already waiting for a device.".into());
         }
@@ -35,7 +35,7 @@ impl Slot {
         Ok(rx)
     }
     pub(super) fn offer(&self, stream: TcpStream) {
-        if let Some(tx) = self.0.lock().unwrap().take() {
+        if let Some(tx) = locks::lock(&self.0).take() {
             let _ = tx.send(stream);
         }
     }
@@ -173,7 +173,8 @@ impl Pair {
         stream.write_all(PREFIX).await.map_err(lost)?;
         let peer = exchange(&mut stream, device).await?;
         let reached = stream.peer_addr().map_err(lost)?;
-        let (mut tls, key) = DirectClient::new(device, address.clone(), &peer)?
+        let (mut tls, key) = DirectClient::new(device, address.clone(), &peer)
+            .map_err(|error| error.message)?
             .handshake(stream, LABEL)
             .await?;
         let client = *Uuid::new_v4().as_bytes();

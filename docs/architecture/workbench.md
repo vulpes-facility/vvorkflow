@@ -756,6 +756,8 @@ The Agents view shows the allowance of each agent and the instruction files that
 The user configures and starts agents in **Settings > Agents**.\
 The app stores the program and its arguments by engine and agent.\
 The app stores the argument line as entered and can read older lists of separate arguments.\
+The protocol owns the form of a command (`AgentCommand` in `vvorkflow-protocol`).\
+The app core sends the commands of the local engine to that engine with `agent.setCommands` at each connection of the base engine and after each change ([IDE actions of agents](#ide-actions-of-agents), rule 6).\
 Saving or resetting a command updates the Agents view and Settings without starting a terminal.\
 A project file cannot change these commands.
 
@@ -918,7 +920,10 @@ A peer engine and a remote client never reach them.
    For an agent the selected shell runs the private CLI as its only command.\
    On macOS the login shell uses `-l -c` and on Linux the shell uses `-c`.\
    On Windows `cmd /d /v:off /s /c` expands one variable for the helper command without outer quotes, and PowerShell uses `-NoLogo -Command`.\
-   The engine takes the program and arguments of the local engine in **Settings > Agents**, or the program it finds.\
+   The engine takes the program and arguments that it keeps (`agent.setCommands`), or the program it finds.\
+   It keeps them in the private file `agent-commands.json` beside `listener.json` ([Limits](limits.md#agent-launches)), so a launch takes them also with no app open, and it MUST NOT read the settings file of an app.\
+   On a computer with no desktop app, such as a headless Linux engine, the owner MAY write that file: a JSON object with `claude`, `codex` or `agy`, each with `program` and `args`, mode 0600.\
+   A file that the engine cannot use, such as one that does not decode or that other users can read, loads as no file: the engine writes the reason to its error output and starts the programs that it finds.\
    It splits an argument line into words with quotes for a value with spaces and keeps a list of words from old settings.\
    It MUST NOT evaluate shell commands in the line.\
    The launch MUST fail if the arguments already give a positional prompt or an option that sets a prompt or selects print mode.\

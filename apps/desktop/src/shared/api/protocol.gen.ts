@@ -107,6 +107,85 @@ export const protocol = z.object({
         .optional(),
     })
     .describe('The models and the efforts of one agent program.'),
+  agent_commands: z
+    .object({
+      agy: z
+        .union([
+          z
+            .object({
+              args: z
+                .union([z.string(), z.array(z.string())])
+                .describe(
+                  'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                ),
+              program: z.string(),
+            })
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+          z
+            .null()
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+        ])
+        .describe(
+          'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+        )
+        .optional(),
+      claude: z
+        .union([
+          z
+            .object({
+              args: z
+                .union([z.string(), z.array(z.string())])
+                .describe(
+                  'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                ),
+              program: z.string(),
+            })
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+          z
+            .null()
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+        ])
+        .describe(
+          'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+        )
+        .optional(),
+      codex: z
+        .union([
+          z
+            .object({
+              args: z
+                .union([z.string(), z.array(z.string())])
+                .describe(
+                  'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                ),
+              program: z.string(),
+            })
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+          z
+            .null()
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+        ])
+        .describe(
+          'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+        )
+        .optional(),
+    })
+    .strict()
+    .describe(
+      'The [`AgentCommand`] of each agent program of an engine, or none for the\nprogram that the engine finds with no arguments.',
+    ),
   agent_launch_policy: z
     .object({
       enabled: z.boolean().default(false),
@@ -4570,6 +4649,92 @@ export const protocol = z.object({
           })
           .describe(
             'Replaces the [`AgentLaunchPolicy`] of the engine, or refuses it at its\nfields. Answers a [`LaunchPolicySaved`]. Since protocol 15.',
+          ),
+        z
+          .object({
+            method: z.literal('agent.setCommands'),
+            params: z
+              .object({
+                agy: z
+                  .union([
+                    z
+                      .object({
+                        args: z
+                          .union([z.string(), z.array(z.string())])
+                          .describe(
+                            'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                          ),
+                        program: z.string(),
+                      })
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                  ])
+                  .describe(
+                    'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                  )
+                  .optional(),
+                claude: z
+                  .union([
+                    z
+                      .object({
+                        args: z
+                          .union([z.string(), z.array(z.string())])
+                          .describe(
+                            'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                          ),
+                        program: z.string(),
+                      })
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                  ])
+                  .describe(
+                    'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                  )
+                  .optional(),
+                codex: z
+                  .union([
+                    z
+                      .object({
+                        args: z
+                          .union([z.string(), z.array(z.string())])
+                          .describe(
+                            'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                          ),
+                        program: z.string(),
+                      })
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                  ])
+                  .describe(
+                    'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                  )
+                  .optional(),
+              })
+              .strict()
+              .describe(
+                'The [`AgentCommand`] of each agent program of an engine, or none for the\nprogram that the engine finds with no arguments.',
+              ),
+          })
+          .describe(
+            'Replaces the [`AgentCommands`] that the engine runs for `vv ide\nlaunch` and for the catalog. Answers [`Done`]. Since protocol 21.',
           ),
         z
           .object({

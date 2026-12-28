@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use crate::RealPath;
 use crate::file_lists::{FileList, Process};
 
-use vvorkflow_protocol::{ChangedPath, EngineError, ErrorCode, GitStatus};
+use vvorkflow_protocol::{ChangedPath, EngineError, GitStatus};
 
 // Git is a helper (crate::process): it opens no window, which would also
 // return focus to the workbench and start another status read. An optional
@@ -30,21 +30,17 @@ fn git(directory: &Path, arguments: &[&str]) -> Result<Vec<u8>, EngineError> {
 }
 
 fn run(command: &mut Command, arguments: &[&str]) -> Result<Vec<u8>, EngineError> {
-    let output = command.output().map_err(|error| EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message: format!("The engine cannot run git: {error}"),
-    })?;
+    let output = command
+        .output()
+        .map_err(|error| EngineError::failed(format!("The engine cannot run git: {error}")))?;
     if output.status.success() {
         Ok(output.stdout)
     } else {
-        Err(EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: format!(
-                "git {} failed: {}",
-                arguments.join(" "),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        })
+        Err(EngineError::failed(format!(
+            "git {} failed: {}",
+            arguments.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
     }
 }
 
@@ -145,13 +141,6 @@ pub(crate) fn in_worktree(git_dir: &Path, worktree: &Path) -> Command {
     command
 }
 
-fn failed(message: String) -> EngineError {
-    EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message,
-    }
-}
-
 /// The bytes of a file in a commit or in the index, as git keeps them,
 /// with no filter: at most `limit` bytes.
 ///
@@ -165,10 +154,7 @@ pub fn show(
     path: &str,
     limit: usize,
 ) -> Result<Vec<u8>, EngineError> {
-    let absent = || EngineError {
-        code: ErrorCode::NotFound,
-        message: format!("{path} is not in {revision}."),
-    };
+    let absent = || EngineError::not_found(format!("{path} is not in {revision}."));
     // `HEAD:<path>` names the exact path from the root of the tree, with no
     // pattern. With `--quiet`, a name that does not resolve exits with 1.
     let name = format!("{revision}:{path}");
@@ -176,12 +162,12 @@ pub fn show(
     let found = in_worktree(git_dir, worktree)
         .args(arguments)
         .output()
-        .map_err(|error| failed(format!("The engine cannot run git: {error}")))?;
+        .map_err(|error| EngineError::failed(format!("The engine cannot run git: {error}")))?;
     match found.status.code() {
         Some(0) => {}
         Some(1) => return Err(absent()),
         _ => {
-            return Err(failed(format!(
+            return Err(EngineError::failed(format!(
                 "git rev-parse failed: {}",
                 String::from_utf8_lossy(&found.stderr).trim()
             )));
@@ -196,17 +182,18 @@ pub fn show(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|error| failed(format!("The engine cannot run git: {error}")))?;
+        .map_err(|error| EngineError::failed(format!("The engine cannot run git: {error}")))?;
     let read = (|| {
         let mut input = child
             .stdin
             .take()
-            .ok_or_else(|| failed("No input.".to_owned()))?;
+            .ok_or_else(|| EngineError::failed("No input."))?;
         let output = child
             .stdout
             .take()
-            .ok_or_else(|| failed("No output.".to_owned()))?;
-        let lost = |error: std::io::Error| failed(format!("git cat-file failed: {error}"));
+            .ok_or_else(|| EngineError::failed("No output."))?;
+        let lost =
+            |error: std::io::Error| EngineError::failed(format!("git cat-file failed: {error}"));
         input
             .write_all(format!("{object}\n").as_bytes())
             .map_err(lost)?;
@@ -221,14 +208,13 @@ pub fn show(
         let (Some("blob"), Some(size)) = (fields.next(), fields.next()) else {
             return Err(absent());
         };
-        let size: usize = size
-            .parse()
-            .map_err(|_| failed(format!("git cat-file answered {}.", header.trim())))?;
+        let size: usize = size.parse().map_err(|_| {
+            EngineError::failed(format!("git cat-file answered {}.", header.trim()))
+        })?;
         if size > limit {
-            return Err(EngineError {
-                code: ErrorCode::TooLarge,
-                message: format!("{path} in {revision} is larger than 4 MiB."),
-            });
+            return Err(EngineError::too_large(format!(
+                "{path} in {revision} is larger than 4 MiB."
+            )));
         }
         let mut bytes = vec![0; size];
         output.read_exact(&mut bytes).map_err(lost)?;
@@ -261,7 +247,7 @@ pub(crate) fn file_list(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| failed(format!("The engine cannot run git: {error}")))?;
+        .map_err(|error| EngineError::failed(format!("The engine cannot run git: {error}")))?;
     let (output, errors) = (child.stdout.take(), child.stderr.take());
     process.hold(child);
     // The errors have a thread of their own, so that git never waits for
@@ -278,11 +264,13 @@ pub(crate) fn file_list(
     let errors = errors.join().unwrap_or_default();
     let status = process
         .release()
-        .ok_or_else(|| failed("The list of the files stopped.".to_owned()))?
+        .ok_or_else(|| EngineError::failed("The list of the files stopped."))?
         .wait()
-        .map_err(|error| failed(format!("git {} failed: {error}", arguments.join(" "))))?;
+        .map_err(|error| {
+            EngineError::failed(format!("git {} failed: {error}", arguments.join(" ")))
+        })?;
     if !status.success() || !matches!(read, Some(Ok(_))) {
-        return Err(failed(format!(
+        return Err(EngineError::failed(format!(
             "git {} failed: {}",
             arguments.join(" "),
             String::from_utf8_lossy(&errors).trim()

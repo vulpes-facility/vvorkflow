@@ -37,8 +37,8 @@ impl EngineClient {
         if let Target::Local { can_start, .. } = &self.target
             && !can_start()
         {
-            return Err(refused(
-                "A newer engine took over. Relaunch vvorkflow.".into(),
+            return Err(EngineError::failed(
+                "A newer engine took over. Relaunch vvorkflow.",
             ));
         }
         self.start().await?;
@@ -46,8 +46,8 @@ impl EngineClient {
             Ok(connection) => Ok(connection),
             Err(Refused::Failed(error)) => Err(error),
             Err(Refused::OtherVersion(refusal)) => Err(other_version(refusal)),
-            Err(Refused::Absent) => Err(unreachable(
-                "The engine that the app started does not answer.".to_owned(),
+            Err(Refused::Absent) => Err(EngineError::unavailable(
+                "The engine that the app started does not answer.",
             )),
         }
     }
@@ -55,15 +55,15 @@ impl EngineClient {
     /// Waits for the turn of this app to start the engine.
     async fn turn(&self) -> Result<File, EngineError> {
         let (endpoint, _) = self.local()?;
-        endpoint.prepare().map_err(refused)?;
+        endpoint.prepare().map_err(EngineError::failed)?;
         let deadline = tokio::time::Instant::now() + TURN;
         loop {
-            if let Some(turn) = endpoint.turn().map_err(refused)? {
+            if let Some(turn) = endpoint.turn().map_err(EngineError::failed)? {
                 return Ok(turn);
             }
             if tokio::time::Instant::now() > deadline {
-                return Err(unreachable(
-                    "Another app starts the engine, and does not finish.".to_owned(),
+                return Err(EngineError::unavailable(
+                    "Another app starts the engine, and does not finish.",
                 ));
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -78,9 +78,9 @@ impl EngineClient {
             Target::Local {
                 endpoint, program, ..
             } => Ok((endpoint, program.as_ref())),
-            Target::Other { .. } | Target::Remote { .. } | Target::Direct { .. } => Err(refused(
-                "The app starts only the engine of its own version.".to_owned(),
-            )),
+            Target::Other { .. } | Target::Remote { .. } | Target::Direct { .. } => Err(
+                EngineError::failed("The app starts only the engine of its own version."),
+            ),
         }
     }
 
@@ -108,7 +108,7 @@ impl EngineClient {
 
     async fn start_once(&self) -> Result<(), EngineError> {
         let (endpoint, program) = self.local()?;
-        endpoint.prepare().map_err(refused)?;
+        endpoint.prepare().map_err(EngineError::failed)?;
         let log_path = endpoint.log().map_err(lost)?;
         let mut log = std::fs::File::options()
             .create(true)
@@ -117,7 +117,7 @@ impl EngineClient {
             .write(true)
             .open(&log_path)
             .map_err(|error| {
-                refused(format!(
+                EngineError::failed(format!(
                     "The app cannot open {}: {error}.",
                     log_path.display()
                 ))
@@ -128,10 +128,9 @@ impl EngineClient {
             .stdout(Stdio::null())
             .stderr(log.try_clone().map_err(lost)?);
         detach(&mut command);
-        let mut process =
-            Starting(Some(command.spawn().map_err(|error| {
-                refused(format!("The app cannot start the engine: {error}."))
-            })?));
+        let mut process = Starting(Some(command.spawn().map_err(|error| {
+            EngineError::failed(format!("The app cannot start the engine: {error}."))
+        })?));
         let deadline = tokio::time::Instant::now() + self.start;
         loop {
             if endpoint.connect().await.is_ok() {
@@ -155,10 +154,12 @@ impl EngineClient {
                         || format!("The engine stopped at start ({status})."),
                         str::to_owned,
                     );
-                return Err(refused(message));
+                return Err(EngineError::failed(message));
             }
             if tokio::time::Instant::now() > deadline {
-                return Err(unreachable("The engine did not start in time.".to_owned()));
+                return Err(EngineError::unavailable(
+                    "The engine did not start in time.",
+                ));
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

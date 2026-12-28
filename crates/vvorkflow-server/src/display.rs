@@ -4,8 +4,7 @@
 use std::mem::{Discriminant, discriminant};
 use vvorkflow_protocol::{
     DisplayEntry, DisplayScope, DisplaySlice, DisplaySnapshot, DisplayVersion, EngineError,
-    ErrorCode, InvalidateDisplay, MAX_DISPLAY_PEERS, MAX_RECENT, PublishDisplay, ReadDisplay,
-    Response,
+    InvalidateDisplay, MAX_DISPLAY_PEERS, MAX_RECENT, PublishDisplay, ReadDisplay, Response,
 };
 
 // Keep entries in their exact wire size. Leave room for the version, envelope,
@@ -70,24 +69,15 @@ impl Default for Store {
 }
 
 fn invalid() -> EngineError {
-    EngineError {
-        code: ErrorCode::InvalidArgument,
-        message: "Invalid display scope or value.".into(),
-    }
+    EngineError::invalid("Invalid display scope or value.")
 }
 
 fn full() -> EngineError {
-    EngineError {
-        code: ErrorCode::TooLarge,
-        message: "The display value exceeds the limit.".into(),
-    }
+    EngineError::too_large("The display value exceeds the limit.")
 }
 
 fn conflict() -> EngineError {
-    EngineError {
-        code: ErrorCode::Conflict,
-        message: "The display values changed. Read them again.".into(),
-    }
+    EngineError::conflict("The display values changed. Read them again.")
 }
 
 fn valid_source(name: &str) -> bool {
@@ -270,6 +260,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vvorkflow_protocol::ErrorCode;
     use vvorkflow_protocol::{DisplayShare, DisplayShareStatus, DisplayWorkspace, Reachability};
 
     fn write(at: &DisplayVersion, source: Option<&str>, value: DisplaySlice) -> PublishDisplay {

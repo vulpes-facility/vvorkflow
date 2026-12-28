@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{
-    AgentLaunchPolicy, AgentLaunchProfile, LaunchProfiles, MailHistoryKind, MailHistoryTarget,
-    OpenFolder, OpenWorkspace, ReadMail, ReadMailHistory, Request, ShellLaunchProfile,
+    AgentCommands, AgentLaunchPolicy, AgentLaunchProfile, LaunchProfiles, MailHistoryKind,
+    MailHistoryTarget, OpenFolder, OpenWorkspace, ReadMail, ReadMailHistory, Request,
+    ShellLaunchProfile,
 };
 use vvorkflow_server::{Endpoint, EngineClient, Limits, serve_configured};
 
@@ -43,6 +44,16 @@ async fn until<T>(root: &Path, what: &str, mut check: impl FnMut() -> Option<T>)
 }
 
 /// The text of a file that a shell wrote, once it is there and not empty.
+/// Sets the commands of the agent programs of the engine, as the desktop app
+/// does for its local engine.
+async fn set_commands(client: &EngineClient, commands: Value) {
+    let commands: AgentCommands = serde_json::from_value(commands).unwrap();
+    client
+        .request(Request::SetAgentCommands(commands))
+        .await
+        .unwrap();
+}
+
 fn text(path: &Path) -> Option<String> {
     std::fs::read_to_string(path)
         .ok()
@@ -160,13 +171,6 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     let config = root.join("config");
     std::fs::create_dir(&config).unwrap();
     let settings = config.join("settings.json");
-    // The arguments of Codex set the model, so no policy approves Codex with
-    // models.
-    let commands = json!({"agentCommands": {
-        "local:claude": {"program": fake, "args": []},
-        "local:codex": {"program": "", "args": "-m gpt-5.5"},
-    }});
-    std::fs::write(&settings, commands.to_string()).unwrap();
 
     let endpoint = Endpoint::in_folder(root.join("vvorkflow"));
     let engine = Arc::new(Engine::new(&root).unwrap());
@@ -200,6 +204,16 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let client = EngineClient::new(endpoint.clone(), || panic!("engine already running"));
+    // The arguments of Codex set the model, so no policy approves Codex with
+    // models.
+    set_commands(
+        &client,
+        json!({
+            "claude": {"program": fake, "args": []},
+            "codex": {"program": "", "args": "-m gpt-5.5"},
+        }),
+    )
+    .await;
     let policy = AgentLaunchPolicy {
         enabled: true,
         max_concurrent: 1,
@@ -575,10 +589,11 @@ async fn check_arguments(
     for (n, (shell, agent, path, prompt)) in cases.into_iter().enumerate() {
         // The real admission rule waits at least three seconds between launches.
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let settings = json!({"agentCommands": {
-            format!("local:{agent}"): {"program": path, "args": "--verbose"}
-        }});
-        std::fs::write(root.join("config/settings.json"), settings.to_string()).unwrap();
+        set_commands(
+            client,
+            json!({agent: {"program": path, "args": "--verbose"}}),
+        )
+        .await;
         std::fs::write(root.join("prompt.txt"), prompt).unwrap();
         let out = format!("args-{n}.json");
         let launch = format!(r#"ide launch {agent} --profile "{shell}" --prompt -"#);
@@ -676,8 +691,7 @@ async fn check_arguments(
     {
         tokio::time::sleep(Duration::from_secs(3)).await;
         let shim = bin.join("codex.cmd");
-        let settings = json!({"agentCommands": {"local:codex": {"program": shim}}});
-        std::fs::write(root.join("config/settings.json"), settings.to_string()).unwrap();
+        set_commands(client, json!({"codex": {"program": shim, "args": ""}})).await;
         std::fs::write(root.join("prompt.txt"), "%".repeat(1100)).unwrap();
         let launch = "ide launch codex --prompt -";
         write(cli(root, launch, Some("prompt.txt"), "long.json"));

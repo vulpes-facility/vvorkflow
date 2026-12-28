@@ -5,13 +5,14 @@ use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use vvorkflow_protocol::locks;
 
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use vvorkflow_protocol::{
-    CLEAR_SESSION_PROTOCOL, EngineError, ErrorCode, Event, ListSessions, MAX_OPEN_REQUESTS,
-    Request, Response, SessionDetached, SessionInfo,
+    CLEAR_SESSION_PROTOCOL, EngineError, Event, ListSessions, MAX_OPEN_REQUESTS, Request, Response,
+    SessionDetached, SessionInfo,
 };
 
 use crate::client::{Ended, Flow, Reach};
@@ -141,7 +142,7 @@ impl SessionRouter {
         let frames = Arc::new(Mutex::new(Vec::new()));
         let queue = frames.clone();
         flow.stream(Arc::new(move |bytes| {
-            queue.lock().unwrap().push(bytes);
+            locks::lock(&queue).push(bytes);
             wake.notify_one();
         }));
         Self {
@@ -155,7 +156,7 @@ impl SessionRouter {
     }
 
     pub(crate) fn take(&self, messages: &mut Vec<Message>) {
-        let frames = std::mem::take(&mut *self.frames.lock().unwrap());
+        let frames = std::mem::take(&mut *locks::lock(&self.frames));
         if frames.is_empty() {
             return;
         }
@@ -197,12 +198,10 @@ impl SessionRouter {
                 .protocol()
                 .is_some_and(|protocol| protocol < CLEAR_SESSION_PROTOCOL)
         {
-            let refusal = EngineError {
-                code: ErrorCode::FailedPrecondition,
-                message: "The engine of this terminal is of an earlier version, which cannot \
-                          clear it: only this view clears."
-                    .into(),
-            };
+            let refusal = EngineError::failed(
+                "The engine of this terminal is of an earlier version, which cannot \
+                          clear it: only this view clears.",
+            );
             crate::connection::reply(send, id, Err::<Value, _>(refusal)).await;
             return true;
         }
@@ -310,9 +309,7 @@ impl SessionRouter {
     }
 
     fn ignored(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
-        self.ignored
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        locks::lock(&self.ignored)
     }
 }
 
@@ -421,9 +418,7 @@ fn watch_sessions() -> Request {
 
 impl Routes {
     fn owners(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
-        self.owners
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        locks::lock(&self.owners)
     }
 
     /// The sessions of the earlier engine of the endpoint `name`, in order.

@@ -2,11 +2,12 @@
 //! local workbench of that profile, which the display gate checks first.
 
 use std::sync::{Arc, Mutex};
+use vvorkflow_protocol::locks;
 
-use vvorkflow_protocol::{EngineError, ErrorCode, Request};
+use vvorkflow_protocol::{EngineError, Request};
 
 use super::dispatch::{Handled, Reader};
-use super::{Attached, Shared, refusal};
+use super::{Attached, Shared};
 use crate::display::{DisplayRequest, Store};
 
 /// What the display gate gives a display request of the local workbench.
@@ -47,7 +48,7 @@ pub(super) fn gate(request: &Request, shared: &Shared, attached: &Attached) -> G
 
 /// The refusal of the display gate.
 pub(super) fn local_only() -> EngineError {
-    refusal(ErrorCode::PermissionDenied, "Local display only.".into())
+    EngineError::denied("Local display only.")
 }
 
 /// Runs a display request with the grant of the gate; the primary engine of
@@ -63,13 +64,10 @@ pub(super) async fn handle(
         return reader.answer(id, Err(local_only())).await;
     };
     reader.on_worker(id, move || {
-        let mut store = store.lock().unwrap();
-        let _primary = profile.writing().map_err(|_| {
-            refusal(
-                ErrorCode::FailedPrecondition,
-                crate::access::SECONDARY.into(),
-            )
-        })?;
+        let mut store = locks::lock(&store);
+        let _primary = profile
+            .writing()
+            .map_err(|_| EngineError::failed(crate::access::SECONDARY))?;
         store.request(request)
     })
 }

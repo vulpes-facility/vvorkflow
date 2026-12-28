@@ -13,11 +13,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use vvorkflow_protocol::{
-    EngineError, ErrorCode, ForgetWorkspace, ListRecentWorkspaces, MAX_RECENT, OpenWorkspace,
-    RecentWorkspace, SaveWorkspaceState, Workspace, WorkspaceSettings, WriteWorkspace,
+    EngineError, ForgetWorkspace, ListRecentWorkspaces, MAX_RECENT, OpenWorkspace, RecentWorkspace,
+    SaveWorkspaceState, Workspace, WorkspaceSettings, WriteWorkspace,
 };
 
-use crate::{Engine, RealPath, absolute, display, error, io_error, resolved};
+use crate::{Engine, RealPath, absolute, display, io_error, resolved};
 
 /// The end of the name of a workspace file.
 pub const WORKSPACE_EXTENSION: &str = ".vvorkflow-workspace";
@@ -100,10 +100,10 @@ impl WorkspaceWatch {
                     return Err(crate::not_shared(&request.path));
                 }
                 let failed = |e: notify::Error| {
-                    error(
-                        ErrorCode::FailedPrecondition,
-                        format!("Cannot watch {}. {e}", crate::paths::shown(&request.path)),
-                    )
+                    EngineError::failed(format!(
+                        "Cannot watch {}. {e}",
+                        crate::paths::shown(&request.path)
+                    ))
                 };
                 let mut watcher =
                     notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -203,9 +203,8 @@ impl Engine {
             Some(identity) if crate::sharing::identity(&key).as_ref() == Some(&identity) => {
                 Ok((key, identity, workspace))
             }
-            _ => Err(error(
-                ErrorCode::Conflict,
-                "The workspace changed while it opened. Open it again.".to_owned(),
+            _ => Err(EngineError::conflict(
+                "The workspace changed while it opened. Open it again.",
             )),
         }
     }
@@ -225,10 +224,10 @@ impl Engine {
             .iter()
             .any(|entry| entry.key == key)
         {
-            return Err(error(
-                ErrorCode::NotFound,
-                format!("{} is not a recent workspace.", crate::paths::shown(key)),
-            ));
+            return Err(EngineError::not_found(format!(
+                "{} is not a recent workspace.",
+                crate::paths::shown(key)
+            )));
         }
         let (real, read, workspace) = self.read_to_share(key)?;
         let approval = self.approval_of(&real, read, &workspace.projects);
@@ -328,13 +327,10 @@ impl Engine {
             folder_workspace(&canonical)
         } else {
             let Some(name) = name.strip_suffix(WORKSPACE_EXTENSION) else {
-                return Err(error(
-                    ErrorCode::InvalidArgument,
-                    format!(
-                        "{} is not a workspace file or a folder.",
-                        crate::paths::shown(&request.path)
-                    ),
-                ));
+                return Err(EngineError::invalid(format!(
+                    "{} is not a workspace file or a folder.",
+                    crate::paths::shown(&request.path)
+                )));
             };
             let (file, version) = read_workspace_file(canonical.as_path(), &request.path)?;
             let folder = canonical.as_path().parent().unwrap_or(canonical.as_path());
@@ -400,9 +396,8 @@ impl Engine {
             .editor_tab_size
             .is_some_and(|width| !(1..=8).contains(&width))
         {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                "The editor tab size must be between 1 and 8.".to_owned(),
+            return Err(EngineError::invalid(
+                "The editor tab size must be between 1 and 8.",
             ));
         }
         let file_name = path
@@ -411,13 +406,10 @@ impl Engine {
             .filter(|name| name.len() > WORKSPACE_EXTENSION.len())
             .filter(|name| name.ends_with(WORKSPACE_EXTENSION))
             .ok_or_else(|| {
-                error(
-                    ErrorCode::InvalidArgument,
-                    format!(
+                EngineError::invalid(format!(
                         "{} is not the path of a workspace file: its name ends with {WORKSPACE_EXTENSION}.",
                         request.path
-                    ),
-                )
+                    ))
             })?
             .to_owned();
         let folder = resolved(path.parent().unwrap_or(&path), &request.path)?;
@@ -473,12 +465,11 @@ impl Engine {
             settings: request.settings,
         };
         let mut text = serde_json::to_string_pretty(&content)
-            .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
+            .map_err(|failure| EngineError::invalid(failure.to_string()))?;
         text.push('\n');
         if text.len() as u64 > MAX_BYTES {
-            return Err(error(
-                ErrorCode::TooLarge,
-                "A workspace file has at most 1 MiB.".to_owned(),
+            return Err(EngineError::too_large(
+                "A workspace file has at most 1 MiB.",
             ));
         }
         {
@@ -495,8 +486,9 @@ impl Engine {
                 None => Ok(()),
             };
             let conflict = || {
-                error(ErrorCode::Conflict,
-                "The workspace changed. Review the current projects and settings and try again.".to_owned())
+                EngineError::conflict(
+                    "The workspace changed. Review the current projects and settings and try again.",
+                )
             };
             // The volume of the folder of the file, under the lock, before
             // the engine makes anything in it.
@@ -585,11 +577,10 @@ impl Engine {
             key: key.clone(),
             state,
         })
-        .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
+        .map_err(|failure| EngineError::invalid(failure.to_string()))?;
         if text.len() as u64 > MAX_STATE {
-            return Err(error(
-                ErrorCode::TooLarge,
-                "The state of a workspace has at most 16 MiB.".to_owned(),
+            return Err(EngineError::too_large(
+                "The state of a workspace has at most 16 MiB.",
             ));
         }
         self.write_state(&file, &text)?;
@@ -615,7 +606,7 @@ impl Engine {
     /// workbenches that show it before.
     pub fn forget_workspace(&self, forget: ForgetWorkspace) -> Result<(), EngineError> {
         let _reach = crate::sharing::local();
-        let refused = |message: &str| Err(error(ErrorCode::FailedPrecondition, message.to_owned()));
+        let refused = |message: &str| Err(EngineError::failed(message.to_owned()));
         if self
             .sessions
             .list()
@@ -661,7 +652,7 @@ impl Engine {
 
     fn write_recent(&self, recent: &Recent) -> Result<(), EngineError> {
         let text = serde_json::to_string(recent)
-            .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
+            .map_err(|failure| EngineError::invalid(failure.to_string()))?;
         self.write_in_state(RECENT, &text)
     }
 
@@ -791,12 +782,9 @@ impl Engine {
     /// the changes held.
     pub(crate) fn write_in_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
         let failed = |failure: std::io::Error| {
-            error(
-                ErrorCode::FailedPrecondition,
-                format!(
-                    "The engine cannot keep the workspaces in {STATE} of the projects root: {failure}."
-                ),
-            )
+            EngineError::failed(format!(
+                "The engine cannot keep the workspaces in {STATE} of the projects root: {failure}."
+            ))
         };
         self.projects.dir.create_dir_all(STATE).map_err(failed)?;
         let state = self.projects.dir.open_dir(STATE).map_err(failed)?;
@@ -870,31 +858,23 @@ fn read_workspace_file(path: &Path, name: &str) -> Result<(WorkspaceFile, String
     // A remote request reads no file on a volume of another computer.
     crate::sharing::check_volume(&file, name)?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return Err(error(
-            ErrorCode::InvalidArgument,
-            format!("{shown} is not a workspace file."),
-        ));
+        return Err(EngineError::invalid(format!(
+            "{shown} is not a workspace file."
+        )));
     }
     let mut text = String::new();
     file.take(MAX_BYTES + 1)
         .read_to_string(&mut text)
         .map_err(|failure| {
-            error(
-                ErrorCode::InvalidArgument,
-                format!("{shown} is not a workspace file: {failure}."),
-            )
+            EngineError::invalid(format!("{shown} is not a workspace file: {failure}."))
         })?;
     if text.len() as u64 > MAX_BYTES {
-        return Err(error(
-            ErrorCode::TooLarge,
-            format!("{shown} has more than 1 MiB."),
-        ));
+        return Err(EngineError::too_large(format!(
+            "{shown} has more than 1 MiB."
+        )));
     }
     let mut parsed: WorkspaceFile = serde_json::from_str(&text).map_err(|failure| {
-        error(
-            ErrorCode::InvalidArgument,
-            format!("{shown} is not a workspace file: {failure}."),
-        )
+        EngineError::invalid(format!("{shown} is not a workspace file: {failure}."))
     })?;
     if parsed
         .settings

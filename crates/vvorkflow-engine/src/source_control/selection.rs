@@ -46,9 +46,8 @@ impl Root {
     ) -> Result<(), EngineError> {
         let review = self.review_patch(state, path, staged)?;
         if review.revision != expected {
-            return Err(error(
-                ErrorCode::Conflict,
-                "Changes have moved. Review the new patch.".into(),
+            return Err(EngineError::conflict(
+                "Changes have moved. Review the new patch.",
             ));
         }
         let modified = state
@@ -56,7 +55,7 @@ impl Root {
             .iter()
             .any(|c| c.path == path && (if staged { &c.index } else { &c.working }) == "M");
         if !modified || review.patch.contains('\u{fffd}') {
-            return Err(invalid("Select a modified UTF-8 file."));
+            return Err(EngineError::invalid("Select a modified UTF-8 file."));
         }
         let patch = select(&review.patch, rows, staged)?;
         let mut cmd =
@@ -68,14 +67,18 @@ impl Root {
             .stdin(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(failed)?;
+            .map_err(|error| EngineError::failed(error.to_string()))?;
         let write = child.stdin.take().unwrap().write_all(patch.as_bytes());
-        if !child.wait().map_err(failed)?.success() {
-            return Err(failed(
+        if !child
+            .wait()
+            .map_err(|error| EngineError::failed(error.to_string()))?
+            .success()
+        {
+            return Err(EngineError::failed(
                 "Cannot apply this selection. Review the file or select the entire hunk.",
             ));
         }
-        write.map_err(failed)
+        write.map_err(|error| EngineError::failed(error.to_string()))
     }
 }
 
@@ -83,7 +86,7 @@ impl Root {
 // disappears. Reverse these roles to unstage. Recompute the destination
 // ranges from the selected lines alone, including empty ranges at line 0.
 fn select(patch: &str, rows: Vec<u32>, reverse: bool) -> Result<String, EngineError> {
-    let bad = || invalid("Select changed lines of a regular text file.");
+    let bad = || EngineError::invalid("Select changed lines of a regular text file.");
     let mut selected: HashSet<_> = rows.into_iter().collect();
     let mut lines = patch.split_inclusive('\n').enumerate().peekable();
     let mut result = String::new();

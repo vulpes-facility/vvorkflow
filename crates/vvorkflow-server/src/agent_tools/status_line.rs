@@ -7,6 +7,7 @@ use std::{
     path::Path,
     sync::Mutex,
 };
+use vvorkflow_protocol::EngineError;
 
 const INVALID: &str = "Cannot safely edit Claude Code settings. Check settings.json.";
 const CHANGED: &str = "Claude Code settings changed. Refresh Plugins and try again.";
@@ -109,10 +110,14 @@ fn remove_field(text: &str, start: usize) -> Result<String, String> {
     }
 }
 
-pub fn status_line(program: &Path, change: Option<bool>) -> Result<StatusLine, String> {
+/// Reads, or turns on or off, the status line of Claude Code. Each failure
+/// is `failedPrecondition`.
+pub fn status_line(program: &Path, change: Option<bool>) -> Result<StatusLine, EngineError> {
     static EDIT: Mutex<()> = Mutex::new(());
-    let _guard = EDIT.lock().map_err(|_| INVALID)?;
-    configure(&Locations::user()?.claude, program, change)
+    let _guard = EDIT.lock().map_err(|_| EngineError::failed(INVALID))?;
+    Locations::user()
+        .and_then(|locations| configure(&locations.claude, program, change))
+        .map_err(EngineError::failed)
 }
 
 fn configure(folder: &Path, program: &Path, change: Option<bool>) -> Result<StatusLine, String> {

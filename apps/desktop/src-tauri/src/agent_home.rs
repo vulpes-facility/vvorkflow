@@ -2,10 +2,10 @@ use super::{EngineState, Workbenches};
 use std::sync::{Arc, Mutex, Weak};
 use tauri::State;
 use tokio::sync::OnceCell;
-use vvorkflow_protocol::{DisplayInventory, DisplaySlice};
+use vvorkflow_protocol::{DisplayInventory, DisplaySlice, EngineError};
 use vvorkflow_server::agent_tools;
 
-type Scan = OnceCell<Result<DisplayInventory, String>>;
+type Scan = OnceCell<Result<DisplayInventory, EngineError>>;
 
 /// Only concurrent callers share a scan. The base owns the retained answer.
 #[derive(Default)]
@@ -23,9 +23,11 @@ impl Scans {
     }
 }
 
-fn local(engine: &EngineState) -> Result<(), String> {
+fn local(engine: &EngineState) -> Result<(), EngineError> {
     if !engine.as_ref().is_ok_and(|router| router.is_local()) {
-        return Err("User instructions are available on the local engine only.".into());
+        return Err(EngineError::failed(
+            "User instructions are available on the local engine only.",
+        ));
     }
     Ok(())
 }
@@ -34,7 +36,7 @@ fn local(engine: &EngineState) -> Result<(), String> {
 pub async fn agent_home(
     window: tauri::Window,
     views: State<'_, Workbenches>,
-) -> Result<DisplayInventory, String> {
+) -> Result<DisplayInventory, EngineError> {
     local(&views.router(window.label()))?;
     let scan = views.base.inventory.pending();
     let inventory = scan
@@ -42,8 +44,7 @@ pub async fn agent_home(
             let at = views.base.version().await;
             let answer =
                 crate::blocking::run(|| agent_tools::inventory().map(|home| home.into_display()))
-                    .await
-                    .map_err(|error| error.message)??;
+                    .await??;
             if let Some(at) = at {
                 views
                     .base
@@ -62,18 +63,16 @@ pub async fn read_agent_instruction(
     window: tauri::Window,
     views: State<'_, Workbenches>,
     label: String,
-) -> Result<String, String> {
+) -> Result<String, EngineError> {
     local(&views.router(window.label()))?;
-    crate::blocking::run(move || agent_tools::read_instruction(&label))
-        .await
-        .map_err(|error| error.message)?
+    crate::blocking::run(move || agent_tools::read_instruction(&label)).await?
 }
 
 #[tauri::command]
 pub async fn pager_hooks(
     window: tauri::Window,
     views: State<'_, Workbenches>,
-) -> Result<agent_tools::PagerHooks, String> {
+) -> Result<agent_tools::PagerHooks, EngineError> {
     local(&views.router(window.label()))?;
     Ok(agent_tools::pager_hooks().await)
 }
@@ -83,17 +82,19 @@ pub async fn claude_status_line(
     window: tauri::Window,
     views: State<'_, Workbenches>,
     enabled: Option<bool>,
-) -> Result<agent_tools::StatusLine, String> {
+) -> Result<agent_tools::StatusLine, EngineError> {
     local(&views.router(window.label()))?;
     crate::blocking::run(move || {
-        let program = super::engine_file::program().map_err(|e| e.to_string())?;
+        let program = super::engine_file::program()
+            .map_err(|error| EngineError::failed(error.to_string()))?;
         if !program.is_file() {
-            return Err("The local vvorkflow server is unavailable.".into());
+            return Err(EngineError::failed(
+                "The local vvorkflow server is unavailable.",
+            ));
         }
         agent_tools::status_line(&program, enabled)
     })
-    .await
-    .map_err(|error| error.message)?
+    .await?
 }
 
 const MAIL_REQUIREMENTS: &[u8] =
@@ -107,15 +108,18 @@ struct MailRelease {
     minimum_engine: std::collections::HashMap<String, semver::Version>,
 }
 
-fn check_release(data: &[u8], command: &str, engine: &str) -> Result<(), String> {
-    let release: MailRelease = serde_json::from_slice(data).map_err(|_| CHECK_FAILED)?;
-    let minimum = release.minimum_engine.get(command).ok_or(CHECK_FAILED)?;
-    let current = semver::Version::parse(engine).map_err(|_| CHECK_FAILED)?;
+/// Refuses a Pager release that needs a later engine than `engine`, and a
+/// release or a command that the check cannot read (`failedPrecondition`).
+fn check_release(data: &[u8], command: &str, engine: &str) -> Result<(), EngineError> {
+    let unchecked = || EngineError::failed(CHECK_FAILED);
+    let release: MailRelease = serde_json::from_slice(data).map_err(|_| unchecked())?;
+    let minimum = release.minimum_engine.get(command).ok_or_else(unchecked)?;
+    let current = semver::Version::parse(engine).map_err(|_| unchecked())?;
     if current.cmp_precedence(minimum).is_lt() {
-        return Err(format!(
+        return Err(EngineError::failed(format!(
             "Pager {} requires engine {minimum} or later. Update vvorkflow (current engine {current}).",
             release.version
-        ));
+        )));
     }
     Ok(())
 }
@@ -125,7 +129,7 @@ pub async fn check_mail_plugin(
     window: tauri::Window,
     views: State<'_, Workbenches>,
     command: String,
-) -> Result<(), String> {
+) -> Result<(), EngineError> {
     local(&views.router(window.label()))?;
     check_release(
         MAIL_REQUIREMENTS,
@@ -186,6 +190,7 @@ mod tests {
                 assert!(
                     check_release(RELEASE, command, &old)
                         .unwrap_err()
+                        .message
                         .contains(&format!("requires engine {minimum}")),
                     "{old}"
                 );

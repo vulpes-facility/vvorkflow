@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use vvorkflow_engine::RealPath;
 use vvorkflow_engine::session::{Launch, LaunchOrigin};
 use vvorkflow_protocol::{
-    IdeOpen, IdeOpenKind, ListProfiles, ListSessions, MailAgent, MailLaunch, ReadFile, ReadStatus,
-    SessionInfo, TerminalProfile,
+    AgentArguments, AgentCommand, IdeOpen, IdeOpenKind, ListProfiles, ListSessions, MailAgent,
+    MailLaunch, ReadFile, ReadStatus, SessionInfo, TerminalProfile,
 };
 
 use super::spawn;
@@ -352,26 +352,11 @@ fn agent_of(profile: &str) -> Option<MailAgent> {
     }
 }
 
-/// The program and the arguments of `agent` that the owner set for the local
-/// engine in the settings of the app, or the program that the engine finds.
-pub(crate) fn owner_command(settings: Option<&Path>, agent: &str) -> (String, spawn::Args) {
-    #[derive(Deserialize)]
-    struct Command {
-        #[serde(default)]
-        program: String,
-        #[serde(default)]
-        args: spawn::Args,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Settings {
-        #[serde(default)]
-        agent_commands: std::collections::BTreeMap<String, Command>,
-    }
-    let set = settings
-        .and_then(|path| std::fs::read(path).ok())
-        .and_then(|data| serde_json::from_slice::<Settings>(&data).ok())
-        .and_then(|mut settings| settings.agent_commands.remove(&format!("local:{agent}")));
+/// The program and the arguments of `agent`: the command `set` that the
+/// owner set for this engine (`agent.setCommands`), or the program that the
+/// engine finds. An empty program is the program that the engine finds,
+/// with the arguments of the owner.
+pub(crate) fn owner_command(set: Option<AgentCommand>, agent: &str) -> (String, AgentArguments) {
     let found = || {
         vvorkflow_engine::agent_programs()
             .into_iter()
@@ -384,7 +369,7 @@ pub(crate) fn owner_command(settings: Option<&Path>, agent: &str) -> (String, sp
             (program_file(command.program.trim()), command.args)
         }
         Some(command) => (found(), command.args),
-        None => (found(), spawn::Args::default()),
+        None => (found(), AgentArguments::default()),
     }
 }
 
@@ -479,7 +464,8 @@ async fn launch(
     let terminal = match agent_of(&request.profile) {
         None => shell_profile,
         Some(agent) => {
-            let (program, owner) = owner_command(shared.settings.as_deref(), &request.profile);
+            let (program, owner) =
+                owner_command(shared.commands.get(&request.profile), &request.profile);
             let prompt = request.prompt.as_ref().ok_or("Missing --prompt.")?;
             let target = spawn::program(
                 agent,
@@ -657,24 +643,21 @@ mod tests {
     }
 
     #[test]
-    fn the_owner_command_comes_from_the_settings_of_the_local_engine() {
-        let root = tempfile::tempdir().unwrap();
-        let file = root.path().join("settings.json");
-        std::fs::write(
-            &file,
-            r#"{"agentCommands":{"local:claude":{"program":"/opt/claude","args":["--a"]},
-                "remote:codex":{"program":"/r/codex","args":"--b"},
-                "local:codex":{"program":" ","args":"--c"}}}"#,
-        )
-        .unwrap();
+    fn the_owner_command_keeps_its_arguments_and_an_empty_program_is_found() {
+        let command = |program: &str, args| AgentCommand {
+            program: program.into(),
+            args,
+        };
+        let words = AgentArguments::List(vec!["--a".into()]);
         assert_eq!(
-            owner_command(Some(&file), "claude"),
-            ("/opt/claude".into(), spawn::Args::Words(vec!["--a".into()]))
+            owner_command(Some(command("/opt/claude", words.clone())), "claude"),
+            ("/opt/claude".into(), words)
         );
-        let (program, args) = owner_command(Some(&file), "codex");
+        let line = AgentArguments::Line("--c".into());
+        let (program, args) = owner_command(Some(command(" ", line.clone())), "codex");
         assert!(program.contains("codex"));
-        assert_eq!(args, spawn::Args::Line("--c".into()));
-        assert_eq!(owner_command(None, "agy").1, spawn::Args::default());
+        assert_eq!(args, line);
+        assert_eq!(owner_command(None, "agy").1, AgentArguments::default());
     }
 
     /// A path without an extension starts its `.cmd` file on Windows, as in
@@ -685,12 +668,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let tool = root.path().join("tool.cmd");
         std::fs::write(&tool, "@exit /b 0\r\n").unwrap();
-        let file = root.path().join("settings.json");
         let settings = |program: &Path| {
-            let program = program.to_str().unwrap();
-            let json = serde_json::json!({"agentCommands": {"local:codex": {"program": program}}});
-            std::fs::write(&file, json.to_string()).unwrap();
-            owner_command(Some(&file), "codex").0
+            let command = AgentCommand {
+                program: program.to_str().unwrap().into(),
+                args: AgentArguments::default(),
+            };
+            owner_command(Some(command), "codex").0
         };
         assert_eq!(settings(&root.path().join("tool")), tool.to_str().unwrap());
         assert_eq!(settings(&tool), tool.to_str().unwrap());

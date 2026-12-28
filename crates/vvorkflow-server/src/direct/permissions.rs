@@ -39,7 +39,8 @@ impl Permissions {
             Hello(_) => return self.app(),
             ReadDisplay(_) | PublishDisplay(_) | InvalidateDisplay(_) => return false,
             Shutdown(_) | ReadMail(_) | ReadMailHistory(_) | ClearMailHistory(_)
-            | ReadLaunchPolicy(_) | SetLaunchPolicy(_) | ReadAgentCatalog(_) => Permission::Admin,
+            | ReadLaunchPolicy(_) | SetLaunchPolicy(_) | SetAgentCommands(_)
+            | ReadAgentCatalog(_) => Permission::Admin,
             CreateSession(_) | ListSessions(_) | ListProfiles(_) | ListAgents(_)
             | ReadAgentUsage(_) | AttachSession(_) | DetachSession(_) | HideSession(_)
             | WriteSession(_) | ResizeSession(_) | ClearSession(_) | KillSession(_) => {

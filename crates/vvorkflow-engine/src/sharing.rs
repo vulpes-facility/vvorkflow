@@ -24,11 +24,12 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
+use vvorkflow_protocol::locks;
 
 use serde::{Deserialize, Serialize};
-use vvorkflow_protocol::{EngineError, ErrorCode};
+use vvorkflow_protocol::EngineError;
 
-use crate::{Engine, RealPath, error, is_private_folder, not_shared, strip_prefix_any_case};
+use crate::{Engine, RealPath, is_private_folder, not_shared, strip_prefix_any_case};
 
 /// The file of the shared workspaces in the state folder of the engine.
 const SHARED: &str = "shared.json";
@@ -277,13 +278,10 @@ thread_local! {
 
 /// The refusal of a check on a thread whose reach the engine does not know.
 fn unknown_reach(shown: &str) -> EngineError {
-    error(
-        ErrorCode::PermissionDenied,
-        format!(
-            "The engine does not know whether the request for {} is local or remote, so it refuses it.",
-            crate::paths::shown(shown)
-        ),
-    )
+    EngineError::denied(format!(
+        "The engine does not know whether the request for {} is local or remote, so it refuses it.",
+        crate::paths::shown(shown)
+    ))
 }
 
 /// Whether this thread runs a remote request. Refuses a thread with no
@@ -436,20 +434,12 @@ impl Default for Sharing {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 fn read<T: ?Sized>(lock: &RwLock<Arc<T>>) -> Arc<T> {
-    Arc::clone(&lock.read().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    Arc::clone(&locks::read(lock))
 }
 
 fn put<T: ?Sized>(lock: &RwLock<Arc<T>>, value: Arc<T>) {
-    *lock
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
+    *locks::write(lock) = value;
 }
 
 /// The plain form of a path for a check by its text, before any lookup:
@@ -547,7 +537,7 @@ impl Engine {
     /// before it, after the engine released the lock of the changes.
     pub fn on_sharing_contracted(&self, contracted: impl Fn() + Send + Sync + 'static) {
         let _reach = crate::sharing::local();
-        *lock(&self.sharing.contracted) = Some(Arc::new(contracted));
+        *locks::lock(&self.sharing.contracted) = Some(Arc::new(contracted));
     }
 
     /// Calls `stale` when a check finds a shared entry that changed, maybe
@@ -555,7 +545,7 @@ impl Engine {
     /// [`Engine::refresh_sharing`] at once, on another thread.
     pub fn on_sharing_stale(&self, stale: impl Fn() + Send + Sync + 'static) {
         let _reach = crate::sharing::local();
-        *lock(&self.sharing.on_stale) = Some(Arc::new(stale));
+        *locks::lock(&self.sharing.on_stale) = Some(Arc::new(stale));
     }
 
     /// Makes the policy again: after the owner hid or showed a workspace,
@@ -592,7 +582,7 @@ impl Engine {
         let changed = change(hidden.as_ref());
         // Also after a failure, which may have changed the file.
         self.publish_sharing(held);
-        changed.map_err(|message| error(ErrorCode::FailedPrecondition, message))
+        changed.map_err(EngineError::failed)
     }
 
     /// The admission of a remote request now, which makes a stale policy
@@ -627,10 +617,11 @@ impl Engine {
     pub(crate) fn check_admission(&self) -> Result<(), EngineError> {
         let generation = self.sharing_policy().generation;
         REACH.with_borrow(|reach| match reach {
-            Some(Reach::Remote(admitted)) if admitted.generation != generation => Err(error(
-                ErrorCode::PermissionDenied,
-                "The owner changed what this computer shares. Open the workspace again.".to_owned(),
-            )),
+            Some(Reach::Remote(admitted)) if admitted.generation != generation => {
+                Err(EngineError::denied(
+                    "The owner changed what this computer shares. Open the workspace again.",
+                ))
+            }
             Some(Reach::Local | Reach::Remote(_)) => Ok(()),
             None | Some(Reach::Unknown) => Err(unknown_reach("this change")),
         })
@@ -685,7 +676,7 @@ impl Engine {
         }
         put(&self.sharing.policy, Arc::new(next));
         drop(held);
-        let contracted = lock(&self.sharing.contracted).clone();
+        let contracted = locks::lock(&self.sharing.contracted).clone();
         if narrower && let Some(contracted) = contracted {
             contracted();
         }
@@ -726,7 +717,7 @@ impl Engine {
 
     fn write_shared(&self, store: &Store) -> Result<(), EngineError> {
         let text = serde_json::to_string(store)
-            .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
+            .map_err(|failure| EngineError::invalid(failure.to_string()))?;
         self.write_in_state(SHARED, &text)
     }
 
@@ -1003,7 +994,7 @@ impl Engine {
     /// thread, and the next admission does too.
     fn mark_stale(&self) {
         self.sharing.stale.store(true, Ordering::Release);
-        let stale = lock(&self.sharing.on_stale).clone();
+        let stale = locks::lock(&self.sharing.on_stale).clone();
         if let Some(stale) = stale {
             stale();
         }
@@ -1223,6 +1214,7 @@ mod volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vvorkflow_protocol::ErrorCode;
 
     /// Each check of the reach refuses on a thread with no reach: a thread
     /// that the engine starts for no one request, and work that moved to a

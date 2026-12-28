@@ -235,9 +235,10 @@ where
 fn decode(part: &FileRange) -> Result<Vec<u8>, EngineError> {
     base64::engine::general_purpose::STANDARD
         .decode(&part.data)
-        .map_err(|error| EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: format!("The engine answered bytes that are not Base64: {error}."),
+        .map_err(|error| {
+            EngineError::failed(format!(
+                "The engine answered bytes that are not Base64: {error}."
+            ))
         })
 }
 
@@ -340,10 +341,7 @@ mod tests {
             };
             assert!(known, "{read:?}");
             std::future::ready(if revision.as_deref() != Some("r1") {
-                Err(EngineError {
-                    code: ErrorCode::Conflict,
-                    message: "changed".to_owned(),
-                })
+                Err(EngineError::conflict("changed"))
             } else {
                 let end = (offset + u64::from(length)).min(size);
                 let bytes: Vec<u8> = (offset..end).map(|at| at as u8).collect();

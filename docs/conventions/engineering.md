@@ -91,3 +91,30 @@ Then the compiler finds a new kind of message with no handler, and a handler can
    Each handler tells if it answered, started work that answers later, or ends the connection.\
    A new request of the protocol MUST get its domain in `route`, and its place in the order rules there: a request that keeps its order runs when the reader takes it, and each other request takes a place of the open requests of the connection.
 3. An actor that answers more than one kind of command gives each command a reply channel of its own type, so that a wrong reply does not compile, such as the access manager in `crates/vvorkflow-server/src/direct/access.rs`.
+
+## Build engine errors with their constructors
+
+1. Code MUST build an `EngineError` with its constructors in `crates/vvorkflow-protocol/src/lib.rs`: `not_found`, `denied`, `invalid`, `failed`, `conflict`, `not_text`, `too_large`, `unavailable`, `connection_refused`, or `new` with a code.\
+   It MUST NOT write the struct, or a local helper that only gives a code.\
+   A helper that gives a fixed message of its domain MAY stay, such as the error of a session that ended.
+2. `EngineError` shows its message (`Display`) and is a `std::error::Error`, so that code can put it in a chain of errors and show it.
+3. A function whose error goes to a client MUST return an `EngineError`, so that the client can read the code.\
+   This applies to each command of the app core, and to each public function of the engine process that the app core calls.\
+   An error MAY stay plain text where only a person reads it, such as the output of the command line.\
+   The local access wire between the app core and the local engine sends a refusal as text, and its client gives `failedPrecondition` for it, or `unavailable` when no engine answers.
+4. The web UI MUST call each command of the app core through `command` in `apps/desktop/src/shared/api/engine.ts`.\
+   It gives each refusal as an `EngineRequestError` with its code, and parses the value of the command.
+
+## Recover a poisoned lock
+
+A lock of the standard library that a thread held when it panicked is poisoned.
+
+1. The engine and the engine process take each such lock through `vvorkflow_protocol::locks`: `lock`, `read`, `write`, `wait`, `wait_timeout` and `wait_timeout_while`.\
+   They go on with the state that the thread left, so that the panic of one request or one worker never stops each later request, the stream of a terminal, or the engine.\
+   The helpers are in the protocol crate because each crate of the workspace depends on it.\
+   Code MUST call them by their path, such as `locks::lock(&state)` after `use vvorkflow_protocol::locks;`, and MUST NOT import them by their bare names.\
+   A bare name can clash with another item of that name, such as a local variable `lock` or another `lock` function of the module, also in code that only one system builds.
+2. Code MUST NOT call `unwrap`, `expect` or `unwrap_or_else(PoisonError::into_inner)` on such a lock itself.\
+   A test MAY.
+3. A panic can stop the code that holds a lock between two steps.\
+   So that code changes the state in one step where a reader cannot use a part of a change, such as an assignment of the whole value.

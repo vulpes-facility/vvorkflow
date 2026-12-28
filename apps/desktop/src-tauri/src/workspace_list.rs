@@ -12,7 +12,7 @@ use vvorkflow_protocol::{
 };
 
 use super::{
-    EngineState, Engines, RemoteEngine, browser_error,
+    EngineState, Engines, RemoteEngine,
     drafts::Drafts,
     drafts_of, engine_client,
     engines::Prompt,
@@ -122,7 +122,7 @@ async fn saved_router(app: AppHandle, engine: RemoteEngine) -> EngineState {
         let engines = app.state::<Engines>();
         let target = engines.target(&engine, Prompt::Never)?;
         if !vvorkflow_server::access::configured(settings) || engines.find(&engine.id)? != engine {
-            return Err(browser_error("The remote connection changed.".into()));
+            return Err(EngineError::failed("The remote connection changed."));
         }
         engine_client(Some(target), settings.clone())
     })
@@ -203,7 +203,7 @@ async fn saved(app: &AppHandle, id: &str) -> Result<RemoteEngine, EngineError> {
     let (app, id) = (app.clone(), id.to_owned());
     crate::blocking::run(move || {
         if !vvorkflow_server::access::configured(&app.state::<Workbenches>().settings) {
-            return Err(browser_error("Remote connections are off.".into()));
+            return Err(EngineError::failed("Remote connections are off."));
         }
         app.state::<Engines>().find(&id)
     })
@@ -303,7 +303,7 @@ pub async fn list_workspaces(
         .get_or_init(|| refresh(&app, &views, &engine, &flight))
         .await;
     if !views.lists.current(&engine, &flight) {
-        return Err(browser_error(changed().message));
+        return Err(EngineError::failed(changed().message));
     }
     let owners = views.owners(engine.as_deref());
     let current = views.current(window.label()) == engine;
@@ -449,14 +449,15 @@ fn forget_via(
     match engine {
         None => Ok(Via::Local),
         Some(id) if remote => Ok(Via::Saved(id.to_owned())),
-        Some(_) => Err(browser_error("No window uses this engine.".into())),
+        Some(_) => Err(EngineError::failed("No window uses this engine.")),
     }
 }
 
 fn parse<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, EngineError> {
-    serde_json::from_value(value).map_err(|error| EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message: format!("The engine gave a list that the app cannot read: {error}."),
+    serde_json::from_value(value).map_err(|error| {
+        EngineError::failed(format!(
+            "The engine gave a list that the app cannot read: {error}."
+        ))
     })
 }
 
@@ -608,10 +609,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_read_denial_stops_before_sessions_but_a_session_denial_keeps_rows() {
-        let denied = || EngineError {
-            code: ErrorCode::PermissionDenied,
-            message: "No permission.".into(),
-        };
+        let denied = || EngineError::denied("No permission.");
         let refusal = read(None, |request| {
             assert!(matches!(request, Request::ListRecentWorkspaces(_)));
             std::future::ready(Err(denied()))
@@ -634,7 +632,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_engine_with_no_connection_points_to_engine_settings() {
-        let failed = || browser_error("Cannot read the credential for Build box.".into());
+        let failed = || EngineError::failed("Cannot read the credential for Build box.");
         let window = listing(
             Source::Window(Err(failed())),
             Some(Drafts::new(Default::default(), "remote".into())),
@@ -657,12 +655,7 @@ mod tests {
 
     #[test]
     fn remove_from_recent_reaches_the_engine_of_the_workspace() {
-        let window = || {
-            vec![(
-                Some("build".to_owned()),
-                Err(browser_error("closed".into())),
-            )]
-        };
+        let window = || vec![(Some("build".to_owned()), Err(EngineError::failed("closed")))];
         assert!(matches!(
             forget_via(Vec::new(), None, false),
             Ok(Via::Local)

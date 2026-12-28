@@ -3,7 +3,7 @@
 //! thread"): a read or a write of a file, the credential store of the
 //! system, a new key, the entries of a folder, or a wait for a process.
 
-use vvorkflow_protocol::{EngineError, ErrorCode};
+use vvorkflow_protocol::EngineError;
 
 /// Runs `work` on a blocking thread of the async runtime, so that it holds
 /// neither the main thread, which runs the windows, nor a worker of the
@@ -18,15 +18,13 @@ pub(crate) async fn run<T: Send + 'static>(
 ) -> Result<T, EngineError> {
     tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|error| EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: format!("A task of the app stopped: {error}."),
-        })
+        .map_err(|error| EngineError::failed(format!("A task of the app stopped: {error}.")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vvorkflow_protocol::ErrorCode;
 
     #[tokio::test]
     async fn the_work_runs_off_the_calling_thread_and_a_panic_is_an_error() {

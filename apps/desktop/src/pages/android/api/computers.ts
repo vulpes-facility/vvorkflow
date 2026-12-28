@@ -1,6 +1,7 @@
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { Channel } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import {
+  command,
   hello,
   openStream,
   Recovery,
@@ -22,8 +23,8 @@ const pc = z.object({
 const code = z.object({ code: z.string().regex(/^\d{4} \d{4}$/) })
 export type Computer = z.infer<typeof pc>
 
-export async function computers() {
-  return pc.array().parse(await invoke('pc_list'))
+export function computers() {
+  return command('pc_list', {}, pc.array())
 }
 export async function pair(
   attempt: string,
@@ -33,22 +34,18 @@ export async function pair(
 ) {
   const channel = new Channel<unknown>()
   channel.onmessage = (value) => show(code.parse(value).code)
-  return pc.parse(await invoke('pc_pair', { attempt, name, address, channel }))
+  return command('pc_pair', { attempt, name, address, channel }, pc)
 }
 export async function decide(attempt: string, approve: boolean) {
-  z.null().parse(await invoke('pc_decide', { attempt, approve }))
+  await command('pc_decide', { attempt, approve }, z.null())
 }
 /** Forgets a PC with its local workspace backups. */
-export function forget(id: string) {
-  return invoke<void>('pc_forget', { id })
+export async function forget(id: string) {
+  await command('pc_forget', { id }, z.unknown())
 }
 /** The unsaved drafts that forgetting a PC deletes. Deletes nothing. */
-export async function draftCount(id: string) {
-  return z
-    .number()
-    .int()
-    .nonnegative()
-    .parse(await invoke('pc_drafts', { id }))
+export function draftCount(id: string) {
+  return command('pc_drafts', { id }, z.number().int().nonnegative())
 }
 export interface CopyTarget {
   id: string
@@ -56,17 +53,17 @@ export interface CopyTarget {
   worktree: string
   path: string
 }
-export function checkCopy(target: CopyTarget) {
-  return invoke<void>('pc_check_copy', { target })
+export async function checkCopy(target: CopyTarget) {
+  await command('pc_check_copy', { target }, z.unknown())
 }
-export function openCopy(target: CopyTarget, attempt: string) {
-  return invoke<void>('pc_open_copy', { target, attempt })
+export async function openCopy(target: CopyTarget, attempt: string) {
+  await command('pc_open_copy', { target, attempt }, z.unknown())
 }
-export function cancelCopy(attempt: string) {
-  return invoke<void>('pc_cancel_copy', { attempt })
+export async function cancelCopy(attempt: string) {
+  await command('pc_cancel_copy', { attempt }, z.unknown())
 }
-export function disconnect() {
-  return invoke<void>('pc_disconnect')
+export async function disconnect() {
+  await command('pc_disconnect', {}, z.unknown())
 }
 /**
  * Opens the connection to the PC again, which ends the earlier one with
@@ -74,7 +71,7 @@ export function disconnect() {
  * the answer of the app core here is not read.
  */
 export function resume() {
-  invoke('pc_resume').catch(() => {})
+  command('pc_resume', {}, z.unknown()).catch(() => {})
 }
 
 /** What the last probe found: the answer of the PC, or its refusal. */
@@ -144,7 +141,7 @@ class Link implements RecoveryPart {
 }
 
 export async function connect(computer: Computer) {
-  const reply = await invoke('pc_connect', { id: computer.id })
+  const reply = await command('pc_connect', { id: computer.id }, z.unknown())
   const hub = new SessionHub()
   const watch = new WorktreeWatch()
   const workspaceWatch = new WorkspaceWatch()

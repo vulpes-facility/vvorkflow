@@ -4,10 +4,12 @@
 use std::sync::Arc;
 
 use tokio::sync::Semaphore;
-use vvorkflow_protocol::{Done, ErrorCode, Request, Response, SearchFiles, SearchRef, SearchText};
+use vvorkflow_protocol::{
+    Done, EngineError, Request, Response, SearchFiles, SearchRef, SearchText,
+};
 
 use super::dispatch::{Handled, Reader};
-use super::{Attached, admitted, refusal, stopped};
+use super::{Attached, admitted, stopped};
 
 /// A request of a search.
 pub(super) enum SearchWork {
@@ -45,7 +47,7 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: SearchWork) -
             None => {
                 let message = "The search ended.".to_owned();
                 reader
-                    .answer(id, Err(refusal(ErrorCode::NotFound, message)))
+                    .answer(id, Err(EngineError::not_found(message)))
                     .await
             }
         },
@@ -80,7 +82,7 @@ fn run_search(
     tokio::spawn(async move {
         let Ok(worker) = workers.acquire_owned().await else {
             let message = "The engine stops.".to_owned();
-            search.end(Err(refusal(ErrorCode::FailedPrecondition, message)));
+            search.end(Err(EngineError::failed(message)));
             return;
         };
         let searching = Arc::clone(&search);

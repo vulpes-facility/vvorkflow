@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
-use vvorkflow_protocol::{CopyRange, EngineError, ErrorCode, FileRange, Request};
+use vvorkflow_protocol::{CopyRange, EngineError, FileRange, Request};
 use vvorkflow_server::{Endpoint, EngineRouter};
 
 use self::engines::{EngineList, Engines, RemoteEngine, SystemSecrets};
@@ -42,9 +42,8 @@ struct StartupFolders(Vec<String>);
 
 async fn read_range(engine: EngineState, read: media::Read) -> Result<FileRange, EngineError> {
     let client = engine?;
-    let invalid = |error: serde_json::Error| EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message: format!("The engine answered no part of a file: {error}."),
+    let invalid = |error: serde_json::Error| {
+        EngineError::failed(format!("The engine answered no part of a file: {error}."))
     };
     match read {
         media::Read::Range(read) => {
@@ -87,26 +86,21 @@ fn engine_client(
     target: Option<(String, vvorkflow_server::Credential)>,
     settings: PathBuf,
 ) -> EngineState {
-    let refused = |message: String| EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message,
-    };
     if let Some((address, credential)) = target {
         use vvorkflow_server::{Credential, Device, DirectClient, direct_address};
         return match credential {
             Credential::Loopback(token) => Ok(Arc::new(EngineRouter::remote(address, token))),
             Credential::Direct(cert) => {
-                let socket =
-                    direct_address(address.trim_start_matches("wss://")).map_err(refused)?;
-                let peer = DirectClient::new(&Device::load().map_err(refused)?, socket, &cert)
-                    .map_err(refused)?;
+                let socket = direct_address(address.trim_start_matches("wss://"))?;
+                let peer = DirectClient::new(&Device::load()?, socket, &cert)?;
                 Ok(Arc::new(EngineRouter::direct(peer)))
             }
         };
     }
-    let endpoint = Endpoint::of_user().map_err(refused)?;
-    let program = engine_file::program()
-        .map_err(|error| refused(format!("The app cannot find its own folder: {error}.")))?;
+    let endpoint = Endpoint::of_user().map_err(EngineError::failed)?;
+    let program = engine_file::program().map_err(|error| {
+        EngineError::failed(format!("The app cannot find its own folder: {error}."))
+    })?;
     Ok(Arc::new(
         EngineRouter::new(endpoint, move || {
             let mut command = vvorkflow_engine::process::helper(&program);
@@ -137,10 +131,7 @@ async fn request(
         request,
         Request::ReadDisplay(_) | Request::PublishDisplay(_) | Request::InvalidateDisplay(_)
     ) {
-        return Err(EngineError {
-            code: ErrorCode::PermissionDenied,
-            message: "Local display only.".into(),
-        });
+        return Err(EngineError::denied("Local display only."));
     }
     if let Request::WriteSession(write) = &request {
         vvorkflow_engine::input_trace::mark_base64("app", &write.data);
@@ -272,10 +263,10 @@ fn set_menus(
     menus: Vec<menu::MenuSpec>,
 ) -> Result<(), EngineError> {
     if cfg!(target_os = "macos") && window.is_focused().unwrap_or(false) {
-        let bar =
-            menu::from_specs(&app, &menus).map_err(|error| browser_error(error.to_string()))?;
+        let bar = menu::from_specs(&app, &menus)
+            .map_err(|error| EngineError::failed(error.to_string()))?;
         app.set_menu(bar)
-            .map_err(|error| browser_error(error.to_string()))?;
+            .map_err(|error| EngineError::failed(error.to_string()))?;
     }
     Ok(())
 }
@@ -347,10 +338,6 @@ async fn sync_mail(app: AppHandle) {
 async fn device_certificate() -> Result<String, EngineError> {
     blocking::run(|| vvorkflow_server::Device::load().map(|device| device.certificate().to_owned()))
         .await?
-        .map_err(|message| EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message,
-        })
 }
 
 /// Adds a remote engine, with its credential in the credential store of the
@@ -374,7 +361,7 @@ async fn add_engine(
             .iter()
             .any(|e| e.address == address.trim())
         {
-            return Err(address_error("This address is already saved.".into()));
+            return Err(EngineError::invalid("This address is already saved."));
         }
         engines.add(&name, &address, &token)
     })
@@ -395,9 +382,7 @@ pub(crate) fn drafts_of(views: &Workbenches, id: String) -> drafts::Drafts {
 #[tauri::command]
 async fn engine_drafts(views: State<'_, Workbenches>, id: String) -> Result<usize, EngineError> {
     let drafts = drafts_of(&views, id);
-    blocking::run(move || drafts.count())
-        .await?
-        .map_err(browser_error)
+    blocking::run(move || drafts.count()).await?
 }
 
 /// Forgets the settings that only the removed engine `id` uses, and makes
@@ -424,9 +409,8 @@ async fn remove_engine(
     let _change = engines.change.lock().await;
     let views = app.state::<Workbenches>();
     if views.in_use(&id) {
-        return Err(browser_error(
-            "Close the windows that use this engine, or open a workspace on another engine in them first."
-                .into(),
+        return Err(EngineError::failed(
+            "Close the windows that use this engine, or open a workspace on another engine in them first.",
         ));
     }
     // No copy of its files opens again, also when the removal fails.
@@ -440,7 +424,7 @@ async fn remove_engine(
     drafts_of(&views, id.clone())
         .forget(|| async {
             // A saved engine and a paired device alike.
-            forget_settings(&app, &id).await.map_err(|e| e.message)?;
+            forget_settings(&app, &id).await?;
             if let Some(peer) = id.strip_prefix(engines::PEER) {
                 access::control(
                     &app,
@@ -452,14 +436,10 @@ async fn remove_engine(
                 .map(drop)
             } else {
                 let (handle, id) = (app.clone(), id.clone());
-                blocking::run(move || handle.state::<Engines>().remove(&id))
-                    .await
-                    .and_then(|removed| removed)
-                    .map_err(|e| e.message)
+                blocking::run(move || handle.state::<Engines>().remove(&id)).await?
             }
         })
-        .await
-        .map_err(browser_error)?;
+        .await?;
     views
         .lists
         .invalidate(
@@ -606,7 +586,7 @@ async fn create_engine_workspace(
         .request(Request::CreateProject(CreateProject { name }))
         .await?;
     let project: Project = serde_json::from_value(made)
-        .map_err(|error| browser_error(format!("The engine gave no project: {error}.")))?;
+        .map_err(|error| EngineError::failed(format!("The engine gave no project: {error}.")))?;
     Ok(project.path)
 }
 
@@ -621,8 +601,9 @@ async fn browse_engine_folder(
     let list = async {
         let router = router_of(&app, &views, Some(&engine)).await?;
         let reply = router.request(Request::BrowseFolder(folder)).await?;
-        serde_json::from_value(reply)
-            .map_err(|error| browser_error(format!("The engine gave no folder listing: {error}.")))
+        serde_json::from_value(reply).map_err(|error| {
+            EngineError::failed(format!("The engine gave no folder listing: {error}."))
+        })
     };
     tokio::time::timeout(std::time::Duration::from_secs(3), list)
         .await
@@ -654,7 +635,7 @@ async fn open_engine_folder(
     if let Some(picked) = picked {
         let id = engine
             .as_deref()
-            .ok_or_else(|| browser_error("Choose a remote engine.".into()))?;
+            .ok_or_else(|| EngineError::failed("Choose a remote engine."))?;
         if focus_owner(&app, &views, Some(id), &path, Some(window.label()))? {
             return Ok(false);
         }
@@ -669,8 +650,10 @@ async fn open_engine_folder(
                 watch: None,
             }))
             .await?;
-        let workspace: vvorkflow_protocol::Workspace = serde_json::from_value(reply)
-            .map_err(|error| browser_error(format!("The engine gave no workspace: {error}.")))?;
+        let workspace: vvorkflow_protocol::Workspace =
+            serde_json::from_value(reply).map_err(|error| {
+                EngineError::failed(format!("The engine gave no workspace: {error}."))
+            })?;
         return show_on(
             &app,
             &window,
@@ -786,7 +769,7 @@ async fn change_engine(
             })),
         )
         .await
-        .map_err(|_| browser_error("The peer did not respond.".into()))??;
+        .map_err(|_| EngineError::failed("The peer did not respond."))??;
     }
     let mut next = Workbench::new(Ok(router), id.clone())?;
     next.startup = startup;
@@ -807,27 +790,10 @@ async fn change_engine(
     Ok(())
 }
 
-fn browser_error(message: String) -> EngineError {
-    EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message,
-    }
-}
-
 /// An engine that does not answer in the time of a request: the app core
 /// cannot reach it now (`unavailable`), and a later request can succeed.
 fn unanswered() -> EngineError {
-    EngineError {
-        code: ErrorCode::Unavailable,
-        message: "The engine does not answer.".into(),
-    }
-}
-
-fn address_error(message: String) -> EngineError {
-    EngineError {
-        code: ErrorCode::InvalidArgument,
-        message,
-    }
+    EngineError::unavailable("The engine does not answer.")
 }
 
 /// Opens the page of a browser tab at an address, over its area. Refuses an
@@ -843,9 +809,9 @@ async fn browser_open(
     bounds: browser::Bounds,
 ) -> Result<(), EngineError> {
     let app = web_ui(&webview)?;
-    browser::page_url(&address, &app).map_err(address_error)?;
+    browser::page_url(&address, &app).map_err(EngineError::invalid)?;
     let bounds = bounds.zoomed(settings.zoom_factor());
-    browser::open(&window, &id, &address, &app, bounds).map_err(browser_error)
+    browser::open(&window, &id, &address, &app, bounds).map_err(EngineError::failed)
 }
 
 /// The address of the web UI that calls a command, which the pages of the
@@ -853,7 +819,7 @@ async fn browser_open(
 fn web_ui(webview: &Webview) -> Result<tauri::Url, EngineError> {
     webview
         .url()
-        .map_err(|error| browser_error(error.to_string()))
+        .map_err(|error| EngineError::failed(error.to_string()))
 }
 
 /// Places the page of a browser tab over its area, and shows or hides it.
@@ -866,7 +832,7 @@ async fn browser_place(
     visible: bool,
 ) -> Result<(), EngineError> {
     let bounds = bounds.zoomed(settings.zoom_factor());
-    browser::place(&window, &id, bounds, visible).map_err(browser_error)
+    browser::place(&window, &id, bounds, visible).map_err(EngineError::failed)
 }
 
 /// Opens an address in the page of a browser tab. Returns the URL that
@@ -879,28 +845,28 @@ async fn browser_navigate(
     id: String,
     address: String,
 ) -> Result<String, EngineError> {
-    let url = browser::page_url(&address, &web_ui(&webview)?).map_err(address_error)?;
-    let page = browser::page(&window, &id).map_err(browser_error)?;
+    let url = browser::page_url(&address, &web_ui(&webview)?).map_err(EngineError::invalid)?;
+    let page = browser::page(&window, &id).map_err(EngineError::failed)?;
     page.navigate(url.clone())
-        .map_err(|error| browser_error(error.to_string()))?;
+        .map_err(|error| EngineError::failed(error.to_string()))?;
     Ok(url.to_string())
 }
 
 /// Goes back, forward, or loads the page of a browser tab again.
 #[tauri::command]
 async fn browser_history(window: Window, id: String, step: String) -> Result<(), EngineError> {
-    let page = browser::page(&window, &id).map_err(browser_error)?;
+    let page = browser::page(&window, &id).map_err(EngineError::failed)?;
     match step.as_str() {
         "back" => page.eval("history.back()"),
         "forward" => page.eval("history.forward()"),
         "reload" => page.reload(),
         _ => {
-            return Err(address_error(format!(
+            return Err(EngineError::invalid(format!(
                 "{step} is not a step of the history."
             )));
         }
     }
-    .map_err(|error| browser_error(error.to_string()))
+    .map_err(|error| EngineError::failed(error.to_string()))
 }
 
 /// Closes the page of a browser tab. Does nothing for a tab with no page.
@@ -909,7 +875,7 @@ async fn browser_close(window: Window, id: String) -> Result<(), EngineError> {
     match browser::page(&window, &id) {
         Ok(page) => page
             .close()
-            .map_err(|error| browser_error(error.to_string())),
+            .map_err(|error| EngineError::failed(error.to_string())),
         Err(_) => Ok(()),
     }
 }
@@ -929,13 +895,6 @@ fn has_update_key(config: &tauri::Config) -> bool {
         .is_some_and(|key| !key.trim().is_empty())
 }
 
-fn update_error(message: String) -> EngineError {
-    EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message,
-    }
-}
-
 /// The version of an update of the app on GitHub Releases, or none: also
 /// for an app with no public key of its updates. Fails when the check fails.
 #[tauri::command]
@@ -949,11 +908,10 @@ async fn check_update(
     }
     let updater = app
         .updater()
-        .map_err(|error| update_error(error.to_string()))?;
-    let update = updater
-        .check()
-        .await
-        .map_err(|error| update_error(format!("The app cannot check for updates: {error}.")))?;
+        .map_err(|error| EngineError::failed(error.to_string()))?;
+    let update = updater.check().await.map_err(|error| {
+        EngineError::failed(format!("The app cannot check for updates: {error}."))
+    })?;
     Ok(update.map(|update| update.version))
 }
 
@@ -964,23 +922,23 @@ async fn check_update(
 async fn install_update(app: AppHandle, updates: State<'_, Updates>) -> Result<(), EngineError> {
     use tauri_plugin_updater::UpdaterExt;
     if app.state::<Workbenches>().multiple() {
-        return Err(update_error(
-            "Close the other workspace windows before installing the update.".into(),
+        return Err(EngineError::failed(
+            "Close the other workspace windows before installing the update.",
         ));
     }
     if !updates.0 {
-        return Err(update_error(
-            "The app has no key of its updates.".to_owned(),
-        ));
+        return Err(EngineError::failed("The app has no key of its updates."));
     }
     let updater = app
         .updater()
-        .map_err(|error| update_error(error.to_string()))?;
+        .map_err(|error| EngineError::failed(error.to_string()))?;
     let update = updater
         .check()
         .await
-        .map_err(|error| update_error(format!("The app cannot check for updates: {error}.")))?
-        .ok_or_else(|| update_error("No update is there.".to_owned()))?;
+        .map_err(|error| {
+            EngineError::failed(format!("The app cannot check for updates: {error}."))
+        })?
+        .ok_or_else(|| EngineError::failed("No update is there."))?;
     // The installer of Windows closes the windows: from the end of the
     // download on, their close ends the app, with no tray.
     let installing = app.clone();
@@ -989,7 +947,7 @@ async fn install_update(app: AppHandle, updates: State<'_, Updates>) -> Result<(
         .await;
     if let Err(error) = installed {
         tray::quit_canceled(&app);
-        return Err(update_error(format!(
+        return Err(EngineError::failed(format!(
             "The app cannot install the update: {error}."
         )));
     }
@@ -1058,8 +1016,8 @@ async fn open_external_terminal(
 ) -> Result<(), EngineError> {
     let router = views.router(window.label())?;
     if !router.is_local() {
-        return Err(browser_error(
-            "Open external terminals only for local folders.".into(),
+        return Err(EngineError::failed(
+            "Open external terminals only for local folders.",
         ));
     }
     let workspace = views.workspace(window.label());
@@ -1067,8 +1025,8 @@ async fn open_external_terminal(
     if !Arc::ptr_eq(&router, &views.router(window.label())?)
         || workspace != views.workspace(window.label())
     {
-        return Err(browser_error(
-            "The workspace changed before the terminal opened.".into(),
+        return Err(EngineError::failed(
+            "The workspace changed before the terminal opened.",
         ));
     }
     let wanted = settings.read().external_terminal;
@@ -1083,15 +1041,11 @@ async fn open_external_terminal(
 /// the link, so the call runs off the main thread.
 #[tauri::command]
 async fn open_link(url: String) -> Result<(), EngineError> {
-    let url = links::checked(&url).map_err(|message| EngineError {
-        code: ErrorCode::InvalidArgument,
-        message,
-    })?;
+    let url = links::checked(&url)?;
     blocking::run(move || tauri_plugin_opener::open_url(url.as_str(), None::<&str>))
         .await?
-        .map_err(|error| EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: format!("The system does not open the link: {error}."),
+        .map_err(|error| {
+            EngineError::failed(format!("The system does not open the link: {error}."))
         })
 }
 
@@ -1258,6 +1212,9 @@ pub fn run() {
             );
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
             let views = Workbenches::new(config.join("settings.json"));
+            views
+                .base
+                .set_commands(app.state::<SettingsFile>().read().local_agent_commands());
             // Start independently of the first window's credential lookup.
             views.base.start(&views.settings);
             app.manage(views);
