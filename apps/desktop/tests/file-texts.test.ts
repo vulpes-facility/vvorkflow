@@ -1,4 +1,8 @@
-import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import {
+  QueryClient,
+  QueryObserver,
+  type QueryKey,
+} from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
 import {
   fileTextQuery,
@@ -14,26 +18,41 @@ const file: TabFile = {
   head: async () => ({ text: 'y', version: 'h1' }),
 }
 
+/** Opens two views of a text, and closes one after the other. */
+async function closeViews(
+  client: QueryClient,
+  queryKey: QueryKey,
+  view: () => { subscribe(listener: () => void): () => void },
+) {
+  const stopFirst = view().subscribe(() => {})
+  const stopSecond = view().subscribe(() => {})
+  await expect.poll(() => client.getQueryData(queryKey)).toBeDefined()
+  // A split pane of the file closes: the text stays for the other one.
+  stopFirst()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(client.getQueryData(queryKey)).toBeDefined()
+  // The tab closes, as a preview tab that the next one replaces.
+  stopSecond()
+  await expect
+    .poll(() => client.getQueryCache().find({ queryKey }))
+    .toBeUndefined()
+}
+
 describe('the texts of the open files', () => {
   it('go from the cache when the last view of the file closes', async () => {
     const client = new QueryClient()
-    for (const options of [fileTextQuery(file), headTextQuery(file)]) {
-      const first = new QueryObserver(client, options)
-      const second = new QueryObserver(client, options)
-      const stopFirst = first.subscribe(() => {})
-      const stopSecond = second.subscribe(() => {})
-      await expect
-        .poll(() => client.getQueryData(options.queryKey))
-        .toBeDefined()
-      // A split pane of the file closes: the text stays for the other one.
-      stopFirst()
-      await new Promise((resolve) => setTimeout(resolve, 10))
-      expect(client.getQueryData(options.queryKey)).toBeDefined()
-      // The tab closes, as a preview tab that the next one replaces.
-      stopSecond()
-      await expect
-        .poll(() => client.getQueryCache().find({ queryKey: options.queryKey }))
-        .toBeUndefined()
-    }
+    // Each factory has its own type of data, so each one has its own call.
+    const text = fileTextQuery(file)
+    await closeViews(
+      client,
+      text.queryKey,
+      () => new QueryObserver(client, text),
+    )
+    const head = headTextQuery(file)
+    await closeViews(
+      client,
+      head.queryKey,
+      () => new QueryObserver(client, head),
+    )
   })
 })
