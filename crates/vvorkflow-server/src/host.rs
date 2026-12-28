@@ -174,6 +174,8 @@ async fn run_host(
     settings: Option<PathBuf>,
     keep_running: bool,
 ) -> Result<(), String> {
+    // Each way out, also a drop of this future, leaves whole state files.
+    let _states = WholeStates(Arc::clone(&engine));
     // The status file goes before the lock, when this function returns. A
     // status that a crashed engine left goes at once.
     let mut status = crate::local_engines::StatusFile::new(endpoint).map_err(|error| {
@@ -348,6 +350,9 @@ async fn run_host(
         if draining && !*shared.retired.borrow() {
             *locks::lock(&shared.display) = Default::default();
             shared.retired.send_replace(true);
+            // The newer engine keeps the workspaces now.
+            let engine = Arc::clone(&shared.engine);
+            tokio::task::spawn_blocking(move || engine.compact_states());
         }
         let idle = (draining || (alone && !keep_running))
             && remote.is_none()
@@ -413,6 +418,18 @@ async fn run_host(
                 retire_at = None;
             }
         }
+    }
+}
+
+/// Writes the whole state of each workspace when the host stops, so that an
+/// engine that reads only the state files, as an earlier version does after
+/// a downgrade, reads the last state (`docs/architecture/workspaces.md`,
+/// "Workspace backups").
+struct WholeStates(Arc<Engine>);
+
+impl Drop for WholeStates {
+    fn drop(&mut self) {
+        self.0.compact_states();
     }
 }
 
