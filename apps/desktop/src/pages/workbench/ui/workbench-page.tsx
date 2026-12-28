@@ -829,7 +829,7 @@ function Page(ports: WorkbenchPorts) {
   }
 
   const removal = useProjectRemoval({
-    dock: () => editor.current,
+    dock: getEditor,
     terminals,
     guard,
     journal,
@@ -1015,7 +1015,7 @@ function Page(ports: WorkbenchPorts) {
   // Opens a file as the user asked: in the preview tab of the active group
   // for a single click, a match of the search or Quick Open (`preview`),
   // while the setting is on, and else in a normal tab.
-  const opener = tabOpener(openTab, () => editor.current, previewTabs, guard)
+  const opener = tabOpener(openTab, getEditor, previewTabs, guard)
   const [findInFolder, setFindInFolder] = useState<{
     root: string
     folder: string
