@@ -1982,7 +1982,7 @@ async fn an_isolated_engine_leaves_the_mail_cli_of_the_user() {
         .join("bin")
         .join(format!("vvorkflow-server{}", std::env::consts::EXE_SUFFIX));
     std::fs::create_dir(program.parent().unwrap()).unwrap();
-    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    support::programs::copy_program(&std::env::current_exe().unwrap(), &program);
     let mut command = std::process::Command::new(&program);
     command
         .args(["--exact", "isolated_engine_fixture"])
@@ -1991,7 +1991,8 @@ async fn an_isolated_engine_leaves_the_mail_cli_of_the_user() {
     command.env("XDG_RUNTIME_DIR", &user).env("HOME", &user);
     #[cfg(windows)]
     command.env("LOCALAPPDATA", &user);
-    let mut child = Child(support::start_copy(&mut command));
+    let mut child =
+        Child(support::start(&mut command).expect("the copy of the test binary starts"));
 
     // A new program can take long to start under a virus scan.
     let endpoint = Endpoint::in_folder(isolated.join("run"));
@@ -2228,7 +2229,6 @@ async fn the_launch_policy_notices_its_change_and_a_watch_gets_each_new_terminal
 #[cfg(unix)]
 #[tokio::test]
 async fn usage_refresh_notifies_another_connection_without_a_second_provider_read() {
-    use std::os::unix::fs::PermissionsExt;
     use tokio::time::timeout;
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let base = dir.path().canonicalize().unwrap();
@@ -2239,8 +2239,7 @@ async fn usage_refresh_notifies_another_connection_without_a_second_provider_rea
 echo read >> "$HOME/calls"
 echo '{"command":{"data":{"groups":[{"name":"test","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}'
 "#;
-    std::fs::write(&agy, script).unwrap();
-    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+    support::programs::write_program(&agy, script);
     let _child = Child(
         std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "isolated_engine_fixture"])

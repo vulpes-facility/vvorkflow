@@ -8,6 +8,10 @@
 pub mod atomic_file;
 mod client;
 mod direct;
+/// Programs that a test writes and runs at once, which no fork keeps busy.
+#[cfg(test)]
+#[path = "../../vvorkflow-engine/tests/support/programs.rs"]
+mod programs;
 #[cfg(any(unix, feature = "host"))]
 mod secret;
 
