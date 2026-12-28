@@ -139,6 +139,7 @@ impl Drafts {
 
     /// Writes the whole backup of `key`, as [`BackupCache::compact`], when no
     /// window shows its workspace any more.
+    #[cfg(any(test, not(target_os = "android")))]
     pub fn compact(&self, key: &str) {
         let folder = BackupFolder(&self.folder);
         if let Err(e) = self.cache.journals.compact_file(&folder, &self.name(key)) {
