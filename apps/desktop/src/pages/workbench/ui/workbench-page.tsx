@@ -7,8 +7,6 @@ import { Navigation, type Location as Place } from '../model/navigation'
 import { childPath, displayPath, worktreeName } from '../model/display-path'
 import type {
   DockviewApi,
-  DockviewReadyEvent,
-  DockviewGroupPanel,
   IDockviewPanel,
   IDockviewPanelProps,
 } from 'dockview-react'
@@ -37,12 +35,7 @@ import {
   type ContextType,
   type ReactNode,
 } from 'react'
-import {
-  enginesQuery,
-  type Menu,
-  type PickedFolder,
-  type TerminalSession,
-} from '@/shared/api'
+import { enginesQuery, type Menu, type PickedFolder } from '@/shared/api'
 import {
   absoluteName,
   ActiveEngine,
@@ -83,11 +76,10 @@ import {
   WelcomePanel,
 } from './editor-area/panels'
 import { useUntitledSaves } from './editor-area/use-untitled-saves'
+import { useEditorDock } from './editor-area/use-editor-dock'
 import { folderOfRow, type SaveFolder } from '../model/untitled'
 import {
-  closeWorkspaceTabs,
   openUntitled,
-  openBrowser,
   openFile,
   openForAgent,
   openReview,
@@ -96,21 +88,14 @@ import {
   type OpenWay,
   showPreview,
   toggleMarkdown,
-  showTab,
   stepTab,
   moveTab,
   keepTab,
-  openSettings,
   openPager,
-  openTerminals,
-  openWelcome,
-  restoreTabs,
   moveEntry,
   terminalPanelId,
-  workspaceState,
   closeTabs,
   orderedGroups,
-  placeTab,
   reopenTab,
   togglePin,
   canSplit,
@@ -145,7 +130,7 @@ import { AboutDialog } from './about/about-dialog'
 import { KeyboardShortcuts } from './keyboard-shortcuts/keyboard-shortcuts'
 import { aboutQuery } from '../model/about'
 import { engineKeys, inExplorer } from '../model/query-keys'
-import { DEFAULT_SETTINGS, type SettingsRequest } from '../model/settings'
+import { DEFAULT_SETTINGS } from '../model/settings'
 import { Agents, AgentsRefresh } from './agents/agents'
 import { PagerPanel } from './mail/pager-panel'
 import { usePager, PagerContext } from './mail/use-pager'
@@ -311,7 +296,6 @@ function Page(ports: WorkbenchPorts) {
     agentNotice,
     setAgentNotice,
   } = useWorkbenchNotices(journal)
-  const [tabAsked, setTabAsked] = useState<{ panel: string }>()
   const [panelNotices] = useState(() => new PanelNotices(history))
   useLayoutEffect(() => {
     guard.configure(workspace ? journal.flush : undefined, (error) =>
@@ -319,7 +303,6 @@ function Page(ports: WorkbenchPorts) {
     )
   }, [journal, guard, workspace, reportError])
   // The ids of the panels of the editor area.
-  const [tabIds, setTabIds] = useState<ReadonlySet<string>>(new Set())
   const onOpenFolder =
     ports.workspaces.openFolder &&
     afterConfirm(guard, ports.workspaces.openFolder)
@@ -352,24 +335,12 @@ function Page(ports: WorkbenchPorts) {
       if (await guard.confirmAll())
         await ports.workspaces.createProject?.(name, signal)
     })
-  // The Settings tab, when the page has the settings; else the open handler
-  // of the settings ports.
   const settingsSource = ports.settings.source
   const { settings, patchSettings, zoomWindows } = useWindowSettings(
     settingsSource,
     reportError,
   )
   useFontTokens(settings.data)
-  // A request opens the tab in an effect, which reaches the editor area.
-  const [settingsAsked, setSettingsAsked] = useState<SettingsRequest>()
-  const [browserAsked, setBrowserAsked] = useState(0)
-  const [untitledAsked, setUntitledAsked] = useState(0)
-  const [terminalAsked, setTerminalAsked] = useState<{
-    session: TerminalSession
-  }>()
-  const onOpenSettings =
-    ports.settings.open ??
-    (ports.settings.source ? () => setSettingsAsked({}) : undefined)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   // Keyboard shortcuts and About, each with the element that gets the focus
   // back after it closes. Each one forgets its element when it closed and
@@ -407,10 +378,6 @@ function Page(ports: WorkbenchPorts) {
   // Only a window of the local engine opens a file outside the worktrees in
   // a tab (docs/architecture/files.md, "Files outside the worktrees").
   const looseFiles = local ? ports.files.loose : undefined
-  const latestLooseFiles = useRef(looseFiles)
-  useLayoutEffect(() => {
-    latestLooseFiles.current = looseFiles
-  })
   const engine = useActiveEngine()
   const pluginStatus = usePluginNotices(
     engine,
@@ -505,7 +472,6 @@ function Page(ports: WorkbenchPorts) {
   const narrow = useNarrowWindow(setSideBarOpen)
   // Wait for the workspace backup before an update restarts the app.
   const update = useAppUpdate(ports.app.updates, () => guard.confirmAll())
-  const editor = useRef<DockviewApi | undefined>(undefined)
   const [documents] = useState(() => new LiveDocuments())
   // The editors of each file, whose panes show one text.
   const [editorDocuments] = useState(
@@ -563,20 +529,48 @@ function Page(ports: WorkbenchPorts) {
     ports.files.source && worktrees.length
       ? ports.files.explorer?.searchFiles
       : undefined
-  // The parameters of the active tab, as they were when it became active or
-  // when its view or language changed.
-  const [active, setActive] = useState<{
-    panel: IDockviewPanel
-    dock: DockviewApi
-    kind?: string
-    params?: IDockviewPanel['params']
-  }>()
   // The place of the last tab or Explorer row that the user chose: New
   // terminal and the external terminal start in its worktree.
   const [chosen, setChosen] = useState<{
     worktree?: string
     session?: string
   }>()
+  const {
+    editor,
+    active,
+    split,
+    tabIds,
+    onReady: onEditorReady,
+    requests,
+    settingsRequest,
+  } = useEditorDock({
+    guard,
+    journal,
+    terminals,
+    workspace,
+    looseFiles,
+    requestedTerminal: ports.terminals.requested,
+    onActivate: (panel) => {
+      setPalette((current) => (current === 'language' ? undefined : current))
+      // The user sees the tab of the last action of an agent.
+      setAgentNotice((notice) =>
+        notice && notice.panel === panel?.id ? undefined : notice,
+      )
+      const { worktree, sessionId } = (panel?.params ?? {}) as {
+        worktree?: string
+        sessionId?: string
+      }
+      if (worktree || sessionId) setChosen({ worktree, session: sessionId })
+    },
+    onPanelRemoved: (id) =>
+      setAgentNotice((notice) => (notice?.panel === id ? undefined : notice)),
+    onWorkspaceShown: () => setAgentNotice(undefined),
+  })
+  // The Settings tab, when the page has the settings; else the open handler
+  // of the settings ports.
+  const onOpenSettings =
+    ports.settings.open ??
+    (ports.settings.source ? () => requests.settings({}) : undefined)
   // The folder of the Explorer row that the user selected last, which a
   // save of an untitled tab suggests.
   const [explorerFolder, setExplorerFolder] = useState<SaveFolder>()
@@ -621,7 +615,6 @@ function Page(ports: WorkbenchPorts) {
     [],
   )
   const activePanel = active?.panel
-  const [split, setSplit] = useState(false)
   // The tabs that the user closed in the workspace of the window, for Reopen
   // closed tab; a switch to another workspace starts a new list.
   const [closedTabs] = useState(() => new ClosedTabHistory())
@@ -645,24 +638,7 @@ function Page(ports: WorkbenchPorts) {
       if (entry) closedTabs.push(entry)
     })
     return () => guard.recordClosesWith(undefined)
-  }, [guard, journal, closedTabs])
-  // Changing the view of a panel leaves the active panel itself unchanged.
-  useLayoutEffect(() => {
-    if (!activePanel) return
-    const subscription = activePanel.api.onDidParametersChange((change) => {
-      if (!('kind' in change || 'language' in change)) return
-      setActive((current) =>
-        current?.panel === activePanel
-          ? {
-              ...current,
-              kind: activePanel.params?.kind,
-              params: activePanel.params,
-            }
-          : current,
-      )
-    })
-    return () => subscription.dispose()
-  }, [activePanel])
+  }, [guard, journal, closedTabs, editor])
   const activeId = activePanel?.id
   // The session of the active tab, when it is a terminal.
   const activeTerminal = terminals?.find(
@@ -754,7 +730,7 @@ function Page(ports: WorkbenchPorts) {
     keep()
     const stop = guard.subscribe(keep)
     return () => void stop()
-  }, [guard, previewTabs, tabIds])
+  }, [guard, previewTabs, tabIds, editor])
   const code =
     file &&
     (file.kind === 'diff' || (file.kind === 'file' && isTextFile(file.path)))
@@ -830,7 +806,15 @@ function Page(ports: WorkbenchPorts) {
         if (editor.current) showPreview(editor.current, worktree, path, split)
       },
     }),
-    [canDiff, documents, navigation, copyPath, revealInExplorer, revealInOs],
+    [
+      canDiff,
+      documents,
+      navigation,
+      copyPath,
+      revealInExplorer,
+      revealInOs,
+      editor,
+    ],
   )
   // Reopen closed tab asks; `reopenClosedTab` opens the tab.
   const [reopenAsked, setReopenAsked] = useState(0)
@@ -956,11 +940,10 @@ function Page(ports: WorkbenchPorts) {
       engineSettings:
         engines &&
         ports.settings.source &&
-        (() => setSettingsAsked({ category: 'engine' })),
+        (() => requests.settings({ category: 'engine' })),
       checkForUpdates: update.check,
-      newBrowserTab:
-        ports.app.browser && (() => setBrowserAsked((count) => count + 1)),
-      newTextFile: () => setUntitledAsked((count) => count + 1),
+      newBrowserTab: ports.app.browser && requests.browser,
+      newTextFile: requests.untitled,
       keyboardShortcuts: () =>
         setShortcuts({ open: true, origin: focusBeforePopups() }),
       palette: setPalette,
@@ -996,7 +979,7 @@ function Page(ports: WorkbenchPorts) {
       openWith:
         ports.terminals.openWith &&
         ((profile) => ports.terminals.openWith?.(profile, viewed)),
-      show: (session) => setTerminalAsked({ session }),
+      show: requests.terminal,
       openExternal:
         openExternalTerminal && (() => openExternalTerminal(viewed)),
     },
@@ -1095,28 +1078,6 @@ function Page(ports: WorkbenchPorts) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [drawer, setSideBarOpen])
 
-  useEffect(() => {
-    if (settingsAsked && editor.current) openSettings(editor.current)
-  }, [settingsAsked])
-  useEffect(() => {
-    if (browserAsked > 0 && editor.current) openBrowser(editor.current)
-  }, [browserAsked])
-  useEffect(() => {
-    if (untitledAsked > 0 && editor.current) openUntitled(editor.current)
-  }, [untitledAsked])
-  useEffect(() => {
-    if (!terminalAsked || !editor.current) return
-    openTerminals(editor.current, [terminalAsked.session], { shown: true })
-    const panel = editor.current.getPanel(
-      terminalPanelId(terminalAsked.session.id),
-    )
-    if (panel) focusTab(panel)
-  }, [terminalAsked])
-  // Show brings the tab of the last action of an agent to the front.
-  useEffect(() => {
-    const panel = tabAsked && editor.current?.getPanel(tabAsked.panel)
-    if (panel) showTab(panel)
-  }, [tabAsked])
   // An agent opens a file or a terminal in a tab behind the active one, with
   // a notice in the status bar: the active tab, the keyboard focus and the
   // window stay (docs/architecture/workbench.md, "IDE actions of agents").
@@ -1138,21 +1099,14 @@ function Page(ports: WorkbenchPorts) {
             panel,
             tone: 'info',
             level: 'action',
-            action: { label: 'Show', run: () => setTabAsked({ panel }) },
+            action: { label: 'Show', run: () => requests.tab(panel) },
             dismiss: () => setAgentNotice(undefined),
           }),
         )
       }),
-    [agentActions, history, setAgentNotice],
+    [agentActions, history, setAgentNotice, editor, requests],
   )
-  useEffect(() => {
-    if (!ports.terminals.requested) return
-    const panel = editor.current?.getPanel(
-      terminalPanelId(ports.terminals.requested),
-    )
-    if (panel) focusTab(panel)
-  }, [ports.terminals.requested])
-  const getEditor = useCallback(() => editor.current, [])
+  const getEditor = useCallback(() => editor.current, [editor])
   const terminalZoom = activePanel && terminalZooms[activePanel.id]
   const zoomItems: StatusItem[] = [
     ...(windowZoom
@@ -1202,9 +1156,6 @@ function Page(ports: WorkbenchPorts) {
   )
   useTabMenuKeys()
   useRegionShortcuts(root, getEditor, platform)
-  // The tabs of the current workspace: they come back from its state when
-  // it becomes current, and each change of them goes to the engine, at most
-  // once a second (docs/architecture.md, "Workspaces", "Tabs").
   const pager = usePager(
     ports.agents.mail,
     engine,
@@ -1213,145 +1164,6 @@ function Page(ports: WorkbenchPorts) {
     sideBarOpen && view === 'mail',
     tabIds.has('pager'),
   )
-  const latestTerminals = useRef(terminals)
-  const latestWorkspace = useRef(workspace)
-  const shownKey = useRef<string | undefined>(undefined)
-  // The sessions that had a tab in the current workspace: a session whose
-  // tab the user closed does not open again by itself.
-  const shownTerminals = useRef(new Set<string>())
-
-  const openNewTerminals = useCallback(
-    (api: DockviewApi) => {
-      const live = new Set(
-        latestTerminals.current?.map((session) => session.id),
-      )
-      for (const id of shownTerminals.current) {
-        if (!live.has(id)) {
-          shownTerminals.current.delete(id)
-          guard.release(api.getPanel(terminalPanelId(id)), 'session-ended')
-        }
-      }
-      const fresh = (latestTerminals.current ?? []).filter(
-        (session) => !shownTerminals.current.has(session.id),
-      )
-      for (const session of fresh) shownTerminals.current.add(session.id)
-      openTerminals(api, fresh)
-    },
-    [guard],
-  )
-  // Opening a recent workspace first selects Welcome. Remember the workspace
-  // tab that was active in that group before Welcome, Settings or Pager took focus.
-  const [lastTabs] = useState(() => new WeakMap<DockviewGroupPanel, string>())
-  const showWorkspace = useCallback(
-    (api: DockviewApi) => {
-      const next = latestWorkspace.current
-      const last = shownKey.current
-      if (last === next?.key) return
-      const state = parseTabs(next?.state)
-      journal.activate(
-        next,
-        () => workspaceState(api, (id) => journal.editor(id), lastTabs),
-        state,
-      )
-      shownKey.current = next?.key
-      setAgentNotice(undefined)
-      if (next?.continues) {
-        journal.changed()
-      } else {
-        // A tab that opened with no workspace belongs to none: it closes too,
-        // and its session shows on the Welcome tab.
-        closeWorkspaceTabs(api, guard)
-        shownTerminals.current = new Set()
-        restoreTabs(
-          api,
-          state,
-          latestTerminals.current ?? [],
-          shownTerminals.current,
-        )
-      }
-      openNewTerminals(api)
-    },
-    [guard, journal, openNewTerminals, lastTabs, setAgentNotice],
-  )
-  const onEditorReady = useCallback(
-    (event: DockviewReadyEvent) => {
-      editor.current = event.api
-      const { api } = event
-      // Each new tab, also of a restored workspace, and each moved tab take
-      // their side of the pinned tabs.
-      api.onDidAddPanel(placeTab)
-      api.onDidMovePanel(({ panel }) => placeTab(panel))
-      openWelcome(event)
-      showWorkspace(api)
-      openNewTerminals(api)
-      const panels = () => setTabIds(new Set(api.panels.map(({ id }) => id)))
-      panels()
-      // The same dock can gain or lose a group without changing its active tab.
-      const groups = () => setSplit(api.groups.length > 1)
-      groups()
-      api.onDidLayoutChange(groups)
-      const activate = () => {
-        const panel = api.activePanel
-        setPalette((current) => (current === 'language' ? undefined : current))
-        // The user sees the tab of the last action of an agent.
-        setAgentNotice((notice) =>
-          notice && notice.panel === panel?.id ? undefined : notice,
-        )
-        if (panel && tabOf(panel.params)) {
-          lastTabs.set(panel.group, panel.id)
-          journal.changed()
-        }
-        const { worktree, sessionId } = (panel?.params ?? {}) as {
-          worktree?: string
-          sessionId?: string
-        }
-        if (worktree || sessionId) setChosen({ worktree, session: sessionId })
-        setActive(
-          panel && {
-            panel,
-            dock: api,
-            kind: (panel.params as { kind?: string } | undefined)?.kind,
-            params: panel.params,
-          },
-        )
-      }
-      activate()
-      api.onDidActivePanelChange(activate)
-      api.onDidAddPanel(panels)
-      api.onDidRemovePanel(panels)
-      api.onDidRemovePanel(({ id }) =>
-        setAgentNotice((notice) => (notice?.panel === id ? undefined : notice)),
-      )
-      api.onDidLayoutChange(journal.changed)
-      api.onDidRemovePanel(journal.changed)
-      // The last pane of a file outside the worktrees ends the token of its
-      // tab; a move of a pane fires no removal.
-      api.onDidRemovePanel((panel) => {
-        const token = looseTabOf(panel.params)?.loose
-        if (!token || api.panels.some((other) => other.params?.loose === token))
-          return
-        void latestLooseFiles.current?.close(token).catch(() => {})
-      })
-      // A drag or a move of a tab keeps it open, as a normal tab.
-      api.onDidMovePanel(({ panel }) => keepTab(panel))
-    },
-    [
-      showWorkspace,
-      openNewTerminals,
-      journal,
-      lastTabs,
-      setPalette,
-      setAgentNotice,
-    ],
-  )
-  useLayoutEffect(() => {
-    latestTerminals.current = terminals
-    latestWorkspace.current = workspace
-    const api = editor.current
-    if (!api) return
-    showWorkspace(api)
-    openNewTerminals(api)
-  }, [terminals, workspace, showWorkspace, openNewTerminals])
 
   const scope = JSON.stringify([
     workspace?.key,
@@ -2005,7 +1817,7 @@ function Page(ports: WorkbenchPorts) {
           ? action('open-workspace')
           : undefined,
       openRecent: onOpenRecentWorkspace,
-      settingsRequest: settingsAsked,
+      settingsRequest,
       pluginNotices: pluginStatus.notices,
       harnesses:
         ports.agents.list && (!engines || engineList.data)
@@ -2036,7 +1848,7 @@ function Page(ports: WorkbenchPorts) {
       action,
       onOpenProject,
       onOpenRecentWorkspace,
-      settingsAsked,
+      settingsRequest,
       pluginStatus.notices,
       engines,
       engineList.data,
