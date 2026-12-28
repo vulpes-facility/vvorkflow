@@ -371,10 +371,14 @@ async fn add_engine(
     Ok(added)
 }
 
+/// The folder of the local backups of the workspaces of the remote engines.
+fn backups_folder(views: &Workbenches) -> std::path::PathBuf {
+    views.settings.with_file_name("peer-workspaces")
+}
+
 /// The local backups of the workspaces of a remote engine.
 pub(crate) fn drafts_of(views: &Workbenches, id: String) -> drafts::Drafts {
-    drafts::Drafts::new(views.settings.with_file_name("peer-workspaces"), id)
-        .sharing(std::sync::Arc::clone(&views.drafts))
+    drafts::Drafts::new(backups_folder(views), id).sharing(std::sync::Arc::clone(&views.drafts))
 }
 
 /// The unsaved drafts that removing an engine deletes, for the question
@@ -1252,6 +1256,12 @@ pub fn run() {
             } = event
             {
                 tray::reopen(app);
+            }
+            // An app of an earlier version reads only the files of the
+            // backups (`docs/architecture/workspaces.md`, "Workspace backups").
+            if matches!(event, tauri::RunEvent::Exit) {
+                let views = app.state::<Workbenches>();
+                views.drafts.compact(&backups_folder(&views));
             }
             // The app stays for the tray of its engines when its last window
             // closes.
