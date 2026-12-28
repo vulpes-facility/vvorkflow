@@ -251,10 +251,17 @@ async fn each_session_of_an_earlier_engine_names_its_release() {
     .unwrap();
     let answer = router.request(resume).await.unwrap();
     let listed = router.request(list()).await.unwrap();
-    assert_eq!(answer["sessions"]["value"], listed);
-    assert_eq!(ids(&listed), [old.clone(), new.clone()]);
-    assert_eq!(listed[0]["engineVersion"], "0.0.1");
-    assert!(listed[1].get("engineVersion").is_none());
+    let resumed = &answer["sessions"]["value"];
+    for sessions in [resumed, &listed] {
+        assert_eq!(ids(sessions), [old.as_str(), new.as_str()]);
+        assert_eq!(sessions[0]["engineVersion"], "0.0.1");
+        assert!(sessions[1].get("engineVersion").is_none());
+    }
+    // The shell can set its title between workspace.resume and session.list.
+    for i in 0..2 {
+        assert_eq!(resumed[i]["folder"], listed[i]["folder"]);
+        assert_eq!(resumed[i].get("shell"), listed[i].get("shell"));
+    }
 
     for id in [old, new] {
         router
