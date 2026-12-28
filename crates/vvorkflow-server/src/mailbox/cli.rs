@@ -147,6 +147,15 @@ fn error(e: impl std::fmt::Display) -> String {
 
 pub(super) async fn request(endpoint: &Endpoint, request: Request) -> Result<Socket, String> {
     let stream = endpoint.connect().await.map_err(error)?;
+    request_on(endpoint, stream, request).await
+}
+
+/// Sends `request` on a stream that is connected to the engine of `endpoint`.
+pub(super) async fn request_on(
+    endpoint: &Endpoint,
+    stream: crate::ClientStream,
+    request: Request,
+) -> Result<Socket, String> {
     let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://localhost{PATH}"), stream)
         .await
         .map_err(error)?;

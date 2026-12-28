@@ -242,6 +242,7 @@ export function Workspace({
         session ? (
           <Shell
             session={hub.session(session)}
+            kill={() => hub.kill(session.id)}
             info={session}
             back={() => void back()}
             offline={offline}

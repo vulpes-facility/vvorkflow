@@ -13,7 +13,6 @@ import {
 import { useRef, useState } from 'react'
 import {
   createSession,
-  killSession,
   terminalProfileFromSettings,
   type SessionInfo,
   type TerminalSession,
@@ -193,12 +192,14 @@ const keys = [
 ]
 export function Shell({
   session,
+  kill,
   info,
   back,
   offline,
   confirmLink,
 }: {
   session: TerminalSession
+  kill: () => Promise<void>
   info: SessionInfo
   back: () => void
   offline: boolean
@@ -225,7 +226,7 @@ export function Shell({
     if (ending || offline || !confirm) return
     setEnding(true)
     try {
-      await killSession(session.id)
+      await kill()
       back()
     } catch (e) {
       setError(e)

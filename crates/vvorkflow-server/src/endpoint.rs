@@ -693,10 +693,25 @@ fn plain(char: char) -> bool {
     char.is_ascii_alphanumeric() || matches!(char, '.' | '-' | '+')
 }
 
+/// Whether a connect that failed met an engine that listens but has no free
+/// place for this client yet: a busy pipe on Windows, or a full queue of the
+/// socket on Unix. Such an engine runs, on a busy computer.
+pub fn busy(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    return error.raw_os_error() == Some(pipe::PIPE_BUSY);
+    #[cfg(unix)]
+    return error.kind() == io::ErrorKind::WouldBlock;
+}
+
 /// The named pipe of Windows: a random name, a security descriptor that lets
 /// only the owner and the system open it, and the process id of the server.
 #[cfg(windows)]
 mod pipe {
+    /// ERROR_PIPE_BUSY: other clients took each free instance, and the
+    /// engine makes the next one when it runs again, which takes longer on
+    /// a busy computer.
+    pub(super) const PIPE_BUSY: i32 = 231;
+
     use std::io;
     use std::os::windows::io::AsRawHandle;
     use std::time::Duration;
@@ -785,10 +800,6 @@ mod pipe {
     /// Opens the pipe, and waits while each instance is busy, for at most
     /// [`BUSY_WAIT`].
     pub(super) async fn open(name: &str) -> io::Result<NamedPipeClient> {
-        // ERROR_PIPE_BUSY: other clients took each free instance, and the
-        // engine makes the next one when it runs again, which takes longer
-        // on a busy computer.
-        const PIPE_BUSY: i32 = 231;
         let deadline = tokio::time::Instant::now() + BUSY_WAIT;
         loop {
             match ClientOptions::new().open(name) {
