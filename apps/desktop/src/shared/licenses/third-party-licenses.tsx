@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { noticesKey } from '@/shared/api'
 import { cn, errorText } from '@/shared/lib'
 import {
   Button,
@@ -33,7 +34,7 @@ export function ThirdPartyLicenses({
   sheet?: boolean
 }) {
   const notices = useQuery({
-    queryKey: ['third-party-notices'],
+    queryKey: noticesKey,
     queryFn: read,
     enabled: open,
     staleTime: Infinity,

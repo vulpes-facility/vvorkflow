@@ -12,13 +12,20 @@ import {
   TooltipContent,
 } from '@/shared/ui'
 import {
+  agentProgramsQuery,
   harnessKey,
   harnessNames as names,
   type HarnessSource,
   type TerminalStart,
 } from '../../model/harnesses'
 import type { Settings } from '../../model/settings'
-import type { Home, Plugin, PluginNotices } from '../../model/plugin-notices'
+import {
+  agentHomeQuery,
+  type Home,
+  type Plugin,
+  type PluginNotices,
+} from '../../model/plugin-notices'
+import { baseKeys, engineKeys } from '../../model/query-keys'
 import { errorText } from '@/shared/lib'
 
 function pluginCommand({ command, installed }: Plugin) {
@@ -41,11 +48,7 @@ export function PluginSettings({
   useRefreshPager(true)
   const client = useQueryClient()
   const { engine, list } = harnesses
-  const programs = useQuery({
-    queryKey: ['agent-programs', engine],
-    queryFn: list,
-    retry: false,
-  })
+  const programs = useQuery(agentProgramsQuery(engine, list))
   // The shell stays open after the CLI exits. Recheck only until the
   // registration changes or the command needs more time or user input.
   const [checks, setChecks] = useState<
@@ -57,9 +60,7 @@ export function PluginSettings({
     networkMode: 'always',
   })
   const inventory = useQuery({
-    queryKey: ['agent-home', engine],
-    queryFn: home.list,
-    retry: false,
+    ...agentHomeQuery(home.list),
     refetchInterval: ({ state }) =>
       !state.error &&
       state.data?.plugins.some(({ command, installed, bundled }) => {
@@ -113,12 +114,14 @@ export function PluginSettings({
                 void inventory.refetch()
                 void programs.refetch()
                 void client.invalidateQueries({
-                  queryKey: ['claude-status-line'],
+                  queryKey: baseKeys.statusLine,
                 })
-                void client.invalidateQueries({ queryKey: ['pager-hooks'] })
-                void client.invalidateQueries({ queryKey: ['plugin-sessions'] })
+                void client.invalidateQueries({ queryKey: baseKeys.pagerHooks })
                 void client.invalidateQueries({
-                  queryKey: ['agent-usage', 'local', 'claude'],
+                  queryKey: engineKeys.pluginSessions(engine),
+                })
+                void client.invalidateQueries({
+                  queryKey: engineKeys.agentUsageOf(engine, 'claude'),
                 })
               }}
             />

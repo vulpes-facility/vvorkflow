@@ -1,7 +1,8 @@
-import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useQueries, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import type { ExplorerRepository } from '../model/explorer'
 import type { SettingsLayer } from '../model/settings'
+import { engineKeys } from '../model/query-keys'
 import {
   createDirectory,
   deleteEntry,
@@ -64,7 +65,15 @@ function inside(folder: string, worktree: string): boolean {
  *   the layers for a new terminal in a folder: that of the project of the
  *   folder, then that of the workspace.
  */
+/** The project settings of a worktree of the engine `engine`. */
+export const projectSettingsQuery = (engine: string, worktree: string) =>
+  queryOptions({
+    queryKey: engineKeys.projectSettings(engine, worktree),
+    queryFn: () => readProjectSettings(worktree),
+  })
+
 export function useSettingsLayers(
+  engine: string,
   workspace: Workspace | undefined,
   repositories: ExplorerRepository[],
   writeSettings: ((settings: WorkspaceSettings) => Promise<void>) | undefined,
@@ -89,10 +98,9 @@ export function useSettingsLayers(
   // The kept profile of each project, which stays the same object while the
   // answers do not change.
   const kept = useQueries({
-    queries: projects.map(({ worktree }) => ({
-      queryKey: ['project-settings', worktree],
-      queryFn: () => readProjectSettings(worktree),
-    })),
+    queries: projects.map(({ worktree }) =>
+      projectSettingsQuery(engine, worktree),
+    ),
     combine: (results) => results.map(({ data }) => data?.settings),
   })
 
@@ -105,7 +113,7 @@ export function useSettingsLayers(
       now.version,
     )
     await queryClient.invalidateQueries({
-      queryKey: ['project-settings', worktree],
+      queryKey: engineKeys.projectSettings(engine, worktree),
     })
   }
   const layers: SettingsLayer[] = [

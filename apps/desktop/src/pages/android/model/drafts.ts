@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { saveWorkspaceState } from '@/shared/api'
-import { errorText } from '@/shared/lib'
+import type { saveWorkspaceState } from '@/shared/api'
+import { createEmitter, errorText } from '@/shared/lib'
 
 const draft = z.object({
   worktree: z.string(),
@@ -35,9 +35,9 @@ export class DraftBook {
   private dirty = false
   private timer?: ReturnType<typeof setTimeout>
   private error?: string
-  private listeners = new Set<() => void>()
+  private readonly listeners = createEmitter()
 
-  constructor(key: string, saved: unknown, save = saveWorkspaceState) {
+  constructor(key: string, saved: unknown, save: typeof saveWorkspaceState) {
     this.key = key
     this.save = save
     if (saved == null) return
@@ -55,12 +55,7 @@ export class DraftBook {
   }
   private readonly key: string
   private readonly save: typeof saveWorkspaceState
-  subscribe = (fn: () => void) => {
-    this.listeners.add(fn)
-    return () => {
-      this.listeners.delete(fn)
-    }
-  }
+  subscribe = this.listeners.subscribe
   snapshot = () => this.drafts
   failure = () => this.error
 
@@ -85,7 +80,7 @@ export class DraftBook {
   }
 
   private notify() {
-    for (const listener of this.listeners) listener()
+    this.listeners.emit()
   }
   flush = (): Promise<void> => {
     clearTimeout(this.timer)

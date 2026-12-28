@@ -119,7 +119,10 @@ describe('the saved zooms of the device', () => {
     const { androidSettings } =
       await import('../src/pages/android/api/settings-storage')
     const { zoomView } = await import('../src/pages/android/model/text-zoom')
-    return { ...androidSettings, zoomView }
+    return {
+      ...androidSettings,
+      zoomView: zoomView.bind(null, androidSettings),
+    }
   }
 
   it('shares both zooms with Settings and publishes only real changes', async () => {

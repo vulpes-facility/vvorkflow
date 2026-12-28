@@ -1,12 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState } from 'react'
-import type { AccessState, DeviceAccess } from '@/shared/api'
+import { enginesKey, type AccessState, type DeviceAccess } from '@/shared/api'
 import { Button, DialogDescription, Input, SettingsSwitch } from '@/shared/ui'
 import { EngineDialog } from './engine-dialog'
 import { Pairing } from './pairing'
 import { errorText } from '@/shared/lib'
-
-const key = ['local-access']
+import { baseKeys } from '../../model/query-keys'
 
 /** Keep the listener, outgoing links and device controls under one switch. */
 export function AccessSettings({
@@ -54,8 +53,8 @@ export function AccessSettings({
   async function bind(address: string | null) {
     const saved = await access.change({ action: 'bind', address })
     setProblem(undefined)
-    cache.setQueryData<AccessState>(key, saved)
-    void cache.invalidateQueries({ queryKey: ['engines'] })
+    cache.setQueryData<AccessState>(baseKeys.localAccess, saved)
+    void cache.invalidateQueries({ queryKey: enginesKey })
   }
   async function turnOff() {
     setSaving(true)

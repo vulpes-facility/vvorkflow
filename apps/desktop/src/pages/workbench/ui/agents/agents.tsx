@@ -1,15 +1,22 @@
 import {
-  skipToken,
+  partialMatchKey,
   useIsFetching,
   useQuery,
   useQueryClient,
+  type Query,
 } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { IconButton } from '@/shared/ui'
 import { errorText } from '@/shared/lib'
 import { localInventory, type agentHome, type listAgents } from '@/shared/api'
-import { harnessKey, harnessNames as names } from '../../model/harnesses'
+import {
+  agentProgramsQuery,
+  harnessKey,
+  harnessNames as names,
+} from '../../model/harnesses'
 import { usageReader, type UsageSource } from '../../model/agent-usage'
+import { agentHomeQuery } from '../../model/plugin-notices'
+import { baseKeys, engineKeys } from '../../model/query-keys'
 import type { Settings } from '../../model/settings'
 import { SideBarSection } from '../side-bar/side-bar-section'
 import { AgentAllowance } from './agent-allowance'
@@ -29,8 +36,17 @@ interface Props {
   workspace?: AgentFilesProps
 }
 
-/** The queries of the Agents view on an engine, which its Refresh reads again. */
-const refreshed = ['agent-programs', 'agent-home', 'agent-usage']
+/**
+ * The queries of the Agents view on the engine `engine`, which its Refresh
+ * reads again: with the inventory of the base on the local engine.
+ */
+function refreshed(engine: string, local: boolean) {
+  return [
+    engineKeys.agentPrograms(engine),
+    engineKeys.agentUsage(engine),
+    ...(local ? [baseKeys.agentHome] : []),
+  ]
+}
 
 /**
  * The Agents view (docs/architecture/workbench.md, "Agents"): the allowance
@@ -48,16 +64,8 @@ export function Agents({
   workspace,
 }: Props) {
   const cached = localInventory(useQueryClient(), home ? engine : undefined)
-  const programs = useQuery({
-    queryKey: ['agent-programs', engine],
-    queryFn: list,
-    retry: false,
-  })
-  const inventory = useQuery({
-    queryKey: ['agent-home', engine],
-    queryFn: home?.list ?? skipToken,
-    retry: false,
-  })
+  const programs = useQuery(agentProgramsQuery(engine, list))
+  const inventory = useQuery(agentHomeQuery(home?.list))
   const files = inventory.data?.files ?? cached.home?.files
   const shown = programs.data ?? cached.programs
   return (
@@ -140,22 +148,27 @@ export function Agents({
 /** The Refresh of the Agents view, in the header of the side bar. */
 export function AgentsRefresh({
   engine,
+  local,
   usage,
 }: {
   engine: string
+  /** Whether the engine is the local engine, whose view shows the inventory of the base. */
+  local: boolean
   usage?: UsageSource
 }) {
   const client = useQueryClient()
-  const matches = ({ queryKey }: { queryKey: readonly unknown[] }) =>
-    queryKey[1] === engine && refreshed.includes(String(queryKey[0]))
+  const keys = refreshed(engine, local)
+  const matches = ({ queryKey }: Pick<Query, 'queryKey'>) =>
+    keys.some((key) => partialMatchKey(queryKey, key))
   const fetching = useIsFetching({ predicate: matches })
   const refresh = () => {
     // The engine reads only installed, default providers. Their rows
     // have active queries. A folded section waits until it opens.
     const pull = (['codex', 'agy'] as const).flatMap((agent) => {
-      const query = client
-        .getQueryCache()
-        .find({ queryKey: ['agent-usage', engine, agent], type: 'active' })
+      const query = client.getQueryCache().find({
+        queryKey: engineKeys.agentUsageOf(engine, agent),
+        type: 'active',
+      })
       return query && usage ? [{ query, agent, usage }] : []
     })
     void client.invalidateQueries({

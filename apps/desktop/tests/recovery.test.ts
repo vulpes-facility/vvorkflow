@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
-import { readsAgain } from '@/pages/workbench/model/changes'
+import {
+  engineKeys,
+  fileIds,
+  readsAgain,
+} from '@/pages/workbench/model/query-keys'
 import type { SessionInfo, TerminalSink } from '@/shared/api'
 
 // The process boundary: the IPC of Tauri. Behind it, a fake app core and
@@ -141,10 +145,13 @@ describe('the restore after a loss of the connection', () => {
       await import('@/pages/workbench/api/engine-projects')
     await openEngineStream()
     const client = new QueryClient()
-    const query = new QueryObserver(client, greetingQuery(greeting.current()))
+    const query = new QueryObserver(
+      client,
+      greetingQuery('local', greeting.current()),
+    )
     const stop = query.subscribe(() => {})
     const unsubscribe = greeting.subscribe(() =>
-      query.setOptions(greetingQuery(greeting.current())),
+      query.setOptions(greetingQuery('local', greeting.current())),
     )
     await advance(0)
     expect(query.getCurrentResult().data?.engineVersion).toBe('0.19.0')
@@ -211,7 +218,7 @@ describe('the restore after a loss of the connection', () => {
     await openEngineStream()
     const tree = '/code/a'
     const client = new QueryClient()
-    const observe = (queryKey: string[]) => {
+    const observe = (queryKey: readonly string[]) => {
       const query = new QueryObserver(client, {
         queryKey,
         retry: false,
@@ -226,11 +233,13 @@ describe('the restore after a loss of the connection', () => {
       return query
     }
     let revision = 1
-    const file = observe(['file', 'engine', tree, 'a.txt'])
-    const folder = observe(['explorer', 'engine', 'directory', tree, ''])
+    const file = observe(
+      engineKeys.file('local', fileIds.worktree('engine', tree, 'a.txt')),
+    )
+    const folder = observe(engineKeys.directory('local', 'engine', tree, ''))
     worktreeWatch.subscribe((change) => {
       void client.invalidateQueries({
-        predicate: (query) => readsAgain(change, query.queryKey),
+        predicate: (query) => readsAgain('local', change, query.queryKey),
       })
     })
     await advance(0)

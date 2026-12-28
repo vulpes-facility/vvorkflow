@@ -1,12 +1,76 @@
+import { queryOptions, skipToken } from '@tanstack/react-query'
 import type { agentHome } from '@/shared/api'
 import { counted } from '@/shared/lib'
 import { harnessNames } from './harnesses'
+import type { MailSource } from './mail'
+import { baseKeys, engineKeys } from './query-keys'
 
 export type Home = typeof agentHome
 export type Plugin = Awaited<ReturnType<Home['list']>>['plugins'][number]
 export type PluginNotices = Partial<Record<Plugin['command'], string>>
 
 type Hooks = Awaited<ReturnType<Home['pagerHooks']>> | 'checking' | undefined
+
+/** The agents, plugins and user instructions of the base; without `list`, nothing is read. */
+export const agentHomeQuery = (list: Home['list'] | undefined) =>
+  queryOptions({
+    queryKey: baseKeys.agentHome,
+    queryFn: list ?? skipToken,
+    retry: false,
+    gcTime: Infinity,
+  })
+
+/** The approval of the Pager hooks in Codex, which runs a CLI: it never stays in the cache. */
+export const pagerHooksQuery = (check: Home['pagerHooks'] | undefined) =>
+  queryOptions({
+    queryKey: baseKeys.pagerHooks,
+    queryFn: check ?? skipToken,
+    retry: false,
+    gcTime: 0,
+    networkMode: 'always',
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: false,
+  })
+
+/** The Claude Code status line of the base. */
+export const statusLineQuery = (home: Home) =>
+  queryOptions({
+    queryKey: baseKeys.statusLine,
+    queryFn: () => home.statusLine(),
+    retry: false,
+  })
+
+/** The text of a user instruction file of the base. */
+export const instructionQuery = (path: string, read: Home['read']) =>
+  queryOptions({
+    queryKey: baseKeys.instruction(path),
+    queryFn: () => read(path),
+    retry: false,
+    gcTime: 0,
+  })
+
+/**
+ * The Pager runs of Codex on the engine `engine` in `workspace`, for the
+ * restart notice of its plugin; without `mail`, nothing is read.
+ */
+export const pluginSessionsQuery = (
+  engine: string,
+  workspace: string | undefined,
+  mail: MailSource | undefined,
+) =>
+  queryOptions({
+    queryKey: engineKeys.pluginSessionsOf(engine, workspace),
+    queryFn: mail
+      ? async () => {
+          const { runs } = await mail.read()
+          return runs
+            .filter((run) => !run.remote && run.agent === 'codex')
+            .map((run) => run.id)
+        }
+      : skipToken,
+    retry: false,
+    gcTime: 0,
+  })
 
 function approvalNotice(hooks: Hooks) {
   if (hooks === undefined || hooks === 'approved') return

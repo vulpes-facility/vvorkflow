@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useId, useRef, useState } from 'react'
-import type { LocalSharing, SharingState } from '@/shared/api'
+import { workspacesDisplay, type LocalSharing } from '@/shared/api'
 import { errorText } from '@/shared/lib'
 import { Button, DialogDescription } from '@/shared/ui'
 import { PanelNoticesContext, type Notice } from '../../model/notices'
-import { sharingKey, sharingQuery, sharingSummary } from '../../model/sharing'
+import { sharingQuery, sharingSummary } from '../../model/sharing'
+import { baseKeys } from '../../model/query-keys'
 import { sharingDisplay } from '../../model/workspace-display'
 import { EngineDialog } from './engine-dialog'
 import { SharingDialog } from './sharing-dialog'
@@ -28,12 +29,11 @@ export function SharingSettings({
 }) {
   const cache = useQueryClient()
   const state = useQuery(sharingQuery(sharing))
-  const last =
-    state.data?.workspaces ?? sharingDisplay(cache.getQueryData(['display']))
+  const last = state.data?.workspaces ?? sharingDisplay(workspacesDisplay())
   useEffect(
     () =>
       sharing.subscribe?.(
-        () => void cache.invalidateQueries({ queryKey: sharingKey }),
+        () => void cache.invalidateQueries({ queryKey: baseKeys.sharing }),
       ),
     [sharing, cache],
   )
@@ -111,7 +111,7 @@ export function SharingSettings({
         destructive
         onSubmit={async () => {
           const next = await sharing.change({ action: 'resetHidden' })
-          cache.setQueryData<SharingState>(sharingKey, next)
+          cache.setQueryData(baseKeys.sharing, next)
         }}
         onClose={() => setResetting(false)}
         // After a reset, the action of the status bar goes with the problem:

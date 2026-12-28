@@ -1,3 +1,5 @@
+import { repeatHandler } from './xterm-internals'
+
 /**
  * The most characters that one REP (`CSI Ps b`) prints, in lines of the
  * terminal: a REP with a larger count prints this many. The engine has the
@@ -19,33 +21,12 @@ interface RepeatTerminal {
   }
 }
 
-/** The private part of xterm.js that prints a REP, which a later version can remove. */
-interface Core {
-  _core?: { _inputHandler?: { repeatPrecedingCharacter?: unknown } }
-}
-
-/**
- * The function of xterm.js that prints a REP with a given count, which the
- * public API does not show.
- *
- * @returns `undefined` if this version of xterm.js does not have it.
- * `terminal-repeat.test.ts` fails for each installed xterm.js package without
- * it.
- */
-export function repeatHandler(
-  terminal: RepeatTerminal,
-): ((count: number) => void) | undefined {
-  const input = (terminal as Core)._core?._inputHandler
-  const repeat = input?.repeatPrecedingCharacter
-  if (typeof repeat !== 'function') return undefined
-  return (count) => repeat.call(input, { params: Int32Array.of(count) })
-}
-
 /**
  * Limits each REP of the program to {@link REPEAT_LINES} lines of characters.
  * xterm.js copies all the characters of a REP into one array before it prints
  * them: a count of 2,147,483,647 blocks the window for about a minute.
- * Without {@link repeatHandler}, a REP with a larger count prints nothing.
+ * Without `repeatHandler` of `xterm-internals.ts`, which prints a REP with
+ * another count, a REP with a larger count prints nothing.
  *
  * @returns The handler, which `dispose` removes.
  */

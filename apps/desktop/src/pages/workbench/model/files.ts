@@ -2,7 +2,8 @@ import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import type { ChangeSource } from './changes'
 import { documentKey } from './editor-documents'
-import { errorText } from '@/shared/lib'
+import { engineKeys, fileIds } from './query-keys'
+import { errorText, useActiveEngine } from '@/shared/lib'
 
 /** The text of a file, byte for byte, and its version. */
 export interface FileText {
@@ -97,7 +98,7 @@ export interface LooseFileSource {
  * worktree, or a file outside them by the token of its tab.
  */
 export interface TabFile {
-  /** Names the file in the query cache, after `file`, `head` or `media`. */
+  /** Names the file in the query cache, after `file`, `head` or `media` ({@link fileIds}). */
   key: readonly string[]
   /** The key of its document: the panes of one key show one text. */
   document: string
@@ -115,8 +116,84 @@ export interface TabFile {
 }
 
 /**
+ * The text of the disk of the file of a tab. Each read watches its worktree
+ * first, so that no change is lost. The text goes from the cache when the
+ * last view of the file closes, so that a closed tab, such as a preview tab
+ * that the next one replaced, keeps no text (`docs/architecture/limits.md`).
+ */
+export function fileQuery(
+  engine: string,
+  file: Pick<TabFile, 'key' | 'read' | 'watch'>,
+) {
+  return queryOptions({
+    queryKey: engineKeys.file(engine, file.key),
+    queryFn: async () => {
+      await file.watch?.()
+      return file.read()
+    },
+    gcTime: 0,
+  })
+}
+
+/**
+ * The text in `HEAD` of the file of a tab, for its diff, after the watch of
+ * its worktree. It goes from the cache with the last view of the file, as
+ * {@link fileQuery}.
+ */
+export function headQuery(
+  engine: string,
+  file: Pick<TabFile, 'key' | 'head' | 'watch'>,
+) {
+  return queryOptions({
+    queryKey: engineKeys.head(engine, file.key),
+    queryFn: async () => {
+      await file.watch?.()
+      return file.head!()
+    },
+    gcTime: 0,
+  })
+}
+
+/** The URL of an image, a video, or a sound of a tab, for its state now. */
+export function mediaQuery(
+  engine: string,
+  file: Pick<TabFile, 'key' | 'mediaUrl'>,
+) {
+  return queryOptions({
+    queryKey: engineKeys.media(engine, file.key),
+    queryFn: () => file.mediaUrl!(),
+    enabled: file.mediaUrl !== undefined,
+  })
+}
+
+/**
+ * The bytes of a document of a worktree for its preview, such as a PDF,
+ * after the watch of the worktree.
+ */
+export function documentQuery(
+  engine: string,
+  source: Pick<FileSource, 'id' | 'document'>,
+  changes: ChangeSource | undefined,
+  worktree: string,
+  path: string,
+) {
+  return queryOptions({
+    queryKey: engineKeys.document(engine, source.id, worktree, path),
+    queryFn: async () => {
+      if (!source.document)
+        throw new Error('Document previews are unavailable.')
+      await changes?.watch(worktree)
+      return source.document(worktree, path)
+    },
+    retry: false,
+    gcTime: 0,
+    staleTime: Infinity,
+  })
+}
+
+/**
  * A file of an open worktree. Its query keys are those that a change of the
- * worktree reads again (`changes.ts`).
+ * worktree reads again (`query-keys.ts`).
  */
 export function worktreeFile(
   source: FileSource,
@@ -126,7 +203,7 @@ export function worktreeFile(
 ): TabFile {
   const { head, mediaUrl } = source
   return {
-    key: [source.id, worktree, path],
+    key: fileIds.worktree(source.id, worktree, path),
     document: documentKey(worktree, path),
     read: () => source.read(worktree, path),
     write: (text, expected) => source.write(worktree, path, text, expected),
@@ -146,44 +223,12 @@ export function looseFile(
   name: string,
 ): TabFile {
   return {
-    key: ['loose', token],
+    key: fileIds.loose(token),
     document: `loose\0${token}`,
     read: () => source.read(token),
     write: (text, expected) => source.write(token, text, expected),
     mediaUrl: () => source.mediaUrl(token, name),
   }
-}
-
-/**
- * The text of the disk of an open file. Each read watches its worktree
- * first, so that no change is lost. The text goes from the cache when the
- * last view of the file closes, so that a closed tab, such as a preview tab
- * that the next one replaced, keeps no text (`docs/architecture/limits.md`).
- */
-export function fileTextQuery(file: TabFile) {
-  return queryOptions({
-    queryKey: ['file', ...file.key],
-    queryFn: async () => {
-      await file.watch?.()
-      return file.read()
-    },
-    gcTime: 0,
-  })
-}
-
-/**
- * The text of an open file in `HEAD`, for its diff, which goes from the
- * cache with the last view of the file, as {@link fileTextQuery}.
- */
-export function headTextQuery(file: TabFile) {
-  return queryOptions({
-    queryKey: ['head', ...file.key],
-    queryFn: async () => {
-      await file.watch?.()
-      return file.head ? file.head() : null
-    },
-    gcTime: 0,
-  })
 }
 
 /** The answer of one save in the order of the saves. */
@@ -208,11 +253,11 @@ export function useOpenFile(
   diff = false,
 ) {
   const queryClient = useQueryClient()
-  const text = fileTextQuery(file)
-  const { queryKey } = text
-  const query = useQuery(text)
+  const engine = useActiveEngine()
+  const opened = fileQuery(engine, file)
+  const query = useQuery(opened)
   const committed = useQuery({
-    ...headTextQuery(file),
+    ...headQuery(engine, file),
     enabled: diff && file.head !== undefined,
   })
   /** The text of a save that found another version on the disk. */
@@ -229,7 +274,7 @@ export function useOpenFile(
         setConflict(text)
         return { ok: false }
       }
-      queryClient.setQueryData<FileText>(queryKey, {
+      queryClient.setQueryData(opened.queryKey, {
         text,
         version: answer.version,
       })

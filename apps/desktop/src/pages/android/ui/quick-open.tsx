@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { searchFiles } from '@/shared/api'
 import { FileTypeIcon } from '@/shared/file-icon'
 import { useQuickOpen, useVirtualRows } from '@/shared/lib'
 import { Button, Input } from '@/shared/ui'
-import type { Checkout } from '../api/workspace'
+import { usePorts, type Checkout } from '../model/ports'
 import { Failure, Note, TopBar, WorktreeSelect } from './controls'
 
 /**
@@ -28,6 +27,7 @@ export function QuickOpen({
   open: (worktree: string, path: string) => void
   back: () => void
 }) {
+  const { searchFiles } = usePorts().engine
   const [text, setText] = useState('')
   // The query takes the text only after the IME commits it, so a Korean
   // syllable counts once it is whole, and never as its jamo.

@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Folder, Layers } from 'lucide-react'
 import { useState } from 'react'
-import type { LocalSharing, SharingAction, SharingState } from '@/shared/api'
+import type { LocalSharing, SharingAction } from '@/shared/api'
 import { errorText } from '@/shared/lib'
 import { Button, DialogDescription } from '@/shared/ui'
 import { displayPath } from '../../model/display-path'
-import { shareStatuses, sharingKey, sharingQuery } from '../../model/sharing'
+import { shareStatuses, sharingQuery } from '../../model/sharing'
 import { EngineDialog } from './engine-dialog'
 
 /**
@@ -29,7 +29,8 @@ export function SharingDialog({
   finalFocus: () => HTMLElement | null
 }) {
   const cache = useQueryClient()
-  const state = useQuery(sharingQuery(sharing))
+  const query = sharingQuery(sharing)
+  const state = useQuery(query)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string>()
   if (!open && problem !== undefined) setProblem(undefined)
@@ -38,7 +39,7 @@ export function SharingDialog({
     setProblem(undefined)
     await sharing
       .change(action)
-      .then((next) => cache.setQueryData<SharingState>(sharingKey, next))
+      .then((next) => cache.setQueryData(query.queryKey, next))
       .catch((error: unknown) => setProblem(errorText(error)))
       .finally(() => setBusy(false))
   }

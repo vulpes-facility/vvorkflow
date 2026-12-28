@@ -7,14 +7,10 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/shared/ui'
-import {
-  checkCopy,
-  openCopy,
-  cancelCopy,
-  type CopyTarget,
-} from '../api/computers'
+import { usePorts, type CopyTarget } from '../model/ports'
+import { copyQuery } from '../model/queries'
 import { Failure } from './controls'
-import { relativeName } from '@/shared/lib'
+import { relativeName, useActiveEngine } from '@/shared/lib'
 
 /** A tap on the row still opens the editor. Only this action exports bytes. */
 export function FileCopySheet({
@@ -26,29 +22,23 @@ export function FileCopySheet({
   offline: boolean
   onClose: () => void
 }) {
+  const ports = usePorts()
+  const { copies } = ports
   const active = useRef<string | undefined>(undefined)
   useEffect(
     () => () => {
       if (active.current) {
-        void cancelCopy(active.current).catch(() => {})
+        void copies.cancel(active.current).catch(() => {})
         active.current = undefined
       }
     },
-    [],
+    [copies],
   )
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState<unknown>()
   const check = useQuery({
-    queryKey: ['pc', 'copy', target],
-    queryFn: async () => {
-      await checkCopy(target)
-      return true
-    },
+    ...copyQuery(ports, useActiveEngine(), target),
     enabled: !offline,
-    retry: false,
-    gcTime: 0,
-    staleTime: 0,
-    refetchOnWindowFocus: false,
   })
   async function open() {
     if (active.current) return
@@ -57,7 +47,7 @@ export function FileCopySheet({
     setOpening(true)
     setError(undefined)
     try {
-      await openCopy(target, attempt)
+      await copies.open(target, attempt)
       if (active.current !== attempt) return
       active.current = undefined
       onClose()

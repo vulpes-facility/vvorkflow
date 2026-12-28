@@ -1,4 +1,4 @@
-import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useQueries, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import {
   uniqueRepositories,
@@ -24,6 +24,7 @@ import {
   type Repository,
 } from '@/shared/api'
 import { worktreeWatch } from './engine-stream'
+import { engineKeys } from '../model/query-keys'
 
 /**
  * The Explorer reads the folders and the git status from the engine, and
@@ -55,12 +56,12 @@ const engineSource: ExplorerSource = {
   searchText,
 }
 
-/** The query of a project that the engine opened, which the windows share. */
-export function projectQuery(path: string) {
-  return {
-    queryKey: ['engine', 'open', path],
+/** The query of a project that the engine `engine` opened, which the windows share. */
+export function projectQuery(engine: string, path: string) {
+  return queryOptions({
+    queryKey: engineKeys.open(engine, path),
     queryFn: () => openFolder(path),
-  }
+  })
 }
 
 /**
@@ -71,7 +72,7 @@ export function projectQuery(path: string) {
  * projects that did not open, with the message of the engine; and the
  * source of the Explorer.
  */
-export function useEngineExplorer(projects: string[]) {
+export function useEngineExplorer(engine: string, projects: string[]) {
   const tauri = isTauri()
   // When each path of a worktree can be new, its repository can have other
   // worktrees: the folders that hold it open again.
@@ -80,7 +81,7 @@ export function useEngineExplorer(projects: string[]) {
     if (!tauri) return
     return worktreeWatch.onReopen((worktree) =>
       queryClient.invalidateQueries({
-        queryKey: ['engine', 'open'],
+        queryKey: engineKeys.opened(engine),
         predicate: ({ state }) =>
           worktree === undefined ||
           (state.data as Repository | undefined)?.worktrees.some(
@@ -88,10 +89,10 @@ export function useEngineExplorer(projects: string[]) {
           ) === true,
       }),
     )
-  }, [tauri, queryClient])
+  }, [tauri, engine, queryClient])
   const opened = useQueries({
     queries: projects.map((path) => ({
-      ...projectQuery(path),
+      ...projectQuery(engine, path),
       staleTime: Infinity,
       enabled: tauri,
     })),

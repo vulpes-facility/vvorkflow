@@ -3,14 +3,14 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   holdKeyUps,
   KEY_UP_HOLD,
-  keyboardParts,
   legacyKeys,
   windowsKeys,
 } from '../src/shared/ui/terminal-keyboard.ts'
 
 // The key rules of Windows Terminal in a terminal of a session on Windows
 // (docs/architecture/terminals.md, "Keys on Windows"). They change private
-// parts of xterm.js, so this test stops an upgrade that removes one of them.
+// parts of xterm.js, and `xterm-internals.test.ts` stops an upgrade that
+// removes one of them.
 // `e2e/terminal-keyboard-modes.spec.ts` checks the keys of each layout class
 // in Chromium.
 
@@ -54,13 +54,6 @@ const enter = key('Enter', 'Enter', 13)
 const shiftEnter = key('Enter', 'Enter', 13, { shiftKey: true })
 
 describe('the key rules of Windows Terminal', () => {
-  it('finds the private parts of xterm.js', () => {
-    expect(
-      keyboardParts(new Terminal({ allowProposedApi: true })),
-      'xterm.js has _core._keyboardService with useKitty, useWin32InputMode, and the win32 encoder',
-    ).toBeDefined()
-  })
-
   it('sends the Kitty keys while the program pushed flags, and records before and after', async () => {
     const { terminal, keyboard } = newTerminal()
     await write(terminal, '\x1b[?9001h')

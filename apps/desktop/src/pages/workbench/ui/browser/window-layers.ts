@@ -1,7 +1,8 @@
+import { createEmitter } from '@/shared/lib'
 import { layerAttributes, openLayers } from '../../model/command-input'
 
 /** The listeners of the layers of the window, which one observer serves. */
-const listeners = new Set<() => void>()
+const listeners = createEmitter()
 let observer: MutationObserver | undefined
 let frame = 0
 
@@ -9,7 +10,7 @@ function changed() {
   if (frame) return
   frame = requestAnimationFrame(() => {
     frame = 0
-    for (const listener of listeners) listener()
+    listeners.emit()
   })
 }
 
@@ -22,7 +23,7 @@ function changed() {
  * @returns The end of the watch.
  */
 function watchLayers(listener: () => void): () => void {
-  listeners.add(listener)
+  const unsubscribe = listeners.subscribe(listener)
   if (!observer) {
     observer = new MutationObserver(changed)
     observer.observe(document.body, {
@@ -32,8 +33,8 @@ function watchLayers(listener: () => void): () => void {
     })
   }
   return () => {
-    listeners.delete(listener)
-    if (listeners.size > 0) return
+    unsubscribe()
+    if (listeners.size() > 0) return
     observer?.disconnect()
     observer = undefined
     cancelAnimationFrame(frame)

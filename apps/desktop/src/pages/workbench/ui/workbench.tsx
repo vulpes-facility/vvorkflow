@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   useCallback,
   useEffect,
@@ -10,8 +10,10 @@ import {
   aboutApp,
   thirdPartyNotices,
   agentHome,
+  enginesQuery,
   gitSource,
   listAgents,
+  listEngines,
   isTauri,
   openExternalEntry,
   externalEntryApps,
@@ -20,7 +22,7 @@ import {
   setWindowTitle,
   type WindowControls,
 } from '@/shared/api'
-import { errorText, type Platform } from '@/shared/lib'
+import { engineId, errorText, type Platform } from '@/shared/lib'
 import { appSettings } from '../api/app-settings'
 import { appUpdates } from '../api/app-updates'
 import { browserPages } from '../api/browser-pages'
@@ -66,6 +68,11 @@ export function Workbench({
   baseProblem,
 }: WorkbenchProps) {
   const [journal] = useState(() => new WorkspaceJournal())
+  // The active engine of the window, which supplies its workspace.
+  const engine = engineId(
+    useQuery({ ...enginesQuery(listEngines), enabled: isTauri() }).data
+      ?.current,
+  )
   const list = useSessionList()
   const reconnecting = useSyncExternalStore(
     recovery.subscribe,
@@ -105,6 +112,7 @@ export function Workbench({
     if (isTauri()) ideWatch.watch(key)
   }, [key])
   const { repositories, errors, explorer } = useEngineExplorer(
+    engine,
     current?.projects ?? [],
   )
   const projectErrors = workspaces.openError
@@ -117,7 +125,7 @@ export function Workbench({
     engineRelease,
     engineProtocol,
     createProject,
-  } = useEngineProjects()
+  } = useEngineProjects(engine)
   const { openPath, saveState, continues } = workspaces
   const workspace: WorkspaceView | undefined = useMemo(
     () =>
@@ -130,6 +138,7 @@ export function Workbench({
     [current, continues, saveState],
   )
   const { layers, profilesFor } = useSettingsLayers(
+    engine,
     current,
     repositories,
     workspaces.writeSettings,
@@ -149,7 +158,10 @@ export function Workbench({
       const opened = await Promise.all(
         projectsOfWorkspace.map((project) =>
           queryClient
-            .fetchQuery({ ...projectQuery(project), staleTime: Infinity })
+            .fetchQuery({
+              ...projectQuery(engine, project),
+              staleTime: Infinity,
+            })
             .catch(() => undefined),
         ),
       )
@@ -157,7 +169,7 @@ export function Workbench({
       if (!worktree) throw new Error('No project of this workspace is open.')
       return worktree
     },
-    [projectsOfWorkspace, queryClient],
+    [projectsOfWorkspace, queryClient, engine],
   )
   const {
     terminals,
@@ -171,6 +183,7 @@ export function Workbench({
     killTerminal,
     problem,
   } = useEngineTerminals(
+    engine,
     terminalFolder,
     terminalWorkspace,
     profilesFor,

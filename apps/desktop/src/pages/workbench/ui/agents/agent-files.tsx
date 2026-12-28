@@ -3,6 +3,7 @@ import { displayPath } from '../../model/display-path'
 import { useContext, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { FileText } from 'lucide-react'
+import { useActiveEngine } from '@/shared/lib'
 import { ChangesContext } from '../../model/changes'
 import {
   directoryQuery,
@@ -110,7 +111,7 @@ function Folder({
 }) {
   const changes = useContext(ChangesContext)
   const listing = useQuery({
-    ...directoryQuery(source, changes, tree, folder),
+    ...directoryQuery(useActiveEngine(), source, changes, tree, folder),
     retry: false,
   })
   if (listing.error)

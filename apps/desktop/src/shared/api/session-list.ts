@@ -1,4 +1,5 @@
 import type { SessionInfo } from './engine'
+import { createEmitter } from '../lib/state/emitter'
 
 /**
  * The terminal sessions of the engine, in the order of their start, for
@@ -8,7 +9,7 @@ import type { SessionInfo } from './engine'
  */
 export class SessionList {
   private readonly list: () => Promise<readonly SessionInfo[]>
-  private readonly listeners = new Set<() => void>()
+  private readonly changed = createEmitter()
   private sessions: readonly SessionInfo[] = []
   /** The changes since the start of the current read. */
   private loading?: Map<string, SessionInfo | null>
@@ -21,12 +22,7 @@ export class SessionList {
   get = (): readonly SessionInfo[] => this.sessions
 
   /** For `useSyncExternalStore`. */
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
+  subscribe = this.changed.subscribe
 
   /** A session started, with its `info`, or ended, with `null`. */
   change = (id: string, info: SessionInfo | null): void => {
@@ -62,6 +58,6 @@ export class SessionList {
 
   private set(sessions: readonly SessionInfo[]) {
     this.sessions = sessions
-    for (const listener of this.listeners) listener()
+    this.changed.emit()
   }
 }
