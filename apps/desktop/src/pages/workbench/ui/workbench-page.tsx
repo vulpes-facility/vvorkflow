@@ -38,10 +38,7 @@ import {
   type ReactNode,
 } from 'react'
 import {
-  enginesKey,
   enginesQuery,
-  settingsKey,
-  settingsQuery,
   type Menu,
   type PickedFolder,
   type TerminalSession,
@@ -50,7 +47,6 @@ import {
   absoluteName,
   ActiveEngine,
   engineId,
-  errorText,
   formatShortcut,
   readPixelToken,
   useActiveEngine,
@@ -147,18 +143,9 @@ import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { AboutDialog } from './about/about-dialog'
 import { KeyboardShortcuts } from './keyboard-shortcuts/keyboard-shortcuts'
-import { serverUpdateAvailable } from '../model/server-update'
 import { aboutQuery } from '../model/about'
-import { updateQuery } from '../model/updates'
-import { baseKeys, engineKeys, inExplorer } from '../model/query-keys'
-import {
-  applySettingsPatch,
-  DEFAULT_SETTINGS,
-  settingsPatch,
-  type Settings as AppSettings,
-  type SettingsPatch,
-  type SettingsRequest,
-} from '../model/settings'
+import { engineKeys, inExplorer } from '../model/query-keys'
+import { DEFAULT_SETTINGS, type SettingsRequest } from '../model/settings'
 import { Agents, AgentsRefresh } from './agents/agents'
 import { PagerPanel } from './mail/pager-panel'
 import { usePager, PagerContext } from './mail/use-pager'
@@ -171,12 +158,18 @@ import {
   type PaletteSource,
 } from './command-palette/command-palette'
 import { recentMenu } from '../model/recent-menu'
-import { menusFor, type CommandEntry } from '../model/menus'
+import { menusFor } from '../model/menus'
+import {
+  commandTable,
+  menuEntries,
+  type ActiveTab,
+  type EditorAction,
+  type EditorGroups,
+} from '../model/command-table'
 import { mainEditor, selectedText } from './editor/main-editor'
 import { showLineHistory } from './editor/line-blame'
 import {
   currentEngineName,
-  engineName,
   engineStatus,
   pairedDevicesNotice,
 } from '../model/engines'
@@ -196,11 +189,10 @@ import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import {
   firstNotice,
-  NoticeHistory,
   PanelNotices,
   PanelNoticesContext,
+  stateNotices,
   type Notice,
-  type NoticeSource,
 } from '../model/notices'
 import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
@@ -230,16 +222,16 @@ import {
 import { agentActionMessage } from '../model/ide-actions'
 import { ChangesContext, useReadAfterChanges } from '../model/changes'
 import { useWorkbenchCommands } from '../model/use-workbench-commands'
+import { useWorkbenchNotices } from '../model/use-workbench-notices'
+import { useWindowSettings } from '../model/use-window-settings'
+import { useFontTokens } from '../model/use-font-tokens'
+import { useEngineStatus } from '../model/use-engine-status'
+import { useAppUpdate } from '../model/use-app-update'
 import { useFocusRescue } from '../model/use-focus-rescue'
 import { useNarrowWindow } from '../model/use-narrow-window'
 import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
-import {
-  bindings,
-  commandName,
-  shortcutOf,
-  type CommandId,
-} from '../model/shortcuts'
+import { commandName, shortcutOf } from '../model/shortcuts'
 import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
 import {
@@ -251,7 +243,7 @@ import {
 import { OutsideFileDialog } from './file/outside-file-dialog'
 import type { Reveal } from './editor/reveal'
 import type { TerminalZoom } from './terminal/terminal-view'
-import { windowZoomLabel, zoomEvent, zoomWindow } from '../model/zoom'
+import { windowZoomLabel, zoomEvent } from '../model/zoom'
 import { terminalFindEvent } from '../model/terminal-find'
 const sideBarId = 'workbench-side-bar'
 
@@ -309,51 +301,23 @@ function Page(ports: WorkbenchPorts) {
   const [guard] = useState(() => new CloseGuard(setCloseRequest))
   const [ownJournal] = useState(() => new WorkspaceJournal())
   const journal = ports.workspaces.journal ?? ownJournal
-  const [history] = useState(() => new NoticeHistory())
-  const [backupError, setBackupError] = useState<Notice>()
-  const [actionError, setActionError] = useState<Notice>()
-  const reportError = useCallback(
-    (source: NoticeSource, reason: unknown) => {
-      setActionError(
-        history.add({
-          source,
-          message: errorText(reason),
-          level: 'action',
-          dismiss: () => setActionError(undefined),
-        }),
-      )
-    },
-    [history],
-  )
-  // The result of the last drop of files from the system.
-  const [dropNotice, setDropNotice] = useState<Notice>()
-  const reportDrop = useCallback(
-    (notice?: Notice) => {
-      setDropNotice(notice && history.add(notice))
-    },
-    [history],
-  )
-  // The last action of an agent, until the user shows or dismisses its tab.
-  const [agentNotice, setAgentNotice] = useState<Notice & { panel: string }>()
+  const {
+    history,
+    backupError,
+    actionError,
+    reportError,
+    dropNotice,
+    reportDrop,
+    agentNotice,
+    setAgentNotice,
+  } = useWorkbenchNotices(journal)
   const [tabAsked, setTabAsked] = useState<{ panel: string }>()
   const [panelNotices] = useState(() => new PanelNotices(history))
   useLayoutEffect(() => {
-    journal.onFailure((problem) => {
-      if (problem === undefined) return setBackupError(undefined)
-      setBackupError(
-        history.add({
-          source: 'Workspace',
-          message: `Workspace backup failed. ${problem}`,
-          level: 'edits',
-          retry: () => void journal.flush(),
-          dismiss: () => setBackupError(undefined),
-        }),
-      )
-    })
     guard.configure(workspace ? journal.flush : undefined, (error) =>
       reportError('Workspace', error),
     )
-  }, [journal, guard, workspace, history, reportError])
+  }, [journal, guard, workspace, reportError])
   // The ids of the panels of the editor area.
   const [tabIds, setTabIds] = useState<ReadonlySet<string>>(new Set())
   const onOpenFolder =
@@ -390,45 +354,13 @@ function Page(ports: WorkbenchPorts) {
     })
   // The Settings tab, when the page has the settings; else the open handler
   // of the settings ports.
-  const settings = useQuery({
-    ...settingsQuery(() => ports.settings.source!.read()),
-    enabled: ports.settings.source !== undefined,
-  })
+  const settingsSource = ports.settings.source
+  const { settings, patchSettings, zoomWindows } = useWindowSettings(
+    settingsSource,
+    reportError,
+  )
+  useFontTokens(settings.data)
   // A request opens the tab in an effect, which reaches the editor area.
-  const {
-    editorFontFamily,
-    editorFontSize,
-    editorLineHeight,
-    terminalFontFamily,
-    terminalFontSize,
-    terminalLineHeight,
-  } = settings.data ?? {}
-  useLayoutEffect(() => {
-    const style = document.documentElement.style
-    const values = {
-      '--vv-editor-font-family':
-        editorFontFamily && editorFontFamily + ', var(--vv-font-mono)',
-      '--vv-terminal-font-family':
-        terminalFontFamily && terminalFontFamily + ', var(--vv-font-mono)',
-      '--vv-editor-font-size': editorFontSize && editorFontSize + 'px',
-      '--vv-terminal-font-size': terminalFontSize && terminalFontSize + 'px',
-      '--vv-editor-line-height': editorLineHeight,
-      '--vv-terminal-line-height': terminalLineHeight,
-    }
-    for (const [token, value] of Object.entries(values)) {
-      if (value != null && value !== '') style.setProperty(token, String(value))
-    }
-    return () => {
-      for (const token of Object.keys(values)) style.removeProperty(token)
-    }
-  }, [
-    editorFontFamily,
-    editorFontSize,
-    editorLineHeight,
-    terminalFontFamily,
-    terminalFontSize,
-    terminalLineHeight,
-  ])
   const [settingsAsked, setSettingsAsked] = useState<SettingsRequest>()
   const [browserAsked, setBrowserAsked] = useState(0)
   const [untitledAsked, setUntitledAsked] = useState(0)
@@ -451,13 +383,6 @@ function Page(ports: WorkbenchPorts) {
   }>({ open: false })
   const engines = ports.engines.source
   const queryCache = useQueryClient()
-  useEffect(
-    () =>
-      ports.settings.source?.subscribe?.(
-        () => void queryCache.invalidateQueries({ queryKey: settingsKey }),
-      ),
-    [ports.settings.source, queryCache],
-  )
   // The facts come before the dialog opens, so that it opens whole. A menu
   // item or the palette opens it, so the focus goes back to the element
   // before them.
@@ -471,20 +396,12 @@ function Page(ports: WorkbenchPorts) {
         .catch(() => undefined)
         .finally(() => setAboutOpen({ open: true, origin }))
     })
-  useEffect(
-    () =>
-      engines?.access?.subscribe?.(() => {
-        void queryCache.invalidateQueries({ queryKey: enginesKey })
-        void queryCache.invalidateQueries({ queryKey: baseKeys.localAccess })
-      }),
-    [engines, queryCache],
-  )
-  const engineList = useQuery({
-    ...enginesQuery(() => engines!.list()),
-    enabled: engines !== undefined,
-  })
-  // Wait for the engine list before offering actions on this computer.
-  const local = !engines || engineList.data?.current === null
+  const { engineList, local, remote, serverUpdate, nameOfEngine } =
+    useEngineStatus(engines, {
+      release: ports.engines.release,
+      about,
+      reconnecting: ports.connection.reconnecting,
+    })
   // Only a window of the local engine opens a file outside the worktrees in
   // a tab (docs/architecture/files.md, "Files outside the worktrees").
   const looseFiles = local ? ports.files.loose : undefined
@@ -512,15 +429,6 @@ function Page(ports: WorkbenchPorts) {
     [agentUsage, engine, queryCache],
   )
   const openExternalTerminal = local ? ports.terminals.openExternal : undefined
-  const remote = engineList.data?.current
-  const app = useQuery({
-    ...aboutQuery(about),
-    enabled: !!remote && !!about && !!ports.engines.release,
-  })
-  const serverUpdate =
-    !ports.connection.reconnecting &&
-    !engineList.isError &&
-    serverUpdateAvailable(remote, ports.engines.release, app.data?.version)
   // A switch to another workspace writes the backup of this one first, or
   // asks about the edits of a window with no workspace, as the Welcome tab
   // does before it opens a workspace. The focus of another window changes
@@ -551,10 +459,6 @@ function Page(ports: WorkbenchPorts) {
       }
     }
   }, [guard, ports.workspaces.openRecent, workspaceList, reportError])
-  const nameOfEngine = useCallback(
-    (id: string | null) => engineName(engineList.data, id),
-    [engineList.data],
-  )
   const workspaceItem: StatusItem[] = workspaceList
     ? [
         {
@@ -598,10 +502,7 @@ function Page(ports: WorkbenchPorts) {
   const toggleSideBar = useLayout((state) => state.toggleSideBar)
   const narrow = useNarrowWindow(setSideBarOpen)
   // Wait for the workspace backup before an update restarts the app.
-  const { updates } = ports.app
-  const update = useQuery(updateQuery(updates))
-  const [installing, setInstalling] = useState(false)
-  const [updateProblem, setUpdateProblem] = useState<string>()
+  const update = useAppUpdate(ports.app.updates, () => guard.confirmAll())
   const editor = useRef<DockviewApi | undefined>(undefined)
   const [documents] = useState(() => new LiveDocuments())
   // The editors of each file, whose panes show one text.
@@ -692,35 +593,6 @@ function Page(ports: WorkbenchPorts) {
   const hotkeys = settings.data?.hotkeys
   const [terminalFocused, setTerminalFocused] = useState(false)
   const windowZoom = settings.data?.windowZoom ?? 0
-  const settingsSource = ports.settings.source
-  // The window sends only what it changes, which the app core applies to
-  // the settings of now (docs/architecture/workbench.md, "Settings", rule 2).
-  const patchSettings = useCallback(
-    (patch: SettingsPatch) => {
-      const current = queryCache.getQueryData<AppSettings>(settingsKey)
-      if (!settingsSource || !current) return
-      const next = applySettingsPatch(current, patch)
-      const change = settingsPatch(current, next)
-      if (Object.keys(change).length === 0) return
-      queryCache.setQueryData(settingsKey, next)
-      // The settings source keeps the order of the writes of the window.
-      void settingsSource.write(change).catch((error: unknown) => {
-        reportError('Window', error)
-        void queryCache.invalidateQueries({ queryKey: settingsKey })
-      })
-    },
-    [queryCache, reportError, settingsSource],
-  )
-  const zoomWindows = useCallback(
-    (step: ZoomStep) => {
-      const current = queryCache.getQueryData<AppSettings>(settingsKey)
-      if (current)
-        patchSettings({
-          windowZoom: zoomWindow(current.windowZoom ?? 0, step) || null,
-        })
-    },
-    [patchSettings, queryCache],
-  )
   const zoom = useCallback(
     (step: ZoomStep) => {
       const terminal = document.activeElement?.closest('[data-terminal]')
@@ -746,23 +618,8 @@ function Page(ports: WorkbenchPorts) {
       }),
     [],
   )
-  // The commands of the window, with the names and the shortcuts that the
-  // menus and the palette show; the palette lists those with a handler.
-  // The name and the key of each command come from the one table of the
-  // commands; a command of a profile or of a terminal has a name of its own.
-  const entry = (
-    id: string,
-    name: string,
-    run: (() => void) | undefined,
-  ): CommandEntry[] => [
-    { id, name, run, shortcut: shortcutOf(id, platform, hotkeys) },
-  ]
-  const command = (id: CommandId, run: (() => void) | undefined) =>
-    entry(id, commandName(id), run)
   const activePanel = active?.panel
-  const dock = active?.dock
   const [split, setSplit] = useState(false)
-  const activeFile = tabFile(active?.params)
   // The tabs that the user closed in the workspace of the window, for Reopen
   // closed tab; a switch to another workspace starts a new list.
   const [closedTabs] = useState(() => new ClosedTabHistory())
@@ -835,53 +692,21 @@ function Page(ports: WorkbenchPorts) {
   const activeNotices = useSyncExternalStore(panelNotices.subscribe, () =>
     panelNotices.get(activeId),
   )
-  const states: Notice[] = []
-  if (ports.connection.baseProblem)
-    states.push({
-      source: 'Engine',
-      message: ports.connection.baseProblem,
-      level: 'state',
-    })
-  if (ports.connection.reconnecting)
-    states.push({
-      source: 'Engine',
-      message: 'Reconnecting…',
-      tone: 'info',
-      level: 'state',
-    })
-  // A refused connection gets no more probes: the notice tells why, and
-  // Retry probes again.
-  if (ports.connection.refused)
-    states.push({
-      source: 'Engine',
-      message: ports.connection.refused.message,
-      level: 'state',
-      retry: ports.connection.refused.retry,
-    })
   const offline = workspaceList?.groups.find(
     (group) => group.retained && group.error,
   )
-  if (offline?.error && view === 'workspaces' && sideBarOpen)
-    states.push({
-      source: 'Workspace',
-      message: nameOfEngine(offline.engine) + ' · ' + offline.error,
-      level: 'state',
-      retry: workspaceList?.refresh,
-    })
-  const pairedNotice = pairedDevicesNotice(engineList.data)
-  if (pairedNotice) states.push(pairedNotice)
-  if (ports.connection.syncProblem)
-    states.push({
-      source: 'Workspace',
-      ...ports.connection.syncProblem,
-      level: 'state',
-    })
-  if (ports.connection.terminalProblem)
-    states.push({
-      source: 'Terminal',
-      message: ports.connection.terminalProblem,
-      level: 'state',
-    })
+  const states = stateNotices(
+    ports.connection,
+    offline?.error && view === 'workspaces' && sideBarOpen
+      ? {
+          source: 'Workspace',
+          message: nameOfEngine(offline.engine) + ' · ' + offline.error,
+          level: 'state',
+          retry: workspaceList?.refresh,
+        }
+      : undefined,
+    pairedDevicesNotice(engineList.data),
+  )
   const previousStates = useRef<Notice[]>([])
   useLayoutEffect(() => {
     history.changes(previousStates.current, states)
@@ -906,7 +731,6 @@ function Page(ports: WorkbenchPorts) {
     agentNotice,
     ...states,
   ])
-  const closeWindow = windowControls?.close
   const file = tabOf(active?.params)
   // A tab of a file outside the worktrees, which no workspace keeps, takes
   // the commands of the editor as a file of a worktree does.
@@ -915,10 +739,6 @@ function Page(ports: WorkbenchPorts) {
     file && (file.kind === 'file' || file.kind === 'preview') ? file : looseTab
   const markdown =
     shownFile && isMarkdown(shownFile.path) ? shownFile : undefined
-  const togglePreview =
-    markdown && active
-      ? () => toggleMarkdown(active.dock, active.panel, guard)
-      : undefined
   const associations = settings.data?.associations
   // Preview tabs (docs/architecture/workbench.md, "Tabs"), a setting that is
   // on by default. A preview tab with unsaved edits is a normal tab, and with
@@ -940,21 +760,11 @@ function Page(ports: WorkbenchPorts) {
       : looseTab?.kind === 'file' && isTextFile(looseTab.path)
         ? looseTab
         : undefined
-  const chooseMode = code ? () => setPalette('language') : undefined
   const navigation = useMemo(
     () => new Navigation(workspace?.key),
     [workspace?.key],
   )
   const instruction = active?.kind === 'file' && !file && !looseTab
-  const textFile =
-    (code?.kind === 'file' || instruction || active?.kind === 'untitled') &&
-    activePanel
-  // An editor command acts on the main editor of the active tab, as its key
-  // in that editor does: in a diff, on the editable side.
-  const inEditor = (run: (view: EditorView) => unknown) => () => {
-    const view = activePanel && mainEditor(activePanel.view.content.element)
-    if (view) run(view)
-  }
   const canDiff = ports.files.source?.head !== undefined
   // A folder or a file to show in the Explorer, from a file link of a
   // terminal or from a tab.
@@ -1063,286 +873,148 @@ function Page(ports: WorkbenchPorts) {
     }))
   }
   const recent = recentMenu(workspaceList?.groups ?? [], nameOfEngine)
-  const table: CommandEntry[] = [
-    ...recent.choices.map(({ id, name, group, entry }) => ({
-      id,
-      name,
-      menuOnly: true,
-      run:
-        entry.window === 'this'
-          ? undefined
-          : () => {
-              workspaceList?.requestRow?.(group.engine)
-              void workspaceList
-                ?.switchTo(group, entry)
-                .catch((error: unknown) => reportError('Workspace', error))
-            },
-    })),
-    ...command('go-to-line', textFile ? inEditor(gotoLine) : undefined),
-    ...command(
-      'go-back',
-      active
-        ? () =>
-            navigateTo(
-              active.dock,
-              navigation.back(
-                worktrees,
-                file?.kind === 'file' ? file : undefined,
-              ),
-            )
-        : undefined,
-    ),
-    ...command(
-      'go-forward',
-      active
-        ? () => navigateTo(active.dock, navigation.forward(worktrees))
-        : undefined,
-    ),
-    ...command(
-      'line-history',
-      textFile ? inEditor(showLineHistory) : undefined,
-    ),
-    ...command('language-mode', chooseMode),
-    ...command('markdown-preview', togglePreview),
-    ...command(
-      'markdown-split',
-      markdown?.kind === 'file'
-        ? () => {
-            if (active?.dock)
-              showPreview(
-                active?.dock,
-                markdown.worktree,
-                markdown.path,
-                true,
-                looseTab?.loose,
-              )
-          }
-        : undefined,
-    ),
-    ...command('quick-open', listFiles && (() => setPalette('files'))),
-    ...command(
-      'new-window',
-      windowControls
-        ? () => {
-            void windowControls
-              .newWindow()
-              .catch((error: unknown) => reportError('Window', error))
-          }
-        : undefined,
-    ),
-    ...command('new-project', onNewProject),
-    ...command('new-text-file', () => setUntitledAsked((count) => count + 1)),
-    ...command(
-      'open-folder',
-      remoteGroup
-        ? workspaceList?.folderSource && (() => pickFolderOf(remoteGroup))
-        : local
-          ? onOpenFolder
-          : undefined,
-    ),
-    // A workspace file is a file of this computer, of the local engine.
-    ...command('open-workspace', local ? onOpenWorkspace : undefined),
-    ...command(
-      'switch-workspace',
-      workspaceList &&
+  const tab: ActiveTab | undefined = active && {
+    kind: active.kind,
+    code: code && (code.kind === 'diff' ? 'diff' : 'file'),
+    instruction,
+    review: file?.kind === 'review',
+    markdown: markdown && (markdown.kind === 'file' ? 'file' : 'preview'),
+    preview: !!active.panel.params?.preview,
+    unsaved: activeUnsaved,
+    splittable: canSplit(active.panel),
+    file: tabFile(active.params),
+    // An editor command acts on the main editor of the active tab, as its
+    // key in that editor does: in a diff, on the editable side.
+    edit: (action) => {
+      const view = mainEditor(active.panel.view.content.element)
+      if (view) editInView(view, action, active.panel)
+    },
+    goBack: () =>
+      navigateTo(
+        active.dock,
+        navigation.back(worktrees, file?.kind === 'file' ? file : undefined),
+      ),
+    goForward: () => navigateTo(active.dock, navigation.forward(worktrees)),
+    togglePreview: () => toggleMarkdown(active.dock, active.panel, guard),
+    splitPreview: () => {
+      if (markdown)
+        showPreview(
+          active.dock,
+          markdown.worktree,
+          markdown.path,
+          true,
+          looseTab?.loose,
+        )
+    },
+    findInTerminal: () => findInTerminal(active.panel),
+    clearTerminal: activeTerminal?.clear,
+    save: () => void guard.save(active.panel.id),
+    close: () => guard.close([active.panel]),
+    step: (by) => stepTab(active.panel, by),
+    keep: () => keepTab(active.panel),
+    togglePin: () => togglePin(active.panel),
+    closeTabs: (which) => closeTabs(which, active.panel, guard),
+    move: (by) => moveTab(active.panel, by),
+    split: (side) => {
+      splitTab(active.dock, active.panel, side, journal.editor(active.panel.id))
+      // A moved tab gives its content the focus in the event of the key, as
+      // Move tab does; a new pane has it already.
+      focusContent(active.panel)
+    },
+  }
+  const groups: EditorGroups | undefined = active && {
+    split,
+    focus: (number) => focusGroupAt(active.dock, number),
+    step: (by) => stepGroup(active.dock, by),
+    resetSizes: () => resetGroupSizes(active.dock),
+    toggleSize: () => toggleGroupSize(active.dock, active.panel.group),
+  }
+  const table = commandTable({
+    platform,
+    hotkeys,
+    recent: recent.choices,
+    openRecent: ({ group, entry }) => {
+      workspaceList?.requestRow?.(group.engine)
+      void workspaceList
+        ?.switchTo(group, entry)
+        .catch((error: unknown) => reportError('Workspace', error))
+    },
+    window: {
+      newWindow:
+        windowControls &&
+        (() => {
+          void windowControls
+            .newWindow()
+            .catch((error: unknown) => reportError('Window', error))
+        }),
+      closeWindow: windowControls?.close,
+      quit: windowControls?.quit,
+      about: openAbout,
+      settings: onOpenSettings,
+      engineSettings:
+        engines &&
+        ports.settings.source &&
+        (() => setSettingsAsked({ category: 'engine' })),
+      checkForUpdates: update.check,
+      newBrowserTab:
+        ports.app.browser && (() => setBrowserAsked((count) => count + 1)),
+      newTextFile: () => setUntitledAsked((count) => count + 1),
+      keyboardShortcuts: () =>
+        setShortcuts({ open: true, origin: focusBeforePopups() }),
+      palette: setPalette,
+      showView: focusView,
+      toggleSideBar,
+      zoom,
+    },
+    workspaces: {
+      local,
+      remote: remoteGroup && {
+        pickFolder:
+          workspaceList?.folderSource && (() => pickFolderOf(remoteGroup)),
+      },
+      newProject: onNewProject,
+      openFolder: onOpenFolder,
+      openWorkspace: onOpenWorkspace,
+      switchWorkspace:
+        workspaceList &&
         (() => {
           workspaceList.refresh()
           setPalette('workspaces')
         }),
-    ),
-    ...command('add-project', ports.workspaces.addProject),
-    ...command(
-      'new-terminal',
-      ports.terminals.open && (() => ports.terminals.open?.(viewed)),
-    ),
-    ...((ports.terminals.profiles?.length ?? 0) > 1
-      ? (ports.terminals.profiles ?? []).flatMap((profile) =>
-          entry(
-            `new-terminal-${profile}`,
-            `New terminal: ${profile}`,
-            ports.terminals.openWith &&
-              (() => ports.terminals.openWith?.(profile, viewed)),
-          ),
-        )
-      : []),
-    ...(terminals ?? [])
-      .filter((session) => !tabIds.has(terminalPanelId(session.id)))
-      .flatMap((session) =>
-        entry(
-          `show-terminal-${session.id}`,
-          `Show terminal: ${session.title}`,
-          () => setTerminalAsked({ session }),
-        ),
+      addProject: ports.workspaces.addProject,
+      revealWorkspace: workspaceList && (() => revealWorkspaces('workspace')),
+      revealEngine: engines && (() => revealWorkspaces('engine')),
+    },
+    terminals: {
+      profiles: ports.terminals.profiles ?? [],
+      hidden: (terminals ?? []).filter(
+        (session) => !tabIds.has(terminalPanelId(session.id)),
       ),
-    ...views.flatMap(({ id }) =>
-      command(`show-${id}`, () =>
-        id === 'search' ? showSearch({}) : focusView(id),
-      ),
-    ),
-    ...command(
-      'reveal-workspace',
-      workspaceList && (() => revealWorkspaces('workspace')),
-    ),
-    ...command('reveal-engine', engines && (() => revealWorkspaces('engine'))),
-    ...command(
-      'replace-in-files',
-      searchText && explorer?.replaceMatches
-        ? () => showSearch({ replace: true })
-        : undefined,
-    ),
-    ...command(
-      'clear-search-results',
-      searchText ? () => showSearch({ clear: true }) : undefined,
-    ),
-    ...command('toggle-side-bar', toggleSideBar),
-    ...command(
-      'engines',
-      engines &&
-        ports.settings.source &&
-        (() => setSettingsAsked({ category: 'engine' })),
-    ),
-    ...command(
-      'new-browser-tab',
-      ports.app.browser && (() => setBrowserAsked((count) => count + 1)),
-    ),
-    ...command(
-      'open-external-terminal',
-      openExternalTerminal && (() => openExternalTerminal(viewed)),
-    ),
-    ...command('settings', onOpenSettings),
-    ...command('keyboard-shortcuts', () =>
-      setShortcuts({ open: true, origin: focusBeforePopups() }),
-    ),
-    ...command('check-for-updates', updates && (() => void update.refetch())),
-    // On macOS the app menu keeps the About panel of the system; the
-    // command adds the engine and Copy.
-    ...command('about', openAbout),
-    ...command(
-      'save',
-      activeUnsaved && activeId !== undefined
-        ? () => void guard.save(activeId)
-        : undefined,
-    ),
-    ...command('close-tab', activePanel && (() => guard.close([activePanel]))),
-    ...command('next-tab', activePanel && (() => stepTab(activePanel, 1))),
-    ...command('previous-tab', activePanel && (() => stepTab(activePanel, -1))),
-    ...command(
-      'keep-tab-open',
-      activePanel?.params?.preview ? () => keepTab(activePanel) : undefined,
-    ),
-    ...command('toggle-pin-tab', activePanel && (() => togglePin(activePanel))),
-    ...command(
-      'close-other-tabs',
-      activePanel && (() => closeTabs('others', activePanel, guard)),
-    ),
-    ...command(
-      'close-tabs-to-right',
-      activePanel && (() => closeTabs('right', activePanel, guard)),
-    ),
-    ...command(
-      'close-saved-tabs',
-      activePanel && (() => closeTabs('saved', activePanel, guard)),
-    ),
-    ...command(
-      'close-all-tabs',
-      activePanel && (() => closeTabs('all', activePanel, guard)),
-    ),
-    ...command(
-      'reopen-closed-tab',
-      closedCount ? () => setReopenAsked((count) => count + 1) : undefined,
-    ),
-    ...command(
-      'copy-path',
-      activeFile &&
-        (() => copyPath(activeFile.worktree, activeFile.path, false)),
-    ),
-    ...command(
-      'copy-relative-path',
-      activeFile?.worktree !== undefined
-        ? () => copyPath(activeFile.worktree, activeFile.path, true)
-        : undefined,
-    ),
-    ...command(
-      'reveal-in-explorer',
-      activeFile?.worktree !== undefined
-        ? () => revealInExplorer(activeFile.worktree!, activeFile.path)
-        : undefined,
-    ),
-    ...command(
-      'reveal-in-os',
-      activeFile?.worktree !== undefined && revealInOs
-        ? () => revealInOs?.(activeFile.worktree!, activeFile.path)
-        : undefined,
-    ),
-    ...command(
-      'move-tab-left',
-      activePanel && (() => moveTab(activePanel, -1)),
-    ),
-    ...command(
-      'move-tab-right',
-      activePanel && (() => moveTab(activePanel, 1)),
-    ),
-    ...(['right', 'down', 'left', 'up'] as const).flatMap((side) =>
-      command(
-        `split-editor-${side}`,
-        dock && activePanel && canSplit(activePanel)
-          ? () => {
-              splitTab(dock, activePanel, side, journal.editor(activePanel.id))
-              // A moved tab gives its content the focus in the event of the
-              // key, as Move tab does; a new pane has it already.
-              focusContent(activePanel)
-            }
-          : undefined,
-      ),
-    ),
-    ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).flatMap((number) =>
-      command(
-        `focus-group-${number}`,
-        dock && (() => focusGroupAt(dock, number)),
-      ),
-    ),
-    ...command('focus-next-group', dock && (() => stepGroup(dock, 1))),
-    ...command('focus-previous-group', dock && (() => stepGroup(dock, -1))),
-    ...command(
-      'reset-editor-group-sizes',
-      dock && split ? () => resetGroupSizes(dock) : undefined,
-    ),
-    ...command(
-      'toggle-editor-group-size',
-      dock && activePanel && split
-        ? () => toggleGroupSize(dock, activePanel.group)
-        : undefined,
-    ),
-    ...(platform === 'macos'
-      ? command('close-window', closeWindow)
-      : command('exit', windowControls?.quit)),
-    // Find in a terminal tab opens the find of its terminal
-    // (docs/architecture/terminals.md, "Find").
-    ...command(
-      'find',
-      code || instruction
-        ? inEditor(openSearchPanel)
-        : active?.kind === 'terminal' && activePanel
-          ? () => findInTerminal(activePanel)
-          : undefined,
-    ),
-    ...command('terminal-clear', activeTerminal?.clear),
-    ...command('replace', code ? inEditor(openReplacePanel) : undefined),
-    ...command(
-      'toggle-word-wrap',
-      (code || instruction || file?.kind === 'review') && activePanel
-        ? inEditor((view) =>
-            activePanel.api.updateParameters({ wordWrap: !view.lineWrapping }),
-          )
-        : undefined,
-    ),
-    ...command('command-palette', () => setPalette('commands')),
-    // A zoom command zooms the terminal with the focus when it runs, and
-    // else the windows (docs/architecture/workbench.md, "Zoom").
-    ...command('zoom-in', () => zoom(1)),
-    ...command('zoom-out', () => zoom(-1)),
-    ...command('zoom-reset', () => zoom(0)),
-  ]
+      open: ports.terminals.open && (() => ports.terminals.open?.(viewed)),
+      openWith:
+        ports.terminals.openWith &&
+        ((profile) => ports.terminals.openWith?.(profile, viewed)),
+      show: (session) => setTerminalAsked({ session }),
+      openExternal:
+        openExternalTerminal && (() => openExternalTerminal(viewed)),
+    },
+    search: {
+      text: !!searchText,
+      replace: !!explorer?.replaceMatches,
+      listFiles: !!listFiles,
+      show: showSearch,
+    },
+    paths: {
+      copyPath: ({ worktree, path }, relative) =>
+        copyPath(worktree, path, relative),
+      revealInExplorer,
+      revealInOs,
+    },
+    tab,
+    groups,
+    closedTabs: closedCount,
+    reopenClosedTab: () => setReopenAsked((count) => count + 1),
+  })
 
   const [removing, setRemoving] = useState(false)
   const [editorFocused, setEditorFocused] = useState(false)
@@ -1351,28 +1023,18 @@ function Page(ports: WorkbenchPorts) {
     useWorkbenchCommands(
       platform,
       table,
-      removing || installing,
+      removing || update.installing,
       activePanel,
       workspace?.key,
       hotkeys,
     )
-  // macOS processes menu accelerators before the web view gets the key, so
-  // a key of the editor is an accelerator only while a code editor has the
-  // focus: elsewhere Option+Z makes text.
   const menus = menusFor(
     platform,
-    platform !== 'macos'
-      ? table
-      : table.map((entry) =>
-          recording ||
-          // A menu of the system shows no chord.
-          entry.shortcut?.includes(' ') ||
-          (terminalFocused && entry.shortcut?.startsWith('ctrl+')) ||
-          (!terminalFocused && bindings[entry.id]?.terminal) ||
-          (!editorFocused && bindings[entry.id]?.editor)
-            ? { ...entry, shortcut: undefined }
-            : entry,
-        ),
+    menuEntries(platform, table, {
+      recording,
+      terminal: terminalFocused,
+      editor: editorFocused,
+    }),
     { 'open-recent': recent.items },
   )
   // The menus change only when their text does, so each focus of the window
@@ -1479,7 +1141,7 @@ function Page(ports: WorkbenchPorts) {
           }),
         )
       }),
-    [agentActions, history],
+    [agentActions, history, setAgentNotice],
   )
   useEffect(() => {
     if (!ports.terminals.requested) return
@@ -1512,22 +1174,16 @@ function Page(ports: WorkbenchPorts) {
         ]
       : []),
   ]
-  const updateItem: StatusItem[] = update.data
+  const updateItem: StatusItem[] = update.version
     ? [
         {
           id: 'update',
-          label: updateProblem ? 'Update failed' : `Update to ${update.data}`,
+          label: update.problem
+            ? 'Update failed'
+            : `Update to ${update.version}`,
           icon: Download,
-          description: updateProblem ?? 'Install it, and start the app again',
-          onClick: () => {
-            setUpdateProblem(undefined)
-            setInstalling(true)
-            void guard
-              .confirmAll()
-              .then((confirmed) => (confirmed ? updates?.install() : undefined))
-              .finally(() => setInstalling(false))
-              .catch((thrown: unknown) => setUpdateProblem(errorText(thrown)))
-          },
+          description: update.problem ?? 'Install it, and start the app again',
+          onClick: update.install,
         },
       ]
     : []
@@ -1613,7 +1269,7 @@ function Page(ports: WorkbenchPorts) {
       }
       openNewTerminals(api)
     },
-    [guard, journal, openNewTerminals, lastTabs],
+    [guard, journal, openNewTerminals, lastTabs, setAgentNotice],
   )
   const onEditorReady = useCallback(
     (event: DockviewReadyEvent) => {
@@ -1677,7 +1333,14 @@ function Page(ports: WorkbenchPorts) {
       // A drag or a move of a tab keeps it open, as a normal tab.
       api.onDidMovePanel(({ panel }) => keepTab(panel))
     },
-    [showWorkspace, openNewTerminals, journal, lastTabs, setPalette],
+    [
+      showWorkspace,
+      openNewTerminals,
+      journal,
+      lastTabs,
+      setPalette,
+      setAgentNotice,
+    ],
   )
   useLayoutEffect(() => {
     latestTerminals.current = terminals
@@ -2398,7 +2061,7 @@ function Page(ports: WorkbenchPorts) {
                                 <TooltipProvider delay={600}>
                                   <EditMenu platform={platform} />
                                   <div
-                                    inert={removing || installing}
+                                    inert={removing || update.installing}
                                     onKeyDownCapture={(event) => {
                                       // Holding Enter must not submit a second form or accept a
                                       // dialog that has just opened. Editors own their Enter.
@@ -2843,6 +2506,26 @@ function Page(ports: WorkbenchPorts) {
       </EnginePorts>
     </AppPorts>
   )
+}
+
+/** Runs a command of the editor in `view`, the main editor of `panel`. */
+function editInView(
+  view: EditorView,
+  action: EditorAction,
+  panel: IDockviewPanel,
+) {
+  switch (action) {
+    case 'go-to-line':
+      return void gotoLine(view)
+    case 'line-history':
+      return void showLineHistory(view)
+    case 'find':
+      return void openSearchPanel(view)
+    case 'replace':
+      return void openReplacePanel(view)
+    case 'toggle-word-wrap':
+      return panel.api.updateParameters({ wordWrap: !view.lineWrapping })
+  }
 }
 
 /** Opens the find of the terminal of a tab. */

@@ -26,6 +26,7 @@ import type { TerminalFileHost } from '../model/terminal-files'
 import type { FileSource, LooseFileSource } from '../model/files'
 import type { FileDropSource } from '../model/os-drop'
 import type { MenuBarSource } from '../model/menus'
+import type { ConnectionState } from '../model/notices'
 import type { PluginNotices } from '../model/plugin-notices'
 import type {
   ExternalTerminalApp,
@@ -92,31 +93,12 @@ export interface AppPort {
 }
 
 /** The state of the connection of the window and of its workspace. */
-export interface ConnectionPort {
-  /**
-   * The window restores its connection to the engine, after a probe that
-   * did not reach it.
-   */
-  reconnecting?: boolean
-  /**
-   * The refusal of the connection that ended the probes of the window, such
-   * as by an engine of another protocol, with the action that probes again.
-   */
-  refused?: { message: string; retry: () => void }
-  baseProblem?: string
+export interface ConnectionPort extends ConnectionState {
   /**
    * The switch of the workspace that runs for `PROGRESS_DELAY` or more,
    * which the status bar shows (`SwitchProgress`).
    */
   switching?: Switching
-  terminalProblem?: string
-  /** A problem with the workspace file; `info` is a notice, not an error. */
-  syncProblem?: {
-    message: string
-    tone?: 'error' | 'info'
-    retry?: () => void
-    dismiss?: () => void
-  }
 }
 
 /** The engines of the connection manager and the active one. */
