@@ -13,14 +13,13 @@ import {
 import { useRef, useState } from 'react'
 import {
   createSession,
-  listSessions,
-  readProjectSettings,
   terminalProfileFromSettings,
   type SessionInfo,
   type TerminalSession,
   type Workspace,
 } from '@/shared/api'
-import { displayPath } from '@/shared/lib'
+import { displayPath, useActiveEngine } from '@/shared/lib'
+import { sessionsQuery, settingsQuery } from '../api/queries'
 import {
   Button,
   TerminalSurface,
@@ -53,7 +52,6 @@ export function Terminals({
   workspace,
   trees,
   selected,
-  queryKey,
   open,
   back,
   disabled,
@@ -62,20 +60,13 @@ export function Terminals({
   workspace: Workspace
   trees: Checkout[]
   selected?: Checkout
-  queryKey: string[]
   open: (info: SessionInfo) => void
   back: () => void
   disabled: boolean
   lock: (busy: boolean) => void
 }) {
-  const sessions = useQuery({
-    queryKey,
-    queryFn: async () =>
-      (await listSessions()).filter(
-        (session) => session.workspace === workspace.key,
-      ),
-    gcTime: 0,
-  })
+  const pc = useActiveEngine()
+  const sessions = useQuery(sessionsQuery(pc, workspace.key))
   // The chosen folder, while the workspace still has it; else the first one.
   const [chosen, setRoot] = useState(selected?.worktree)
   const root = trees.some((tree) => tree.worktree === chosen)
@@ -83,10 +74,8 @@ export function Terminals({
     : trees[0]?.worktree
   const [error, setError] = useState<unknown>()
   const project = useQuery({
-    queryKey: ['pc', 'files', root, 'settings'],
-    queryFn: () => (root ? readProjectSettings(root) : null),
+    ...settingsQuery(pc, root),
     enabled: !!root && !disabled,
-    gcTime: 0,
   })
   async function create() {
     if (disabled || !root) return

@@ -1,8 +1,10 @@
+import { queryOptions } from '@tanstack/react-query'
 import type {
   AgentCatalog,
   AgentLaunchPolicy,
   LaunchPolicySaved,
 } from '@/shared/api'
+import { engineKeys } from './query-keys'
 
 export type { AgentCatalog, AgentLaunchPolicy, LaunchPolicySaved }
 export type LaunchProblem = LaunchPolicySaved['problems'][number]
@@ -25,6 +27,22 @@ export interface LaunchSource {
   /** Calls `notify` after a change of the policy or of the catalog. */
   subscribe(notify: () => void): () => void
 }
+
+/** The launch policy of the engine `engine`. */
+export const launchPolicyQuery = (engine: string, source: LaunchSource) =>
+  queryOptions({
+    queryKey: engineKeys.launchPolicy(engine),
+    queryFn: () => source.read(),
+    retry: false,
+  })
+
+/** The catalog of the agent programs of the engine `engine`. */
+export const agentCatalogQuery = (engine: string, source: LaunchSource) =>
+  queryOptions({
+    queryKey: engineKeys.agentCatalog(engine),
+    queryFn: () => source.catalog(),
+    retry: false,
+  })
 
 export const agentProfiles: readonly AgentProfileName[] = [
   'claude',

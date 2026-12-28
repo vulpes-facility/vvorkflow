@@ -1,4 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
+import { baseKeys } from './query-keys'
 import type {
   LocalSharing,
   ShareStatus,
@@ -7,16 +8,13 @@ import type {
 } from '@/shared/api'
 
 /**
- * The recent workspaces of the local engine with what the other devices see
- * of each one, which Settings > Engine and the Workspaces view read
- * (`docs/architecture/peers.md`, "Shared workspaces", rule 13).
+ * The read of the recent workspaces of the local engine with what the other
+ * devices see of each one, which Settings > Engine and the Workspaces view
+ * read (`docs/architecture/peers.md`, "Shared workspaces", rule 13).
  */
-export const sharingKey = ['local-sharing'] as const
-
-/** The read of the list through the sharing port of Settings > Engine. */
 export const sharingQuery = (sharing: LocalSharing) =>
   queryOptions<SharingState>({
-    queryKey: sharingKey,
+    queryKey: baseKeys.sharing,
     queryFn: () => sharing.change({ action: 'readSharing' }),
     retry: false,
     refetchOnWindowFocus: false,

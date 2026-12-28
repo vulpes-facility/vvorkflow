@@ -8,9 +8,7 @@ import {
   PopoverTrigger,
 } from '@/shared/ui'
 import {
-  usageAgent,
-  usageReader,
-  usageFreshFor,
+  agentUsageQuery,
   type AgentUsage,
   type UsageSource,
 } from '../../model/agent-usage'
@@ -62,15 +60,9 @@ export function AgentAllowance({
   found,
   usage,
 }: Props) {
-  const read =
-    usage && usageAgent(agent) ? usageReader(usage, agent) : skipToken
-  const query = useQuery({
-    queryKey: ['agent-usage', engine, agent],
-    queryFn: read,
-    staleTime: ({ state }) => usageFreshFor(state.data, state.dataUpdatedAt),
-    gcTime: Infinity,
-    retry: false,
-  })
+  const usageQuery = agentUsageQuery(engine, agent, usage)
+  const read = usageQuery.queryFn
+  const query = useQuery(usageQuery)
   const report = query.data
   const updated = report?.updatedAt ? report.updatedAt * 1000 : undefined
   const status = !found

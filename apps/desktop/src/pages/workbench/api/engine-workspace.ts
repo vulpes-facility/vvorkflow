@@ -1,5 +1,7 @@
 import { editWorkspace, ProfileConflict } from './workspace-edit'
 import { workspaceWatch } from './engine-stream'
+import { projectQuery } from './engine-explorer'
+import { workspaceChanges } from './engine-workspaces'
 import { useQueryClient } from '@tanstack/react-query'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useState } from 'react'
@@ -15,16 +17,18 @@ import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
 import {
   absoluteParent,
   childPath,
+  engineId,
   errorText,
   relativeName,
   relativeParent,
 } from '@/shared/lib'
 import {
+  enginesKey,
   isTauri,
+  type EngineList,
   type PickedFolder,
   listDirectory,
   listRecentWorkspaces,
-  openFolder,
   openWorkspace,
   removalMessage,
   sameDefinition,
@@ -172,15 +176,17 @@ export function useEngineWorkspace(
   const [switcher] = useState(
     () =>
       new WorkspaceSwitch({
-        open: (project) =>
-          queryClient
+        open: (project) => {
+          // The active engine of the window, as the catalog names it now.
+          const catalog = queryClient.getQueryData<EngineList>(enginesKey)
+          return queryClient
             .fetchQuery({
-              queryKey: ['engine', 'open', project],
-              queryFn: () => openFolder(project),
+              ...projectQuery(engineId(catalog?.current), project),
               // Changes while this workspace was closed were not watched.
               staleTime: 0,
             })
-            .catch(() => undefined),
+            .catch(() => undefined)
+        },
         tabs: existingTabs,
         sessions: refresh,
         flush: journal.flush,
@@ -237,10 +243,7 @@ export function useEngineWorkspace(
             from,
           }))
           // The recent workspaces and the window that shows each changed.
-          queryClient.setQueryData<number>(
-            ['workspace-change'],
-            (n = 0) => n + 1,
-          )
+          workspaceChanges.set((n) => n + 1)
         },
       }),
   )

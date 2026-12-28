@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
-import { usageFreshFor, type UsageSource } from '../../model/agent-usage'
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
+import { agentUsageQuery, type UsageSource } from '../../model/agent-usage'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, DialogDescription, ErrorMark } from '@/shared/ui'
-import { errorText, useClipboardCopy } from '@/shared/lib'
-import type { Home } from '../../model/plugin-notices'
+import { errorText, useActiveEngine, useClipboardCopy } from '@/shared/lib'
+import { statusLineQuery, type Home } from '../../model/plugin-notices'
 import { statusLinePrompt } from '../../model/status-line'
 import { EngineDialog } from '../engines/engine-dialog'
 
@@ -15,24 +15,14 @@ export function StatusLine({
   home: Home
   usage?: UsageSource
 }) {
-  const report = useQuery({
-    queryKey: ['agent-usage', 'local', 'claude'],
-    queryFn: usage ? () => usage.read('claude') : skipToken,
-    staleTime: ({ state }) => usageFreshFor(state.data, state.dataUpdatedAt),
-    gcTime: Infinity,
-    retry: false,
-  })
+  const report = useQuery(agentUsageQuery(useActiveEngine(), 'claude', usage))
   const [open, setOpen] = useState(false)
   // Keep the question of the open dialog while it saves and closes.
   const [removing, setRemoving] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const client = useQueryClient()
-  const queryKey = ['claude-status-line']
-  const query = useQuery({
-    queryKey,
-    queryFn: () => home.statusLine(),
-    retry: false,
-  })
+  const statusLine = statusLineQuery(home)
+  const query = useQuery(statusLine)
   const status = query.data
   const managed = status?.state === 'managed'
   const action = managed ? 'Remove status line' : 'Enable status line'
@@ -85,7 +75,7 @@ export function StatusLine({
                 destructive={removing}
                 onSubmit={async () => {
                   client.setQueryData(
-                    queryKey,
+                    statusLine.queryKey,
                     await home.statusLine(!removing),
                   )
                 }}

@@ -7,7 +7,12 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/index.css'
 import { applyColorScheme, systemColorScheme } from '@/shared/lib'
-import { isTauri, readBootstrap, rememberLayout } from '@/shared/api'
+import {
+  baseStatus,
+  isTauri,
+  readBootstrap,
+  rememberLayout,
+} from '@/shared/api'
 import { useLayout } from '@/pages/workbench'
 import { App } from './App'
 import { seedDesktop } from './bootstrap'
@@ -33,6 +38,7 @@ async function mount(element: HTMLElement) {
       queryClient,
       document.documentElement,
       readBootstrap,
+      baseStatus,
       useLayout,
     )
     useLayout.subscribe(({ view, sideBarOpen }, previous) => {

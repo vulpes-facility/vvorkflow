@@ -10,28 +10,27 @@ import type { WelcomeProject } from '../ui/welcome/welcome'
 import {
   createProject,
   engineDisplay,
+  enginesKey,
   hello,
   isTauri,
   listProjects,
+  rememberFacts,
   type EngineList,
   type Project,
 } from '@/shared/api'
+import { engineKeys } from '../model/query-keys'
 
 /** Keep the open project dialog and version label while a new connection
  * answers. Only the new greeting can trigger an update notice. */
-export function greetingQuery(generation: number) {
+export function greetingQuery(engine: string, generation: number) {
   return queryOptions({
-    queryKey: ['engine', 'hello', generation],
+    queryKey: engineKeys.hello(engine, generation),
     queryFn: async ({ client }) => {
       const welcome = await hello()
-      const catalog = client.getQueryData<EngineList>(['engines'])
+      const catalog = client.getQueryData<EngineList>(enginesKey)
       if (catalog && greeting.current() === generation) {
         const { protocol, engineVersion, buildLabel } = welcome
-        client.setQueryData(['display', 'facts', catalog.current], {
-          protocol,
-          engineVersion,
-          buildLabel,
-        })
+        rememberFacts(catalog.current, { protocol, engineVersion, buildLabel })
       }
       return welcome
     },
@@ -40,6 +39,13 @@ export function greetingQuery(generation: number) {
     staleTime: Infinity,
   })
 }
+
+/** The projects in the projects root of the engine `engine`. */
+export const projectsQuery = (engine: string) =>
+  queryOptions({
+    queryKey: engineKeys.projects(engine),
+    queryFn: listProjects,
+  })
 
 /**
  * The projects of the engine: it starts the connection with `hello`, then
@@ -50,7 +56,7 @@ export function greetingQuery(generation: number) {
  *   action that makes a project and lists the projects again. Outside Tauri,
  *   no projects and no action.
  */
-export function useEngineProjects(): {
+export function useEngineProjects(engine: string): {
   projects: WelcomeProject[]
   engineError?: string
   engineVersion?: string
@@ -61,16 +67,12 @@ export function useEngineProjects(): {
   const queryClient = useQueryClient()
   const generation = useSyncExternalStore(greeting.subscribe, greeting.current)
   const welcome = useQuery({
-    ...greetingQuery(generation),
+    ...greetingQuery(engine, generation),
     enabled: isTauri(),
   })
   const live = welcome.isSuccess && !welcome.isPlaceholderData
   const facts = welcome.data ?? engineDisplay(queryClient).facts
-  const listed = useQuery({
-    queryKey: ['engine', 'projects'],
-    queryFn: listProjects,
-    enabled: live,
-  })
+  const listed = useQuery({ ...projectsQuery(engine), enabled: live })
   const error = welcome.error ?? listed.error
   return {
     projects: (listed.data ?? []).map(({ path, name, git }) => ({
@@ -86,7 +88,7 @@ export function useEngineProjects(): {
       ? async (name) => {
           const project = await createProject(name)
           void queryClient.invalidateQueries({
-            queryKey: ['engine', 'projects'],
+            queryKey: engineKeys.projects(engine),
           })
           return project
         }

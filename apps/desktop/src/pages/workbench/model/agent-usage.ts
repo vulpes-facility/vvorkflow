@@ -1,4 +1,6 @@
+import { queryOptions, skipToken } from '@tanstack/react-query'
 import type { readAgentUsage } from '@/shared/api'
+import { engineKeys } from './query-keys'
 
 export type AgentUsage = Awaited<ReturnType<typeof readAgentUsage>>
 export type UsageAgent = AgentUsage['agent']
@@ -55,4 +57,23 @@ export function usageFreshFor(
   return expires === undefined
     ? lifetime
     : Math.max(0, Math.min(lifetime, expires - received))
+}
+
+/**
+ * The usage report of `agent` on the engine `engine`, which checks that the
+ * report is of that agent. Without `usage`, or for another agent, nothing
+ * is read.
+ */
+export function agentUsageQuery(
+  engine: string,
+  agent: string,
+  usage: UsageSource | undefined,
+) {
+  return queryOptions({
+    queryKey: engineKeys.agentUsageOf(engine, agent),
+    queryFn: usage && usageAgent(agent) ? usageReader(usage, agent) : skipToken,
+    staleTime: ({ state }) => usageFreshFor(state.data, state.dataUpdatedAt),
+    gcTime: Infinity,
+    retry: false,
+  })
 }

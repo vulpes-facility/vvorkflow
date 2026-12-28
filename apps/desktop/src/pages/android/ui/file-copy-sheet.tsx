@@ -7,14 +7,10 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/shared/ui'
-import {
-  checkCopy,
-  openCopy,
-  cancelCopy,
-  type CopyTarget,
-} from '../api/computers'
+import { openCopy, cancelCopy, type CopyTarget } from '../api/computers'
+import { copyQuery } from '../api/queries'
 import { Failure } from './controls'
-import { relativeName } from '@/shared/lib'
+import { relativeName, useActiveEngine } from '@/shared/lib'
 
 /** A tap on the row still opens the editor. Only this action exports bytes. */
 export function FileCopySheet({
@@ -39,16 +35,8 @@ export function FileCopySheet({
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState<unknown>()
   const check = useQuery({
-    queryKey: ['pc', 'copy', target],
-    queryFn: async () => {
-      await checkCopy(target)
-      return true
-    },
+    ...copyQuery(useActiveEngine(), target),
     enabled: !offline,
-    retry: false,
-    gcTime: 0,
-    staleTime: 0,
-    refetchOnWindowFocus: false,
   })
   async function open() {
     if (active.current) return

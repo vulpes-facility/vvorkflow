@@ -21,7 +21,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/architecture/files.md` - File paths, text, byte ranges, changes, directory entries and external apps.
 - `docs/architecture/peers.md` - Connections between devices, pairing, trust, permissions and remote access.
 - `docs/architecture/tools.md` - Search, source control, file navigation, editor navigation and Git review.
-- `docs/architecture/workbench.md` - Commands, input, menus, the palette, Agents, Pager, Settings and the browser.
+- `docs/architecture/workbench.md` - Commands, input, menus, the palette, Agents, Pager, Settings, the browser, and the query keys and stores of the web UI.
 - `docs/architecture/limits.md` - Memory limits and security rules for the app and the engine.
 - `docs/conventions/agent-instructions.md` - The rules for `CLAUDE.md`, `AGENTS.md`, `docs/conventions/`, and the format of each index.
 - `docs/conventions/writing.md` - How to write the documents: English, ASD-STE100, BCP 14 keywords, and Semantic Line Breaks.

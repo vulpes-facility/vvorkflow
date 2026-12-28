@@ -5,8 +5,8 @@ import {
 } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
 import {
-  fileTextQuery,
-  headTextQuery,
+  fileQuery,
+  headQuery,
   type TabFile,
 } from '../src/pages/workbench/model/files'
 
@@ -42,13 +42,13 @@ describe('the texts of the open files', () => {
   it('go from the cache when the last view of the file closes', async () => {
     const client = new QueryClient()
     // Each factory has its own type of data, so each one has its own call.
-    const text = fileTextQuery(file)
+    const text = fileQuery('local', file)
     await closeViews(
       client,
       text.queryKey,
       () => new QueryObserver(client, text),
     )
-    const head = headTextQuery(file)
+    const head = headQuery('local', file)
     await closeViews(
       client,
       head.queryKey,

@@ -12,12 +12,8 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from 'react'
-import {
-  readFile,
-  writeFile,
-  type FileText,
-  type WorktreeWatch,
-} from '@/shared/api'
+import { writeFile, type FileText, type WorktreeWatch } from '@/shared/api'
+import { textQuery } from '../api/queries'
 import {
   detectIndent,
   detectLineSeparator,
@@ -48,7 +44,7 @@ import {
 } from './controls'
 import { usePinchZoom } from './pinch-zoom'
 import { textPlace } from './text-place'
-import { relativeName } from '@/shared/lib'
+import { relativeName, useActiveEngine } from '@/shared/lib'
 
 /**
  * A new text from the PC replaces a clean buffer only, by the rule of the
@@ -250,16 +246,8 @@ export function FileEditor({
   const { worktree, path } = file
   const name = relativeName(path)
   const cache = useQueryClient()
-  const key = ['pc', 'files', worktree, 'text', path]
-  const disk = useQuery({
-    queryKey: key,
-    enabled: !offline,
-    gcTime: 0,
-    queryFn: async () => {
-      await watch.watch(worktree)
-      return readFile(worktree, path)
-    },
-  })
+  const diskQuery = textQuery(useActiveEngine(), watch, worktree, path)
+  const disk = useQuery({ ...diskQuery, enabled: !offline })
   const drafts = useSyncExternalStore(book.subscribe, book.snapshot)
   const draft = drafts.find((d) => sameFile(file, d))
   const [error, setError] = useState<unknown>()
@@ -310,8 +298,8 @@ export function FileEditor({
       .then(() => writeFile(worktree, path, text, version))
       .then(async (written) => {
         const saved: FileText = { version: written, text }
-        await cache.cancelQueries({ queryKey: key })
-        cache.setQueryData(key, saved)
+        await cache.cancelQueries({ queryKey: diskQuery.queryKey })
+        cache.setQueryData(diskQuery.queryKey, saved)
         book.saved(file, saved)
         await book.flush()
         void disk.refetch()

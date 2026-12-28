@@ -11,18 +11,13 @@ import {
   TextSearch as SearchText,
 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import {
-  listDirectory,
-  openLink,
-  type DirectoryEntry,
-  type SessionInfo,
-} from '@/shared/api'
+import { openLink, type DirectoryEntry, type SessionInfo } from '@/shared/api'
 import { pathStatus } from '@/shared/git'
-import { displayPath, relativeName } from '@/shared/lib'
+import { displayPath, relativeName, useActiveEngine } from '@/shared/lib'
 import { Button } from '@/shared/ui'
 import { FileCopySheet } from './file-copy-sheet'
 import type { Connection, CopyTarget } from '../api/computers'
-import { readChanges, statusKey } from '../api/git'
+import { folderQuery, pcKeys, statusQuery } from '../api/queries'
 import type { Checkout, Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
 import { sameFile, type FileRef } from '../model/drafts'
@@ -82,31 +77,25 @@ export function Workspace({
     setFolder(undefined)
   }
   const root = folder?.tree.worktree
-  const sessions = ['pc', 'sessions', workspace.key]
+  const pc = useActiveEngine()
   const path = folder?.path ?? ''
   const directory = useQuery({
-    queryKey: ['pc', 'files', root, 'folder', path],
-    queryFn: async () => {
-      if (!root) throw new Error('Select a project folder.')
-      await watch.watch(root)
-      return (await listDirectory(root, path)).sort(byName)
-    },
+    ...folderQuery(pc, watch, root, path, byName),
     enabled: !!root && !terminal && !file && !offline,
   })
   // The status of the folder gives the files the marks of the Explorer.
   const status = useQuery({
-    queryKey: statusKey(root ?? ''),
-    queryFn: () => readChanges(watch, root!),
+    ...statusQuery(pc, watch, root ?? ''),
     enabled: !!root && !terminal && !file && !offline,
   })
   useEffect(
     () =>
       watch.subscribe((change) => {
         void cache.invalidateQueries({
-          queryKey: ['pc', 'files', change.worktree],
+          queryKey: pcKeys.files(pc, change.worktree),
         })
       }),
-    [watch, cache],
+    [watch, cache, pc],
   )
   // The changes watch each worktree; a diff watches the worktree of its file,
   // and the files watch the one of the folder. A new set keeps the watches
@@ -139,10 +128,10 @@ export function Workspace({
       hub.onEnd((id) => {
         setSession((current) => (current?.id === id ? undefined : current))
         void cache.invalidateQueries({
-          queryKey: ['pc', 'sessions', workspace.key],
+          queryKey: pcKeys.sessions(pc, workspace.key),
         })
       }),
-    [hub, cache, workspace.key],
+    [hub, cache, pc, workspace.key],
   )
   async function back() {
     if (copy) {
@@ -262,7 +251,6 @@ export function Workspace({
         ) : (
           <Terminals
             workspace={workspace}
-            queryKey={sessions}
             trees={trees}
             selected={folder?.tree}
             open={setSession}

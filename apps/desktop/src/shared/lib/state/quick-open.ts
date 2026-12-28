@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { childPath, displayPath } from './paths/display-path'
+import { childPath, displayPath } from '../paths/display-path'
+import { engineScope, useActiveEngine } from './query-scope'
 
 /** The pause in the typing, in milliseconds, before Quick Open asks the engine. */
 export const QUICK_OPEN_PAUSE = 50
@@ -46,6 +47,22 @@ export function quickOpenFile(
  * before on the engine, and the list of the text before stays until the new
  * one comes. Without `list`, nothing is asked.
  */
+/** The key of a Quick Open list of the source `source` of the engine `engine`. */
+export function quickOpenKey(
+  engine: string,
+  source: string | undefined,
+  worktrees: readonly string[],
+  text: string,
+) {
+  return [
+    ...engineScope(engine),
+    'quick-open',
+    source,
+    worktrees,
+    text,
+  ] as const
+}
+
 export function useQuickOpen({
   source,
   worktrees,
@@ -65,7 +82,7 @@ export function useQuickOpen({
     return () => clearTimeout(timer)
   }, [list, text])
   const listed = useQuery({
-    queryKey: ['quick-open', source, worktrees, asked],
+    queryKey: quickOpenKey(useActiveEngine(), source, worktrees, asked),
     // A list of the worktrees before can show until the new one comes, so
     // each list keeps whether it has more than one worktree.
     queryFn: async () => ({

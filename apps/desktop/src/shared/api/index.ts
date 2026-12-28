@@ -194,11 +194,21 @@ export {
 } from './access'
 export { agentHome } from './agent-home'
 export {
-  seedEngineDisplay,
+  seedDisplay,
+  rememberFacts,
   engineDisplay,
   accessDisplay,
+  workspacesDisplay,
   localInventory,
 } from './display'
+export { baseStatus } from './base-status'
+export {
+  enginesKey,
+  enginesQuery,
+  noticesKey,
+  settingsKey,
+  settingsQuery,
+} from './queries'
 export {
   PROJECT_SETTINGS,
   readProjectSettings,

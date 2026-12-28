@@ -4,7 +4,11 @@ import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { JournalContext } from '../../model/workspace-journal'
 import { useContext, useRef, useState, useEffect } from 'react'
 import type { Platform } from '@/shared/lib'
-import type { ExternalAction, ExternalEntryApps } from '@/shared/api'
+import {
+  settingsKey,
+  type ExternalAction,
+  type ExternalEntryApps,
+} from '@/shared/api'
 import {
   Button,
   DialogFooter,
@@ -17,6 +21,7 @@ import {
 import {
   buildTree,
   directoryQuery,
+  statusQuery,
   entryNodeId,
   folderOf,
   openWithItem,
@@ -41,7 +46,8 @@ import {
 } from './explorer-tree'
 import { TrashDialog } from './trash-dialog'
 import { useExplorerTransfer } from './use-explorer-transfer'
-import { errorText, useClipboardCopy } from '@/shared/lib'
+import { errorText, useActiveEngine, useClipboardCopy } from '@/shared/lib'
+import { engineKeys } from '../../model/query-keys'
 import { relativeName } from '@/shared/lib'
 
 interface ExplorerViewProps {
@@ -184,17 +190,12 @@ export function ExplorerView({
 
   // Each read watches its worktree first, so that no change is lost.
   const changes = useContext(ChangesContext)
+  const engine = useActiveEngine()
   const statuses = useQueries({
     queries: repositories
       .filter((repository) => repository.git)
       .flatMap((repository) => repository.worktrees)
-      .map((worktree) => ({
-        queryKey: ['explorer', source.id, 'status', worktree.path],
-        queryFn: async () => {
-          await changes?.watch(worktree.path)
-          return source.readStatus(worktree.path)
-        },
-      })),
+      .map((worktree) => statusQuery(engine, source, changes, worktree.path)),
   })
   const gitWorktrees = repositories
     .filter((repository) => repository.git)
@@ -205,7 +206,7 @@ export function ExplorerView({
   // has counts at once, so a deep branch that opens again takes one pass.
   const queryClient = useQueryClient()
   const directory = (folder: FolderToRead) =>
-    directoryQuery(source, changes, folder.worktree, folder.path)
+    directoryQuery(engine, source, changes, folder.worktree, folder.path)
   const [wanted, setWanted] = useState<FolderToRead[]>([])
   const folders = useQueries({ queries: wanted.map(directory) })
   const read = new Map<string, DirectoryItem[] | undefined>(
@@ -245,7 +246,9 @@ export function ExplorerView({
     })
   const paths = useClipboardCopy()
   const readAgain = () =>
-    queryClient.invalidateQueries({ queryKey: ['explorer', source.id] })
+    queryClient.invalidateQueries({
+      queryKey: engineKeys.explorer(engine, source.id),
+    })
   const open = (worktree: string, folder: string) =>
     setExpanded(
       (current) => new Set([...current, placeNodeId(worktree, folder)]),
@@ -353,9 +356,9 @@ export function ExplorerView({
       .then(() => approveWorktree(candidate.project, candidate.path))
       .then(() =>
         Promise.all([
-          queryClient.invalidateQueries({ queryKey: ['settings'] }),
+          queryClient.invalidateQueries({ queryKey: settingsKey }),
           queryClient.invalidateQueries({
-            queryKey: ['engine', 'open', candidate.project],
+            queryKey: engineKeys.open(engine, candidate.project),
           }),
         ]),
       )

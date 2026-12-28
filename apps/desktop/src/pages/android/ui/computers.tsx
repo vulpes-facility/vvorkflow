@@ -4,21 +4,19 @@ import { useRef, useState } from 'react'
 import { draftWarning } from '@/shared/lib'
 import { Button, Input, LogoMark } from '@/shared/ui'
 import {
-  computers,
   connect,
   decide,
-  draftCount,
   forget,
   pair,
   type Connection,
   type Computer,
 } from '../api/computers'
 import { useSystemBack } from '../model/back'
+import { baseKeys, computersQuery, draftsQuery } from '../api/queries'
 import { Failure, IconAction, Note, Row } from './controls'
 import { SettingsButton, type OpenSettings } from './settings'
 import { UpdateNotice } from './update-notice'
 
-const queryKey = ['computers']
 export function Computers({
   opened,
   openSettings,
@@ -33,7 +31,7 @@ export function Computers({
   refusal?: unknown
 }) {
   const cache = useQueryClient()
-  const saved = useQuery({ queryKey, queryFn: computers })
+  const saved = useQuery(computersQuery)
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<Computer>()
   const [busy, setBusy] = useState(false)
@@ -45,13 +43,7 @@ export function Computers({
   const attempt = useRef<string | undefined>(undefined)
   const form = adding || saved.data?.length === 0
   // Forgetting a PC also deletes its local drafts: count them for the question.
-  const drafts = useQuery({
-    queryKey: ['pc-drafts', removing?.id],
-    queryFn: () => draftCount(removing!.id),
-    enabled: !!removing,
-    gcTime: 0,
-    retry: false,
-  })
+  const drafts = useQuery(draftsQuery(removing?.id))
   const warning =
     removing && !drafts.isPending
       ? draftWarning(drafts.isError ? null : drafts.data, 'PC')
@@ -93,7 +85,7 @@ export function Computers({
       const pc = await pair(id, label, address.trim(), (value) => {
         if (attempt.current === id) setCode(value)
       })
-      void cache.invalidateQueries({ queryKey })
+      void cache.invalidateQueries({ queryKey: baseKeys.computers })
       if (attempt.current !== id) return
       attempt.current = undefined
       setCode(undefined)

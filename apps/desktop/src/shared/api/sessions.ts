@@ -14,6 +14,7 @@ import {
   type TerminalPixels,
 } from './engine'
 import { counted } from '../lib/plural'
+import { createEmitter } from '../lib/state/emitter'
 import type { RecoveryPart } from './recovery'
 
 /**
@@ -157,7 +158,7 @@ export class SessionHub implements RecoveryPart {
   private readonly encoder = new TextEncoder()
   private readonly entries = new Map<string, Entry>()
   private readonly requests: SessionRequests
-  private readonly endListeners = new Set<(session: string) => void>()
+  private readonly ends = createEmitter<[session: string]>()
 
   constructor(requests: SessionRequests = engineRequests) {
     this.requests = requests
@@ -168,10 +169,7 @@ export class SessionHub implements RecoveryPart {
    * terminals got the end. Returns the function that removes it.
    */
   onEnd(listener: (session: string) => void): () => void {
-    this.endListeners.add(listener)
-    return () => {
-      this.endListeners.delete(listener)
-    }
+    return this.ends.subscribe(listener)
   }
 
   /**
@@ -460,7 +458,7 @@ export class SessionHub implements RecoveryPart {
       for (const sink of entry.sinks.keys()) sink.end(code, signal)
       if (entry.sinks.size === 0) this.forget(entry)
     }
-    for (const listener of this.endListeners) listener(session)
+    this.ends.emit(session)
   }
 
   /** Drops a session that ended, once no terminal shows it. */

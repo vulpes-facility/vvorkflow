@@ -1,8 +1,13 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Checkbox } from '@/shared/ui'
-import { useGitProblem, type GitSource } from '../../model/source-control'
-import { errorText } from '@/shared/lib'
+import {
+  patchQuery,
+  useGitProblem,
+  type GitSource,
+} from '../../model/source-control'
+import { engineKeys } from '../../model/query-keys'
+import { errorText, useActiveEngine } from '@/shared/lib'
 
 interface Props {
   source: GitSource
@@ -14,12 +19,9 @@ interface Props {
 
 export function Partial(props: Props) {
   const { source, tree, path, staged } = props
-  const query = useQuery({
-    queryKey: ['git', tree, 'patch', path, staged],
-    queryFn: () => source.patch(tree, path, staged),
-    retry: false,
-    gcTime: 0,
-  })
+  const query = useQuery(
+    patchQuery(useActiveEngine(), source, tree, path, staged),
+  )
   if (query.error) return <p role="alert">{query.error.message}</p>
   if (!query.data) return <p role="status">Reading patch…</p>
   return <Rows key={query.data.revision} {...props} {...query.data} />
@@ -50,6 +52,7 @@ function Rows({
   const [pending, wait] = useState(false)
   const [error, report] = useGitProblem()
   const client = useQueryClient()
+  const engine = useActiveEngine()
   const toggle = (rows: number[], checked: boolean) => {
     const next = new Set(ids)
     for (const row of rows)
@@ -74,7 +77,9 @@ function Rows({
       .then(() => set(new Set()))
       .catch((e: unknown) => report(errorText(e)))
       .finally(async () => {
-        await client.invalidateQueries({ queryKey: ['git', tree] })
+        await client.invalidateQueries({
+          queryKey: engineKeys.git(engine, tree),
+        })
         wait(false)
       })
   }

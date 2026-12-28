@@ -1,4 +1,6 @@
+import { queryOptions } from '@tanstack/react-query'
 import type { Notice } from './notices'
+import { baseKeys } from './query-keys'
 import { serverCommands, updateTitle } from './server-update'
 import type {
   DeviceAccess,
@@ -33,6 +35,34 @@ export interface EngineSource {
   /** The unsaved drafts that removing an engine deletes. Deletes nothing. */
   drafts?: (id: string) => Promise<number>
 }
+
+/**
+ * The remote access of the local engine, which reads again while its
+ * listener retries.
+ */
+export const localAccessQuery = (access: DeviceAccess | undefined) =>
+  queryOptions({
+    queryKey: baseKeys.localAccess,
+    queryFn: () => access!.change({ action: 'read' }),
+    enabled: !!access,
+    refetchInterval: ({ state }) => (state.data?.retrying ? 2000 : false),
+    retry: false,
+    refetchOnWindowFocus: false,
+    gcTime: Infinity,
+  })
+
+/** The count of the drafts that removing the engine `removing` deletes. */
+export const engineDraftsQuery = (
+  removing: string | null,
+  drafts: EngineSource['drafts'],
+) =>
+  queryOptions({
+    queryKey: baseKeys.engineDrafts(removing),
+    queryFn: () => drafts!(removing!),
+    enabled: !!removing && !!drafts,
+    gcTime: 0,
+    retry: false,
+  })
 
 /**
  * The notice of an engine list without its paired devices, because the app

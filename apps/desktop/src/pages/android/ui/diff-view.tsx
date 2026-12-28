@@ -7,7 +7,7 @@ import { EditorView, lineNumbers } from '@codemirror/view'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { WorktreeWatch } from '@/shared/api'
 import { editorTheme, removedLines, unifiedDiffOptions } from '@/shared/editor'
-import { readDiff } from '../api/git'
+import { diffQuery } from '../api/queries'
 import type { FileRef } from '../model/drafts'
 import {
   DIFF_LIMIT,
@@ -18,7 +18,7 @@ import {
 import { useFileTextZoom } from '../model/text-zoom'
 import { Failure, Note, TextSizeAction, TopBar, ZoomBar } from './controls'
 import { usePinchZoom } from './pinch-zoom'
-import { relativeName } from '@/shared/lib'
+import { relativeName, useActiveEngine } from '@/shared/lib'
 
 /**
  * The changes of a file since `HEAD`, read-only, in one column: the lines of
@@ -38,11 +38,8 @@ export function DiffView({
 }) {
   const name = relativeName(file.path)
   const diff = useQuery({
-    queryKey: ['pc', 'files', file.worktree, 'diff', file.path],
-    queryFn: () => readDiff(watch, file.worktree, file.path),
+    ...diffQuery(useActiveEngine(), watch, file.worktree, file.path),
     enabled: !offline,
-    // The two texts can be large: Back lets them go, as the editor does.
-    gcTime: 0,
   })
   const shown = useMemo(
     () => diff.data && diffEditor(name, diff.data),

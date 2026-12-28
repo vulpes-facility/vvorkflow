@@ -114,7 +114,7 @@ On Linux with no tray host, it checks that the app exits after its last window a
 Before React mounts the page, the window calls `bootstrap` once.\
 The app core gives the app settings, the engine catalog with the active engine of the window, and the last side bar view and open state of that window.\
 The app keeps the side bar state in memory across a change of engine and discards it when the window closes.\
-The page applies the theme and fills the query cache before the first render.
+The page applies the theme, puts the settings and the catalog in the query cache, and keeps the display values in a store before the first render ([Query keys](#query-keys)).
 
 The app core allows up to 500 ms for the local display read and the counts of drafts in local backups.\
 It asks no remote engine and reads no credentials for this step.\
@@ -132,6 +132,28 @@ The status bar can show the last engine version and the terminal menu can show t
 The page MUST check a profile from this list with the active engine before it starts a terminal with that profile.\
 A refresh or a failed read MUST keep the last successful values visible when the user reopens a view on the same page.\
 An engine that the user removed or can no longer access supplies no display values.
+
+## Query keys
+
+The web UI keeps the answers of the app core and of the engines in the query cache of the page (TanStack Query).\
+Each piece of data has one key.
+
+1. Each key starts with its scope.\
+   `['base']` is the scope of the data of the app core and the base engine, such as the settings, the engine catalog, the access of the local engine, the sharing list, and the inventory of the local agents and plugins.\
+   `['engine', id]` is the scope of the data of one engine, such as the files, the folders, the git state, the sessions, the search, and the Pager.\
+   The id is the id of the engine in the catalog, or `local` for the local engine.\
+   On Android, the id is the id of the PC of the connection.
+2. The active engine of a window supplies the content of its workspace.\
+   The page reads the id of the active engine from the catalog and gives it to its views with `ActiveEngine` in `apps/desktop/src/shared/lib/state/query-scope.ts`.\
+   The data of two engines MUST NOT share a key, also as the start of a key, so that an invalidation for one engine never reads the data of another engine again.\
+   `apps/desktop/tests/query-keys.test.ts` checks this rule.
+3. A factory of each domain gives the key and the options of each query with `queryOptions`, such as `directoryQuery` in `apps/desktop/src/pages/workbench/model/explorer.ts`.\
+   Each `useQuery`, `setQueryData`, and invalidation MUST take its key from a factory.\
+   The keys of the workbench are in `apps/desktop/src/pages/workbench/model/query-keys.ts`, the keys of the Android app are in `apps/desktop/src/pages/android/api/queries.ts`, and the keys that more than one page uses are in `apps/desktop/src/shared/api/queries.ts`.\
+   Code MUST NOT write a key as an array literal outside these files.
+4. The query cache keeps only the answers of the app core and the engines.\
+   A value that the page keeps for itself, such as the state of the base connection, the display values, or the count of the changes of the workspace, MUST be in a store of `createStore` in `apps/desktop/src/shared/lib/state/emitter.ts`.\
+   A set of listeners MUST be an emitter of `createEmitter` in the same file.
 
 ## Workspaces view
 

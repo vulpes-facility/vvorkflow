@@ -2,7 +2,8 @@ import { useQueries } from '@tanstack/react-query'
 import { Folder } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type { ChangedPath, WorktreeWatch } from '@/shared/api'
-import { readChanges, statusKey } from '../api/git'
+import { useActiveEngine } from '@/shared/lib'
+import { statusQuery } from '../api/queries'
 import type { Checkout } from '../api/workspace'
 import type { FileRef } from '../model/drafts'
 import { Failure, Note, Row, Section, TopBar } from './controls'
@@ -29,10 +30,10 @@ export function Changes({
   open: (file: FileRef) => void
   openFolder: (tree: Checkout, path: string) => void
 }) {
+  const pc = useActiveEngine()
   const statuses = useQueries({
     queries: trees.map((tree) => ({
-      queryKey: statusKey(tree.worktree),
-      queryFn: () => readChanges(watch, tree.worktree),
+      ...statusQuery(pc, watch, tree.worktree),
       enabled: !offline,
     })),
   })

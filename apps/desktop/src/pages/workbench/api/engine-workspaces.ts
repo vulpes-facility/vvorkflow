@@ -1,9 +1,4 @@
-import {
-  useQuery,
-  useQueryClient,
-  focusManager,
-  skipToken,
-} from '@tanstack/react-query'
+import { useQuery, useQueryClient, focusManager } from '@tanstack/react-query'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
   useCallback,
@@ -16,6 +11,8 @@ import {
 } from 'react'
 import {
   createEngineWorkspace,
+  enginesKey,
+  enginesQuery,
   focusWorkspace,
   forgetWorkspace,
   isTauri,
@@ -32,7 +29,9 @@ import {
   switchWorkspace,
   type SharingAction,
   type SharingState,
+  workspacesDisplay,
 } from '@/shared/api'
+import { createStore } from '@/shared/lib'
 import {
   WorkspaceDisplay,
   shownGroups,
@@ -40,7 +39,8 @@ import {
   workspaceSources,
 } from '../model/workspace-display'
 import { useLayout } from '../model/layout'
-import { sharingKey, shareStatuses } from '../model/sharing'
+import { shareStatuses, sharingQuery } from '../model/sharing'
+import { baseKeys } from '../model/query-keys'
 import { workspaceName } from '../model/switch-progress'
 import {
   forgetBlocked,
@@ -52,6 +52,12 @@ import {
   type WorkspaceGroup,
   type WorkspaceList,
 } from '../model/workspace-list'
+
+/**
+ * The number of the changes of the workspace of this window, after which
+ * the recent workspaces and the window that shows each are read again.
+ */
+export const workspaceChanges = createStore(0)
 
 function onVisibilityChange(refresh: () => void) {
   document.addEventListener('visibilitychange', refresh)
@@ -89,18 +95,15 @@ export function useEngineWorkspaces(
   )
   // Only the visible workbench and explicitly opened lists can start reads.
   const catalog = useQuery({
-    queryKey: ['engines'],
-    queryFn: listEngines,
+    ...enginesQuery(listEngines),
     enabled: tauri,
   }).data
-  const [display] = useState(
-    () => new WorkspaceDisplay(queryClient.getQueryData(['display'])),
-  )
+  const [display] = useState(() => new WorkspaceDisplay(workspacesDisplay()))
   const rows = useSyncExternalStore(display.subscribe, display.snapshot)
-  const changeNumber = useQuery<number>({
-    queryKey: ['workspace-change'],
-    queryFn: skipToken,
-  }).data
+  const changeNumber = useSyncExternalStore(
+    workspaceChanges.subscribe,
+    workspaceChanges.get,
+  )
   const refresh = useCallback(() => {
     if (catalog && visible)
       display.invalidate(
@@ -127,7 +130,7 @@ export function useEngineWorkspaces(
   useEffect(() => {
     if (!tauri) return
     return onWorkspaceClaims(() => {
-      void queryClient.invalidateQueries({ queryKey: ['engines'] })
+      void queryClient.invalidateQueries({ queryKey: enginesKey })
       refresh()
     })
   }, [tauri, queryClient, refresh])
@@ -150,29 +153,30 @@ export function useEngineWorkspaces(
   const reread = useCallback(() => {
     if (catalog && visible)
       display.refresh(workspaceSources(catalog, true), listWorkspaces)
-    void queryClient.invalidateQueries({ queryKey: sharingKey })
+    void queryClient.invalidateQueries({ queryKey: baseKeys.sharing })
   }, [catalog, visible, queryClient, display])
   const groups = useMemo(
     () => (catalog ? shownGroups(catalog, rows) : []),
     [rows, catalog],
   )
   const sharing = useQuery({
-    queryKey: sharingKey,
-    queryFn: () => localSharing.change({ action: 'readSharing' }),
+    ...sharingQuery(localSharing),
     enabled: tauri && includeSaved && visible,
-    retry: false,
     refetchOnWindowFocus: true,
   })
   useEffect(
     () =>
       tauri
         ? localSharing.subscribe?.(
-            () => void queryClient.invalidateQueries({ queryKey: sharingKey }),
+            () =>
+              void queryClient.invalidateQueries({
+                queryKey: baseKeys.sharing,
+              }),
           )
         : undefined,
     [tauri, queryClient],
   )
-  const seeded = sharingDisplay(queryClient.getQueryData(['display']))
+  const seeded = sharingDisplay(workspacesDisplay())
   const shared = useMemo(
     () => sharing.data ?? (seeded && { workspaces: seeded, problem: null }),
     [sharing.data, seeded],
@@ -191,7 +195,7 @@ export function useEngineWorkspaces(
       fresh(async (_group, entry) => {
         const live = queryClient
           .getQueryCache()
-          .find<SharingState>({ queryKey: sharingKey })
+          .find<SharingState>({ queryKey: baseKeys.sharing })
         const sharing =
           live?.state.fetchStatus === 'fetching'
             ? await live.promise
@@ -211,7 +215,7 @@ export function useEngineWorkspaces(
           action,
           key: entry.key,
         } as SharingAction)
-        queryClient.setQueryData<SharingState>(sharingKey, next)
+        queryClient.setQueryData<SharingState>(baseKeys.sharing, next)
       }),
     [queryClient, fresh],
   )
@@ -257,7 +261,9 @@ export function useEngineWorkspaces(
               await forgetWorkspace(group.engine, entry.key)
               display.forget(group.engine, entry.key)
               refresh()
-              void queryClient.invalidateQueries({ queryKey: sharingKey })
+              void queryClient.invalidateQueries({
+                queryKey: baseKeys.sharing,
+              })
             }),
             create: (group, name) => createEngineWorkspace(group.engine, name),
             chooseFolder: async () => {

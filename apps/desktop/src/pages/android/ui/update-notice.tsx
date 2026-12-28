@@ -2,12 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Download, Laptop, X } from 'lucide-react'
 import { useState, useSyncExternalStore } from 'react'
 import { errorText } from '@/shared/lib'
-import {
-  checkRelease,
-  dismissedNotice,
-  dismissNotice,
-  openReleasePage,
-} from '../api/release'
+import { releaseQuery } from '../api/queries'
+import { dismissedNotice, dismissNotice, openReleasePage } from '../api/release'
 import { androidSettings } from '../api/settings-storage'
 import { versionNotice, type VersionNotice } from '../model/version-notice'
 import { IconAction, Row } from './controls'
@@ -33,12 +29,7 @@ export function UpdateNotice({ failure }: { failure?: unknown }) {
     androidSettings.subscribe,
     () => androidSettings.snapshot().autoCheckUpdates,
   )
-  const check = useQuery({
-    enabled: automatic,
-    queryKey: ['release'],
-    queryFn: checkRelease,
-    staleTime: Infinity,
-  })
+  const check = useQuery({ ...releaseQuery, enabled: automatic })
   const [dismissed, setDismissed] = useState(dismissedNotice)
   const notice = versionNotice({
     release: automatic ? check.data : undefined,

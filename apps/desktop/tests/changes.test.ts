@@ -1,20 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { readsAgain } from '@/pages/workbench/model/changes'
+import {
+  engineKeys,
+  fileIds,
+  readsAgain,
+  readsStatusAgain,
+} from '@/pages/workbench/model/query-keys'
 
 const worktree = '/code/app'
+const file = fileIds.worktree('engine', worktree, 'src/a.ts')
 const keys = {
-  root: ['explorer', 'engine', 'directory', worktree, ''],
-  src: ['explorer', 'engine', 'directory', worktree, 'src'],
-  status: ['explorer', 'engine', 'status', worktree],
-  file: ['file', 'engine', worktree, 'src/a.ts'],
-  document: ['document', 'engine', worktree, 'report.pdf'],
-  head: ['head', 'engine', worktree, 'src/a.ts'],
-  other: ['file', 'engine', '/code/other', 'src/a.ts'],
-  project: ['engine', 'open', worktree],
+  root: engineKeys.directory('local', 'engine', worktree, ''),
+  src: engineKeys.directory('local', 'engine', worktree, 'src'),
+  status: engineKeys.status('local', 'engine', worktree),
+  file: engineKeys.file('local', file),
+  document: engineKeys.document('local', 'engine', worktree, 'report.pdf'),
+  head: engineKeys.head('local', file),
+  other: engineKeys.file(
+    'local',
+    fileIds.worktree('engine', '/code/other', 'src/a.ts'),
+  ),
+  project: engineKeys.open('local', worktree),
+  git: engineKeys.gitState('local', worktree),
+  remote: engineKeys.file('remote-1', file),
 }
 const read = (paths: string[] | null) =>
   Object.entries(keys)
-    .filter(([, key]) => readsAgain({ worktree, paths }, key))
+    .filter(([, key]) => readsAgain('local', { worktree, paths }, key))
     .map(([name]) => name)
 
 describe('the reads after a change', () => {
@@ -26,5 +37,13 @@ describe('the reads after a change', () => {
 
   it('reads each folder, file, and text of HEAD of the worktree when each path can be new', () => {
     expect(read(null)).toEqual(['root', 'src', 'file', 'document', 'head'])
+  })
+
+  it('reads the git status of the worktree later, only on the engine of the change', () => {
+    expect(
+      Object.entries(keys)
+        .filter(([, key]) => readsStatusAgain('local', worktree, key))
+        .map(([name]) => name),
+    ).toEqual(['status', 'git'])
   })
 })

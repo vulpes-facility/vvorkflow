@@ -2,6 +2,9 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, type ComponentProps } from 'react'
 import { WorkbenchPage } from '../src/pages/workbench'
+import { engineKeys } from '../src/pages/workbench/model/query-keys'
+import { enginesKey, type EngineList } from '../src/shared/api'
+import { engineId } from '../src/shared/lib'
 import {
   sampleRepositories,
   sampleSource,
@@ -32,9 +35,12 @@ export function SampleWorkbench({
     [repositories, read, write],
   )
   // The queries keep their keys, so they show the old answers until they
-  // read the new samples.
+  // read the new samples. The page reads them from its active engine.
   useEffect(() => {
-    void queryClient.invalidateQueries({ queryKey: ['explorer'] })
+    const catalog = queryClient.getQueryData<EngineList>(enginesKey)
+    void queryClient.invalidateQueries({
+      queryKey: engineKeys.explorer(engineId(catalog?.current), source.id),
+    })
   }, [source, queryClient])
   const opened = useMemo(
     () => sampleRepositories(repositories ?? []),

@@ -1,11 +1,12 @@
-import { skipToken, useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { Workbench } from '@/pages/workbench'
 import {
-  type BaseStatus,
+  baseStatus,
   currentWindowControls,
   isTauri,
   readSettings,
+  settingsQuery,
   trackWindowFocus,
 } from '@/shared/api'
 import {
@@ -20,18 +21,14 @@ export function App() {
   const windowControls = useMemo(() => currentWindowControls(), [])
   const systemScheme = useSystemColorScheme()
   const settings = useQuery({
-    queryKey: ['settings'],
-    queryFn: readSettings,
+    ...settingsQuery(readSettings),
     enabled: isTauri(),
   })
-  const base = useQuery<BaseStatus>({
-    queryKey: ['base-status'],
-    queryFn: skipToken,
-  })
+  const base = useSyncExternalStore(baseStatus.subscribe, baseStatus.get)
   const baseProblem =
-    base.data === 'retired'
+    base === 'retired'
       ? 'A newer engine took over. Relaunch vvorkflow to continue.'
-      : base.data === 'unavailable'
+      : base === 'unavailable'
         ? 'The local engine is unavailable.'
         : undefined
   const theme = settings.data?.colorTheme ?? 'system'
