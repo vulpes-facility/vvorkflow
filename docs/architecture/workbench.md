@@ -176,6 +176,13 @@ The workbench page reads the engine, the app core and the system only through it
    An action that the ports do not give is absent.\
    The table decides from the facts, such as the kind of the active tab, which of the other commands can run now.\
    `apps/desktop/tests/command-table.test.ts` checks these rules with no window.
+7. Each view of the side bar is a section component next to the view, such as `apps/desktop/src/pages/workbench/ui/explorer/explorer-section.tsx`.\
+   A section takes only the values and the actions of its view, and opens tabs through `TabOpener` in `apps/desktop/src/pages/workbench/ui/editor-area/tab-opener.ts`, with no access to dockview.
+8. `paletteSource` and `statusItems` in `apps/desktop/src/pages/workbench/model/` make the lists of the command palette and the items of the status bar from the facts of the page.\
+   The status bar draws the icon that each item names.\
+   `apps/desktop/tests/palette-source.test.ts` and `apps/desktop/tests/status-items.test.ts` check them with no window.
+9. `WorkbenchLayout` in `apps/desktop/src/pages/workbench/ui/workbench-layout.tsx` is the window shell, which places the activity bar, the side bar or its drawer, the title bar, the editor area, and the status bar.\
+   `WorkbenchProviders` in `apps/desktop/src/pages/workbench/ui/workbench-providers.tsx` gives the contexts of rule 3 and the other contexts of the panels.
 
 ## Workspaces view
 
