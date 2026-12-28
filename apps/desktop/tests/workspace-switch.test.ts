@@ -70,6 +70,7 @@ function windowOf(
   const switcher = new WorkspaceSwitch({
     resume: async () => undefined,
     continued: () => {},
+    sessionProblem: () => {},
     open: async (project) => {
       calls.push(`open ${project}`)
       return undefined
@@ -324,6 +325,7 @@ describe('the progress of a switch of the workspace of a window', () => {
     const switcher = new WorkspaceSwitch({
       resume: async () => undefined,
       continued: () => {},
+      sessionProblem: () => {},
       open: async () => {
         await gate.promise
         return undefined

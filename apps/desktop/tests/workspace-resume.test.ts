@@ -60,6 +60,7 @@ function setup(extra: Partial<SwitchSteps> = {}, engine: string | null = null) {
   const continued = vi.fn()
   const switcher = new WorkspaceSwitch({
     resume: resumeOn(cache),
+    sessionProblem: () => {},
     claim,
     show,
     watch,
@@ -193,6 +194,31 @@ it.each(['unavailable', 'tooLarge'])(
       expect(continued).toHaveBeenCalledWith('canonical', ['prior']),
     )
     expect(show).toHaveBeenCalledOnce()
+  },
+)
+
+it.each(['switch', 'reconnect'])(
+  'ignores a late session list failure after a %s',
+  async (change) => {
+    const sessionProblem = vi.fn()
+    const { switcher } = setup({ sessionProblem })
+    let reject!: (reason: unknown) => void
+    const pending = new Promise<never>((_, fail) => {
+      reject = fail
+    })
+    invoke
+      .mockResolvedValueOnce({
+        opened,
+        sessions: { error: { code: 'unavailable', message: 'Late' } },
+      })
+      .mockReturnValueOnce(pending)
+    await switcher.resume(last, switcher.next())
+    if (change === 'switch') switcher.next()
+    else greeting.restored()
+    sessionProblem.mockClear()
+    reject({ code: 'unavailable', message: 'Disconnected' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sessionProblem).not.toHaveBeenCalled()
   },
 )
 

@@ -43,9 +43,15 @@ export type ResumePort = (
   current: () => boolean,
 ) => Promise<Visit | undefined>
 
+export interface SessionProblem {
+  error: unknown
+  retry: () => void
+}
+
 /** What a switch needs from the engine, the app core and the page. */
 export interface SwitchSteps {
   resume: ResumePort
+  sessionProblem: (problem: SessionProblem | undefined) => void
   /** A late session list can add owners without replaying the saved tabs. */
   continued: (key: string, from: string[]) => void
   /** Opens a project of the workspace, or gives none when it does not open. */
@@ -160,6 +166,7 @@ export class WorkspaceSwitch {
    */
   next(name?: string): number {
     const request = ++this.generation
+    this.steps.sessionProblem(undefined)
     if (name === undefined) {
       this.switching = undefined
       this.timed = undefined
@@ -215,7 +222,7 @@ export class WorkspaceSwitch {
       const { workspace, retrySessions } = visit
       if (!workspace) {
         visit.install()
-        if (retrySessions) void retrySessions().catch(() => {})
+        if (retrySessions) this.recoverSessions(retrySessions, request)
         return true
       }
       return await this.show(workspace, false, request, undefined, visit)
@@ -301,12 +308,7 @@ export class WorkspaceSwitch {
       this.end(request)
       this.follow(workspace)
       if (visit?.retrySessions)
-        void this.recoverSessions(
-          visit.retrySessions,
-          request,
-          key,
-          opened.state,
-        ).catch(() => {})
+        this.recoverSessions(visit.retrySessions, request, key, opened.state)
       // Then it lets go of the workspaces that it no longer shows.
       if (kept.length > from.length)
         await this.inOrder(() => this.take(key, from))
@@ -319,14 +321,34 @@ export class WorkspaceSwitch {
     }
   }
 
-  private async recoverSessions(
-    retry: NonNullable<Visit['retrySessions']>,
+  /** Welcome and an opened workspace both retry only the missing list. */
+  private recoverSessions(
+    read: NonNullable<Visit['retrySessions']>,
     request: number,
-    key: string,
-    state: WorkspaceTabs | undefined,
+    key?: string,
+    state?: WorkspaceTabs,
   ) {
-    const sessions = await retry()
-    if (!sessions || !this.isCurrent(request)) return
+    const retry = () => {
+      if (!this.isCurrent(request)) return
+      this.steps.sessionProblem(undefined)
+      void this.restoreSessions(read, request, key, state).catch(
+        (error: unknown) => {
+          if (this.isCurrent(request))
+            this.steps.sessionProblem({ error, retry })
+        },
+      )
+    }
+    retry()
+  }
+
+  private async restoreSessions(
+    read: NonNullable<Visit['retrySessions']>,
+    request: number,
+    key?: string,
+    state?: WorkspaceTabs,
+  ) {
+    const sessions = await read()
+    if (!sessions || key === undefined || !this.isCurrent(request)) return
     const wanted = continuedKeys(state, sessions, key)
     if (!wanted.length) return
     await this.inOrder(async () => {

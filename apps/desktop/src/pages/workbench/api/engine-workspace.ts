@@ -1,5 +1,5 @@
 import { editWorkspace, ProfileConflict } from './workspace-edit'
-import { workspaceWatch } from './engine-stream'
+import { greeting, workspaceWatch } from './engine-stream'
 import { resumeOn } from './engine-resume'
 import { projectQuery } from './engine-explorer'
 import { workspaceChanges } from './engine-workspaces'
@@ -13,7 +13,7 @@ import {
 } from '../model/switch-progress'
 import type { WorkspaceJournal } from '../model/workspace-journal'
 import type { RunSwitch } from '../model/workspace-list'
-import { WorkspaceSwitch } from '../model/workspace-switch'
+import { WorkspaceSwitch, type SessionProblem } from '../model/workspace-switch'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
 import {
   absoluteParent,
@@ -167,6 +167,8 @@ export function useEngineWorkspace(
   const [starting, setStarting] = useState(tauri)
   /** The switch that runs for `PROGRESS_DELAY` or more. */
   const [switching, setSwitching] = useState<Switching>()
+  const [sessionProblem, setSessionProblem] = useState<SessionProblem>()
+  useEffect(() => greeting.subscribe(() => setSessionProblem(undefined)), [])
   const [openError, setOpenError] = useState<OpenError>()
   /** The failure of the reopen of the last workspace at start. */
   const [reopenError, setReopenError] = useState<string>()
@@ -177,6 +179,7 @@ export function useEngineWorkspace(
     () =>
       new WorkspaceSwitch({
         resume: resumeOn(queryClient),
+        sessionProblem: setSessionProblem,
         continued: (key, from) =>
           setCurrent((last) =>
             last?.workspace.key === key ? { ...last, from } : last,
@@ -423,6 +426,11 @@ export function useEngineWorkspace(
   )
 
   function syncProblem() {
+    if (sessionProblem)
+      return {
+        message: `Could not restore terminal sessions. ${errorText(sessionProblem.error)}`,
+        retry: sessionProblem.retry,
+      }
     if (legacy)
       return { message: legacyWorkspaceMessage, tone: 'info' as const }
     if (current?.failure)

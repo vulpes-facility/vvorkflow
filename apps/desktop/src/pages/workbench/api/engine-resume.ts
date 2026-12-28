@@ -111,10 +111,14 @@ export function resumeOn(cache: QueryClient): ResumePort {
         close: read.close,
         retrySessions: retry
           ? async () => {
+              if (!active()) return
               const later = sessionList.capture()
               try {
                 const live = await listSessions()
                 if (active()) return later.commit(live)
+              } catch (error) {
+                // A reconnect probes with a fresh list and owns its own notice.
+                if (active() && later.current()) throw error
               } finally {
                 later.close()
               }

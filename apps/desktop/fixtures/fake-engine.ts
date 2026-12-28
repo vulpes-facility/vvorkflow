@@ -190,7 +190,8 @@ export class FakeEngine {
         const target = params.target as
           { kind: 'last' } | { kind: 'path'; path: string }
         const key = target.kind === 'last' ? this.recent[0] : target.path
-        const sessions = { value: [...this.sessions] }
+        const error = this.refusals.get('session.list')
+        const sessions = error ? { error } : { value: [...this.sessions] }
         if (!key) return { opened: null, sessions }
         this.visit(key)
         const workspace = this.workspace(key)

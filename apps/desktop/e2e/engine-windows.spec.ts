@@ -173,6 +173,55 @@ test('a workspace file keeps the terminals of its saved tabs in its window', asy
   await expect(terminalTab(second, 'Kept')).toHaveCount(0)
 })
 
+for (const destination of ['Welcome', 'workspace']) {
+  test(`Retry on ${destination} restores sessions without reopening a workspace`, async ({
+    context,
+  }) => {
+    const welcome = destination === 'Welcome'
+    const engine = new FakeEngine([api], welcome ? [] : [file])
+    engine.startup.set('main', [])
+    engine.files.set(file, { projects: [api], settings: {}, version: 1 })
+    engine.states.set(file, {
+      groups: [{ tabs: [{ kind: 'terminal', sessionId: 'session-kept' }] }],
+    })
+    engine.sessions.push({
+      id: 'session-kept',
+      title: 'Kept',
+      folder: api,
+      columns: 80,
+      rows: 24,
+      workspace: welcome ? undefined : api,
+    })
+    engine.refusals.set('session.list', {
+      code: 'unavailable',
+      message: 'The earlier engine did not answer.',
+    })
+    const page = await openWindow(context, engine, 'main')
+    const notice = page.locator('[data-slot="status-notice"]')
+    await expect(notice).toContainText(
+      'Could not restore terminal sessions. The earlier engine did not answer.',
+    )
+    engine.refusals.delete('session.list')
+    await notice.getByRole('button', { name: 'Retry' }).click()
+    await expect(notice).not.toContainText(
+      'Could not restore terminal sessions.',
+    )
+    if (welcome)
+      await expect(
+        page.getByRole('region', { name: 'Terminals' }),
+      ).toContainText('Kept')
+    else {
+      await expect(terminalTab(page, 'Kept')).toBeVisible()
+      expect(engine.owners.get('main')).toContain(api)
+    }
+    expect(
+      engine.answered.filter(
+        (method) => method === 'workspace.resume' || method === 'session.list',
+      ),
+    ).toEqual(['workspace.resume', 'session.list', 'session.list'])
+  })
+}
+
 test('a terminal of a window with no workspace stays in that window', async ({
   context,
 }) => {
