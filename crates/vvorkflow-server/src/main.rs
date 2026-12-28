@@ -127,6 +127,21 @@ fn run(_failure: &mut ExitCode) -> Result<(), String> {
 
 /// Both launch paths use the hidden list of the same projects root.
 fn local_engine(root: &std::path::Path) -> Result<Arc<Engine>, String> {
+    // A burst of PTYs starts three threads per shell. A separate glibc
+    // arena per worker can retain hundreds of MiB after the workers exit.
+    // Apply this to the engine process only, before starting its threads.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none()
+        && !std::env::var("GLIBC_TUNABLES").is_ok_and(|list| {
+            list.split(':')
+                .any(|v| v.starts_with("glibc.malloc.arena_max="))
+        })
+    {
+        // SAFETY: mallopt takes an integer option and value, no pointers.
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, 8);
+        }
+    }
     let engine = Engine::new(root).map_err(|error| error.message)?;
     engine.set_hidden_workspaces(HiddenStore::of_engine(engine.canonical_projects_root()));
     Ok(Arc::new(engine))
