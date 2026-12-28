@@ -1,9 +1,15 @@
 import { useContext, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { gitSource, GitState, GitAction } from '@/shared/api'
-import { ChangesContext } from './changes'
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  EngineRequestError,
+  type gitSource,
+  type GitState,
+  type GitAction,
+} from '@/shared/api'
+import { ChangesContext, type ChangeSource } from './changes'
 import { PanelNoticesContext } from './notices'
-import { errorText } from '@/shared/lib'
+import { engineKeys } from './query-keys'
+import { errorText, useActiveEngine } from '@/shared/lib'
 
 export type GitSource = typeof gitSource
 export interface GitCommand {
@@ -39,6 +45,127 @@ export function useGitProblem() {
   return [problem, report] as const
 }
 
+/** The git state of the worktree `tree`, after its watch. */
+export const gitStateQuery = (
+  engine: string,
+  source: GitSource,
+  changes: ChangeSource | undefined,
+  tree: string,
+) =>
+  queryOptions({
+    queryKey: engineKeys.gitState(engine, tree),
+    queryFn: async () => {
+      await changes?.watch(tree)
+      return source.state(tree)
+    },
+    retry: false,
+  })
+
+/** The commits of `tree` from `head` that `filter` chooses. */
+export const historyQuery = (
+  engine: string,
+  source: GitSource,
+  tree: string,
+  head: string,
+  filter: NonNullable<Parameters<GitSource['history']>[1]>,
+) =>
+  queryOptions({
+    queryKey: engineKeys.history(engine, tree, head, filter),
+    queryFn: () => source.history(tree, filter),
+    retry: false,
+    staleTime: Infinity,
+  })
+
+/** The files that a commit changed, from its first parent or from `compare`. */
+export const commitFilesQuery = (
+  engine: string,
+  source: GitSource,
+  tree: string,
+  commit: string,
+  compare: string | undefined,
+) =>
+  queryOptions({
+    queryKey: engineKeys.commitFiles(engine, tree, commit, compare),
+    queryFn: () => source.commitFiles(tree, commit, compare),
+    retry: false,
+    staleTime: Infinity,
+  })
+
+/** The patch of a file in the working tree, or in the index with `staged`. */
+export const patchQuery = (
+  engine: string,
+  source: GitSource,
+  tree: string,
+  path: string,
+  staged: boolean,
+) =>
+  queryOptions({
+    queryKey: engineKeys.patch(engine, tree, path, staged),
+    queryFn: () => source.patch(tree, path, staged),
+    retry: false,
+    gcTime: 0,
+  })
+
+/**
+ * The two sides of the review of a file for `comparison`: `working` for
+ * the index and the working tree, `staged` for `HEAD` and the index, two
+ * commits as `a..b`, or one commit and its first parent. A review of the
+ * working tree or of the index reads again after a change, and shows the
+ * patch when a side is not text, is too large, or has the same text.
+ */
+export function reviewQuery(
+  engine: string,
+  source: GitSource,
+  changes: ChangeSource | undefined,
+  tree: string,
+  path: string,
+  comparison: string,
+) {
+  const pair = comparison.split('..')
+  const working = comparison === 'working'
+  const staged = comparison === 'staged'
+  const live = working || staged
+  const refs = working
+    ? ['index', 'disk']
+    : staged
+      ? ['HEAD', 'index']
+      : pair.length === 2
+        ? pair
+        : [comparison + '^', comparison]
+  return queryOptions({
+    queryKey: live
+      ? engineKeys.review(engine, tree, path, comparison)
+      : engineKeys.commitReview(engine, tree, path, comparison),
+    retry: false,
+    gcTime: 0,
+    queryFn: async () => {
+      if (live) await changes?.watch(tree)
+      const sides = await Promise.all(
+        refs.map((ref) => source.snapshot(tree, path, ref)),
+      ).catch(async (reason: unknown) => {
+        if (
+          live &&
+          reason instanceof EngineRequestError &&
+          (reason.code === 'notText' || reason.code === 'tooLarge')
+        ) {
+          const { patch } = await source.patch(tree, path, staged)
+          if (patch) return { patch }
+        }
+        throw reason
+      })
+      if ('patch' in sides) return sides
+      const [before, after] = sides
+      if (!before && !after)
+        throw new Error('This file is absent from both revisions.')
+      if (live && before?.text === after?.text) {
+        const { patch } = await source.patch(tree, path, staged)
+        if (patch) return { patch }
+      }
+      return { before, after }
+    },
+  })
+}
+
 export function useSourceControl(
   source: GitSource,
   tree: string,
@@ -46,14 +173,8 @@ export function useSourceControl(
 ) {
   const changes = useContext(ChangesContext)
   const client = useQueryClient()
-  const git = useQuery({
-    queryKey: ['git', tree, 'state'],
-    queryFn: async () => {
-      await changes?.watch(tree)
-      return source.state(tree)
-    },
-    retry: false,
-  })
+  const engine = useActiveEngine()
+  const git = useQuery(gitStateQuery(engine, source, changes, tree))
   const [problem, setProblem] = useGitProblem()
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
@@ -77,7 +198,9 @@ export function useSourceControl(
         },
       )
       .finally(async () => {
-        await client.invalidateQueries({ queryKey: ['git', tree] })
+        await client.invalidateQueries({
+          queryKey: engineKeys.git(engine, tree),
+        })
         pending.current = false
         setBusy(false)
       })

@@ -3,9 +3,11 @@ import type { DockviewPanelApi } from 'dockview-react'
 import { useQuery } from '@tanstack/react-query'
 import { FileX, FileText } from 'lucide-react'
 import { Button, EmptyState } from '@/shared/ui'
+import { useActiveEngine } from '@/shared/lib'
 import { isOffice } from '../../model/documents'
-import { ChangesContext, readsAgain } from '../../model/changes'
-import type { FileSource } from '../../model/files'
+import { ChangesContext } from '../../model/changes'
+import { documentQuery, type FileSource } from '../../model/files'
+import { engineKeys, readsAgain } from '../../model/query-keys'
 import type { ViewerSnapshot } from '../../model/workspace-tabs'
 
 const Reader = lazy(() => import('./pdf-reader'))
@@ -33,28 +35,21 @@ export function DocumentFile({
   }, [panel])
   const office = isOffice(path)
   const changes = useContext(ChangesContext)
+  const engine = useActiveEngine()
   const [changed, setChanged] = useState(false)
+  const { id } = source
   useEffect(() => {
-    if (office)
-      return changes?.subscribe((change) => {
-        if (readsAgain(change, ['document', source.id, worktree, path]))
-          setChanged(true)
-      })
-  }, [office, changes, source.id, worktree, path])
+    if (!office) return
+    const key = engineKeys.document(engine, id, worktree, path)
+    return changes?.subscribe((change) => {
+      if (readsAgain(engine, change, key)) setChanged(true)
+    })
+  }, [office, changes, engine, id, worktree, path])
 
   // Workspace restore and watch events must never launch an external app.
   const document = useQuery({
-    queryKey: ['document', source.id, worktree, path],
-    queryFn: async () => {
-      if (!source.document)
-        throw new Error('Document previews are unavailable.')
-      await changes?.watch(worktree)
-      return source.document(worktree, path)
-    },
+    ...documentQuery(engine, source, changes, worktree, path),
     enabled: visible && !office,
-    retry: false,
-    gcTime: 0,
-    staleTime: Infinity,
   })
   if (!visible) return null
   const waiting = (

@@ -4,7 +4,7 @@ import type {
   SharingState,
   WorkspaceSection,
 } from '@/shared/api'
-import { errorText } from '@/shared/lib'
+import { createEmitter, errorText } from '@/shared/lib'
 import type { WorkspaceGroup } from './workspace-list'
 
 type Id = string | null
@@ -50,7 +50,7 @@ export function sharingDisplay(
 /** One per page. The validated bootstrap supplies display values only.
  * Only a read dispatched for an open surface can resolve an action. */
 export class WorkspaceDisplay {
-  private readonly listeners = new Set<() => void>()
+  private readonly listeners = createEmitter()
   private readonly answers = new Map<Id, Promise<WorkspaceGroup>>()
   readonly position = { scroll: 0, active: new Map<Id, string>() }
   private readonly pending = new Set<Id>()
@@ -87,16 +87,11 @@ export class WorkspaceDisplay {
     }
   }
 
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
+  subscribe = this.listeners.subscribe
   snapshot = () => this.rows
   private changed() {
     this.rows = new Map(this.rows)
-    for (const listener of this.listeners) listener()
+    this.listeners.emit()
   }
 
   close() {

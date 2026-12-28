@@ -13,7 +13,12 @@ import {
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { FileDiff, GitCommitHorizontal } from 'lucide-react'
-import type { GitSource } from '../../model/source-control'
+import {
+  commitFilesQuery,
+  historyQuery,
+  type GitSource,
+} from '../../model/source-control'
+import { useActiveEngine } from '@/shared/lib'
 import { SideBarSection } from '../side-bar/side-bar-section'
 
 type Commit = Awaited<ReturnType<GitSource['history']>>[number]
@@ -43,11 +48,8 @@ export function History({ source, tree, head, open, note, file }: Props) {
       ? { path: file }
       : { graph }
   const history = useQuery({
-    queryKey: ['git', tree, 'history', head, filter],
+    ...historyQuery(useActiveEngine(), source, tree, head, filter),
     enabled: expanded && !!head,
-    retry: false,
-    staleTime: Infinity,
-    queryFn: () => source.history(tree, filter),
   })
   const rows = lanes(history.data ?? [])
   return (
@@ -193,12 +195,9 @@ function CommitRow({
  */
 function CommitDetails({ item, base, pick, source, tree, open }: CommitProps) {
   const compare = base && base !== item.commit ? base : undefined
-  const files = useQuery({
-    queryKey: ['commit-files', tree, item.commit, compare],
-    retry: false,
-    staleTime: Infinity,
-    queryFn: () => source.commitFiles(tree, item.commit, compare),
-  })
+  const files = useQuery(
+    commitFilesQuery(useActiveEngine(), source, tree, item.commit, compare),
+  )
   const short = (commit: string) => commit.slice(0, 8)
   const from = compare ?? item.parents[0]
   return (

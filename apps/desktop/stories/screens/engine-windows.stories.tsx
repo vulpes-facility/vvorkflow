@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { seedDesktop } from '../../src/app/bootstrap'
-import { readBootstrap } from '../../src/shared/api'
+import { baseStatus, readBootstrap } from '../../src/shared/api'
 import { Workbench, useLayout } from '../../src/pages/workbench'
 import { FakeEngine, fakeRoot } from '../../fixtures/fake-engine'
 
@@ -34,6 +34,7 @@ const meta = {
       cache,
       document.createElement('div'),
       readBootstrap,
+      baseStatus,
       useLayout,
     )
   },

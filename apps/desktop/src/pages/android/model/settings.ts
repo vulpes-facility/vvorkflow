@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { ColorTheme } from '@/shared/lib'
+import { createStore, type ColorTheme } from '@/shared/lib'
 
 /** Only preferences of this phone. Zoom counts one-pixel steps from the theme. */
 export interface AndroidSettings {
@@ -36,32 +36,24 @@ export interface AndroidSettingsStorage {
 }
 
 export function createAndroidSettingsStore(storage: AndroidSettingsStorage) {
-  let current = fields.catch(defaults).parse(storage.read())
-  const listeners = new Set<() => void>()
-
-  function publish(settings: AndroidSettings) {
-    current = settings
-    for (const listener of listeners) listener()
-  }
+  const settings = createStore<Readonly<AndroidSettings>>(
+    fields.catch(defaults).parse(storage.read()),
+  )
 
   return {
-    snapshot: (): Readonly<AndroidSettings> => current,
-    subscribe(listener: () => void) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
+    snapshot: settings.get,
+    subscribe: settings.subscribe,
     update(patch: Partial<AndroidSettings>) {
+      const current = settings.get()
       const keys = Object.keys(patch) as (keyof AndroidSettings)[]
       if (keys.every((key) => patch[key] === current[key])) return
       const next = { ...current, ...patch }
       storage.write(next, current)
-      publish(next)
+      settings.set(next)
     },
     reset() {
       storage.clear()
-      publish(defaults)
+      settings.set(defaults)
     },
   }
 }

@@ -13,10 +13,15 @@ import {
   removalMessage,
   sameDefinition,
   workspaceFailure,
-  listProjects,
-  listRecentWorkspaces,
 } from '@/shared/api'
-import { cn, displayPath } from '@/shared/lib'
+import {
+  ActiveEngine,
+  cn,
+  displayPath,
+  engineScope,
+  useActiveEngine,
+} from '@/shared/lib'
+import { projectsQuery, recentQuery } from '../api/queries'
 import { disconnect, resume, type Connection } from '../api/computers'
 import { checkRelease, openReleasePage } from '../api/release'
 import { loadProjects, openProjects, type Opened } from '../api/workspace'
@@ -43,15 +48,19 @@ export function AndroidApp() {
       {/* Keep the connection, its watches and the current screen while Settings is open. */}
       <div className="h-full min-h-0" hidden={!!opener} inert={!!opener}>
         {connection ? (
-          <Connected
-            connection={connection}
-            openSettings={setOpener}
-            leave={(refused) => {
-              cache.removeQueries({ queryKey: ['pc'] })
-              setRefusal(refused)
-              setConnection(undefined)
-            }}
-          />
+          <ActiveEngine value={connection.computer.id}>
+            <Connected
+              connection={connection}
+              openSettings={setOpener}
+              leave={(refused) => {
+                cache.removeQueries({
+                  queryKey: engineScope(connection.computer.id),
+                })
+                setRefusal(refused)
+                setConnection(undefined)
+              }}
+            />
+          </ActiveEngine>
         ) : (
           <Computers
             opened={setConnection}
@@ -133,7 +142,10 @@ function Connected({
   useEffect(
     () =>
       connection.link.onRestored(
-        () => void cache.invalidateQueries({ queryKey: ['pc'] }),
+        () =>
+          void cache.invalidateQueries({
+            queryKey: engineScope(connection.computer.id),
+          }),
       ),
     [cache, connection],
   )
@@ -250,14 +262,9 @@ function Projects({
   open: (data: Opened) => void
   leave: () => void
 }) {
-  const projects = useQuery({
-    queryKey: ['pc', 'projects'],
-    queryFn: listProjects,
-  })
-  const recent = useQuery({
-    queryKey: ['pc', 'recent'],
-    queryFn: listRecentWorkspaces,
-  })
+  const engine = useActiveEngine()
+  const projects = useQuery(projectsQuery(engine))
+  const recent = useQuery(recentQuery(engine))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   const pc = connection.computer

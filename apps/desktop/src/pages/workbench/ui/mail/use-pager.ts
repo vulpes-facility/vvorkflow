@@ -1,13 +1,15 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useEffect, useState, useMemo } from 'react'
 import { errorText } from '@/shared/lib'
 import {
+  pagerQuery,
   pagerRooms,
   pagerAgents,
-  type PagerRead,
   type PagerState,
   type MailSource,
   type MailHistoryTarget,
 } from '../../model/mail'
+import { engineKeys } from '../../model/query-keys'
 
 export const PagerContext = createContext<PagerState | undefined>(undefined)
 
@@ -26,64 +28,27 @@ export function usePager(
   const enabled = !!workspace && (navigation || visible)
   const [target, select] = useState<MailHistoryTarget>()
   const [filter, setFilter] = useState('')
-  const [read, setRead] = useState<PagerRead>()
-  const [problem, report] = useState('')
-  const [retry, refresh] = useState(0)
-  // Each read of the live state reads the shown records again.
-  const [revision, setRevision] = useState(0)
 
   if (scope !== previous) {
     setPrevious(scope)
-    setRead(undefined)
-    report('')
     select(undefined)
     setFilter('')
   }
+  const client = useQueryClient()
+  const live = useQuery({ ...pagerQuery(engine, workspace, source), enabled })
   useEffect(() => {
-    if (!enabled || !source) return
-    const mail = source
-    let closed = false
-    let reading = false
-    let dirty = false
-    // A change may arrive before a slow first response. Read once more
-    // after it resolves instead of racing two snapshots.
-    async function load() {
-      if (reading) {
-        dirty = true
-        return
-      }
-      reading = true
-      do {
-        dirty = false
-        try {
-          const [snapshot, index] = await Promise.all([
-            mail.read(),
-            mail.history({}).then(
-              (index) => ({ index, unavailable: '' }),
-              (error: unknown) => ({
-                index: undefined,
-                unavailable: errorText(error),
-              }),
-            ),
-          ])
-          if (!closed) {
-            setRead({ snapshot, ...index })
-            setRevision((value) => value + 1)
-            report('')
-          }
-        } catch (error) {
-          if (!closed) report(errorText(error))
-        }
-      } while (dirty && !closed)
-      reading = false
-    }
-    const stop = source.subscribe(() => void load())
-    void load()
-    return () => {
-      closed = true
-      stop()
-    }
-  }, [source, scope, enabled, retry])
+    if (enabled)
+      return source?.subscribe(
+        () =>
+          void client.invalidateQueries({
+            queryKey: engineKeys.pager(engine, workspace),
+          }),
+      )
+  }, [client, source, engine, workspace, enabled])
+  const read = live.data
+  const problem = live.error ? errorText(live.error) : ''
+  // Each read of the live state reads the shown records again.
+  const revision = live.dataUpdatedAt
 
   const rooms = useMemo(
     () => (read ? pagerRooms(read.snapshot, read.index) : []),
@@ -111,7 +76,7 @@ export function usePager(
     current: read?.snapshot.machine || engineName,
     read,
     problem,
-    retry: () => refresh(retry + 1),
+    retry: () => void live.refetch(),
     revision,
     rooms,
     agents,

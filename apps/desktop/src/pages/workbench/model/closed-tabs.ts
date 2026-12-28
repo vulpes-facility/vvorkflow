@@ -1,5 +1,6 @@
 import type { EditorSnapshot, TabParams, WorkspaceTab } from './workspace-tabs'
 import { tabOf } from './workspace-tabs'
+import { createEmitter } from '@/shared/lib'
 
 /** The most closed tabs that the history keeps. */
 const LIMIT = 20
@@ -47,7 +48,7 @@ export function closedTab(
 export class ClosedTabHistory {
   private entries: ClosedTab[] = []
   private key?: string
-  private readonly listeners = new Set<() => void>()
+  private readonly changed = createEmitter()
 
   /** Starts the history of the workspace `key`, when it is new. */
   use(key: string | undefined) {
@@ -100,15 +101,10 @@ export class ClosedTabHistory {
   /** The number of closed tabs, for `useSyncExternalStore`. */
   size = () => this.entries.length
 
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
+  subscribe = this.changed.subscribe
 
   private set(entries: ClosedTab[]) {
     this.entries = entries
-    for (const listener of this.listeners) listener()
+    this.changed.emit()
   }
 }

@@ -14,9 +14,9 @@ import {
   useMemo,
   useState,
 } from 'react'
-import { useSettledValue } from '@/shared/lib'
+import { useActiveEngine, useSettledValue } from '@/shared/lib'
 import { EmptyState } from '@/shared/ui'
-import type { TabFile } from '../../model/files'
+import { fileQuery, mediaQuery, type TabFile } from '../../model/files'
 import { mediaKind } from '../../model/media'
 import { useViewer } from './use-viewer'
 
@@ -62,14 +62,11 @@ export function MarkdownFile({
   onOpenLink,
 }: MarkdownFileProps) {
   const { remember } = useViewer(panel, initial)
+  const engine = useActiveEngine()
   const file = useQuery({
-    queryKey: ['file', ...tabFile.key],
+    ...fileQuery(engine, tabFile),
     // An editor in the same panel already watches and reads this query.
     enabled: !inPlace,
-    queryFn: async () => {
-      await tabFile.watch?.()
-      return tabFile.read()
-    },
   })
   const [remoteImages, setRemoteImages] = useState(false)
   const { documents } = useContext(TabActions)
@@ -95,14 +92,7 @@ export function MarkdownFile({
     return [...new Set(paths)].filter((image) => mediaKind(image) === 'image')
   }, [markdown, path, near])
   const urls = useQueries({
-    queries: images.map((image) => {
-      const other = near!(image)
-      return {
-        queryKey: ['media', ...other.key],
-        queryFn: () => other.mediaUrl!(),
-        enabled: other.mediaUrl !== undefined,
-      }
-    }),
+    queries: images.map((image) => mediaQuery(engine, near!(image))),
   })
   const found = urls.map((url) => url.data ?? '').join('\n')
   const resolved = useMemo(() => {

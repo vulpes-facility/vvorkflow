@@ -1,4 +1,10 @@
-import { engineDisplay, localInventory } from '@/shared/api'
+import {
+  engineDisplay,
+  localInventory,
+  settingsKey,
+  settingsQuery,
+} from '@/shared/api'
+import { engineKeys } from '../../model/query-keys'
 import type { Home, PluginNotices } from '../../model/plugin-notices'
 import type { UsageSource } from '../../model/agent-usage'
 import type { TerminalStart } from '../../model/harnesses'
@@ -14,18 +20,19 @@ import { SharingSettings } from '../engines/sharing-settings'
 import type { EngineSource } from '../../model/engines'
 import { Button, SettingsSwitch } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
-import type { Platform } from '@/shared/lib'
+import { useActiveEngine, type Platform } from '@/shared/lib'
 import { LanguageSettings } from './languages'
 import { HotkeySettings } from './hotkey-settings'
 import { HarnessSettings } from './harness-settings'
 import { LaunchSettings } from './launch-settings'
 import type { LaunchSource } from '../../model/agent-launches'
 import {
+  agentProgramsQuery,
   harnessKey,
   harnessNames,
   type HarnessSource,
 } from '../../model/harnesses'
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
   DEFAULT_SETTINGS,
@@ -139,16 +146,15 @@ export function SettingsView({
   layers?: SettingsLayer[]
 }) {
   const queryClient = useQueryClient()
-  const read = useQuery({ queryKey: ['settings'], queryFn: source.read }).data
+  const engine = useActiveEngine()
+  const read = useQuery(settingsQuery(source.read)).data
   // The controls show a change at once: the cache tells its readers a moment
   // later, and a control would show the old value in between.
   const [changed, setChanged] = useState<Settings>()
   const settings: Settings = changed ?? read ?? DEFAULT_SETTINGS
-  const programs = useQuery({
-    queryKey: ['agent-programs', harnesses?.engine],
-    queryFn: harnesses?.list ?? skipToken,
-    retry: false,
-  })
+  const programs = useQuery(
+    agentProgramsQuery(harnesses?.engine ?? engine, harnesses?.list),
+  )
   const detected =
     programs.data ?? localInventory(queryClient, harnesses?.engine).programs
   function harness(command: string) {
@@ -185,7 +191,7 @@ export function SettingsView({
             else delete agentCommands[key]
             if (!(await change({ ...settings, agentCommands }))) return false
             queryClient.removeQueries({
-              queryKey: ['agent-usage', engine, command],
+              queryKey: engineKeys.agentUsageOf(engine, command),
             })
             return true
           }}
@@ -250,7 +256,7 @@ export function SettingsView({
   )
   const shownDefault =
     defaultProfile ??
-    (!queryClient.getQueryData(['terminal-profiles'])
+    (!queryClient.getQueryData(engineKeys.terminalProfiles(engine))
       ? engineDisplay(queryClient).profiles?.find((profile) => profile.default)
           ?.name
       : undefined)
@@ -259,12 +265,12 @@ export function SettingsView({
   const change = async (next: Settings) => {
     setProblem(undefined)
     setChanged(next)
-    queryClient.setQueryData(['settings'], next)
+    queryClient.setQueryData(settingsKey, next)
     // Only what changed goes to the app core, which keeps the other
     // settings as they are now, also the ones of another window.
     const save = async () => {
       queryClient.setQueryData(
-        ['settings'],
+        settingsKey,
         await source.write(settingsPatch(settings, next)),
       )
       setChanged(undefined)
@@ -272,14 +278,16 @@ export function SettingsView({
         next.worktreeRoot !== settings.worktreeRoot ||
         next.approvedWorktrees !== settings.approvedWorktrees
       ) {
-        await queryClient.invalidateQueries({ queryKey: ['engine', 'open'] })
+        await queryClient.invalidateQueries({
+          queryKey: engineKeys.opened(engine),
+        })
       }
       return true
     }
     return save().catch(async (thrown: unknown) => {
       setProblem(errorText(thrown))
       setChanged(undefined)
-      await queryClient.invalidateQueries({ queryKey: ['settings'] })
+      await queryClient.invalidateQueries({ queryKey: settingsKey })
       return false
     })
   }

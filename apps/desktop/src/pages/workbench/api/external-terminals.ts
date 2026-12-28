@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import {
   isTauri,
@@ -6,6 +6,13 @@ import {
   openExternalTerminal,
 } from '@/shared/api'
 import type { TerminalFolder } from './engine-terminals'
+import { baseKeys } from '../model/query-keys'
+
+/** The terminal apps of the computer, which the app core reads from the system. */
+const externalTerminalsQuery = queryOptions({
+  queryKey: baseKeys.externalTerminals,
+  queryFn: listExternalTerminals,
+})
 
 /**
  * The terminal apps of the computer, which the app core reads from the
@@ -16,11 +23,7 @@ import type { TerminalFolder } from './engine-terminals'
  */
 export function useExternalTerminals(folder: TerminalFolder) {
   const available = isTauri()
-  const apps = useQuery({
-    queryKey: ['external-terminals'],
-    queryFn: listExternalTerminals,
-    enabled: available,
-  }).data
+  const apps = useQuery({ ...externalTerminalsQuery, enabled: available }).data
   const open = useCallback(
     (named?: string, path?: string) =>
       void (async () => {

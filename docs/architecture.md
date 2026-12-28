@@ -65,8 +65,8 @@ Search, source control, file navigation, editor navigation and Git review.\
 
 ### [Workbench](architecture/workbench.md)
 
-Commands, input, menus, the palette, Agents, Pager, Settings and the browser.\
-[Commands and input](architecture/workbench.md#commands-and-input), [Command palette](architecture/workbench.md#command-palette), [Menus](architecture/workbench.md#menus), [Agents](architecture/workbench.md#agents), [Pager view](architecture/workbench.md#pager-view), [Settings](architecture/workbench.md#settings), [External terminal](architecture/workbench.md#external-terminal), [Browser panel](architecture/workbench.md#browser-panel).
+Commands, input, menus, the palette, Agents, Pager, Settings, the browser, and the query keys and stores of the web UI.\
+[Query keys](architecture/workbench.md#query-keys), [Commands and input](architecture/workbench.md#commands-and-input), [Command palette](architecture/workbench.md#command-palette), [Menus](architecture/workbench.md#menus), [Agents](architecture/workbench.md#agents), [Pager view](architecture/workbench.md#pager-view), [Settings](architecture/workbench.md#settings), [External terminal](architecture/workbench.md#external-terminal), [Browser panel](architecture/workbench.md#browser-panel).
 
 ### [Resource and security rules](architecture/limits.md)
 

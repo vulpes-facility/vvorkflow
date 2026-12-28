@@ -1,4 +1,5 @@
 import { createContext } from 'react'
+import { createEmitter } from '@/shared/lib'
 
 export type NoticeSource =
   'Agent' | 'Engine' | 'Files' | 'Git' | 'Terminal' | 'Window' | 'Workspace'
@@ -65,21 +66,18 @@ export class NoticeHistory {
   // Two tabs can report the same text. Link each live notice to its own
   // entry without keeping the notice or its tab alive.
   private readonly ids = new WeakMap<NoticeText, number>()
-  private readonly listeners = new Set<() => void>()
+  private readonly changed = createEmitter()
 
   read = () => this.entries
 
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
+  subscribe = this.changed.subscribe
 
   private record(notice: NoticeText) {
     const { source, message, tone } = notice
     const entry = { source, message, tone, id: ++this.id, time: Date.now() }
     this.ids.set(notice, entry.id)
     this.entries = [entry, ...this.entries.slice(0, 99)]
-    for (const listener of this.listeners) listener()
+    this.changed.emit()
     return entry
   }
 
@@ -112,7 +110,7 @@ export class NoticeHistory {
  */
 export class PanelNotices {
   private readonly notices = new Map<string, readonly Notice[]>()
-  private readonly listeners = new Set<() => void>()
+  private readonly changed = createEmitter()
 
   readonly history?: NoticeHistory
 
@@ -125,7 +123,7 @@ export class PanelNotices {
     this.history?.changes(this.get(id), notices)
     if (notices.length) this.notices.set(id, notices)
     else if (!this.notices.delete(id)) return
-    for (const listener of this.listeners) listener()
+    this.changed.emit()
   }
 
   /** The same list until the next change, for `useSyncExternalStore`. */
@@ -134,10 +132,7 @@ export class PanelNotices {
   }
 
   /** For `useSyncExternalStore`. */
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
+  subscribe = this.changed.subscribe
 }
 
 export const PanelNoticesContext = createContext(new PanelNotices())

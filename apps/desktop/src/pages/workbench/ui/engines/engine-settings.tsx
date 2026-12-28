@@ -16,10 +16,17 @@ import { AccessSettings } from './access-settings'
 import { EngineDialog } from './engine-dialog'
 import { Grants, PermissionNames } from './pairing'
 import { AddEngine, type Method } from './add-engine'
-import type { EngineSource } from '../../model/engines'
+import {
+  engineDraftsQuery,
+  localAccessQuery,
+  type EngineSource,
+} from '../../model/engines'
+import { baseKeys } from '../../model/query-keys'
 import {
   accessDisplay,
   engineDisplay,
+  enginesKey,
+  enginesQuery,
   type AccessState,
   type Permission,
 } from '@/shared/api'
@@ -58,16 +65,9 @@ export function EngineSettings({
   serverUpdate?: boolean
   source: EngineSource
 }) {
-  const list = useQuery({ queryKey: ['engines'], queryFn: source.list })
+  const list = useQuery(enginesQuery(source.list))
   const { access } = source
-  const local = useQuery({
-    queryKey: ['local-access'],
-    queryFn: () => access!.change({ action: 'read' }),
-    enabled: !!access,
-    refetchInterval: ({ state }) => (state.data?.retrying ? 2000 : false),
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
+  const local = useQuery(localAccessQuery(access))
   const cache = useQueryClient()
   const guard = useContext(CloseGuardContext)
   const [method, setMethod] = useState<Method>()
@@ -94,19 +94,13 @@ export function EngineSettings({
     (confirm.action === 'remove' || confirm.action === 'forget')
       ? confirm.id
       : null
-  const drafts = useQuery({
-    queryKey: ['engine-drafts', removing],
-    queryFn: () => source.drafts!(removing!),
-    enabled: !!removing && !!source.drafts,
-    gcTime: 0,
-    retry: false,
-  })
+  const drafts = useQuery(engineDraftsQuery(removing, source.drafts))
   const counting = !!removing && !!source.drafts && drafts.isPending
   const warning =
     removing && source.drafts && !counting
       ? draftWarning(drafts.isError ? null : drafts.data!, 'engine')
       : undefined
-  const summary = access && accessDisplay(cache)
+  const summary = access && accessDisplay()
   const preview =
     summary && !local.data
       ? {
@@ -122,8 +116,8 @@ export function EngineSettings({
   const blocked = busy || receiving || waitingForAccess
   async function refresh() {
     await Promise.all([
-      cache.invalidateQueries({ queryKey: ['engines'] }),
-      access && cache.invalidateQueries({ queryKey: ['local-access'] }),
+      cache.invalidateQueries({ queryKey: enginesKey }),
+      access && cache.invalidateQueries({ queryKey: baseKeys.localAccess }),
     ])
   }
   function clearProblem(id: string | null) {
@@ -171,7 +165,7 @@ export function EngineSettings({
         id: device.id,
         permissions: grants,
       })
-      cache.setQueryData(['local-access'], next)
+      cache.setQueryData(baseKeys.localAccess, next)
       return
     } else if (action === 'route') {
       if (!access || !device) return
@@ -180,7 +174,7 @@ export function EngineSettings({
         id: device.id,
         address: confirm.address ?? '',
       })
-      cache.setQueryData(['local-access'], next)
+      cache.setQueryData(baseKeys.localAccess, next)
       await refresh()
       return
     } else if (id !== null) {

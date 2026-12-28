@@ -2,9 +2,15 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { DockviewApi, IDockviewPanel } from 'dockview-react'
 import { useState, type RefObject } from 'react'
 import type { Location } from '@/shared/api'
-import { absoluteName, childPath, displayPath } from '@/shared/lib'
+import {
+  absoluteName,
+  childPath,
+  displayPath,
+  useActiveEngine,
+} from '@/shared/lib'
 import type { CloseGuard } from '../../model/close-guard'
 import type { FileSource, LooseFileSource } from '../../model/files'
+import { engineKeys, fileIds } from '../../model/query-keys'
 import {
   saveUntitled,
   suggestedName,
@@ -64,6 +70,7 @@ const nameOfFolder = (path: string) => absoluteName(displayPath(path))
  */
 export function useUntitledSaves(host: UntitledSaveHost) {
   const queryClient = useQueryClient()
+  const engine = useActiveEngine()
   const [asked, setAsked] = useState<Asked>()
   const { files, loose, guard } = host
 
@@ -86,9 +93,11 @@ export function useUntitledSaves(host: UntitledSaveHost) {
   function finish(panel: IDockviewPanel, saved: SavedFile, closing: boolean) {
     const key =
       'loose' in saved
-        ? ['loose', saved.loose]
-        : [files?.id ?? '', saved.worktree, saved.path]
-    void queryClient.invalidateQueries({ queryKey: ['file', ...key] })
+        ? fileIds.loose(saved.loose)
+        : fileIds.worktree(files?.id ?? '', saved.worktree, saved.path)
+    void queryClient.invalidateQueries({
+      queryKey: engineKeys.file(engine, key),
+    })
     const api = host.editor.current
     if (closing || !api) {
       // The guard closes the tab: no tab keeps a new token.

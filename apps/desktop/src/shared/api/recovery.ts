@@ -1,4 +1,5 @@
 import { EngineRequestError } from './engine'
+import { createEmitter } from '../lib/state/emitter'
 
 /**
  * A part of the web UI that holds something on the connection of the app
@@ -51,7 +52,7 @@ const LONGEST_WAIT = 10_000
 export class Recovery {
   private readonly probe: () => Promise<unknown>
   private readonly parts: readonly RecoveryPart[]
-  private readonly listeners = new Set<() => void>()
+  private readonly changed = createEmitter()
   /** The current run: a new end of the connection ends the earlier one. */
   private run = 0
   private waiting = false
@@ -74,12 +75,7 @@ export class Recovery {
   }
 
   /** For `useSyncExternalStore`: tells each change of `reconnecting` and `refusal`. */
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
+  subscribe = this.changed.subscribe
 
   /**
    * Whether a probe did not reach the engine, and the parts wait for it.
@@ -130,6 +126,6 @@ export class Recovery {
     if (this.waiting === waiting && this.refused === refused) return
     this.waiting = waiting
     this.refused = refused
-    for (const listener of this.listeners) listener()
+    this.changed.emit()
   }
 }

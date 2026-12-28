@@ -1,8 +1,9 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import type { ChangeSource } from './changes'
 import { documentKey } from './editor-documents'
-import { errorText } from '@/shared/lib'
+import { engineKeys, fileIds } from './query-keys'
+import { errorText, useActiveEngine } from '@/shared/lib'
 
 /** The text of a file, byte for byte, and its version. */
 export interface FileText {
@@ -97,7 +98,7 @@ export interface LooseFileSource {
  * worktree, or a file outside them by the token of its tab.
  */
 export interface TabFile {
-  /** Names the file in the query cache, after `file`, `head` or `media`. */
+  /** Names the file in the query cache, after `file`, `head` or `media` ({@link fileIds}). */
   key: readonly string[]
   /** The key of its document: the panes of one key show one text. */
   document: string
@@ -114,9 +115,74 @@ export interface TabFile {
   mediaUrl?: () => Promise<string>
 }
 
+/** The text of the file of a tab. Each read watches its worktree first, so that no change is lost. */
+export function fileQuery(
+  engine: string,
+  file: Pick<TabFile, 'key' | 'read' | 'watch'>,
+) {
+  return queryOptions({
+    queryKey: engineKeys.file(engine, file.key),
+    queryFn: async () => {
+      await file.watch?.()
+      return file.read()
+    },
+  })
+}
+
+/** The text in `HEAD` of the file of a tab, for its diff, after the watch of its worktree. */
+export function headQuery(
+  engine: string,
+  file: Pick<TabFile, 'key' | 'head' | 'watch'>,
+) {
+  return queryOptions({
+    queryKey: engineKeys.head(engine, file.key),
+    queryFn: async () => {
+      await file.watch?.()
+      return file.head!()
+    },
+  })
+}
+
+/** The URL of an image, a video, or a sound of a tab, for its state now. */
+export function mediaQuery(
+  engine: string,
+  file: Pick<TabFile, 'key' | 'mediaUrl'>,
+) {
+  return queryOptions({
+    queryKey: engineKeys.media(engine, file.key),
+    queryFn: () => file.mediaUrl!(),
+    enabled: file.mediaUrl !== undefined,
+  })
+}
+
+/**
+ * The bytes of a document of a worktree for its preview, such as a PDF,
+ * after the watch of the worktree.
+ */
+export function documentQuery(
+  engine: string,
+  source: Pick<FileSource, 'id' | 'document'>,
+  changes: ChangeSource | undefined,
+  worktree: string,
+  path: string,
+) {
+  return queryOptions({
+    queryKey: engineKeys.document(engine, source.id, worktree, path),
+    queryFn: async () => {
+      if (!source.document)
+        throw new Error('Document previews are unavailable.')
+      await changes?.watch(worktree)
+      return source.document(worktree, path)
+    },
+    retry: false,
+    gcTime: 0,
+    staleTime: Infinity,
+  })
+}
+
 /**
  * A file of an open worktree. Its query keys are those that a change of the
- * worktree reads again (`changes.ts`).
+ * worktree reads again (`query-keys.ts`).
  */
 export function worktreeFile(
   source: FileSource,
@@ -126,7 +192,7 @@ export function worktreeFile(
 ): TabFile {
   const { head, mediaUrl } = source
   return {
-    key: [source.id, worktree, path],
+    key: fileIds.worktree(source.id, worktree, path),
     document: documentKey(worktree, path),
     read: () => source.read(worktree, path),
     write: (text, expected) => source.write(worktree, path, text, expected),
@@ -146,7 +212,7 @@ export function looseFile(
   name: string,
 ): TabFile {
   return {
-    key: ['loose', token],
+    key: fileIds.loose(token),
     document: `loose\0${token}`,
     read: () => source.read(token),
     write: (text, expected) => source.write(token, text, expected),
@@ -176,23 +242,12 @@ export function useOpenFile(
   diff = false,
 ) {
   const queryClient = useQueryClient()
-  // Each read watches its worktree first, so that no change is lost.
-  const queryKey = ['file', ...file.key]
-  const query = useQuery({
-    queryKey,
-    queryFn: async () => {
-      await file.watch?.()
-      return file.read()
-    },
-  })
-  const { head } = file
+  const engine = useActiveEngine()
+  const opened = fileQuery(engine, file)
+  const query = useQuery(opened)
   const committed = useQuery({
-    queryKey: ['head', ...file.key],
-    queryFn: async () => {
-      await file.watch?.()
-      return head!()
-    },
-    enabled: diff && head !== undefined,
+    ...headQuery(engine, file),
+    enabled: diff && file.head !== undefined,
   })
   /** The text of a save that found another version on the disk. */
   const [conflict, setConflict] = useState<string>()
@@ -208,7 +263,7 @@ export function useOpenFile(
         setConflict(text)
         return { ok: false }
       }
-      queryClient.setQueryData<FileText>(queryKey, {
+      queryClient.setQueryData(opened.queryKey, {
         text,
         version: answer.version,
       })

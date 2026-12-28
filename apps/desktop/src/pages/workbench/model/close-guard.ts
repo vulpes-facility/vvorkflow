@@ -1,5 +1,6 @@
 import type { IDockviewPanel } from 'dockview-react'
 import { createContext } from 'react'
+import { createEmitter } from '@/shared/lib'
 
 /** A panel with unsaved edits. */
 export interface UnsavedPanel {
@@ -61,7 +62,7 @@ function sessionOf(panel: IDockviewPanel): string | undefined {
 export class CloseGuard {
   private readonly released = new WeakSet<IDockviewPanel>()
   private readonly unsaved = new Map<string, UnsavedPanel>()
-  private readonly listeners = new Set<() => void>()
+  private readonly changed = createEmitter()
   /** Shows the question to the user. */
   private readonly ask: (request: CloseRequest) => void
   /** Ends the terminal of a session. */
@@ -103,7 +104,7 @@ export class CloseGuard {
   mark(id: string, panel: UnsavedPanel | undefined) {
     if (panel) this.unsaved.set(id, panel)
     else if (!this.unsaved.delete(id)) return
-    for (const listener of this.listeners) listener()
+    this.changed.emit()
   }
 
   has(id: string): boolean {
@@ -192,10 +193,7 @@ export class CloseGuard {
   }
 
   /** For `useSyncExternalStore`. */
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
+  subscribe = this.changed.subscribe
 
   /** A lifecycle transition removes only the view. It never ends a shell
    * or treats a workspace switch as consent to discard changes. */

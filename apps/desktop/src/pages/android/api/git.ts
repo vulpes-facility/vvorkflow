@@ -1,16 +1,5 @@
 import { gitSource, readStatus, type WorktreeWatch } from '@/shared/api'
 
-/**
- * The status of a worktree goes with its files, so a change of the worktree
- * reads it again.
- */
-export const statusKey = (worktree: string) => [
-  'pc',
-  'files',
-  worktree,
-  'status',
-]
-
 /** The changed paths of a worktree, after the watch of the worktree. */
 export async function readChanges(watch: WorktreeWatch, worktree: string) {
   await watch.watch(worktree)

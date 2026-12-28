@@ -7,6 +7,19 @@ export {
   relativeParent,
 } from './paths/path-parts'
 export { errorText } from './error-text'
+export {
+  createEmitter,
+  createStore,
+  type Emitter,
+  type Store,
+} from './state/emitter'
+export {
+  ActiveEngine,
+  baseScope,
+  engineId,
+  engineScope,
+  useActiveEngine,
+} from './state/query-scope'
 export { cn } from './utils'
 export { detectPlatform, primaryModifier, type Platform } from './platform'
 export { formatShortcut, shortcutKeys, strokesOf } from './shortcut'
@@ -30,4 +43,4 @@ export {
   useQuickOpen,
   type QuickOpenFile,
   type QuickOpenList,
-} from './quick-open'
+} from './state/quick-open'

@@ -1,6 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query'
+import { createStore } from '../lib/state/emitter'
+import { engineId } from '../lib/state/query-scope'
 import { inventory } from './agent-home'
 import type { Bootstrap, EngineList, listAgents } from './engine'
+import { enginesKey } from './queries'
 
 // The generated schema checks the tagged union at the IPC boundary. Keep
 // display values out of live queries, including successful empty answers.
@@ -16,6 +19,32 @@ interface Access {
 }
 type Profiles = { name: string; default: boolean }[]
 type Programs = Awaited<ReturnType<typeof listAgents>>
+type Inventory = ReturnType<typeof inventory.parse>
+
+/**
+ * The display values of the page (`docs/architecture/workbench.md`, "First
+ * render of a desktop window"), which no live query reads. The values of an
+ * engine are under its id in the query keys, with `local` for the local
+ * engine.
+ */
+interface DisplayValues {
+  /** The last workspace rows and sharing list of the base, with the claims of the windows. */
+  workspaces?: Pick<Bootstrap, 'display' | 'overlays'>
+  facts: ReadonlyMap<string, Facts>
+  profiles: ReadonlyMap<string, Profiles>
+  reachability: ReadonlyMap<string, 'online' | 'offline'>
+  access?: Access
+  inventory?: Inventory
+  programs?: Programs
+}
+
+const none: DisplayValues = {
+  facts: new Map(),
+  profiles: new Map(),
+  reachability: new Map(),
+}
+
+const display = createStore(none)
 
 function allowed(catalog: EngineList, id: string | null) {
   return (
@@ -26,65 +55,89 @@ function allowed(catalog: EngineList, id: string | null) {
   )
 }
 
-export function seedEngineDisplay(cache: QueryClient, initial: Bootstrap) {
-  const { engines, display } = initial
-  for (const entry of display?.entries ?? []) {
+/** Takes the display values of the bootstrap of the page, in place of the earlier ones. */
+export function seedDisplay(initial: Bootstrap) {
+  const { engines, display: values, overlays } = initial
+  if (!values) {
+    display.set(none)
+    return
+  }
+  const facts = new Map<string, Facts>()
+  const profiles = new Map<string, Profiles>()
+  const reachability = new Map<string, 'online' | 'offline'>()
+  const next: DisplayValues = {
+    workspaces: { display: values, overlays },
+    facts,
+    profiles,
+    reachability,
+  }
+  for (const entry of values.entries) {
     const id = entry.engine ?? null
     if (!allowed(engines, id)) continue
     const { kind, data } = entry.value
     switch (kind) {
       case 'facts':
+        facts.set(engineId(id), data)
+        break
       case 'profiles':
+        profiles.set(engineId(id), data)
+        break
       case 'reachability':
-        cache.setQueryData(['display', kind, id], data)
+        reachability.set(engineId(id), data)
         break
       case 'access':
-        if (id === null) cache.setQueryData(['display', 'access'], data)
+        if (id === null) next.access = data
         break
       case 'inventory': {
         if (id !== null || engines.current !== null) break
         // The UI supports only known harness commands.
         const home = inventory.safeParse(data)
         if (home.success) {
-          cache.setQueryData(['display', 'inventory'], home.data)
-          cache.setQueryData(['display', 'programs'], data.programs)
+          next.inventory = home.data
+          next.programs = data.programs
         }
       }
     }
   }
+  display.set(next)
+}
+
+/** Keeps the facts of the last greeting of an engine of the catalog. */
+export function rememberFacts(engine: string | null, facts: Facts) {
+  display.set((last) => ({
+    ...last,
+    facts: new Map(last.facts).set(engineId(engine), facts),
+  }))
 }
 
 export function engineDisplay(cache: QueryClient, engine?: string | null) {
-  const catalog = cache.getQueryData<EngineList>(['engines'])
+  const catalog = cache.getQueryData<EngineList>(enginesKey)
   if (!catalog) return {}
   const id = engine === undefined ? catalog.current : engine
   if (!allowed(catalog, id)) return {}
+  const { facts, profiles, reachability } = display.get()
   return {
-    facts: cache.getQueryData<Facts>(['display', 'facts', id]),
-    profiles: cache.getQueryData<Profiles>(['display', 'profiles', id]),
-    reachability: cache.getQueryData<'online' | 'offline'>([
-      'display',
-      'reachability',
-      id,
-    ]),
+    facts: facts.get(engineId(id)),
+    profiles: profiles.get(engineId(id)),
+    reachability: reachability.get(engineId(id)),
   }
 }
 
-export function accessDisplay(cache: QueryClient) {
-  return cache.getQueryData<Access>(['display', 'access'])
+export function accessDisplay() {
+  return display.get().access
+}
+
+/** The last workspace rows and sharing list of the base. */
+export function workspacesDisplay() {
+  return display.get().workspaces
 }
 
 export function localInventory(cache: QueryClient, engine: string | undefined) {
   if (
     engine !== 'local' ||
-    cache.getQueryData<EngineList>(['engines'])?.current !== null
+    cache.getQueryData<EngineList>(enginesKey)?.current !== null
   )
     return {}
-  return {
-    home: cache.getQueryData<ReturnType<typeof inventory.parse>>([
-      'display',
-      'inventory',
-    ]),
-    programs: cache.getQueryData<Programs>(['display', 'programs']),
-  }
+  const { inventory, programs } = display.get()
+  return { home: inventory, programs }
 }

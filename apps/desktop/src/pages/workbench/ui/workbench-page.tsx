@@ -37,12 +37,23 @@ import {
   type ContextType,
   type ReactNode,
 } from 'react'
-import type { Menu, PickedFolder, TerminalSession } from '@/shared/api'
+import {
+  enginesKey,
+  enginesQuery,
+  settingsKey,
+  settingsQuery,
+  type Menu,
+  type PickedFolder,
+  type TerminalSession,
+} from '@/shared/api'
 import {
   absoluteName,
+  ActiveEngine,
+  engineId,
   errorText,
   formatShortcut,
   readPixelToken,
+  useActiveEngine,
 } from '@/shared/lib'
 import type { ZoomStep } from '@/shared/text-size'
 import {
@@ -127,6 +138,8 @@ import { AboutDialog } from './about/about-dialog'
 import { KeyboardShortcuts } from './keyboard-shortcuts/keyboard-shortcuts'
 import { serverUpdateAvailable } from '../model/server-update'
 import { aboutQuery } from '../model/about'
+import { updateQuery } from '../model/updates'
+import { baseKeys, engineKeys, inExplorer } from '../model/query-keys'
 import {
   applySettingsPatch,
   DEFAULT_SETTINGS,
@@ -251,8 +264,23 @@ const panelComponents: Record<
 /**
  * The window of vvorkflow: the activity bar and the side bar at full height,
  * and the title bar, the editor area, and the status bar at their right.
+ * The window reads the content of its workspace from its active engine, the
+ * current engine of the catalog.
  */
 export function WorkbenchPage(props: WorkbenchPageProps) {
+  const { engines } = props
+  const catalog = useQuery({
+    ...enginesQuery(() => engines!.list()),
+    enabled: engines !== undefined,
+  })
+  return (
+    <ActiveEngine value={engineId(catalog.data?.current)}>
+      <Page {...props} />
+    </ActiveEngine>
+  )
+}
+
+function Page(props: WorkbenchPageProps) {
   const { platform, windowControls, context, status, repositories } = props
   // macOS hides the window buttons in full screen, so nothing leaves room for them.
   const [fullscreen, setFullscreen] = useState(false)
@@ -343,8 +371,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   // The Settings tab, when the page has the settings; else the handler of
   // the props.
   const settings = useQuery({
-    queryKey: ['settings'],
-    queryFn: () => props.settings!.read(),
+    ...settingsQuery(() => props.settings!.read()),
     enabled: props.settings !== undefined,
   })
   // A request opens the tab in an effect, which reaches the editor area.
@@ -407,7 +434,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useEffect(
     () =>
       props.settings?.subscribe?.(
-        () => void queryCache.invalidateQueries({ queryKey: ['settings'] }),
+        () => void queryCache.invalidateQueries({ queryKey: settingsKey }),
       ),
     [props.settings, queryCache],
   )
@@ -427,14 +454,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useEffect(
     () =>
       engines?.access?.subscribe?.(() => {
-        void queryCache.invalidateQueries({ queryKey: ['engines'] })
-        void queryCache.invalidateQueries({ queryKey: ['local-access'] })
+        void queryCache.invalidateQueries({ queryKey: enginesKey })
+        void queryCache.invalidateQueries({ queryKey: baseKeys.localAccess })
       }),
     [engines, queryCache],
   )
   const engineList = useQuery({
-    queryKey: ['engines'],
-    queryFn: () => engines!.list(),
+    ...enginesQuery(() => engines!.list()),
     enabled: engines !== undefined,
   })
   // Wait for the engine list before offering actions on this computer.
@@ -446,8 +472,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useLayoutEffect(() => {
     latestLooseFiles.current = looseFiles
   })
-  const engine = engineList.data?.current ?? 'local'
+  const engine = useActiveEngine()
   const pluginStatus = usePluginNotices(
+    engine,
     local ? props.agentHome : undefined,
     props.mail,
     props.workspace?.key,
@@ -458,7 +485,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     () =>
       agentUsage?.subscribe((agent) => {
         void queryCache.invalidateQueries({
-          queryKey: ['agent-usage', engine, agent],
+          queryKey: engineKeys.agentUsageOf(engine, agent),
           refetchType: 'active',
         })
       }),
@@ -552,12 +579,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const narrow = useNarrowWindow(setSideBarOpen)
   // Wait for the workspace backup before an update restarts the app.
   const { updates } = props
-  const update = useQuery({
-    queryKey: ['update'],
-    queryFn: () => updates!.check(),
-    enabled: updates !== undefined,
-    staleTime: Infinity,
-  })
+  const update = useQuery(updateQuery(updates))
   const [installing, setInstalling] = useState(false)
   const [updateProblem, setUpdateProblem] = useState<string>()
   const editor = useRef<DockviewApi | undefined>(undefined)
@@ -653,23 +675,23 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   // the settings of now (docs/architecture/workbench.md, "Settings", rule 2).
   const patchSettings = useCallback(
     (patch: SettingsPatch) => {
-      const current = queryCache.getQueryData<AppSettings>(['settings'])
+      const current = queryCache.getQueryData<AppSettings>(settingsKey)
       if (!settingsSource || !current) return
       const next = applySettingsPatch(current, patch)
       const change = settingsPatch(current, next)
       if (Object.keys(change).length === 0) return
-      queryCache.setQueryData(['settings'], next)
+      queryCache.setQueryData(settingsKey, next)
       // The settings source keeps the order of the writes of the window.
       void settingsSource.write(change).catch((error: unknown) => {
         reportError('Window', error)
-        void queryCache.invalidateQueries({ queryKey: ['settings'] })
+        void queryCache.invalidateQueries({ queryKey: settingsKey })
       })
     },
     [queryCache, reportError, settingsSource],
   )
   const zoomWindows = useCallback(
     (step: ZoomStep) => {
-      const current = queryCache.getQueryData<AppSettings>(['settings'])
+      const current = queryCache.getQueryData<AppSettings>(settingsKey)
       if (current)
         patchSettings({
           windowZoom: zoomWindow(current.windowZoom ?? 0, step) || null,
@@ -1483,7 +1505,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         },
       ]
     : []
-  useReadAfterChanges(props.changes)
+  useReadAfterChanges(props.changes, engine)
   const onKillTerminal = props.onKillTerminal
   useEffect(
     () => guard.endTerminalsWith(onKillTerminal),
@@ -1825,7 +1847,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           // The Explorer's reads of the folders, which a change reads again.
           listDirectory: (worktree, path) =>
             queryCache.fetchQuery({
-              ...directoryQuery(explorer, props.changes, worktree, path),
+              ...directoryQuery(
+                engine,
+                explorer,
+                props.changes,
+                worktree,
+                path,
+              ),
               staleTime: Infinity,
             }),
           openFile: (worktree, path, line, column) =>
@@ -2195,7 +2223,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const sideBarActions =
     view === 'agents'
       ? props.listAgents &&
-        agentsReady && <AgentsRefresh engine={engine} usage={agentUsage} />
+        agentsReady && (
+          <AgentsRefresh engine={engine} local={local} usage={agentUsage} />
+        )
       : view === 'search' &&
         searchText && (
           <IconButton
@@ -2686,8 +2716,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       onCopied={(worktree) =>
                         void queryCache.invalidateQueries({
                           predicate: ({ queryKey }) =>
-                            queryKey[0] === 'explorer' &&
-                            queryKey[3] === worktree,
+                            inExplorer(engine, worktree, queryKey),
                         })
                       }
                       onNotice={reportDrop}

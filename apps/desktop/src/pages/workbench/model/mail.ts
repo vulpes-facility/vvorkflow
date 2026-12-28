@@ -1,12 +1,14 @@
+import { queryOptions, skipToken } from '@tanstack/react-query'
 import type { PagerAgentGrouping } from './settings'
 import { workspaceName } from './switch-progress'
+import { engineKeys } from './query-keys'
 import type {
   clearMailHistory,
   MailHistoryTarget,
   readMail,
   readMailHistory,
 } from '@/shared/api'
-import { absoluteName } from '@/shared/lib'
+import { absoluteName, errorText } from '@/shared/lib'
 
 export type MailSnapshot = Awaited<ReturnType<typeof readMail>>
 export type MailRun = MailSnapshot['runs'][number]
@@ -33,6 +35,38 @@ export interface PagerRead {
   /** Why the engine could not give a history index. */
   unavailable: string
 }
+
+/** Reads the live state of the Pager and its history index. */
+async function readPager(source: MailSource): Promise<PagerRead> {
+  const [snapshot, index] = await Promise.all([
+    source.read(),
+    source.history({}).then(
+      (index) => ({ index, unavailable: '' }),
+      (error: unknown) => ({ index: undefined, unavailable: errorText(error) }),
+    ),
+  ])
+  return { snapshot, ...index }
+}
+
+/**
+ * The live state of the Pager of the engine `engine` in `workspace`, with
+ * its history index; without `source`, nothing is read. A change reads it
+ * again, and stops a read that started before the change, so that two
+ * answers never race. It leaves the cache with the scope that it shows.
+ */
+export const pagerQuery = (
+  engine: string,
+  workspace: string | undefined,
+  source: MailSource | undefined,
+) =>
+  queryOptions({
+    queryKey: engineKeys.pager(engine, workspace),
+    queryFn: source ? () => readPager(source) : skipToken,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
 
 /** The navigation and the editor panel share one state in each window. */
 export interface PagerState {

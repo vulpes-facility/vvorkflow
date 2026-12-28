@@ -1,3 +1,4 @@
+import { queryOptions } from '@tanstack/react-query'
 import type { FileLinkItem } from '@/shared/ui'
 import type {
   ExternalEntryApps,
@@ -7,6 +8,7 @@ import type {
 import type { Platform } from '@/shared/lib'
 import type { ChangeSource } from './changes'
 import { displayPath } from './display-path'
+import { engineKeys } from './query-keys'
 import type { SearchOptions, SearchResult } from './search'
 import { pathStatus, type GitStatus } from '@/shared/git'
 import { absoluteName, relativeParent } from '@/shared/lib'
@@ -45,18 +47,35 @@ export interface DirectoryItem {
  * the read, so that a change reads the folder again.
  */
 export function directoryQuery(
+  engine: string,
   source: Pick<ExplorerSource, 'id' | 'listDirectory'>,
   changes: ChangeSource | undefined,
   worktree: string,
   path: string,
 ) {
-  return {
-    queryKey: ['explorer', source.id, 'directory', worktree, path],
+  return queryOptions({
+    queryKey: engineKeys.directory(engine, source.id, worktree, path),
     queryFn: async () => {
       await changes?.watch(worktree)
       return source.listDirectory(worktree, path)
     },
-  }
+  })
+}
+
+/** The query of the git status of a worktree in the Explorer, after its watch. */
+export function statusQuery(
+  engine: string,
+  source: Pick<ExplorerSource, 'id' | 'readStatus'>,
+  changes: ChangeSource | undefined,
+  worktree: string,
+) {
+  return queryOptions({
+    queryKey: engineKeys.status(engine, source.id, worktree),
+    queryFn: async () => {
+      await changes?.watch(worktree)
+      return source.readStatus(worktree)
+    },
+  })
 }
 
 /**

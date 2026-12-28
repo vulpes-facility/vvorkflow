@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { thirdPartyNotices } from '@/shared/api'
 import { ThirdPartyLicenses } from '@/shared/licenses'
 import { Button } from '@/shared/ui'
-import { appVersion, buildVersion } from '../api/release'
+import { buildVersion } from '../api/release'
+import { versionQuery } from '../api/queries'
 
 /**
  * The last row of Settings keeps its height while the version loads.
@@ -15,12 +16,7 @@ export function AboutRow({
   open: boolean
   setOpen: (open: boolean) => void
 }) {
-  const version = useQuery({
-    queryKey: ['app-version'],
-    queryFn: appVersion,
-    staleTime: Infinity,
-    retry: false,
-  })
+  const version = useQuery(versionQuery)
   return (
     <div className="-mx-4 mt-6 flex min-h-14 shrink-0 flex-wrap items-center justify-around gap-x-2 border-t border-hairline px-4">
       <span className="py-2 text-sm text-muted-foreground tabular-nums">

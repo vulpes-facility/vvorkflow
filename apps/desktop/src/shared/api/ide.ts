@@ -1,5 +1,6 @@
 import { watchIde, type EngineEvent } from './engine'
 import type { RecoveryPart } from './recovery'
+import { createEmitter } from '../lib/state/emitter'
 
 /** An event that an agent caused in the workspace of the window. */
 export type IdeEvent = Extract<
@@ -21,7 +22,7 @@ export type IdeOpen = Extract<IdeEvent, { event: 'ide.open' }>['params']
  */
 export class IdeWatch implements RecoveryPart {
   private readonly request: (workspace: string | undefined) => Promise<void>
-  private readonly listeners = new Set<(event: IdeEvent) => void>()
+  private readonly events = createEmitter<[event: IdeEvent]>()
   /** The workspace that the window shows, if any. */
   private wanted?: string
   /** The workspace of the last watch on this connection, if any. */
@@ -55,15 +56,14 @@ export class IdeWatch implements RecoveryPart {
    * @returns The end of the subscription.
    */
   subscribe(listener: (event: IdeEvent) => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
+    return this.events.subscribe(listener)
   }
 
   /** Takes an event of the stream. */
   receive(event: IdeEvent): void {
     if (this.wanted === undefined || event.params.workspace !== this.wanted)
       return
-    for (const listener of this.listeners) listener(event)
+    this.events.emit(event)
   }
 
   /** The connection ended, and its watch with it. */

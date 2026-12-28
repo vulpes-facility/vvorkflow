@@ -1,5 +1,6 @@
 import { unwatchWorktree, watchWorktree, type WorktreeChange } from './engine'
 import type { RecoveryPart } from './recovery'
+import { createEmitter } from '../lib/state/emitter'
 
 /** Calls the engine for the watches of the worktrees. */
 export interface WatchRequests {
@@ -29,7 +30,7 @@ export class WorktreeWatch implements RecoveryPart {
   private readonly wanted = new Set<string>()
   /** The watch of each worktree on this connection. */
   private readonly watched = new Map<string, Promise<void>>()
-  private readonly listeners = new Set<(change: WorktreeChange) => void>()
+  private readonly changes = createEmitter<[change: WorktreeChange]>()
 
   constructor(requests: WatchRequests = engineRequests) {
     this.requests = requests
@@ -88,8 +89,7 @@ export class WorktreeWatch implements RecoveryPart {
    * @returns The end of the subscription.
    */
   subscribe(listener: (change: WorktreeChange) => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
+    return this.changes.subscribe(listener)
   }
 
   /** Reopen the projects of a changed worktree, or all projects on reconnect. */
@@ -107,7 +107,7 @@ export class WorktreeWatch implements RecoveryPart {
   }
 
   private notify(change: WorktreeChange) {
-    for (const listener of this.listeners) listener(change)
+    this.changes.emit(change)
   }
 
   /** The connection ended, and its watches with it. */

@@ -14,6 +14,7 @@ import {
   type RecoveryPart,
   type Welcome,
 } from '@/shared/api'
+import { createEmitter } from '@/shared/lib'
 
 const pc = z.object({
   name: z.string(),
@@ -88,20 +89,15 @@ export interface LinkState {
  */
 class Link implements RecoveryPart {
   private state: LinkState
-  private readonly listeners = new Set<() => void>()
-  private readonly restorers = new Set<() => void>()
+  private readonly changed = createEmitter()
+  private readonly restorers = createEmitter()
 
   constructor(welcome: Welcome) {
     this.state = { welcome }
   }
 
   /** For `useSyncExternalStore`: tells each change of the state. */
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
+  subscribe = this.changed.subscribe
 
   snapshot = () => this.state
 
@@ -110,12 +106,7 @@ class Link implements RecoveryPart {
    *
    * @returns The end of the subscription.
    */
-  onRestored = (restore: () => void) => {
-    this.restorers.add(restore)
-    return () => {
-      this.restorers.delete(restore)
-    }
-  }
+  onRestored = this.restorers.subscribe
 
   /** The probe of the recovery. A probe that cannot reach the PC clears a refusal. */
   probe = async () => {
@@ -130,13 +121,11 @@ class Link implements RecoveryPart {
     }
   }
 
-  restored = () => {
-    for (const restore of this.restorers) restore()
-  }
+  restored = () => this.restorers.emit()
 
   private set(state: LinkState) {
     this.state = state
-    for (const listener of this.listeners) listener()
+    this.changed.emit()
   }
 }
 

@@ -1,6 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query'
 import {
-  seedEngineDisplay,
+  seedDisplay,
+  enginesKey,
+  settingsKey,
   type Bootstrap,
   type BaseStatus,
 } from '@/shared/api'
@@ -8,6 +10,7 @@ import {
   applyColorScheme,
   resolveColorScheme,
   systemColorScheme,
+  type Store,
 } from '@/shared/lib'
 
 /** Seed this page before observers mount. A snapshot never supplies an
@@ -16,29 +19,17 @@ export async function seedDesktop(
   cache: QueryClient,
   root: HTMLElement,
   read: (changed: (status: BaseStatus) => void) => Promise<Bootstrap>,
+  status: Store<BaseStatus | undefined>,
   layout: { setState: (next: NonNullable<Bootstrap['layout']>) => void },
 ) {
-  const status = ['base-status']
-  const changed = (value: BaseStatus) => cache.setQueryData(status, value)
-  const initial = await read(changed).catch(() => undefined)
+  const initial = await read(status.set).catch(() => undefined)
   // A channel update can overtake the reply, including retirement.
-  if (!cache.getQueryData(status)) changed(initial?.status ?? 'unavailable')
+  if (!status.get()) status.set(initial?.status ?? 'unavailable')
   if (!initial) return
-  const { settings, engines, display, overlays } = initial
-  cache.setQueryData(['settings'], settings)
-  cache.setQueryData(['engines'], engines)
-  for (const key of [
-    'agent-home',
-    'agent-programs',
-    'local-access',
-    'terminal-profiles',
-  ])
-    cache.setQueryDefaults([key], { gcTime: Infinity })
-  if (display) {
-    cache.setQueryDefaults(['display'], { gcTime: Infinity })
-    cache.setQueryData(['display'], { display, overlays })
-    seedEngineDisplay(cache, initial)
-  }
+  const { settings, engines } = initial
+  cache.setQueryData(settingsKey, settings)
+  cache.setQueryData(enginesKey, engines)
+  seedDisplay(initial)
   if (initial.layout) layout.setState(initial.layout)
   applyColorScheme(
     root,
