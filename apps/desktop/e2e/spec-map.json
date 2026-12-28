@@ -236,6 +236,7 @@
     {
       "sources": [
         "src/pages/workbench/ui/explorer/**",
+        "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/explorer.ts",
         "src/pages/workbench/model/explorer-selection.ts",
         "src/pages/workbench/model/explorer-transfer.ts",
@@ -304,6 +305,7 @@
     {
       "sources": [
         "src/pages/workbench/model/row-open.ts",
+        "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/side-group.ts",
         "src/pages/workbench/ui/path-menu-items.tsx"
       ],
@@ -362,6 +364,7 @@
     {
       "sources": [
         "src/pages/workbench/ui/agents/**",
+        "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/agent-*.ts",
         "src/pages/workbench/model/harness*.ts",
         "src/pages/workbench/model/ide-actions.ts",
@@ -409,6 +412,7 @@
     {
       "sources": [
         "src/pages/workbench/ui/command-palette/**",
+        "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/commands.ts",
         "src/pages/workbench/model/command-table.ts"
       ],

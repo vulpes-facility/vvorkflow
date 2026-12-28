@@ -4,7 +4,7 @@ import { gotoLine, openSearchPanel } from '@codemirror/search'
 import { openReplacePanel } from './editor/search-panel'
 import { EditorView } from '@codemirror/view'
 import { Navigation, type Location as Place } from '../model/navigation'
-import { childPath, displayPath, worktreeName } from '../model/display-path'
+import { childPath, displayPath } from '../model/display-path'
 import type {
   DockviewApi,
   IDockviewPanel,
@@ -14,12 +14,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   CircleArrowUp,
   Download,
-  FolderOpen,
-  GitBranch,
   Laptop,
   Layers,
   ListX,
-  Search,
   Server,
   Settings,
 } from 'lucide-react'
@@ -33,11 +30,9 @@ import {
   useState,
   useSyncExternalStore,
   type ContextType,
-  type ReactNode,
 } from 'react'
 import { enginesQuery, type Menu, type PickedFolder } from '@/shared/api'
 import {
-  absoluteName,
   ActiveEngine,
   engineId,
   formatShortcut,
@@ -53,8 +48,6 @@ import {
   DialogFooter,
   DialogTitle,
   DialogHeader,
-  EmptyState,
-  ErrorMark,
   focusBeforePopups,
   IconButton,
   ResizableHandle,
@@ -77,15 +70,19 @@ import {
 } from './editor-area/panels'
 import { useUntitledSaves } from './editor-area/use-untitled-saves'
 import { useEditorDock } from './editor-area/use-editor-dock'
-import { folderOfRow, type SaveFolder } from '../model/untitled'
+import { tabOpener } from './editor-area/tab-opener'
+import { ExplorerSection } from './explorer/explorer-section'
+import { WorkspacesSection } from './workspaces/workspaces-section'
+import { PagerSection } from './mail/pager-section'
+import { AgentsSection } from './agents/agents-section'
+import { SourceControlSection } from './source-control/source-control-section'
+import { SearchSection } from './search/search-section'
+import type { SaveFolder } from '../model/untitled'
 import {
   openUntitled,
   openFile,
   openForAgent,
   openReview,
-  openDropped,
-  openFilesTogether,
-  type OpenWay,
   showPreview,
   toggleMarkdown,
   stepTab,
@@ -123,7 +120,6 @@ import {
   type WorkbenchPorts,
 } from './ports'
 
-import { ExplorerView } from './explorer/explorer-view'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { AboutDialog } from './about/about-dialog'
@@ -131,12 +127,10 @@ import { KeyboardShortcuts } from './keyboard-shortcuts/keyboard-shortcuts'
 import { aboutQuery } from '../model/about'
 import { engineKeys, inExplorer } from '../model/query-keys'
 import { DEFAULT_SETTINGS } from '../model/settings'
-import { Agents, AgentsRefresh } from './agents/agents'
+import { AgentsRefresh } from './agents/agents'
 import { PagerPanel } from './mail/pager-panel'
 import { usePager, PagerContext } from './mail/use-pager'
-import { MailView } from './mail/mail-view'
-import { SourceControl } from './source-control/source-control'
-import { SearchView, type SearchRequest } from './search/search-view'
+import type { SearchRequest } from './search/search-view'
 import { focusContent, focusTab } from './editor-area/focus-tab'
 import {
   CommandPalette,
@@ -169,7 +163,6 @@ import {
   type WorkspacesTarget,
 } from '../model/workspace-list'
 import { FolderPicker } from './workspaces/folder-picker'
-import { WorkspacesView } from './workspaces/workspaces-view'
 import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import {
@@ -191,13 +184,7 @@ import { languageChoices, languageOf } from '../model/languages'
 import { isTextFile } from '../model/documents'
 import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments, TabActions, tabFile } from '../model/tab-actions'
-import type { RowOpen } from '../model/row-open'
-import {
-  directoryQuery,
-  entryOfNodeId,
-  worktreeOfNode,
-  type ExplorerRepository,
-} from '../model/explorer'
+import { directoryQuery, type ExplorerRepository } from '../model/explorer'
 import type { TerminalFileHost } from '../model/terminal-files'
 import {
   endTerminals,
@@ -219,12 +206,7 @@ import { useTabMenuKeys } from '../model/use-tab-menu-keys'
 import { commandName, shortcutOf } from '../model/shortcuts'
 import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
-import {
-  looseTabOf,
-  parseTabs,
-  tabOf,
-  type WorkspaceTabs,
-} from '../model/workspace-tabs'
+import { looseTabOf, parseTabs, tabOf } from '../model/workspace-tabs'
 import { OutsideFileDialog } from './file/outside-file-dialog'
 import type { Reveal } from './editor/reveal'
 import type { TerminalZoom } from './terminal/terminal-view'
@@ -1315,27 +1297,10 @@ function Page(ports: WorkbenchPorts) {
   useEffect(() => {
     if (reopenAsked > 0) reopenClosedTab()
   }, [reopenAsked])
-  function openAgentFile(tree: string | undefined, path: string) {
-    openTab((api) => openFile(api, tree, path))
-  }
-  /**
-   * Opens a file as the user asked: in the preview tab of the active group
-   * for a single click, a match of the search or Quick Open (`preview`),
-   * while the setting is on, and else in a normal tab.
-   */
-  /** The way of an open of a row of a side bar view, after the setting. */
-  function wayOf(open: RowOpen): OpenWay {
-    if (open === 'side') return { side: true }
-    return open === 'preview' && previewTabs ? { preview: true, guard } : {}
-  }
-  function openFileTab(
-    api: DockviewApi,
-    worktree: string,
-    path: string,
-    { open, reveal }: { open: RowOpen; reveal?: Reveal },
-  ) {
-    openFile(api, worktree, path, { reveal, ...wayOf(open) })
-  }
+  // Opens a file as the user asked: in the preview tab of the active group
+  // for a single click, a match of the search or Quick Open (`preview`),
+  // while the setting is on, and else in a normal tab.
+  const opener = tabOpener(openTab, previewTabs, guard)
   // The files that the programs of the terminals name, on the engine of the
   // workspace (docs/architecture/terminals.md, "Links").
   const [findInFolder, setFindInFolder] = useState<{
@@ -1400,265 +1365,145 @@ function Page(ports: WorkbenchPorts) {
     !!ports.settings.source &&
     !!settings.data &&
     (!engines || !!engineList.data)
+  const filesOpener = ports.files.source ? opener : undefined
   const sideBarContent = (
     <>
-      {view === 'explorer' && projectErrors.length > 0 && (
-        <ul aria-label="Projects that did not open" className="py-1">
-          {projectErrors.map(({ project, message }) => {
-            const name = absoluteName(project)
-            return (
-              <li
-                key={project}
-                className="flex min-h-6 items-center gap-1 px-3 text-ui text-muted-foreground"
-              >
-                <span className="min-w-0 truncate" title={displayPath(project)}>
-                  {name}
-                </span>
-                <ErrorMark label={`${name} did not open`} message={message} />
-              </li>
-            )
-          })}
-        </ul>
+      {view === 'explorer' && (
+        <ExplorerSection
+          errors={projectErrors}
+          explorer={explorer}
+          repositories={repositories ?? []}
+          kept={{ key: workspace?.key, read: readKeptState }}
+          platform={platform}
+          externalEntryApps={local ? ports.files.externalApps : undefined}
+          onOpenExternalEntry={local ? ports.files.openExternal : undefined}
+          expandedPaths={ports.files.expandedPaths}
+          reveal={revealed}
+          onRevealed={() => setRevealed(undefined)}
+          onFindInFolder={
+            searchText &&
+            ((root, folder) => {
+              setFindInFolder({ root, folder, at: Date.now() })
+              showView('search')
+            })
+          }
+          onMove={async (tree, from, to) => {
+            const api = editor.current
+            if (!api || !explorer?.renameEntry)
+              throw new Error('The workspace closed.')
+            await moveEntry(api, guard, tree, from, to, explorer.renameEntry)
+            navigation.move(tree, from, to)
+            closedTabs.move(tree, from, to)
+          }}
+          onRemoveRepository={
+            ports.workspaces.removeProject &&
+            ((repository) => void remove(repository))
+          }
+          onOpenInTerminal={openExternalTerminal}
+          onSelect={(worktree, folder) => {
+            setChosen({ worktree })
+            if (folder) setExplorerFolder(folder)
+          }}
+          opener={filesOpener}
+          onOpened={ports.files.opened}
+          onNotice={reportDrop}
+          onOpenFolder={onOpenFolder && action('open-folder')}
+        />
       )}
-      {view === 'explorer' &&
-        (explorer && hasTree ? (
-          <KeptSideState key={workspace?.key} read={readKeptState}>
-            {(kept) => (
-              <ExplorerView
-                label="Explorer"
-                platform={platform}
-                externalEntryApps={local ? ports.files.externalApps : undefined}
-                onOpenExternalEntry={
-                  local ? ports.files.openExternal : undefined
+      {view === 'workspaces' && (
+        <WorkspacesSection
+          list={workspaceList}
+          engineName={nameOfEngine}
+          onError={(message) => reportError('Workspace', message)}
+          onNewWorkspace={(group) => setNewWorkspace({ group, open: true })}
+          onOpenFolder={pickFolderOf}
+          onEngineSettings={
+            ports.settings.source ? () => runCommand('engines') : undefined
+          }
+          reveal={
+            workspacesReveal?.taken ? undefined : workspacesReveal?.reveal
+          }
+          onRevealed={() =>
+            setWorkspacesReveal((last) => last && { ...last, taken: true })
+          }
+          serverUpdate={serverUpdate}
+        />
+      )}
+      {view === 'mail' && (
+        <PagerSection
+          workspace={!!workspace}
+          available={!!ports.agents.mail}
+          pager={pager}
+          grouping={
+            settings.data?.pagerAgentGrouping ??
+            DEFAULT_SETTINGS.pagerAgentGrouping
+          }
+          onGroup={
+            settingsSource && settings.data
+              ? (pagerAgentGrouping) => patchSettings({ pagerAgentGrouping })
+              : undefined
+          }
+          onOpen={(target) =>
+            openTab((api) => {
+              pager.select(target)
+              openPager(api)
+            })
+          }
+        />
+      )}
+      {view === 'agents' && sideBarOpen && (
+        <AgentsSection
+          ready={agentsReady}
+          engine={engine}
+          name={currentEngineName(engineList.data)}
+          list={ports.agents.list}
+          usage={ports.agents.usage}
+          home={local ? ports.agents.home : undefined}
+          openInstruction={(path) => opener.file(undefined, path)}
+          settings={settings.data}
+          workspace={
+            explorer && ports.files.source
+              ? {
+                  source: explorer,
+                  repositories: repositories ?? [],
+                  active: code?.worktree,
+                  open: (tree, path) => opener.file(tree, path),
                 }
-                repositories={repositories ?? []}
-                source={explorer}
-                onFindInFolder={
-                  searchText &&
-                  ((root, folder) => {
-                    setFindInFolder({ root, folder, at: Date.now() })
-                    showView('search')
-                  })
-                }
-                onMove={async (tree, from, to) => {
-                  const api = editor.current
-                  if (!api || !explorer.renameEntry)
-                    throw new Error('The workspace closed.')
-                  await moveEntry(
-                    api,
-                    guard,
-                    tree,
-                    from,
-                    to,
-                    explorer.renameEntry,
-                  )
-                  navigation.move(tree, from, to)
-                  closedTabs.move(tree, from, to)
-                }}
-                defaultExpanded={ports.files.expandedPaths ?? kept?.expanded}
-                onRemoveRepository={
-                  ports.workspaces.removeProject &&
-                  ((repository) => void remove(repository))
-                }
-                onOpenInTerminal={openExternalTerminal}
-                reveal={revealed}
-                onRevealed={() => setRevealed(undefined)}
-                onSelect={(id, kind) => {
-                  const worktree = worktreeOfNode(id, repositories ?? [])
-                  setChosen({ worktree })
-                  if (worktree)
-                    setExplorerFolder(
-                      folderOfRow(worktree, entryOfNodeId(id)?.path, kind),
-                    )
-                }}
-                onOpenFiles={
-                  ports.files.source &&
-                  ((files, at, zone) =>
-                    openTab((api) => openDropped(api, files, at, zone)))
-                }
-                onDropRefused={(message) =>
-                  reportDrop({
-                    source: 'Files',
-                    message,
-                    level: 'action',
-                    dismiss: () => reportDrop(undefined),
-                  })
-                }
-                // Open to the side shows wherever Open shows: both open tabs
-                // only with the files of the engine, and both tell each open.
-                onOpenToSide={(ids) => {
-                  const files = ids.flatMap((id) => entryOfNodeId(id) ?? [])
-                  if (ports.files.source)
-                    openTab((api) =>
-                      openFilesTogether(api, files, { side: true }),
-                    )
-                  for (const id of ids) ports.files.opened?.(id)
-                }}
-                onOpenFile={(id, open) => {
-                  const entry = entryOfNodeId(id)
-                  if (ports.files.source && entry)
-                    openTab((api) =>
-                      openFileTab(api, entry.worktree, entry.path, { open }),
-                    )
-                  ports.files.opened?.(id)
-                }}
-              />
-            )}
-          </KeptSideState>
-        ) : (
-          <EmptyState icon={FolderOpen} title="No project open">
-            {onOpenFolder && (
-              <Button size="sm" onClick={action('open-folder')}>
-                {commandName('open-folder')}
-              </Button>
-            )}
-          </EmptyState>
-        ))}
-      {view === 'workspaces' &&
-        (workspaceList ? (
-          <WorkspacesView
-            list={workspaceList}
-            engineName={nameOfEngine}
-            onError={(message) => reportError('Workspace', message)}
-            onNewWorkspace={(group) => setNewWorkspace({ group, open: true })}
-            onOpenFolder={pickFolderOf}
-            onEngineSettings={
-              ports.settings.source ? () => runCommand('engines') : undefined
-            }
-            reveal={
-              workspacesReveal?.taken ? undefined : workspacesReveal?.reveal
-            }
-            onRevealed={() =>
-              setWorkspacesReveal((last) => last && { ...last, taken: true })
-            }
-            serverUpdate={serverUpdate}
-          />
-        ) : (
-          <EmptyState icon={Layers} title="Workspaces unavailable" />
-        ))}
-      {view === 'mail' &&
-        (workspace && ports.agents.mail ? (
-          <MailView
-            pager={pager}
-            grouping={
-              settings.data?.pagerAgentGrouping ??
-              DEFAULT_SETTINGS.pagerAgentGrouping
-            }
-            onGroup={
-              settingsSource && settings.data
-                ? (pagerAgentGrouping) => patchSettings({ pagerAgentGrouping })
-                : undefined
-            }
-            onOpen={(target) =>
-              openTab((api) => {
-                pager.select(target)
-                openPager(api)
-              })
-            }
-          />
-        ) : (
-          <EmptyState
-            icon={FolderOpen}
-            title={
-              workspace ? 'Pager unavailable' : 'Open a workspace to see Pager'
-            }
-          />
-        ))}
-      {view === 'agents' &&
-        sideBarOpen &&
-        (ports.agents.list && settings.data && agentsReady ? (
-          <Agents
-            key={engine}
-            engine={engine}
-            name={currentEngineName(engineList.data)}
-            list={ports.agents.list}
-            usage={ports.agents.usage}
-            home={local ? ports.agents.home : undefined}
-            openInstruction={(path) => openAgentFile(undefined, path)}
-            settings={settings.data}
-            workspace={
-              explorer && ports.files.source
-                ? {
-                    source: explorer,
-                    repositories: repositories ?? [],
-                    active: code?.worktree,
-                    open: openAgentFile,
-                  }
-                : undefined
-            }
-          />
-        ) : (
-          <p role="status" className="px-3 py-2 text-ui text-muted-foreground">
-            Agent settings unavailable
-          </p>
-        ))}
-      {view === 'source-control' &&
-        (ports.files.git && gitTrees.length > 0 ? (
-          <SourceControl
-            key={scope}
-            source={ports.files.git}
-            trees={gitTrees}
-            active={code?.worktree}
-            dirty={(tree, path) =>
-              !!editor.current?.panels.some(
-                (panel) =>
-                  panel.params?.worktree === tree &&
-                  panel.params.path === path &&
-                  guard.has(panel.id),
-              )
-            }
-            open={(tree, path, way, comparison) =>
-              openTab((api) => {
-                if (comparison)
-                  openReview(api, tree, path, comparison, wayOf(way))
-                else openFile(api, tree, path, wayOf(way))
-              })
-            }
-          />
-        ) : (
-          <EmptyState icon={GitBranch} title="No Git repository open" />
-        ))}
-      {view === 'search' &&
-        (searchText ? (
-          <KeptSideState key={scope} read={readKeptState}>
-            {(kept) => (
-              <SearchView
-                initial={kept?.search}
-                findInFolder={findInFolder}
-                onScopeApplied={() => setFindInFolder(undefined)}
-                request={searchRequest}
-                onRequestApplied={() => setSearchRequest(undefined)}
-                worktrees={(repositories ?? []).flatMap(({ worktrees }) =>
-                  worktrees.map(({ path }) => ({
-                    path,
-                    name: worktreeName(path),
-                  })),
-                )}
-                search={searchText}
-                replace={explorer?.replaceMatches}
-                dirty={(tree, path) =>
-                  guard.hasDocument(documentKey(tree, path))
-                }
-                onOpen={(worktree, path, open, match) => {
-                  if (ports.files.source)
-                    openTab((api) =>
-                      openFileTab(api, worktree, path, {
-                        open,
-                        reveal: match && {
-                          line: match.line,
-                          column: match.column,
-                          length: match.length,
-                          at: Date.now(),
-                        },
-                      }),
-                    )
-                }}
-              />
-            )}
-          </KeptSideState>
-        ) : (
-          <EmptyState icon={Search} title="Nothing to search" />
-        ))}
+              : undefined
+          }
+        />
+      )}
+      {view === 'source-control' && (
+        <SourceControlSection
+          source={ports.files.git}
+          scope={scope}
+          trees={gitTrees}
+          active={code?.worktree}
+          dirty={(tree, path) =>
+            !!editor.current?.panels.some(
+              (panel) =>
+                panel.params?.worktree === tree &&
+                panel.params.path === path &&
+                guard.has(panel.id),
+            )
+          }
+          opener={opener}
+        />
+      )}
+      {view === 'search' && (
+        <SearchSection
+          search={searchText}
+          replace={explorer?.replaceMatches}
+          repositories={repositories ?? []}
+          kept={{ key: scope, read: readKeptState }}
+          findInFolder={findInFolder}
+          onScopeApplied={() => setFindInFolder(undefined)}
+          request={searchRequest}
+          onRequestApplied={() => setSearchRequest(undefined)}
+          dirty={(tree, path) => guard.hasDocument(documentKey(tree, path))}
+          opener={filesOpener}
+        />
+      )}
     </>
   )
   let paletteSource: PaletteSource | undefined
@@ -1671,9 +1516,7 @@ function Page(ports: WorkbenchPorts) {
         list: listFiles,
         open: (worktree, path) => {
           if (worktrees.includes(worktree))
-            openTab((api) =>
-              openFileTab(api, worktree, path, { open: 'preview' }),
-            )
+            opener.file(worktree, path, 'preview')
         },
       },
     }
@@ -2295,9 +2138,7 @@ function Page(ports: WorkbenchPorts) {
                                           )
                                           ?.api.setActive()
                                         for (const { worktree, path } of files)
-                                          openFileTab(api, worktree, path, {
-                                            open: 'keep',
-                                          })
+                                          openFile(api, worktree, path)
                                       })
                                     }
                                     onOpenFolder={onOpenPath}
@@ -2377,24 +2218,6 @@ function afterConfirm<T extends unknown[]>(
     void guard.confirmAll().then((yes) => {
       if (yes) run(...args)
     })
-}
-
-/** The state of the side bar views that the journal keeps. */
-type KeptSide = Pick<WorkspaceTabs, 'expanded' | 'search'>
-
-/**
- * Reads the state that the journal keeps for a view of the side bar once,
- * when the view mounts, because the journal changes it outside React.
- */
-function KeptSideState({
-  read,
-  children,
-}: {
-  read: () => KeptSide | undefined
-  children: (kept: KeptSide | undefined) => ReactNode
-}) {
-  const [kept] = useState(read)
-  return children(kept)
 }
 
 /** Shows a place of Go back or Go forward in the editor of its file. */
