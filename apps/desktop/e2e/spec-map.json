@@ -35,7 +35,7 @@
     "src/pages/workbench/ui/editor-area/focus-tab.ts",
     "src/pages/workbench/ui/editor-area/panels.tsx",
     "src/pages/workbench/ui/editor-area/tabs.ts",
-    "src/pages/workbench/ui/page-props.ts",
+    "src/pages/workbench/ui/ports.ts",
     "src/pages/workbench/ui/side-bar/**",
     "src/pages/workbench/ui/status-bar/**",
     "src/pages/workbench/ui/workbench-page.tsx",
@@ -49,8 +49,10 @@
     "src/pages/workbench/model/settings.ts",
     "src/pages/workbench/model/shortcuts.ts",
     "src/pages/workbench/model/use-focus-rescue.ts",
+    "src/pages/workbench/model/use-font-tokens.ts",
     "src/pages/workbench/model/use-narrow-window.ts",
     "src/pages/workbench/model/use-region-shortcuts.ts",
+    "src/pages/workbench/model/use-window-settings.ts",
     "src/pages/workbench/model/use-workbench-commands.ts",
     "src/pages/workbench/model/views.ts",
     "stories/foundations/**",
@@ -58,6 +60,7 @@
     "fixtures/mac-traffic-lights.tsx",
     "fixtures/repositories.ts",
     "fixtures/sample-workbench.tsx",
+    "fixtures/workbench-ports.ts",
     "fixtures/workbench.ts",
     "e2e/editor-helpers.ts",
     "e2e/keyboard.ts",
@@ -130,6 +133,7 @@
         "src/pages/workbench/ui/edit-menu.tsx",
         "src/pages/workbench/ui/title-bar/**",
         "src/pages/workbench/model/menus.ts",
+        "src/pages/workbench/model/command-table.ts",
         "src/pages/workbench/model/recent-menu.ts",
         "src/pages/workbench/api/menu-bar.ts",
         "src/shared/api/menu.ts"
@@ -404,7 +408,8 @@
     {
       "sources": [
         "src/pages/workbench/ui/command-palette/**",
-        "src/pages/workbench/model/commands.ts"
+        "src/pages/workbench/model/commands.ts",
+        "src/pages/workbench/model/command-table.ts"
       ],
       "specs": [
         "e2e/command-palette.spec.ts",
@@ -431,6 +436,7 @@
         "src/pages/workbench/ui/engines/**",
         "src/pages/workbench/model/engines.ts",
         "src/pages/workbench/model/server-update.ts",
+        "src/pages/workbench/model/use-engine-status.ts",
         "src/pages/workbench/model/sharing.ts",
         "src/pages/workbench/api/engine-connections.ts",
         "src/shared/api/access.ts",
@@ -439,6 +445,26 @@
         "fixtures/engines.ts"
       ],
       "specs": ["e2e/engines.spec.ts", "e2e/engine-windows.spec.ts"]
+    },
+    {
+      "sources": ["src/pages/workbench/model/use-engine-status.ts"],
+      "specs": ["e2e/workspaces.spec.ts", "e2e/terminal-links.spec.ts"]
+    },
+    {
+      "sources": ["src/pages/workbench/model/use-workbench-notices.ts"],
+      "specs": [
+        "e2e/agent-actions.spec.ts",
+        "e2e/engine-windows.spec.ts",
+        "e2e/engines.spec.ts",
+        "e2e/files.spec.ts",
+        "e2e/menu-bar.spec.ts",
+        "e2e/os-drop.spec.ts",
+        "e2e/settings.spec.ts",
+        "e2e/source-control.spec.ts",
+        "e2e/terminal-links.spec.ts",
+        "e2e/terminal.spec.ts",
+        "e2e/workspaces.spec.ts"
+      ]
     },
     {
       "sources": [
@@ -489,6 +515,7 @@
     {
       "sources": [
         "src/pages/workbench/model/updates.ts",
+        "src/pages/workbench/model/use-app-update.ts",
         "src/pages/workbench/api/app-updates.ts",
         "fixtures/updates.ts"
       ],

@@ -155,6 +155,7 @@ export const methods = {
   'search.more': { params: types.search_ref, result: types.search_result },
   'search.cancel': { params: types.search_ref, result: types.done },
   'workspace.open': { params: types.open_workspace, result: types.workspace },
+  'workspace.resume': { params: types.resume_workspace, result: types.resumed },
   'workspace.write': { params: types.write_workspace, result: types.workspace },
   'workspace.recent': {
     params: types.list_recent_workspaces,

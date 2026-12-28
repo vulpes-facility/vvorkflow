@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import { PageProps } from '../page-props'
+import { PanelState, SettingsPorts } from '../ports'
 import { resolveEditorSettings } from '../../model/settings'
 
 /**
@@ -10,15 +10,15 @@ export const TabWordWrap = createContext<boolean | undefined>(undefined)
 
 /** The settings of an editor of a file of `worktree`, in its tab. */
 export function useEditorSettings(worktree?: string) {
-  const page = useContext(PageProps)
+  const { appearance } = useContext(PanelState)
+  const { layers } = useContext(SettingsPorts)
   const wordWrap = useContext(TabWordWrap)
-  const layers = page?.settingsLayers
   const workspace = layers?.find((layer) => layer.id === 'workspace')
   const project = worktree
     ? layers?.find((layer) => layer.worktrees?.includes(worktree))
     : undefined
   const settings = resolveEditorSettings(
-    page?.appearance,
+    appearance,
     workspace?.editor,
     project?.editor,
   )

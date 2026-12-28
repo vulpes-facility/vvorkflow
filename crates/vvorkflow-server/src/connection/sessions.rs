@@ -87,6 +87,22 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: SessionWork) 
 /// `session.list`: the sessions of this engine, with those of the earlier
 /// engines when the connection routes to them.
 async fn list_sessions(reader: &mut Reader<'_>, id: u64, list: ListSessions) -> Handled {
+    let live = local_sessions(reader, list);
+    if let Some(routing) = &reader.routing {
+        if !routing.list(id, live) {
+            close(reader.send, CloseCode::Policy, "Too many open requests.").await;
+            return Handled::Close;
+        }
+        return Handled::Spawned;
+    }
+    reader.answer(id, Ok(Response::Sessions(live))).await
+}
+
+/// List and watch the local sessions before the reader takes the next request.
+pub(super) fn local_sessions(
+    reader: &Reader<'_>,
+    list: ListSessions,
+) -> Vec<vvorkflow_protocol::SessionInfo> {
     let (engine, attached) = (&reader.shared.engine, reader.attached);
     // Register before returning each id. A shell that already ended belongs
     // neither in the answer nor in a new watch.
@@ -105,14 +121,7 @@ async fn list_sessions(reader: &mut Reader<'_>, id: u64, list: ListSessions) -> 
             true
         });
     }
-    if let Some(routing) = &reader.routing {
-        if !routing.list(id, live) {
-            close(reader.send, CloseCode::Policy, "Too many open requests.").await;
-            return Handled::Close;
-        }
-        return Handled::Spawned;
-    }
-    reader.answer(id, Ok(Response::Sessions(live))).await
+    live
 }
 
 /// `session.attach`: the answer, and then the screen of the session.

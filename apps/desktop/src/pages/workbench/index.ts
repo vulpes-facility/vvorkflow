@@ -1,6 +1,17 @@
 export { useLayout } from './model/layout'
 export { Workbench } from './ui/workbench'
 export { WorkbenchPage } from './ui/workbench-page'
+export type {
+  AgentPort,
+  AppPort,
+  ConnectionPort,
+  EnginePort,
+  FilePort,
+  SettingsPort,
+  TerminalPort,
+  WorkbenchPorts,
+  WorkspacePort,
+} from './ui/ports'
 export type { WelcomeProject, WelcomeWorkspace } from './ui/welcome/welcome'
 export type { WorkspaceTabs } from './model/workspace-tabs'
 export { remoteFolderSource, switchToRow } from './model/workspace-list'

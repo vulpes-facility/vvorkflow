@@ -145,6 +145,8 @@ async fn request(
         .await?;
     if let Request::OpenFolder(open) = &mut request {
         settings.read().scope_folder(open, current.as_deref());
+    } else if let Request::ResumeWorkspace(resume) = &mut request {
+        settings.read().scope_resume(resume, current.as_deref());
     }
     // The engine keeps the count of the drafts of the last backup, so that a
     // list of the workspaces reads no backup (`workspaces.md`, rule 10).

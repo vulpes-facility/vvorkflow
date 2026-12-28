@@ -544,6 +544,7 @@ impl Engine {
             | Request::ClearSession(_)
             | Request::ResizeSession(_)
             | Request::KillSession(_)
+            | Request::ResumeWorkspace(_)
             | Request::ListRecentWorkspaces(_)
             | Request::ReadLaunchPolicy(_)
             | Request::SetLaunchPolicy(_)
@@ -832,6 +833,7 @@ impl Engine {
             // The engine process checks the terminals of the earlier engines
             // and the workbenches first.
             Request::Shutdown(_)
+            | Request::ResumeWorkspace(_)
             | Request::ReadDisplay(_)
             | Request::PublishDisplay(_)
             | Request::InvalidateDisplay(_)

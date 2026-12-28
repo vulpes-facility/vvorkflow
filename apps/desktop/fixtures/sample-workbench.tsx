@@ -1,6 +1,6 @@
 // The workbench with sample repositories, for the stories. It never goes into `src/`.
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, type ComponentProps } from 'react'
+import { useEffect, useMemo } from 'react'
 import { WorkbenchPage } from '../src/pages/workbench'
 import { engineKeys } from '../src/pages/workbench/model/query-keys'
 import { enginesKey, type EngineList } from '../src/shared/api'
@@ -11,9 +11,10 @@ import {
   type SampleRepository,
 } from './repositories'
 import { addFolder, openPath, sampleFileDrops } from './file-drops'
+import { workbenchPorts, type WorkbenchArgs } from './workbench-ports'
 
 export type SampleWorkbenchProps = Omit<
-  ComponentProps<typeof WorkbenchPage>,
+  WorkbenchArgs,
   'repositories' | 'explorer'
 > & { repositories?: SampleRepository[] }
 
@@ -27,9 +28,15 @@ export function SampleWorkbench({
   ...props
 }: SampleWorkbenchProps) {
   const queryClient = useQueryClient()
+  const ports = workbenchPorts({
+    fileDrops: sampleFileDrops,
+    onAddFolder: addFolder,
+    onOpenPath: openPath,
+    ...props,
+  })
   // The search reads the sample files, so that it finds their saves.
-  const read = props.files?.read
-  const write = props.files?.write
+  const read = ports.files.source?.read
+  const write = ports.files.source?.write
   const source = useMemo(
     () => sampleSource(repositories ?? [], read, write),
     [repositories, read, write],
@@ -48,12 +55,12 @@ export function SampleWorkbench({
   )
   return (
     <WorkbenchPage
-      fileDrops={sampleFileDrops}
-      onAddFolder={addFolder}
-      onOpenPath={openPath}
-      {...props}
-      repositories={repositories ? opened : undefined}
-      explorer={repositories ? source : undefined}
+      {...ports}
+      files={{
+        ...ports.files,
+        repositories: repositories ? opened : undefined,
+        explorer: repositories ? source : undefined,
+      }}
     />
   )
 }

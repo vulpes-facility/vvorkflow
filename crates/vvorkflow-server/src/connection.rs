@@ -54,6 +54,7 @@ mod engine;
 mod files;
 mod ide;
 mod mail;
+mod resume;
 mod search;
 mod sessions;
 mod workspace;

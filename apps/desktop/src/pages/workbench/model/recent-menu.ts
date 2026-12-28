@@ -4,6 +4,14 @@ import type { WorkspaceEntry, WorkspaceGroup } from './workspace-list'
 
 const limit = 10
 
+/** A workspace of Open Recent, with the id of its menu item. */
+export interface RecentChoice {
+  id: string
+  name: string
+  group: WorkspaceGroup
+  entry: WorkspaceEntry
+}
+
 /** Menu ids belong to this snapshot of the list. Only the window resolves them. */
 export function recentMenu(
   groups: readonly WorkspaceGroup[],
@@ -29,12 +37,7 @@ export function recentMenu(
   }
 
   const items: MenuItem[] = []
-  const choices: {
-    id: string
-    name: string
-    group: WorkspaceGroup
-    entry: WorkspaceEntry
-  }[] = []
+  const choices: RecentChoice[] = []
   for (const [i, group] of available.entries()) {
     if (groups.length > 1) {
       if (items.length) items.push({ kind: 'separator' })

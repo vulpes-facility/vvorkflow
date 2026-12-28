@@ -141,6 +141,36 @@ Each new field is optional, so the primary reads the sessions of an earlier engi
    The title of a launched session is its profile until its program sets one.\
    `MailRun.launchedBy` and `MailRun.terminal` are only in `mail.read` of the owner, never in the runs of a peer, and the mail history has a `launch` record for each launch.
 
+### Workspace resume
+
+Protocol 21 adds `workspace.resume` for a [first visit](workspaces.md#first-visit).
+The request MUST include one `target`.
+
+- `{"kind":"last"}` takes the first entry of the permitted `workspace.recent` list.
+  The request grants no approval.
+- `{"kind":"path","path":"/code/app"}` takes the same optional `approve` and `pickedFolderVersion` as `workspace.open`.
+  The request cannot replace the workspace watch.
+
+The app core supplies the optional `worktreeRoot` and `approvals` from its settings for this engine.
+Each approval has a `project` and a list of exact `paths`.
+Only a project that the workspace returned can supply a path to `folder.open`.
+
+The result has `opened` and `sessions`.
+With no permitted recent entry, `opened` is null.
+Otherwise it contains the `workspace` and `projects`.
+Failure to open the workspace fails the request.
+The workspace keeps the version and the order of projects from the open.
+The entries of `projects.entries` have that order.
+Each entry has a repository in `value`, an engine `error`, or `deferred: true` if the read did not finish in time.
+The sessions section has the full ordered list in `value` or an engine `error`.
+A timeout or an incomplete list gives `unavailable`.
+The client MUST treat only a successful list as authoritative.
+
+If the full reply exceeds the message limit, the engine MUST replace `projects` with `{"deferred":true}` first.
+If the reply still cannot fit, it MUST replace a successful session list with a `tooLarge` error.
+If the mandatory reply cannot fit, the request fails with `tooLarge`.
+See [Workspace resume limits](limits.md#workspace-resume-limits).
+
 ### Workspace list
 
 Protocol 16 adds the count of the unsaved drafts of a recent workspace and `workspace.forget`, for the quick switch of the workspaces ([Workspaces](workspaces.md#workspace), rules 10 and 11).\

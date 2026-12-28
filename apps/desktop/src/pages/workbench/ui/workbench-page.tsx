@@ -38,10 +38,7 @@ import {
   type ReactNode,
 } from 'react'
 import {
-  enginesKey,
   enginesQuery,
-  settingsKey,
-  settingsQuery,
   type Menu,
   type PickedFolder,
   type TerminalSession,
@@ -50,7 +47,6 @@ import {
   absoluteName,
   ActiveEngine,
   engineId,
-  errorText,
   formatShortcut,
   readPixelToken,
   useActiveEngine,
@@ -129,25 +125,27 @@ import {
 import { ClosedTabHistory, closedTab } from '../model/closed-tabs'
 import { documentKey, EditorDocumentHub } from '../model/editor-documents'
 import { EditorDocuments, type DocumentEdit } from './editor/shared-document'
-import { PageActions, PageProps, type WorkbenchPageProps } from './page-props'
+import {
+  AgentPorts,
+  AppPorts,
+  EnginePorts,
+  FilePorts,
+  PageActions,
+  PanelState,
+  SettingsPorts,
+  TerminalPorts,
+  WorkspacePorts,
+  type WorkbenchPorts,
+} from './ports'
 
 import { ExplorerView } from './explorer/explorer-view'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { AboutDialog } from './about/about-dialog'
 import { KeyboardShortcuts } from './keyboard-shortcuts/keyboard-shortcuts'
-import { serverUpdateAvailable } from '../model/server-update'
 import { aboutQuery } from '../model/about'
-import { updateQuery } from '../model/updates'
-import { baseKeys, engineKeys, inExplorer } from '../model/query-keys'
-import {
-  applySettingsPatch,
-  DEFAULT_SETTINGS,
-  settingsPatch,
-  type Settings as AppSettings,
-  type SettingsPatch,
-  type SettingsRequest,
-} from '../model/settings'
+import { engineKeys, inExplorer } from '../model/query-keys'
+import { DEFAULT_SETTINGS, type SettingsRequest } from '../model/settings'
 import { Agents, AgentsRefresh } from './agents/agents'
 import { PagerPanel } from './mail/pager-panel'
 import { usePager, PagerContext } from './mail/use-pager'
@@ -160,12 +158,18 @@ import {
   type PaletteSource,
 } from './command-palette/command-palette'
 import { recentMenu } from '../model/recent-menu'
-import { menusFor, type CommandEntry } from '../model/menus'
+import { menusFor } from '../model/menus'
+import {
+  commandTable,
+  menuEntries,
+  type ActiveTab,
+  type EditorAction,
+  type EditorGroups,
+} from '../model/command-table'
 import { mainEditor, selectedText } from './editor/main-editor'
 import { showLineHistory } from './editor/line-blame'
 import {
   currentEngineName,
-  engineName,
   engineStatus,
   pairedDevicesNotice,
 } from '../model/engines'
@@ -185,11 +189,10 @@ import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import {
   firstNotice,
-  NoticeHistory,
   PanelNotices,
   PanelNoticesContext,
+  stateNotices,
   type Notice,
-  type NoticeSource,
 } from '../model/notices'
 import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
@@ -219,16 +222,16 @@ import {
 import { agentActionMessage } from '../model/ide-actions'
 import { ChangesContext, useReadAfterChanges } from '../model/changes'
 import { useWorkbenchCommands } from '../model/use-workbench-commands'
+import { useWorkbenchNotices } from '../model/use-workbench-notices'
+import { useWindowSettings } from '../model/use-window-settings'
+import { useFontTokens } from '../model/use-font-tokens'
+import { useEngineStatus } from '../model/use-engine-status'
+import { useAppUpdate } from '../model/use-app-update'
 import { useFocusRescue } from '../model/use-focus-rescue'
 import { useNarrowWindow } from '../model/use-narrow-window'
 import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
-import {
-  bindings,
-  commandName,
-  shortcutOf,
-  type CommandId,
-} from '../model/shortcuts'
+import { commandName, shortcutOf } from '../model/shortcuts'
 import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
 import {
@@ -240,7 +243,7 @@ import {
 import { OutsideFileDialog } from './file/outside-file-dialog'
 import type { Reveal } from './editor/reveal'
 import type { TerminalZoom } from './terminal/terminal-view'
-import { windowZoomLabel, zoomEvent, zoomWindow } from '../model/zoom'
+import { windowZoomLabel, zoomEvent } from '../model/zoom'
 import { terminalFindEvent } from '../model/terminal-find'
 const sideBarId = 'workbench-side-bar'
 
@@ -267,21 +270,24 @@ const panelComponents: Record<
  * The window reads the content of its workspace from its active engine, the
  * current engine of the catalog.
  */
-export function WorkbenchPage(props: WorkbenchPageProps) {
-  const { engines } = props
+export function WorkbenchPage(ports: WorkbenchPorts) {
+  const engines = ports.engines.source
   const catalog = useQuery({
     ...enginesQuery(() => engines!.list()),
     enabled: engines !== undefined,
   })
   return (
     <ActiveEngine value={engineId(catalog.data?.current)}>
-      <Page {...props} />
+      <Page {...ports} />
     </ActiveEngine>
   )
 }
 
-function Page(props: WorkbenchPageProps) {
-  const { platform, windowControls, context, status, repositories } = props
+function Page(ports: WorkbenchPorts) {
+  const { platform, windowControls, context, status } = ports.app
+  const { repositories } = ports.files
+  const { sessions: terminals } = ports.terminals
+  const { current: workspace } = ports.workspaces
   // macOS hides the window buttons in full screen, so nothing leaves room for them.
   const [fullscreen, setFullscreen] = useState(false)
   useEffect(
@@ -294,65 +300,40 @@ function Page(props: WorkbenchPageProps) {
   const [closeRequest, setCloseRequest] = useState<CloseRequest>()
   const [guard] = useState(() => new CloseGuard(setCloseRequest))
   const [ownJournal] = useState(() => new WorkspaceJournal())
-  const journal = props.journal ?? ownJournal
-  const [history] = useState(() => new NoticeHistory())
-  const [backupError, setBackupError] = useState<Notice>()
-  const [actionError, setActionError] = useState<Notice>()
-  const reportError = useCallback(
-    (source: NoticeSource, reason: unknown) => {
-      setActionError(
-        history.add({
-          source,
-          message: errorText(reason),
-          level: 'action',
-          dismiss: () => setActionError(undefined),
-        }),
-      )
-    },
-    [history],
-  )
-  // The result of the last drop of files from the system.
-  const [dropNotice, setDropNotice] = useState<Notice>()
-  const reportDrop = useCallback(
-    (notice?: Notice) => {
-      setDropNotice(notice && history.add(notice))
-    },
-    [history],
-  )
-  // The last action of an agent, until the user shows or dismisses its tab.
-  const [agentNotice, setAgentNotice] = useState<Notice & { panel: string }>()
+  const journal = ports.workspaces.journal ?? ownJournal
+  const {
+    history,
+    backupError,
+    actionError,
+    reportError,
+    dropNotice,
+    reportDrop,
+    agentNotice,
+    setAgentNotice,
+  } = useWorkbenchNotices(journal)
   const [tabAsked, setTabAsked] = useState<{ panel: string }>()
   const [panelNotices] = useState(() => new PanelNotices(history))
   useLayoutEffect(() => {
-    journal.onFailure((problem) => {
-      if (problem === undefined) return setBackupError(undefined)
-      setBackupError(
-        history.add({
-          source: 'Workspace',
-          message: `Workspace backup failed. ${problem}`,
-          level: 'edits',
-          retry: () => void journal.flush(),
-          dismiss: () => setBackupError(undefined),
-        }),
-      )
-    })
-    guard.configure(props.workspace ? journal.flush : undefined, (error) =>
+    guard.configure(workspace ? journal.flush : undefined, (error) =>
       reportError('Workspace', error),
     )
-  }, [journal, guard, props.workspace, history, reportError])
+  }, [journal, guard, workspace, reportError])
   // The ids of the panels of the editor area.
   const [tabIds, setTabIds] = useState<ReadonlySet<string>>(new Set())
   const onOpenFolder =
-    props.onOpenFolder && afterConfirm(guard, props.onOpenFolder)
+    ports.workspaces.openFolder &&
+    afterConfirm(guard, ports.workspaces.openFolder)
   const onOpenWorkspace =
-    props.onOpenWorkspace && afterConfirm(guard, props.onOpenWorkspace)
+    ports.workspaces.openWorkspace &&
+    afterConfirm(guard, ports.workspaces.openWorkspace)
   // A dropped folder opens as Open folder does, and with no workspace an
   // added folder opens too: each one after the question for the edits.
-  const onOpenPath = props.onOpenPath && afterConfirm(guard, props.onOpenPath)
-  const addFolder = props.onAddFolder
+  const onOpenPath =
+    ports.workspaces.openPath && afterConfirm(guard, ports.workspaces.openPath)
+  const addFolder = ports.workspaces.addFolder
   const onAddFolder =
     addFolder &&
-    (props.workspace
+    (workspace
       ? addFolder
       : async (folder: string) => {
           if (await guard.confirmAll()) await addFolder(folder)
@@ -360,55 +341,26 @@ function Page(props: WorkbenchPageProps) {
   // The Welcome tab reads these two, so they keep their identity from one
   // render of the page to the next.
   const onOpenProject = useMemo(
-    () => props.onOpenProject && afterConfirm(guard, props.onOpenProject),
-    [guard, props.onOpenProject],
+    () =>
+      ports.workspaces.openProject &&
+      afterConfirm(guard, ports.workspaces.openProject),
+    [guard, ports.workspaces.openProject],
   )
   const onCreateProject =
-    props.onCreateProject &&
+    ports.workspaces.createProject &&
     (async (name: string, signal: AbortSignal) => {
-      if (await guard.confirmAll()) await props.onCreateProject?.(name, signal)
+      if (await guard.confirmAll())
+        await ports.workspaces.createProject?.(name, signal)
     })
-  // The Settings tab, when the page has the settings; else the handler of
-  // the props.
-  const settings = useQuery({
-    ...settingsQuery(() => props.settings!.read()),
-    enabled: props.settings !== undefined,
-  })
+  // The Settings tab, when the page has the settings; else the open handler
+  // of the settings ports.
+  const settingsSource = ports.settings.source
+  const { settings, patchSettings, zoomWindows } = useWindowSettings(
+    settingsSource,
+    reportError,
+  )
+  useFontTokens(settings.data)
   // A request opens the tab in an effect, which reaches the editor area.
-  const {
-    editorFontFamily,
-    editorFontSize,
-    editorLineHeight,
-    terminalFontFamily,
-    terminalFontSize,
-    terminalLineHeight,
-  } = settings.data ?? {}
-  useLayoutEffect(() => {
-    const style = document.documentElement.style
-    const values = {
-      '--vv-editor-font-family':
-        editorFontFamily && editorFontFamily + ', var(--vv-font-mono)',
-      '--vv-terminal-font-family':
-        terminalFontFamily && terminalFontFamily + ', var(--vv-font-mono)',
-      '--vv-editor-font-size': editorFontSize && editorFontSize + 'px',
-      '--vv-terminal-font-size': terminalFontSize && terminalFontSize + 'px',
-      '--vv-editor-line-height': editorLineHeight,
-      '--vv-terminal-line-height': terminalLineHeight,
-    }
-    for (const [token, value] of Object.entries(values)) {
-      if (value != null && value !== '') style.setProperty(token, String(value))
-    }
-    return () => {
-      for (const token of Object.keys(values)) style.removeProperty(token)
-    }
-  }, [
-    editorFontFamily,
-    editorFontSize,
-    editorLineHeight,
-    terminalFontFamily,
-    terminalFontSize,
-    terminalLineHeight,
-  ])
   const [settingsAsked, setSettingsAsked] = useState<SettingsRequest>()
   const [browserAsked, setBrowserAsked] = useState(0)
   const [untitledAsked, setUntitledAsked] = useState(0)
@@ -416,8 +368,8 @@ function Page(props: WorkbenchPageProps) {
     session: TerminalSession
   }>()
   const onOpenSettings =
-    props.onOpenSettings ??
-    (props.settings ? () => setSettingsAsked({}) : undefined)
+    ports.settings.open ??
+    (ports.settings.source ? () => setSettingsAsked({}) : undefined)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   // Keyboard shortcuts and About, each with the element that gets the focus
   // back after it closes. Each one forgets its element when it closed and
@@ -431,19 +383,12 @@ function Page(props: WorkbenchPageProps) {
     open: boolean
     origin?: HTMLElement
   }>({ open: false })
-  const { engines } = props
+  const engines = ports.engines.source
   const queryCache = useQueryClient()
-  useEffect(
-    () =>
-      props.settings?.subscribe?.(
-        () => void queryCache.invalidateQueries({ queryKey: settingsKey }),
-      ),
-    [props.settings, queryCache],
-  )
   // The facts come before the dialog opens, so that it opens whole. A menu
   // item or the palette opens it, so the focus goes back to the element
   // before them.
-  const { about } = props
+  const { about } = ports.app
   const openAbout =
     about &&
     (() => {
@@ -453,23 +398,15 @@ function Page(props: WorkbenchPageProps) {
         .catch(() => undefined)
         .finally(() => setAboutOpen({ open: true, origin }))
     })
-  useEffect(
-    () =>
-      engines?.access?.subscribe?.(() => {
-        void queryCache.invalidateQueries({ queryKey: enginesKey })
-        void queryCache.invalidateQueries({ queryKey: baseKeys.localAccess })
-      }),
-    [engines, queryCache],
-  )
-  const engineList = useQuery({
-    ...enginesQuery(() => engines!.list()),
-    enabled: engines !== undefined,
-  })
-  // Wait for the engine list before offering actions on this computer.
-  const local = !engines || engineList.data?.current === null
+  const { engineList, local, remote, serverUpdate, nameOfEngine } =
+    useEngineStatus(engines, {
+      release: ports.engines.release,
+      about,
+      reconnecting: ports.connection.reconnecting,
+    })
   // Only a window of the local engine opens a file outside the worktrees in
   // a tab (docs/architecture/files.md, "Files outside the worktrees").
-  const looseFiles = local ? props.looseFiles : undefined
+  const looseFiles = local ? ports.files.loose : undefined
   const latestLooseFiles = useRef(looseFiles)
   useLayoutEffect(() => {
     latestLooseFiles.current = looseFiles
@@ -477,11 +414,11 @@ function Page(props: WorkbenchPageProps) {
   const engine = useActiveEngine()
   const pluginStatus = usePluginNotices(
     engine,
-    local ? props.agentHome : undefined,
-    props.mail,
-    props.workspace?.key,
+    local ? ports.agents.home : undefined,
+    ports.agents.mail,
+    workspace?.key,
   )
-  const { agentUsage } = props
+  const agentUsage = ports.agents.usage
   // Closed views become stale without IPC. The next open reads the engine cache.
   useEffect(
     () =>
@@ -493,21 +430,12 @@ function Page(props: WorkbenchPageProps) {
       }),
     [agentUsage, engine, queryCache],
   )
-  const openExternalTerminal = local ? props.onOpenExternalTerminal : undefined
-  const remote = engineList.data?.current
-  const app = useQuery({
-    ...aboutQuery(about),
-    enabled: !!remote && !!about && !!props.engineRelease,
-  })
-  const serverUpdate =
-    !props.reconnecting &&
-    !engineList.isError &&
-    serverUpdateAvailable(remote, props.engineRelease, app.data?.version)
+  const openExternalTerminal = local ? ports.terminals.openExternal : undefined
   // A switch to another workspace writes the backup of this one first, or
   // asks about the edits of a window with no workspace, as the Welcome tab
   // does before it opens a workspace. The focus of another window changes
   // nothing here, so no backup error keeps it.
-  const shownList = props.workspaceList
+  const shownList = ports.workspaces.list
   const workspaceList: WorkspaceList | undefined = useMemo(
     () =>
       shownList && {
@@ -518,8 +446,8 @@ function Page(props: WorkbenchPageProps) {
     [shownList, guard],
   )
   const onOpenRecentWorkspace = useMemo(() => {
-    if (props.onOpenRecentWorkspace)
-      return afterConfirm(guard, props.onOpenRecentWorkspace)
+    if (ports.workspaces.openRecent)
+      return afterConfirm(guard, ports.workspaces.openRecent)
     if (!workspaceList) return undefined
     return ({ id }: { id: string }) => {
       for (const group of workspaceList.groups) {
@@ -532,16 +460,12 @@ function Page(props: WorkbenchPageProps) {
         return
       }
     }
-  }, [guard, props.onOpenRecentWorkspace, workspaceList, reportError])
-  const nameOfEngine = useCallback(
-    (id: string | null) => engineName(engineList.data, id),
-    [engineList.data],
-  )
+  }, [guard, ports.workspaces.openRecent, workspaceList, reportError])
   const workspaceItem: StatusItem[] = workspaceList
     ? [
         {
           id: 'workspace',
-          label: props.context?.project ?? 'No workspace',
+          label: ports.app.context?.project ?? 'No workspace',
           icon: Layers,
           description: commandName('reveal-workspace'),
           onClick: () => runCommand('reveal-workspace'),
@@ -580,10 +504,7 @@ function Page(props: WorkbenchPageProps) {
   const toggleSideBar = useLayout((state) => state.toggleSideBar)
   const narrow = useNarrowWindow(setSideBarOpen)
   // Wait for the workspace backup before an update restarts the app.
-  const { updates } = props
-  const update = useQuery(updateQuery(updates))
-  const [installing, setInstalling] = useState(false)
-  const [updateProblem, setUpdateProblem] = useState<string>()
+  const update = useAppUpdate(ports.app.updates, () => guard.confirmAll())
   const editor = useRef<DockviewApi | undefined>(undefined)
   const [documents] = useState(() => new LiveDocuments())
   // The editors of each file, whose panes show one text.
@@ -639,7 +560,9 @@ function Page(props: WorkbenchPageProps) {
   const remoteFolders = !!remoteGroup && !!workspaceList?.folderSource
   const worktrees = worktreePaths(repositories)
   const listFiles =
-    props.files && worktrees.length ? props.explorer?.searchFiles : undefined
+    ports.files.source && worktrees.length
+      ? ports.files.explorer?.searchFiles
+      : undefined
   // The parameters of the active tab, as they were when it became active or
   // when its view or language changed.
   const [active, setActive] = useState<{
@@ -663,44 +586,15 @@ function Page(props: WorkbenchPageProps) {
     () =>
       worktreeOf(
         chosen?.worktree ??
-          props.terminals?.find(({ id }) => id === chosen?.session)?.folder,
+          terminals?.find(({ id }) => id === chosen?.session)?.folder,
         worktreePaths(repositories),
       ),
-    [chosen, props.terminals, repositories],
+    [chosen, terminals, repositories],
   )
 
   const hotkeys = settings.data?.hotkeys
   const [terminalFocused, setTerminalFocused] = useState(false)
   const windowZoom = settings.data?.windowZoom ?? 0
-  const settingsSource = props.settings
-  // The window sends only what it changes, which the app core applies to
-  // the settings of now (docs/architecture/workbench.md, "Settings", rule 2).
-  const patchSettings = useCallback(
-    (patch: SettingsPatch) => {
-      const current = queryCache.getQueryData<AppSettings>(settingsKey)
-      if (!settingsSource || !current) return
-      const next = applySettingsPatch(current, patch)
-      const change = settingsPatch(current, next)
-      if (Object.keys(change).length === 0) return
-      queryCache.setQueryData(settingsKey, next)
-      // The settings source keeps the order of the writes of the window.
-      void settingsSource.write(change).catch((error: unknown) => {
-        reportError('Window', error)
-        void queryCache.invalidateQueries({ queryKey: settingsKey })
-      })
-    },
-    [queryCache, reportError, settingsSource],
-  )
-  const zoomWindows = useCallback(
-    (step: ZoomStep) => {
-      const current = queryCache.getQueryData<AppSettings>(settingsKey)
-      if (current)
-        patchSettings({
-          windowZoom: zoomWindow(current.windowZoom ?? 0, step) || null,
-        })
-    },
-    [patchSettings, queryCache],
-  )
   const zoom = useCallback(
     (step: ZoomStep) => {
       const terminal = document.activeElement?.closest('[data-terminal]')
@@ -726,27 +620,12 @@ function Page(props: WorkbenchPageProps) {
       }),
     [],
   )
-  // The commands of the window, with the names and the shortcuts that the
-  // menus and the palette show; the palette lists those with a handler.
-  // The name and the key of each command come from the one table of the
-  // commands; a command of a profile or of a terminal has a name of its own.
-  const entry = (
-    id: string,
-    name: string,
-    run: (() => void) | undefined,
-  ): CommandEntry[] => [
-    { id, name, run, shortcut: shortcutOf(id, platform, hotkeys) },
-  ]
-  const command = (id: CommandId, run: (() => void) | undefined) =>
-    entry(id, commandName(id), run)
   const activePanel = active?.panel
-  const dock = active?.dock
   const [split, setSplit] = useState(false)
-  const activeFile = tabFile(active?.params)
   // The tabs that the user closed in the workspace of the window, for Reopen
   // closed tab; a switch to another workspace starts a new list.
   const [closedTabs] = useState(() => new ClosedTabHistory())
-  const workspaceKey = props.workspace?.key
+  const workspaceKey = workspace?.key
   useEffect(() => closedTabs.use(workspaceKey), [closedTabs, workspaceKey])
   const closedCount = useSyncExternalStore(
     closedTabs.subscribe,
@@ -786,7 +665,7 @@ function Page(props: WorkbenchPageProps) {
   }, [activePanel])
   const activeId = activePanel?.id
   // The session of the active tab, when it is a terminal.
-  const activeTerminal = props.terminals?.find(
+  const activeTerminal = terminals?.find(
     (session) => terminalPanelId(session.id) === activeId,
   )
   // The engine item names the release of the engine that runs the terminal
@@ -798,7 +677,7 @@ function Page(props: WorkbenchPageProps) {
           id: 'engine',
           ...engineStatus(
             currentEngineName(engineList.data),
-            props.engineVersion,
+            ports.engines.version,
             activeTerminal?.engineVersion,
             serverUpdate,
           ),
@@ -815,49 +694,21 @@ function Page(props: WorkbenchPageProps) {
   const activeNotices = useSyncExternalStore(panelNotices.subscribe, () =>
     panelNotices.get(activeId),
   )
-  const states: Notice[] = []
-  if (props.baseProblem)
-    states.push({
-      source: 'Engine',
-      message: props.baseProblem,
-      level: 'state',
-    })
-  if (props.reconnecting)
-    states.push({
-      source: 'Engine',
-      message: 'Reconnecting…',
-      tone: 'info',
-      level: 'state',
-    })
-  // A refused connection gets no more probes: the notice tells why, and
-  // Retry probes again.
-  if (props.connectionRefused)
-    states.push({
-      source: 'Engine',
-      message: props.connectionRefused.message,
-      level: 'state',
-      retry: props.connectionRefused.retry,
-    })
   const offline = workspaceList?.groups.find(
     (group) => group.retained && group.error,
   )
-  if (offline?.error && view === 'workspaces' && sideBarOpen)
-    states.push({
-      source: 'Workspace',
-      message: nameOfEngine(offline.engine) + ' · ' + offline.error,
-      level: 'state',
-      retry: workspaceList?.refresh,
-    })
-  const pairedNotice = pairedDevicesNotice(engineList.data)
-  if (pairedNotice) states.push(pairedNotice)
-  if (props.syncProblem)
-    states.push({ source: 'Workspace', ...props.syncProblem, level: 'state' })
-  if (props.terminalProblem)
-    states.push({
-      source: 'Terminal',
-      message: props.terminalProblem,
-      level: 'state',
-    })
+  const states = stateNotices(
+    ports.connection,
+    offline?.error && view === 'workspaces' && sideBarOpen
+      ? {
+          source: 'Workspace',
+          message: nameOfEngine(offline.engine) + ' · ' + offline.error,
+          level: 'state',
+          retry: workspaceList?.refresh,
+        }
+      : undefined,
+    pairedDevicesNotice(engineList.data),
+  )
   const previousStates = useRef<Notice[]>([])
   useLayoutEffect(() => {
     history.changes(previousStates.current, states)
@@ -866,9 +717,9 @@ function Page(props: WorkbenchPageProps) {
   // A switch of the workspace that runs is the result of the last action
   // until it ends. As the wait of a chord, it has no entry in the
   // notifications.
-  const switchNotice: Notice | undefined = props.switching && {
+  const switchNotice: Notice | undefined = ports.connection.switching && {
     source: 'Workspace',
-    message: `Opening ${props.switching.name}…`,
+    message: `Opening ${ports.connection.switching.name}…`,
     tone: 'info',
     level: 'action',
     busy: true,
@@ -882,7 +733,6 @@ function Page(props: WorkbenchPageProps) {
     agentNotice,
     ...states,
   ])
-  const closeWindow = windowControls?.close
   const file = tabOf(active?.params)
   // A tab of a file outside the worktrees, which no workspace keeps, takes
   // the commands of the editor as a file of a worktree does.
@@ -891,10 +741,6 @@ function Page(props: WorkbenchPageProps) {
     file && (file.kind === 'file' || file.kind === 'preview') ? file : looseTab
   const markdown =
     shownFile && isMarkdown(shownFile.path) ? shownFile : undefined
-  const togglePreview =
-    markdown && active
-      ? () => toggleMarkdown(active.dock, active.panel, guard)
-      : undefined
   const associations = settings.data?.associations
   // Preview tabs (docs/architecture/workbench.md, "Tabs"), a setting that is
   // on by default. A preview tab with unsaved edits is a normal tab, and with
@@ -916,22 +762,12 @@ function Page(props: WorkbenchPageProps) {
       : looseTab?.kind === 'file' && isTextFile(looseTab.path)
         ? looseTab
         : undefined
-  const chooseMode = code ? () => setPalette('language') : undefined
   const navigation = useMemo(
-    () => new Navigation(props.workspace?.key),
-    [props.workspace?.key],
+    () => new Navigation(workspace?.key),
+    [workspace?.key],
   )
   const instruction = active?.kind === 'file' && !file && !looseTab
-  const textFile =
-    (code?.kind === 'file' || instruction || active?.kind === 'untitled') &&
-    activePanel
-  // An editor command acts on the main editor of the active tab, as its key
-  // in that editor does: in a diff, on the editable side.
-  const inEditor = (run: (view: EditorView) => unknown) => () => {
-    const view = activePanel && mainEditor(activePanel.view.content.element)
-    if (view) run(view)
-  }
-  const canDiff = props.files?.head !== undefined
+  const canDiff = ports.files.source?.head !== undefined
   // A folder or a file to show in the Explorer, from a file link of a
   // terminal or from a tab.
   const [revealed, setRevealed] = useState<{
@@ -940,7 +776,7 @@ function Page(props: WorkbenchPageProps) {
     kind?: 'file'
     at: number
   }>()
-  const openExternalEntry = local ? props.onOpenExternalEntry : undefined
+  const openExternalEntry = local ? ports.files.openExternal : undefined
   const copyPath = useCallback(
     (worktree: string | undefined, path: string, relative: boolean) => {
       const text = relative
@@ -998,7 +834,7 @@ function Page(props: WorkbenchPageProps) {
   )
   // Reopen closed tab asks; `reopenClosedTab` opens the tab.
   const [reopenAsked, setReopenAsked] = useState(0)
-  const explorer = props.explorer
+  const explorer = ports.files.explorer
   const hasTree = Boolean(explorer) && (repositories?.length ?? 0) > 0
   // Untitled tabs (docs/architecture/workbench.md, "Untitled files"): a save
   // suggests the folder of the Explorer row that the user selected, or else
@@ -1007,12 +843,12 @@ function Page(props: WorkbenchPageProps) {
   const untitled = useUntitledSaves({
     editor,
     guard,
-    journal: props.workspace ? journal : undefined,
-    files: props.files,
+    journal: workspace ? journal : undefined,
+    files: ports.files.source,
     loose: looseFiles,
     locate: explorer?.locateEntry,
     worktrees,
-    chooseSavePath: local ? props.chooseSavePath : undefined,
+    chooseSavePath: local ? ports.files.chooseSavePath : undefined,
     folder:
       explorerFolder && worktrees.includes(explorerFolder.worktree)
         ? explorerFolder
@@ -1039,286 +875,148 @@ function Page(props: WorkbenchPageProps) {
     }))
   }
   const recent = recentMenu(workspaceList?.groups ?? [], nameOfEngine)
-  const table: CommandEntry[] = [
-    ...recent.choices.map(({ id, name, group, entry }) => ({
-      id,
-      name,
-      menuOnly: true,
-      run:
-        entry.window === 'this'
-          ? undefined
-          : () => {
-              workspaceList?.requestRow?.(group.engine)
-              void workspaceList
-                ?.switchTo(group, entry)
-                .catch((error: unknown) => reportError('Workspace', error))
-            },
-    })),
-    ...command('go-to-line', textFile ? inEditor(gotoLine) : undefined),
-    ...command(
-      'go-back',
-      active
-        ? () =>
-            navigateTo(
-              active.dock,
-              navigation.back(
-                worktrees,
-                file?.kind === 'file' ? file : undefined,
-              ),
-            )
-        : undefined,
-    ),
-    ...command(
-      'go-forward',
-      active
-        ? () => navigateTo(active.dock, navigation.forward(worktrees))
-        : undefined,
-    ),
-    ...command(
-      'line-history',
-      textFile ? inEditor(showLineHistory) : undefined,
-    ),
-    ...command('language-mode', chooseMode),
-    ...command('markdown-preview', togglePreview),
-    ...command(
-      'markdown-split',
-      markdown?.kind === 'file'
-        ? () => {
-            if (active?.dock)
-              showPreview(
-                active?.dock,
-                markdown.worktree,
-                markdown.path,
-                true,
-                looseTab?.loose,
-              )
-          }
-        : undefined,
-    ),
-    ...command('quick-open', listFiles && (() => setPalette('files'))),
-    ...command(
-      'new-window',
-      windowControls
-        ? () => {
-            void windowControls
-              .newWindow()
-              .catch((error: unknown) => reportError('Window', error))
-          }
-        : undefined,
-    ),
-    ...command('new-project', onNewProject),
-    ...command('new-text-file', () => setUntitledAsked((count) => count + 1)),
-    ...command(
-      'open-folder',
-      remoteGroup
-        ? workspaceList?.folderSource && (() => pickFolderOf(remoteGroup))
-        : local
-          ? onOpenFolder
-          : undefined,
-    ),
-    // A workspace file is a file of this computer, of the local engine.
-    ...command('open-workspace', local ? onOpenWorkspace : undefined),
-    ...command(
-      'switch-workspace',
-      workspaceList &&
+  const tab: ActiveTab | undefined = active && {
+    kind: active.kind,
+    code: code && (code.kind === 'diff' ? 'diff' : 'file'),
+    instruction,
+    review: file?.kind === 'review',
+    markdown: markdown && (markdown.kind === 'file' ? 'file' : 'preview'),
+    preview: !!active.panel.params?.preview,
+    unsaved: activeUnsaved,
+    splittable: canSplit(active.panel),
+    file: tabFile(active.params),
+    // An editor command acts on the main editor of the active tab, as its
+    // key in that editor does: in a diff, on the editable side.
+    edit: (action) => {
+      const view = mainEditor(active.panel.view.content.element)
+      if (view) editInView(view, action, active.panel)
+    },
+    goBack: () =>
+      navigateTo(
+        active.dock,
+        navigation.back(worktrees, file?.kind === 'file' ? file : undefined),
+      ),
+    goForward: () => navigateTo(active.dock, navigation.forward(worktrees)),
+    togglePreview: () => toggleMarkdown(active.dock, active.panel, guard),
+    splitPreview: () => {
+      if (markdown)
+        showPreview(
+          active.dock,
+          markdown.worktree,
+          markdown.path,
+          true,
+          looseTab?.loose,
+        )
+    },
+    findInTerminal: () => findInTerminal(active.panel),
+    clearTerminal: activeTerminal?.clear,
+    save: () => void guard.save(active.panel.id),
+    close: () => guard.close([active.panel]),
+    step: (by) => stepTab(active.panel, by),
+    keep: () => keepTab(active.panel),
+    togglePin: () => togglePin(active.panel),
+    closeTabs: (which) => closeTabs(which, active.panel, guard),
+    move: (by) => moveTab(active.panel, by),
+    split: (side) => {
+      splitTab(active.dock, active.panel, side, journal.editor(active.panel.id))
+      // A moved tab gives its content the focus in the event of the key, as
+      // Move tab does; a new pane has it already.
+      focusContent(active.panel)
+    },
+  }
+  const groups: EditorGroups | undefined = active && {
+    split,
+    focus: (number) => focusGroupAt(active.dock, number),
+    step: (by) => stepGroup(active.dock, by),
+    resetSizes: () => resetGroupSizes(active.dock),
+    toggleSize: () => toggleGroupSize(active.dock, active.panel.group),
+  }
+  const table = commandTable({
+    platform,
+    hotkeys,
+    recent: recent.choices,
+    openRecent: ({ group, entry }) => {
+      workspaceList?.requestRow?.(group.engine)
+      void workspaceList
+        ?.switchTo(group, entry)
+        .catch((error: unknown) => reportError('Workspace', error))
+    },
+    window: {
+      newWindow:
+        windowControls &&
+        (() => {
+          void windowControls
+            .newWindow()
+            .catch((error: unknown) => reportError('Window', error))
+        }),
+      closeWindow: windowControls?.close,
+      quit: windowControls?.quit,
+      about: openAbout,
+      settings: onOpenSettings,
+      engineSettings:
+        engines &&
+        ports.settings.source &&
+        (() => setSettingsAsked({ category: 'engine' })),
+      checkForUpdates: update.check,
+      newBrowserTab:
+        ports.app.browser && (() => setBrowserAsked((count) => count + 1)),
+      newTextFile: () => setUntitledAsked((count) => count + 1),
+      keyboardShortcuts: () =>
+        setShortcuts({ open: true, origin: focusBeforePopups() }),
+      palette: setPalette,
+      showView: focusView,
+      toggleSideBar,
+      zoom,
+    },
+    workspaces: {
+      local,
+      remote: remoteGroup && {
+        pickFolder:
+          workspaceList?.folderSource && (() => pickFolderOf(remoteGroup)),
+      },
+      newProject: onNewProject,
+      openFolder: onOpenFolder,
+      openWorkspace: onOpenWorkspace,
+      switchWorkspace:
+        workspaceList &&
         (() => {
           workspaceList.refresh()
           setPalette('workspaces')
         }),
-    ),
-    ...command('add-project', props.onAddProject),
-    ...command(
-      'new-terminal',
-      props.onNewTerminal && (() => props.onNewTerminal?.(viewed)),
-    ),
-    ...((props.terminalProfiles?.length ?? 0) > 1
-      ? (props.terminalProfiles ?? []).flatMap((profile) =>
-          entry(
-            `new-terminal-${profile}`,
-            `New terminal: ${profile}`,
-            props.onNewTerminalWith &&
-              (() => props.onNewTerminalWith?.(profile, viewed)),
-          ),
-        )
-      : []),
-    ...(props.terminals ?? [])
-      .filter((session) => !tabIds.has(terminalPanelId(session.id)))
-      .flatMap((session) =>
-        entry(
-          `show-terminal-${session.id}`,
-          `Show terminal: ${session.title}`,
-          () => setTerminalAsked({ session }),
-        ),
+      addProject: ports.workspaces.addProject,
+      revealWorkspace: workspaceList && (() => revealWorkspaces('workspace')),
+      revealEngine: engines && (() => revealWorkspaces('engine')),
+    },
+    terminals: {
+      profiles: ports.terminals.profiles ?? [],
+      hidden: (terminals ?? []).filter(
+        (session) => !tabIds.has(terminalPanelId(session.id)),
       ),
-    ...views.flatMap(({ id }) =>
-      command(`show-${id}`, () =>
-        id === 'search' ? showSearch({}) : focusView(id),
-      ),
-    ),
-    ...command(
-      'reveal-workspace',
-      workspaceList && (() => revealWorkspaces('workspace')),
-    ),
-    ...command('reveal-engine', engines && (() => revealWorkspaces('engine'))),
-    ...command(
-      'replace-in-files',
-      searchText && explorer?.replaceMatches
-        ? () => showSearch({ replace: true })
-        : undefined,
-    ),
-    ...command(
-      'clear-search-results',
-      searchText ? () => showSearch({ clear: true }) : undefined,
-    ),
-    ...command('toggle-side-bar', toggleSideBar),
-    ...command(
-      'engines',
-      engines &&
-        props.settings &&
-        (() => setSettingsAsked({ category: 'engine' })),
-    ),
-    ...command(
-      'new-browser-tab',
-      props.browser && (() => setBrowserAsked((count) => count + 1)),
-    ),
-    ...command(
-      'open-external-terminal',
-      openExternalTerminal && (() => openExternalTerminal(viewed)),
-    ),
-    ...command('settings', onOpenSettings),
-    ...command('keyboard-shortcuts', () =>
-      setShortcuts({ open: true, origin: focusBeforePopups() }),
-    ),
-    ...command('check-for-updates', updates && (() => void update.refetch())),
-    // On macOS the app menu keeps the About panel of the system; the
-    // command adds the engine and Copy.
-    ...command('about', openAbout),
-    ...command(
-      'save',
-      activeUnsaved && activeId !== undefined
-        ? () => void guard.save(activeId)
-        : undefined,
-    ),
-    ...command('close-tab', activePanel && (() => guard.close([activePanel]))),
-    ...command('next-tab', activePanel && (() => stepTab(activePanel, 1))),
-    ...command('previous-tab', activePanel && (() => stepTab(activePanel, -1))),
-    ...command(
-      'keep-tab-open',
-      activePanel?.params?.preview ? () => keepTab(activePanel) : undefined,
-    ),
-    ...command('toggle-pin-tab', activePanel && (() => togglePin(activePanel))),
-    ...command(
-      'close-other-tabs',
-      activePanel && (() => closeTabs('others', activePanel, guard)),
-    ),
-    ...command(
-      'close-tabs-to-right',
-      activePanel && (() => closeTabs('right', activePanel, guard)),
-    ),
-    ...command(
-      'close-saved-tabs',
-      activePanel && (() => closeTabs('saved', activePanel, guard)),
-    ),
-    ...command(
-      'close-all-tabs',
-      activePanel && (() => closeTabs('all', activePanel, guard)),
-    ),
-    ...command(
-      'reopen-closed-tab',
-      closedCount ? () => setReopenAsked((count) => count + 1) : undefined,
-    ),
-    ...command(
-      'copy-path',
-      activeFile &&
-        (() => copyPath(activeFile.worktree, activeFile.path, false)),
-    ),
-    ...command(
-      'copy-relative-path',
-      activeFile?.worktree !== undefined
-        ? () => copyPath(activeFile.worktree, activeFile.path, true)
-        : undefined,
-    ),
-    ...command(
-      'reveal-in-explorer',
-      activeFile?.worktree !== undefined
-        ? () => revealInExplorer(activeFile.worktree!, activeFile.path)
-        : undefined,
-    ),
-    ...command(
-      'reveal-in-os',
-      activeFile?.worktree !== undefined && revealInOs
-        ? () => revealInOs?.(activeFile.worktree!, activeFile.path)
-        : undefined,
-    ),
-    ...command(
-      'move-tab-left',
-      activePanel && (() => moveTab(activePanel, -1)),
-    ),
-    ...command(
-      'move-tab-right',
-      activePanel && (() => moveTab(activePanel, 1)),
-    ),
-    ...(['right', 'down', 'left', 'up'] as const).flatMap((side) =>
-      command(
-        `split-editor-${side}`,
-        dock && activePanel && canSplit(activePanel)
-          ? () => {
-              splitTab(dock, activePanel, side, journal.editor(activePanel.id))
-              // A moved tab gives its content the focus in the event of the
-              // key, as Move tab does; a new pane has it already.
-              focusContent(activePanel)
-            }
-          : undefined,
-      ),
-    ),
-    ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).flatMap((number) =>
-      command(
-        `focus-group-${number}`,
-        dock && (() => focusGroupAt(dock, number)),
-      ),
-    ),
-    ...command('focus-next-group', dock && (() => stepGroup(dock, 1))),
-    ...command('focus-previous-group', dock && (() => stepGroup(dock, -1))),
-    ...command(
-      'reset-editor-group-sizes',
-      dock && split ? () => resetGroupSizes(dock) : undefined,
-    ),
-    ...command(
-      'toggle-editor-group-size',
-      dock && activePanel && split
-        ? () => toggleGroupSize(dock, activePanel.group)
-        : undefined,
-    ),
-    ...(platform === 'macos'
-      ? command('close-window', closeWindow)
-      : command('exit', windowControls?.quit)),
-    // Find in a terminal tab opens the find of its terminal
-    // (docs/architecture/terminals.md, "Find").
-    ...command(
-      'find',
-      code || instruction
-        ? inEditor(openSearchPanel)
-        : active?.kind === 'terminal' && activePanel
-          ? () => findInTerminal(activePanel)
-          : undefined,
-    ),
-    ...command('terminal-clear', activeTerminal?.clear),
-    ...command('replace', code ? inEditor(openReplacePanel) : undefined),
-    ...command(
-      'toggle-word-wrap',
-      (code || instruction || file?.kind === 'review') && activePanel
-        ? inEditor((view) =>
-            activePanel.api.updateParameters({ wordWrap: !view.lineWrapping }),
-          )
-        : undefined,
-    ),
-    ...command('command-palette', () => setPalette('commands')),
-    // A zoom command zooms the terminal with the focus when it runs, and
-    // else the windows (docs/architecture/workbench.md, "Zoom").
-    ...command('zoom-in', () => zoom(1)),
-    ...command('zoom-out', () => zoom(-1)),
-    ...command('zoom-reset', () => zoom(0)),
-  ]
+      open: ports.terminals.open && (() => ports.terminals.open?.(viewed)),
+      openWith:
+        ports.terminals.openWith &&
+        ((profile) => ports.terminals.openWith?.(profile, viewed)),
+      show: (session) => setTerminalAsked({ session }),
+      openExternal:
+        openExternalTerminal && (() => openExternalTerminal(viewed)),
+    },
+    search: {
+      text: !!searchText,
+      replace: !!explorer?.replaceMatches,
+      listFiles: !!listFiles,
+      show: showSearch,
+    },
+    paths: {
+      copyPath: ({ worktree, path }, relative) =>
+        copyPath(worktree, path, relative),
+      revealInExplorer,
+      revealInOs,
+    },
+    tab,
+    groups,
+    closedTabs: closedCount,
+    reopenClosedTab: () => setReopenAsked((count) => count + 1),
+  })
 
   const [removing, setRemoving] = useState(false)
   const [editorFocused, setEditorFocused] = useState(false)
@@ -1327,34 +1025,24 @@ function Page(props: WorkbenchPageProps) {
     useWorkbenchCommands(
       platform,
       table,
-      removing || installing,
+      removing || update.installing,
       activePanel,
-      props.workspace?.key,
+      workspace?.key,
       hotkeys,
     )
-  // macOS processes menu accelerators before the web view gets the key, so
-  // a key of the editor is an accelerator only while a code editor has the
-  // focus: elsewhere Option+Z makes text.
   const menus = menusFor(
     platform,
-    platform !== 'macos'
-      ? table
-      : table.map((entry) =>
-          recording ||
-          // A menu of the system shows no chord.
-          entry.shortcut?.includes(' ') ||
-          (terminalFocused && entry.shortcut?.startsWith('ctrl+')) ||
-          (!terminalFocused && bindings[entry.id]?.terminal) ||
-          (!editorFocused && bindings[entry.id]?.editor)
-            ? { ...entry, shortcut: undefined }
-            : entry,
-        ),
+    menuEntries(platform, table, {
+      recording,
+      terminal: terminalFocused,
+      editor: editorFocused,
+    }),
     { 'open-recent': recent.items },
   )
   // The menus change only when their text does, so each focus of the window
   // shows the same menus again with no new parse.
   const menusKey = JSON.stringify(menus)
-  const menuBarSource = props.menuBar
+  const menuBarSource = ports.app.menuBar
   useEffect(() => {
     if (!menuBarSource) return
     const shownMenus = JSON.parse(menusKey) as Menu[]
@@ -1432,7 +1120,7 @@ function Page(props: WorkbenchPageProps) {
   // An agent opens a file or a terminal in a tab behind the active one, with
   // a notice in the status bar: the active tab, the keyboard focus and the
   // window stay (docs/architecture/workbench.md, "IDE actions of agents").
-  const agentActions = props.agentActions
+  const agentActions = ports.agents.actions
   useEffect(
     () =>
       agentActions?.subscribe((event) => {
@@ -1455,15 +1143,15 @@ function Page(props: WorkbenchPageProps) {
           }),
         )
       }),
-    [agentActions, history],
+    [agentActions, history, setAgentNotice],
   )
   useEffect(() => {
-    if (!props.requestedTerminal) return
+    if (!ports.terminals.requested) return
     const panel = editor.current?.getPanel(
-      terminalPanelId(props.requestedTerminal),
+      terminalPanelId(ports.terminals.requested),
     )
     if (panel) focusTab(panel)
-  }, [props.requestedTerminal])
+  }, [ports.terminals.requested])
   const getEditor = useCallback(() => editor.current, [])
   const terminalZoom = activePanel && terminalZooms[activePanel.id]
   const zoomItems: StatusItem[] = [
@@ -1488,27 +1176,21 @@ function Page(props: WorkbenchPageProps) {
         ]
       : []),
   ]
-  const updateItem: StatusItem[] = update.data
+  const updateItem: StatusItem[] = update.version
     ? [
         {
           id: 'update',
-          label: updateProblem ? 'Update failed' : `Update to ${update.data}`,
+          label: update.problem
+            ? 'Update failed'
+            : `Update to ${update.version}`,
           icon: Download,
-          description: updateProblem ?? 'Install it, and start the app again',
-          onClick: () => {
-            setUpdateProblem(undefined)
-            setInstalling(true)
-            void guard
-              .confirmAll()
-              .then((confirmed) => (confirmed ? updates?.install() : undefined))
-              .finally(() => setInstalling(false))
-              .catch((thrown: unknown) => setUpdateProblem(errorText(thrown)))
-          },
+          description: update.problem ?? 'Install it, and start the app again',
+          onClick: update.install,
         },
       ]
     : []
-  useReadAfterChanges(props.changes, engine)
-  const onKillTerminal = props.onKillTerminal
+  useReadAfterChanges(ports.files.changes, engine)
+  const onKillTerminal = ports.terminals.kill
   useEffect(
     () => guard.endTerminalsWith(onKillTerminal),
     [guard, onKillTerminal],
@@ -1523,10 +1205,8 @@ function Page(props: WorkbenchPageProps) {
   // The tabs of the current workspace: they come back from its state when
   // it becomes current, and each change of them goes to the engine, at most
   // once a second (docs/architecture.md, "Workspaces", "Tabs").
-  const terminals = props.terminals
-  const workspace = props.workspace
   const pager = usePager(
-    props.mail,
+    ports.agents.mail,
     engine,
     currentEngineName(engineList.data),
     workspace?.key,
@@ -1591,7 +1271,7 @@ function Page(props: WorkbenchPageProps) {
       }
       openNewTerminals(api)
     },
-    [guard, journal, openNewTerminals, lastTabs],
+    [guard, journal, openNewTerminals, lastTabs, setAgentNotice],
   )
   const onEditorReady = useCallback(
     (event: DockviewReadyEvent) => {
@@ -1655,7 +1335,14 @@ function Page(props: WorkbenchPageProps) {
       // A drag or a move of a tab keeps it open, as a normal tab.
       api.onDidMovePanel(({ panel }) => keepTab(panel))
     },
-    [showWorkspace, openNewTerminals, journal, lastTabs, setPalette],
+    [
+      showWorkspace,
+      openNewTerminals,
+      journal,
+      lastTabs,
+      setPalette,
+      setAgentNotice,
+    ],
   )
   useLayoutEffect(() => {
     latestTerminals.current = terminals
@@ -1701,7 +1388,10 @@ function Page(props: WorkbenchPageProps) {
     const detach = async () => {
       const detached = new Set(journal.detached)
       for (const session of related) detached.add(session.id)
-      if ((await props.onRemoveProject?.(repository, [...detached])) === false)
+      if (
+        (await ports.workspaces.removeProject?.(repository, [...detached])) ===
+        false
+      )
         return
       journal.detach(detached)
       if (journal.expanded)
@@ -1715,10 +1405,10 @@ function Page(props: WorkbenchPageProps) {
           'project-removed',
         )
       await journal.flush()
-      if (choice === 'end' && props.onKillTerminal)
+      if (choice === 'end' && ports.terminals.kill)
         await endTerminals(
           related.map((session) => session.id),
-          props.onKillTerminal,
+          ports.terminals.kill,
         )
     }
     setRemoving(true)
@@ -1737,11 +1427,11 @@ function Page(props: WorkbenchPageProps) {
     (view === 'explorer' && hasTree) ||
     (view === 'workspaces' &&
       workspaceList?.groups.some((group) => group.entries.length)) ||
-    (view === 'source-control' && gitTrees.length && props.git) ||
+    (view === 'source-control' && gitTrees.length && ports.files.git) ||
     (view === 'search' && searchText)
   )
   useFocusRescue(root, { sideBarOpen, drawer, view, contentFocusable })
-  const projectErrors = props.projectErrors ?? []
+  const projectErrors = ports.workspaces.errors ?? []
   /**
    * Opens a tab from the side bar or the palette. The drawer of a narrow
    * window closes first, so that the tab shows and takes the focus.
@@ -1842,7 +1532,7 @@ function Page(props: WorkbenchPageProps) {
     at: number
   }>()
   const terminalFiles: TerminalFileHost | undefined =
-    explorer && props.files
+    explorer && ports.files.source
       ? {
           worktrees,
           locate: explorer.locateEntry,
@@ -1852,7 +1542,7 @@ function Page(props: WorkbenchPageProps) {
               ...directoryQuery(
                 engine,
                 explorer,
-                props.changes,
+                ports.files.changes,
                 worktree,
                 path,
               ),
@@ -1879,23 +1569,25 @@ function Page(props: WorkbenchPageProps) {
           },
           refuse: (message) => reportError('Terminal', message),
           defaultAppExtensions: settings.data?.terminalDefaultAppExtensions,
-          apps: props.externalEntryApps,
+          apps: ports.files.externalApps,
           // A link of another computer opens a checked copy of its file.
           external:
-            props.onOpenExternalEntry &&
+            ports.files.openExternal &&
             ((target, action) =>
-              void props
-                .onOpenExternalEntry?.(target, action)
+              void ports.files
+                .openExternal?.(target, action)
                 .catch((error: unknown) => reportError('Files', error))),
           remote: !local,
-          classify: props.onRemoteFileClass,
+          classify: ports.files.remoteClass,
           openLoose: looseFiles && openOutside,
           platform,
         }
       : undefined
   // The Agents view needs the settings and, with engines, the current engine.
   const agentsReady =
-    !!props.settings && !!settings.data && (!engines || !!engineList.data)
+    !!ports.settings.source &&
+    !!settings.data &&
+    (!engines || !!engineList.data)
   const sideBarContent = (
     <>
       {view === 'explorer' && projectErrors.length > 0 && (
@@ -1923,9 +1615,9 @@ function Page(props: WorkbenchPageProps) {
               <ExplorerView
                 label="Explorer"
                 platform={platform}
-                externalEntryApps={local ? props.externalEntryApps : undefined}
+                externalEntryApps={local ? ports.files.externalApps : undefined}
                 onOpenExternalEntry={
-                  local ? props.onOpenExternalEntry : undefined
+                  local ? ports.files.openExternal : undefined
                 }
                 repositories={repositories ?? []}
                 source={explorer}
@@ -1951,9 +1643,9 @@ function Page(props: WorkbenchPageProps) {
                   navigation.move(tree, from, to)
                   closedTabs.move(tree, from, to)
                 }}
-                defaultExpanded={props.expandedPaths ?? kept?.expanded}
+                defaultExpanded={ports.files.expandedPaths ?? kept?.expanded}
                 onRemoveRepository={
-                  props.onRemoveProject &&
+                  ports.workspaces.removeProject &&
                   ((repository) => void remove(repository))
                 }
                 onOpenInTerminal={openExternalTerminal}
@@ -1968,7 +1660,7 @@ function Page(props: WorkbenchPageProps) {
                     )
                 }}
                 onOpenFiles={
-                  props.files &&
+                  ports.files.source &&
                   ((files, at, zone) =>
                     openTab((api) => openDropped(api, files, at, zone)))
                 }
@@ -1984,19 +1676,19 @@ function Page(props: WorkbenchPageProps) {
                 // only with the files of the engine, and both tell each open.
                 onOpenToSide={(ids) => {
                   const files = ids.flatMap((id) => entryOfNodeId(id) ?? [])
-                  if (props.files)
+                  if (ports.files.source)
                     openTab((api) =>
                       openFilesTogether(api, files, { side: true }),
                     )
-                  for (const id of ids) props.onOpenFile?.(id)
+                  for (const id of ids) ports.files.opened?.(id)
                 }}
                 onOpenFile={(id, open) => {
                   const entry = entryOfNodeId(id)
-                  if (props.files && entry)
+                  if (ports.files.source && entry)
                     openTab((api) =>
                       openFileTab(api, entry.worktree, entry.path, { open }),
                     )
-                  props.onOpenFile?.(id)
+                  ports.files.opened?.(id)
                 }}
               />
             )}
@@ -2019,7 +1711,7 @@ function Page(props: WorkbenchPageProps) {
             onNewWorkspace={(group) => setNewWorkspace({ group, open: true })}
             onOpenFolder={pickFolderOf}
             onEngineSettings={
-              props.settings ? () => runCommand('engines') : undefined
+              ports.settings.source ? () => runCommand('engines') : undefined
             }
             reveal={
               workspacesReveal?.taken ? undefined : workspacesReveal?.reveal
@@ -2033,7 +1725,7 @@ function Page(props: WorkbenchPageProps) {
           <EmptyState icon={Layers} title="Workspaces unavailable" />
         ))}
       {view === 'mail' &&
-        (workspace && props.mail ? (
+        (workspace && ports.agents.mail ? (
           <MailView
             pager={pager}
             grouping={
@@ -2062,18 +1754,18 @@ function Page(props: WorkbenchPageProps) {
         ))}
       {view === 'agents' &&
         sideBarOpen &&
-        (props.listAgents && settings.data && agentsReady ? (
+        (ports.agents.list && settings.data && agentsReady ? (
           <Agents
             key={engine}
             engine={engine}
             name={currentEngineName(engineList.data)}
-            list={props.listAgents}
-            usage={props.agentUsage}
-            home={local ? props.agentHome : undefined}
+            list={ports.agents.list}
+            usage={ports.agents.usage}
+            home={local ? ports.agents.home : undefined}
             openInstruction={(path) => openAgentFile(undefined, path)}
             settings={settings.data}
             workspace={
-              explorer && props.files
+              explorer && ports.files.source
                 ? {
                     source: explorer,
                     repositories: repositories ?? [],
@@ -2089,10 +1781,10 @@ function Page(props: WorkbenchPageProps) {
           </p>
         ))}
       {view === 'source-control' &&
-        (props.git && gitTrees.length > 0 ? (
+        (ports.files.git && gitTrees.length > 0 ? (
           <SourceControl
             key={scope}
-            source={props.git}
+            source={ports.files.git}
             trees={gitTrees}
             active={code?.worktree}
             dirty={(tree, path) =>
@@ -2136,7 +1828,7 @@ function Page(props: WorkbenchPageProps) {
                   guard.hasDocument(documentKey(tree, path))
                 }
                 onOpen={(worktree, path, open, match) => {
-                  if (props.files)
+                  if (ports.files.source)
                     openTab((api) =>
                       openFileTab(api, worktree, path, {
                         open,
@@ -2162,7 +1854,7 @@ function Page(props: WorkbenchPageProps) {
   if (palette === 'files' && listFiles) {
     paletteSource = {
       files: {
-        source: props.explorer!.id,
+        source: ports.files.explorer!.id,
         worktrees,
         list: listFiles,
         open: (worktree, path) => {
@@ -2224,7 +1916,7 @@ function Page(props: WorkbenchPageProps) {
   )
   const sideBarActions =
     view === 'agents'
-      ? props.listAgents &&
+      ? ports.agents.list &&
         agentsReady && (
           <AgentsRefresh engine={engine} local={local} usage={agentUsage} />
         )
@@ -2278,46 +1970,67 @@ function Page(props: WorkbenchPageProps) {
     </SideBar>
   )
 
+  // The panels open the files outside the worktrees and the home of the
+  // agents only on the local engine. The React Compiler keeps each value while
+  // its inputs stay.
+  const panelFiles = { ...ports.files, loose: looseFiles }
+  const panelAgents = {
+    ...ports.agents,
+    home: local ? ports.agents.home : undefined,
+  }
+  const panelState: ContextType<typeof PanelState> = {
+    serverUpdate,
+    appearance: settings.data,
+    associations,
+    hotkeys,
+    terminalScreenReader: settings.data?.terminalScreenReader ?? false,
+    terminalFiles,
+    onTerminalZoom,
+    onSaveUntitled: untitled.save,
+  }
+
   // The actions of the Welcome and Settings tabs keep their identity while
   // their inputs stay, so those tabs do not render again with the page.
-  const { onNewTerminalWith } = props
+  const onNewTerminalWith = ports.terminals.openWith
   const pageActions = useMemo(
     (): ContextType<typeof PageActions> => ({
       // The same availability as the command, so that no button does nothing.
-      onOpenFolder:
-        remoteFolders || (local && props.onOpenFolder)
+      openFolder:
+        remoteFolders || (local && ports.workspaces.openFolder)
           ? action('open-folder')
           : undefined,
-      onOpenProject,
-      onOpenWorkspace:
-        local && props.onOpenWorkspace ? action('open-workspace') : undefined,
-      onOpenRecentWorkspace,
+      openProject: onOpenProject,
+      openWorkspace:
+        local && ports.workspaces.openWorkspace
+          ? action('open-workspace')
+          : undefined,
+      openRecent: onOpenRecentWorkspace,
       settingsRequest: settingsAsked,
       pluginNotices: pluginStatus.notices,
       harnesses:
-        props.listAgents && (!engines || engineList.data)
+        ports.agents.list && (!engines || engineList.data)
           ? {
               engine,
               name: currentEngineName(engineList.data),
-              list: props.listAgents,
+              list: ports.agents.list,
             }
           : undefined,
-      onNewProject: props.onCreateProject && action('new-project'),
-      onNewTerminal: props.onNewTerminal && action('new-terminal'),
+      newProject: ports.workspaces.createProject && action('new-project'),
+      newTerminal: ports.terminals.open && action('new-terminal'),
       // The Start of a harness in Settings opens in the viewed worktree,
       // as New terminal does.
-      onNewTerminalWith:
+      newTerminalWith:
         onNewTerminalWith &&
         ((start, worktree) => onNewTerminalWith(start, worktree ?? viewed)),
     }),
     [
-      props.onOpenFolder,
-      props.onOpenWorkspace,
+      ports.workspaces.openFolder,
+      ports.workspaces.openWorkspace,
       local,
       remoteFolders,
-      props.onCreateProject,
-      props.onNewTerminal,
-      props.listAgents,
+      ports.workspaces.createProject,
+      ports.terminals.open,
+      ports.agents.list,
       onNewTerminalWith,
       viewed,
       action,
@@ -2331,417 +2044,500 @@ function Page(props: WorkbenchPageProps) {
     ],
   )
   return (
-    <PageProps.Provider
-      value={{
-        platform,
-        projects: props.projects,
-        engineError: props.engineError,
-        engineVersion: props.engineVersion,
-        serverUpdate,
-        engines,
-        repositories,
-        files: props.files,
-        git: props.git,
-        browser: props.browser,
-        settings: props.settings,
-        settingsLayers: props.settingsLayers,
-        workspace,
-        terminals,
-        otherTerminals: props.otherTerminals,
-        onShowTerminal: props.onShowTerminal,
-        onOpenLink: props.onOpenLink,
-        recentWorkspaces: props.recentWorkspaces,
-        agentUsage,
-        agentLaunches: props.agentLaunches,
-        terminalProfiles: props.terminalProfiles,
-        defaultTerminalProfile: props.defaultTerminalProfile,
-        externalTerminals: props.externalTerminals,
-        onAddWorktree: props.onAddWorktree,
-        agentHome: local ? props.agentHome : undefined,
-        looseFiles,
-        associations,
-        hotkeys,
-        appearance: settings.data,
-        terminalScreenReader: settings.data?.terminalScreenReader ?? false,
-        terminalFiles,
-        onTerminalZoom,
-        onSaveUntitled: untitled.save,
-      }}
-    >
-      <JournalContext.Provider value={workspace ? journal : undefined}>
-        <ChangesContext.Provider value={props.changes}>
-          <CloseGuardContext.Provider value={guard}>
-            <PanelNoticesContext.Provider value={panelNotices}>
-              <TabActions.Provider value={tabActions}>
-                <EditorDocuments.Provider value={editorDocuments}>
-                  <TooltipProvider delay={600}>
-                    <EditMenu platform={platform} />
-                    <div
-                      inert={removing || installing}
-                      onKeyDownCapture={(event) => {
-                        // Holding Enter must not submit a second form or accept a
-                        // dialog that has just opened. Editors own their Enter.
-                        if (
-                          event.repeat &&
-                          event.key === 'Enter' &&
-                          event.target instanceof Element &&
-                          event.target.closest(
-                            'button,form input,[role=menuitem]',
-                          )
-                        ) {
-                          event.preventDefault()
-                          event.stopPropagation()
-                        }
-                      }}
-                      ref={root}
-                      className="relative flex h-full bg-chrome text-foreground"
-                      data-platform={platform}
-                      onFocus={(event) => {
-                        setRecording(
-                          !!event.target.closest('[data-record-key]'),
-                        )
-                        setTerminalFocused(
-                          event.target.closest('[data-terminal]') !== null,
-                        )
-                        setEditorFocused(
-                          event.target.closest('.cm-editor') !== null,
-                        )
-                      }}
-                      onBlur={(event) => {
-                        setRecording(false)
-                        if (
-                          !event.currentTarget.contains(event.relatedTarget)
-                        ) {
-                          setTerminalFocused(false)
-                          setEditorFocused(false)
-                        }
-                      }}
+    <AppPorts value={ports.app}>
+      <EnginePorts value={ports.engines}>
+        <WorkspacePorts value={ports.workspaces}>
+          <FilePorts value={panelFiles}>
+            <TerminalPorts value={ports.terminals}>
+              <AgentPorts value={panelAgents}>
+                <SettingsPorts value={ports.settings}>
+                  <PanelState value={panelState}>
+                    <JournalContext.Provider
+                      value={workspace ? journal : undefined}
                     >
-                      <ActivityBar
-                        platform={platform}
-                        showLogo={!windowButtons}
-                        activities={views.map((activity) => ({
-                          ...activity,
-                          shortcut: shortcutOf(
-                            'show-' + activity.id,
-                            platform,
-                            hotkeys,
-                          ),
-                        }))}
-                        activeId={view}
-                        open={sideBarOpen}
-                        onSelect={(id) => selectView(id as typeof view)}
-                        onNavigate={(id) => showView(id as typeof view)}
-                        panelId={sideBarId}
-                        footer={
-                          onOpenSettings && (
-                            <ActivityAction
-                              platform={platform}
-                              label="Settings"
-                              notice={pluginStatus.summary}
-                              icon={Settings}
-                              shortcut={hotkeys?.settings ?? 'mod+,'}
-                              onClick={action('settings')}
-                            />
-                          )
-                        }
-                      />
-                      {drawer && (
-                        // The drawer starts under the header row, so that the window buttons stay usable.
-                        <div
-                          data-drawer
-                          className="absolute top-titlebar bottom-0 left-(--vv-activitybar-w) z-30 w-[min(var(--vv-sidebar-w),calc(100%-var(--vv-activitybar-w)))] border-r border-hairline shadow-overlay"
-                        >
-                          {sideBarDrawer}
-                        </div>
-                      )}
-                      <div className="flex min-w-0 flex-1">
-                        <ResizablePanelGroup
-                          orientation="horizontal"
-                          className="min-w-0 flex-1"
-                        >
-                          <ResizablePanel
-                            panelRef={sideBarPanel}
-                            disabled={narrow}
-                            collapsible
-                            collapsedSize={0}
-                            onResize={(size) => {
-                              // In a narrow window the panel stays collapsed under the drawer.
-                              if (!narrow) setSideBarOpen(size.inPixels > 0)
-                            }}
-                            defaultSize={readPixelToken('--vv-sidebar-w', 300)}
-                            minSize={readPixelToken('--vv-sidebar-min-w', 240)}
-                            maxSize={readPixelToken('--vv-sidebar-max-w', 560)}
-                          >
-                            {!narrow && sideBar}
-                          </ResizablePanel>
-                          {/* The line starts at the border of the header row, so that the header row looks like one row. */}
-                          <ResizableHandle
-                            // In a narrow window the side bar is a drawer, so the separator does nothing.
-                            disabled={narrow}
-                            withHandle={!narrow}
-                            className="w-px bg-transparent before:absolute before:inset-x-0 before:top-[calc(var(--vv-titlebar-h)-var(--vv-hairline-w))] before:bottom-0 before:bg-hairline before:transition-colors before:delay-(--vv-delay-sash) before:duration-(--vv-duration-fast) after:w-2 data-[separator=active]:before:bg-indicator data-[separator=hover]:before:bg-indicator"
-                          />
-                          <ResizablePanel
-                            className="flex min-w-0 flex-col"
-                            // The side bar cannot squeeze the editor area below a usable width.
-                            minSize={
-                              narrow
-                                ? undefined
-                                : readPixelToken('--vv-editor-min-w', 320)
-                            }
-                          >
-                            <TitleBar
-                              platform={platform}
-                              context={context}
-                              windowControls={windowControls}
-                              besideWindowButtons={windowButtons && !docked}
-                              menuBar={docked ? undefined : menuBar}
-                            />
-                            {/* Under the drawer, the editor area and the status bar are inert. */}
-                            <div
-                              inert={drawer}
-                              className="flex min-h-0 flex-1 flex-col"
-                            >
-                              <div className="min-h-0 flex-1">
-                                <PagerContext value={pager}>
-                                  <PageActions.Provider value={pageActions}>
-                                    <EditorArea
-                                      busy={!!props.switching}
-                                      components={panelComponents}
-                                      onReady={onEditorReady}
-                                      onNewTab={(group) => {
-                                        if (editor.current)
-                                          openUntitled(editor.current, group)
+                      <ChangesContext.Provider value={ports.files.changes}>
+                        <CloseGuardContext.Provider value={guard}>
+                          <PanelNoticesContext.Provider value={panelNotices}>
+                            <TabActions.Provider value={tabActions}>
+                              <EditorDocuments.Provider value={editorDocuments}>
+                                <TooltipProvider delay={600}>
+                                  <EditMenu platform={platform} />
+                                  <div
+                                    inert={removing || update.installing}
+                                    onKeyDownCapture={(event) => {
+                                      // Holding Enter must not submit a second form or accept a
+                                      // dialog that has just opened. Editors own their Enter.
+                                      if (
+                                        event.repeat &&
+                                        event.key === 'Enter' &&
+                                        event.target instanceof Element &&
+                                        event.target.closest(
+                                          'button,form input,[role=menuitem]',
+                                        )
+                                      ) {
+                                        event.preventDefault()
+                                        event.stopPropagation()
+                                      }
+                                    }}
+                                    ref={root}
+                                    className="relative flex h-full bg-chrome text-foreground"
+                                    data-platform={platform}
+                                    onFocus={(event) => {
+                                      setRecording(
+                                        !!event.target.closest(
+                                          '[data-record-key]',
+                                        ),
+                                      )
+                                      setTerminalFocused(
+                                        event.target.closest(
+                                          '[data-terminal]',
+                                        ) !== null,
+                                      )
+                                      setEditorFocused(
+                                        event.target.closest('.cm-editor') !==
+                                          null,
+                                      )
+                                    }}
+                                    onBlur={(event) => {
+                                      setRecording(false)
+                                      if (
+                                        !event.currentTarget.contains(
+                                          event.relatedTarget,
+                                        )
+                                      ) {
+                                        setTerminalFocused(false)
+                                        setEditorFocused(false)
+                                      }
+                                    }}
+                                  >
+                                    <ActivityBar
+                                      platform={platform}
+                                      showLogo={!windowButtons}
+                                      activities={views.map((activity) => ({
+                                        ...activity,
+                                        shortcut: shortcutOf(
+                                          'show-' + activity.id,
+                                          platform,
+                                          hotkeys,
+                                        ),
+                                      }))}
+                                      activeId={view}
+                                      open={sideBarOpen}
+                                      onSelect={(id) =>
+                                        selectView(id as typeof view)
+                                      }
+                                      onNavigate={(id) =>
+                                        showView(id as typeof view)
+                                      }
+                                      panelId={sideBarId}
+                                      footer={
+                                        onOpenSettings && (
+                                          <ActivityAction
+                                            platform={platform}
+                                            label="Settings"
+                                            notice={pluginStatus.summary}
+                                            icon={Settings}
+                                            shortcut={
+                                              hotkeys?.settings ?? 'mod+,'
+                                            }
+                                            onClick={action('settings')}
+                                          />
+                                        )
+                                      }
+                                    />
+                                    {drawer && (
+                                      // The drawer starts under the header row, so that the window buttons stay usable.
+                                      <div
+                                        data-drawer
+                                        className="absolute top-titlebar bottom-0 left-(--vv-activitybar-w) z-30 w-[min(var(--vv-sidebar-w),calc(100%-var(--vv-activitybar-w)))] border-r border-hairline shadow-overlay"
+                                      >
+                                        {sideBarDrawer}
+                                      </div>
+                                    )}
+                                    <div className="flex min-w-0 flex-1">
+                                      <ResizablePanelGroup
+                                        orientation="horizontal"
+                                        className="min-w-0 flex-1"
+                                      >
+                                        <ResizablePanel
+                                          panelRef={sideBarPanel}
+                                          disabled={narrow}
+                                          collapsible
+                                          collapsedSize={0}
+                                          onResize={(size) => {
+                                            // In a narrow window the panel stays collapsed under the drawer.
+                                            if (!narrow)
+                                              setSideBarOpen(size.inPixels > 0)
+                                          }}
+                                          defaultSize={readPixelToken(
+                                            '--vv-sidebar-w',
+                                            300,
+                                          )}
+                                          minSize={readPixelToken(
+                                            '--vv-sidebar-min-w',
+                                            240,
+                                          )}
+                                          maxSize={readPixelToken(
+                                            '--vv-sidebar-max-w',
+                                            560,
+                                          )}
+                                        >
+                                          {!narrow && sideBar}
+                                        </ResizablePanel>
+                                        {/* The line starts at the border of the header row, so that the header row looks like one row. */}
+                                        <ResizableHandle
+                                          // In a narrow window the side bar is a drawer, so the separator does nothing.
+                                          disabled={narrow}
+                                          withHandle={!narrow}
+                                          className="w-px bg-transparent before:absolute before:inset-x-0 before:top-[calc(var(--vv-titlebar-h)-var(--vv-hairline-w))] before:bottom-0 before:bg-hairline before:transition-colors before:delay-(--vv-delay-sash) before:duration-(--vv-duration-fast) after:w-2 data-[separator=active]:before:bg-indicator data-[separator=hover]:before:bg-indicator"
+                                        />
+                                        <ResizablePanel
+                                          className="flex min-w-0 flex-col"
+                                          // The side bar cannot squeeze the editor area below a usable width.
+                                          minSize={
+                                            narrow
+                                              ? undefined
+                                              : readPixelToken(
+                                                  '--vv-editor-min-w',
+                                                  320,
+                                                )
+                                          }
+                                        >
+                                          <TitleBar
+                                            platform={platform}
+                                            context={context}
+                                            windowControls={windowControls}
+                                            besideWindowButtons={
+                                              windowButtons && !docked
+                                            }
+                                            menuBar={
+                                              docked ? undefined : menuBar
+                                            }
+                                          />
+                                          {/* Under the drawer, the editor area and the status bar are inert. */}
+                                          <div
+                                            inert={drawer}
+                                            className="flex min-h-0 flex-1 flex-col"
+                                          >
+                                            <div className="min-h-0 flex-1">
+                                              <PagerContext value={pager}>
+                                                <PageActions.Provider
+                                                  value={pageActions}
+                                                >
+                                                  <EditorArea
+                                                    busy={
+                                                      !!ports.connection
+                                                        .switching
+                                                    }
+                                                    components={panelComponents}
+                                                    onReady={onEditorReady}
+                                                    onNewTab={(group) => {
+                                                      if (editor.current)
+                                                        openUntitled(
+                                                          editor.current,
+                                                          group,
+                                                        )
+                                                    }}
+                                                  />
+                                                </PageActions.Provider>
+                                              </PagerContext>
+                                            </div>
+                                            <StatusBar
+                                              history={history}
+                                              notice={chordNotice ?? notice}
+                                              start={[
+                                                ...engineItem,
+                                                ...workspaceItem,
+                                                ...(status?.start ?? []),
+                                              ]}
+                                              end={[
+                                                ...(code
+                                                  ? [
+                                                      {
+                                                        id: 'language',
+                                                        label: languageOf(
+                                                          code.path,
+                                                          associations,
+                                                          code.language,
+                                                        ),
+                                                        description:
+                                                          commandName(
+                                                            'language-mode',
+                                                          ),
+                                                        onClick:
+                                                          action(
+                                                            'language-mode',
+                                                          ),
+                                                      },
+                                                    ]
+                                                  : []),
+                                                ...(status?.end ?? []),
+                                                ...zoomItems,
+                                                ...updateItem,
+                                              ]}
+                                            />
+                                          </div>
+                                        </ResizablePanel>
+                                      </ResizablePanelGroup>
+                                    </div>
+                                  </div>
+                                  <KeyboardShortcuts
+                                    open={shortcuts.open}
+                                    origin={shortcuts.origin}
+                                    onClose={() =>
+                                      setShortcuts({
+                                        ...shortcuts,
+                                        open: false,
+                                      })
+                                    }
+                                    onClosed={() =>
+                                      setShortcuts((state) =>
+                                        state.open ? state : { open: false },
+                                      )
+                                    }
+                                    commands={table}
+                                    platform={platform}
+                                  />
+                                  {about && (
+                                    <AboutDialog
+                                      open={aboutOpen.open}
+                                      origin={aboutOpen.origin}
+                                      onClose={() =>
+                                        setAboutOpen({
+                                          ...aboutOpen,
+                                          open: false,
+                                        })
+                                      }
+                                      onClosed={() =>
+                                        setAboutOpen((state) =>
+                                          state.open ? state : { open: false },
+                                        )
+                                      }
+                                      read={about}
+                                      notices={ports.app.notices}
+                                      onOpenLink={ports.app.openLink}
+                                      engine={
+                                        ports.engines.protocol === undefined
+                                          ? undefined
+                                          : {
+                                              version: ports.engines.version,
+                                              protocol: ports.engines.protocol,
+                                            }
+                                      }
+                                    />
+                                  )}
+                                  {untitled.dialog}
+                                  {onCreateProject && (
+                                    <NameDialog
+                                      open={newProjectOpen}
+                                      onOpenChange={setNewProjectOpen}
+                                      title="New project"
+                                      action="Create"
+                                      onSubmit={onCreateProject}
+                                    />
+                                  )}
+                                  {folderPicker && (
+                                    <FolderPicker
+                                      engine={nameOfEngine(
+                                        folderPicker.group.engine,
+                                      )}
+                                      source={folderPicker.source}
+                                      offline={
+                                        folderPicker.group.current &&
+                                        ports.connection.reconnecting
+                                      }
+                                      platform={platform}
+                                      onClose={() => setFolderPicker(undefined)}
+                                      onOpen={(path, picked) =>
+                                        showFolder(
+                                          folderPicker.group,
+                                          path,
+                                          picked,
+                                        )
+                                      }
+                                      onCreate={
+                                        workspaceList?.create
+                                          ? () => {
+                                              setFolderPicker(undefined)
+                                              setNewWorkspace({
+                                                group: folderPicker.group,
+                                                open: true,
+                                              })
+                                            }
+                                          : undefined
+                                      }
+                                      onError={(error) =>
+                                        reportError('Workspace', error)
+                                      }
+                                    />
+                                  )}
+                                  {workspaceList?.create && (
+                                    <NameDialog
+                                      open={newWorkspace?.open ?? false}
+                                      onOpenChange={(open) =>
+                                        setNewWorkspace(
+                                          (last) => last && { ...last, open },
+                                        )
+                                      }
+                                      title={
+                                        newWorkspace
+                                          ? `New workspace on ${nameOfEngine(newWorkspace.group.engine)}`
+                                          : 'New workspace'
+                                      }
+                                      action="Create"
+                                      onSubmit={async (name, signal) => {
+                                        const group = newWorkspace?.group
+                                        if (
+                                          !group ||
+                                          !(await guard.confirmAll())
+                                        )
+                                          return
+                                        const path =
+                                          await workspaceList.create!(
+                                            group,
+                                            name,
+                                          )
+                                        if (!signal.aborted)
+                                          await workspaceList.openFolder?.(
+                                            group,
+                                            path,
+                                          )
                                       }}
                                     />
-                                  </PageActions.Provider>
-                                </PagerContext>
-                              </div>
-                              <StatusBar
-                                history={history}
-                                notice={chordNotice ?? notice}
-                                start={[
-                                  ...engineItem,
-                                  ...workspaceItem,
-                                  ...(status?.start ?? []),
-                                ]}
-                                end={[
-                                  ...(code
-                                    ? [
-                                        {
-                                          id: 'language',
-                                          label: languageOf(
-                                            code.path,
-                                            associations,
-                                            code.language,
+                                  )}
+                                  <CommandPalette
+                                    key={workspace?.key}
+                                    source={paletteSource}
+                                    onClose={() => setPalette(undefined)}
+                                  />
+                                </TooltipProvider>
+                                <Dialog
+                                  open={removal !== undefined}
+                                  onOpenChange={(open) => {
+                                    if (!open) setRemoval(undefined)
+                                  }}
+                                >
+                                  <DialogContent showCloseButton={false}>
+                                    <DialogHeader>
+                                      <DialogTitle>
+                                        Remove {removal?.name} from the
+                                        workspace?
+                                      </DialogTitle>
+                                      <DialogDescription>
+                                        Keep its terminals running on the
+                                        Welcome tab or end them. Removing the
+                                        project leaves the folder on disk.
+                                      </DialogDescription>
+                                    </DialogHeader>
+                                    <DialogFooter>
+                                      <Button
+                                        variant="ghost"
+                                        onClick={() => setRemoval(undefined)}
+                                      >
+                                        Cancel
+                                      </Button>
+                                      <Button
+                                        variant="destructive"
+                                        onClick={() => {
+                                          if (removal)
+                                            void remove(removal, 'end')
+                                        }}
+                                      >
+                                        End terminals
+                                      </Button>
+                                      <Button
+                                        onClick={() => {
+                                          if (removal)
+                                            void remove(removal, 'keep')
+                                        }}
+                                      >
+                                        Keep running
+                                      </Button>
+                                    </DialogFooter>
+                                  </DialogContent>
+                                </Dialog>
+                                <CloseDialog
+                                  request={closeRequest}
+                                  onDone={() => setCloseRequest(undefined)}
+                                />
+                                <OutsideFileDialog
+                                  path={outside?.path}
+                                  onOpen={openAsked}
+                                  onCancel={() => setOutside(undefined)}
+                                />
+                                {ports.files.drops && (
+                                  <FileDrop
+                                    source={ports.files.drops}
+                                    context={{
+                                      local,
+                                      worktrees,
+                                      workspace: workspace !== undefined,
+                                      platform,
+                                    }}
+                                    onOpenFiles={(files, at) =>
+                                      openTab((api) => {
+                                        // The files open in the group under the drop.
+                                        api.groups
+                                          .find((group) =>
+                                            group.element.contains(at),
+                                          )
+                                          ?.api.setActive()
+                                        for (const { worktree, path } of files)
+                                          openFileTab(api, worktree, path, {
+                                            open: 'keep',
+                                          })
+                                      })
+                                    }
+                                    onOpenFolder={onOpenPath}
+                                    onAddFolder={onAddFolder}
+                                    onCopied={(worktree) =>
+                                      void queryCache.invalidateQueries({
+                                        predicate: ({ queryKey }) =>
+                                          inExplorer(
+                                            engine,
+                                            worktree,
+                                            queryKey,
                                           ),
-                                          description:
-                                            commandName('language-mode'),
-                                          onClick: action('language-mode'),
-                                        },
-                                      ]
-                                    : []),
-                                  ...(status?.end ?? []),
-                                  ...zoomItems,
-                                  ...updateItem,
-                                ]}
-                              />
-                            </div>
-                          </ResizablePanel>
-                        </ResizablePanelGroup>
-                      </div>
-                    </div>
-                    <KeyboardShortcuts
-                      open={shortcuts.open}
-                      origin={shortcuts.origin}
-                      onClose={() =>
-                        setShortcuts({ ...shortcuts, open: false })
-                      }
-                      onClosed={() =>
-                        setShortcuts((state) =>
-                          state.open ? state : { open: false },
-                        )
-                      }
-                      commands={table}
-                      platform={platform}
-                    />
-                    {about && (
-                      <AboutDialog
-                        open={aboutOpen.open}
-                        origin={aboutOpen.origin}
-                        onClose={() =>
-                          setAboutOpen({ ...aboutOpen, open: false })
-                        }
-                        onClosed={() =>
-                          setAboutOpen((state) =>
-                            state.open ? state : { open: false },
-                          )
-                        }
-                        read={about}
-                        notices={props.notices}
-                        onOpenLink={props.onOpenLink}
-                        engine={
-                          props.engineProtocol === undefined
-                            ? undefined
-                            : {
-                                version: props.engineVersion,
-                                protocol: props.engineProtocol,
-                              }
-                        }
-                      />
-                    )}
-                    {untitled.dialog}
-                    {onCreateProject && (
-                      <NameDialog
-                        open={newProjectOpen}
-                        onOpenChange={setNewProjectOpen}
-                        title="New project"
-                        action="Create"
-                        onSubmit={onCreateProject}
-                      />
-                    )}
-                    {folderPicker && (
-                      <FolderPicker
-                        engine={nameOfEngine(folderPicker.group.engine)}
-                        source={folderPicker.source}
-                        offline={
-                          folderPicker.group.current && props.reconnecting
-                        }
-                        platform={platform}
-                        onClose={() => setFolderPicker(undefined)}
-                        onOpen={(path, picked) =>
-                          showFolder(folderPicker.group, path, picked)
-                        }
-                        onCreate={
-                          workspaceList?.create
-                            ? () => {
-                                setFolderPicker(undefined)
-                                setNewWorkspace({
-                                  group: folderPicker.group,
-                                  open: true,
-                                })
-                              }
-                            : undefined
-                        }
-                        onError={(error) => reportError('Workspace', error)}
-                      />
-                    )}
-                    {workspaceList?.create && (
-                      <NameDialog
-                        open={newWorkspace?.open ?? false}
-                        onOpenChange={(open) =>
-                          setNewWorkspace((last) => last && { ...last, open })
-                        }
-                        title={
-                          newWorkspace
-                            ? `New workspace on ${nameOfEngine(newWorkspace.group.engine)}`
-                            : 'New workspace'
-                        }
-                        action="Create"
-                        onSubmit={async (name, signal) => {
-                          const group = newWorkspace?.group
-                          if (!group || !(await guard.confirmAll())) return
-                          const path = await workspaceList.create!(group, name)
-                          if (!signal.aborted)
-                            await workspaceList.openFolder?.(group, path)
-                        }}
-                      />
-                    )}
-                    <CommandPalette
-                      key={workspace?.key}
-                      source={paletteSource}
-                      onClose={() => setPalette(undefined)}
-                    />
-                  </TooltipProvider>
-                  <Dialog
-                    open={removal !== undefined}
-                    onOpenChange={(open) => {
-                      if (!open) setRemoval(undefined)
-                    }}
-                  >
-                    <DialogContent showCloseButton={false}>
-                      <DialogHeader>
-                        <DialogTitle>
-                          Remove {removal?.name} from the workspace?
-                        </DialogTitle>
-                        <DialogDescription>
-                          Keep its terminals running on the Welcome tab or end
-                          them. Removing the project leaves the folder on disk.
-                        </DialogDescription>
-                      </DialogHeader>
-                      <DialogFooter>
-                        <Button
-                          variant="ghost"
-                          onClick={() => setRemoval(undefined)}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          variant="destructive"
-                          onClick={() => {
-                            if (removal) void remove(removal, 'end')
-                          }}
-                        >
-                          End terminals
-                        </Button>
-                        <Button
-                          onClick={() => {
-                            if (removal) void remove(removal, 'keep')
-                          }}
-                        >
-                          Keep running
-                        </Button>
-                      </DialogFooter>
-                    </DialogContent>
-                  </Dialog>
-                  <CloseDialog
-                    request={closeRequest}
-                    onDone={() => setCloseRequest(undefined)}
-                  />
-                  <OutsideFileDialog
-                    path={outside?.path}
-                    onOpen={openAsked}
-                    onCancel={() => setOutside(undefined)}
-                  />
-                  {props.fileDrops && (
-                    <FileDrop
-                      source={props.fileDrops}
-                      context={{
-                        local,
-                        worktrees,
-                        workspace: workspace !== undefined,
-                        platform,
-                      }}
-                      onOpenFiles={(files, at) =>
-                        openTab((api) => {
-                          // The files open in the group under the drop.
-                          api.groups
-                            .find((group) => group.element.contains(at))
-                            ?.api.setActive()
-                          for (const { worktree, path } of files)
-                            openFileTab(api, worktree, path, { open: 'keep' })
-                        })
-                      }
-                      onOpenFolder={onOpenPath}
-                      onAddFolder={onAddFolder}
-                      onCopied={(worktree) =>
-                        void queryCache.invalidateQueries({
-                          predicate: ({ queryKey }) =>
-                            inExplorer(engine, worktree, queryKey),
-                        })
-                      }
-                      onNotice={reportDrop}
-                    />
-                  )}
-                </EditorDocuments.Provider>
-              </TabActions.Provider>
-            </PanelNoticesContext.Provider>
-          </CloseGuardContext.Provider>
-        </ChangesContext.Provider>
-      </JournalContext.Provider>
-    </PageProps.Provider>
+                                      })
+                                    }
+                                    onNotice={reportDrop}
+                                  />
+                                )}
+                              </EditorDocuments.Provider>
+                            </TabActions.Provider>
+                          </PanelNoticesContext.Provider>
+                        </CloseGuardContext.Provider>
+                      </ChangesContext.Provider>
+                    </JournalContext.Provider>
+                  </PanelState>
+                </SettingsPorts>
+              </AgentPorts>
+            </TerminalPorts>
+          </FilePorts>
+        </WorkspacePorts>
+      </EnginePorts>
+    </AppPorts>
   )
+}
+
+/** Runs a command of the editor in `view`, the main editor of `panel`. */
+function editInView(
+  view: EditorView,
+  action: EditorAction,
+  panel: IDockviewPanel,
+) {
+  switch (action) {
+    case 'go-to-line':
+      return void gotoLine(view)
+    case 'line-history':
+      return void showLineHistory(view)
+    case 'find':
+      return void openSearchPanel(view)
+    case 'replace':
+      return void openReplacePanel(view)
+    case 'toggle-word-wrap':
+      return panel.api.updateParameters({ wordWrap: !view.lineWrapping })
+  }
 }
 
 /** Opens the find of the terminal of a tab. */
