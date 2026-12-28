@@ -47,7 +47,7 @@ export function SideBarSection({
           />
           <span className="truncate">{title}</span>
           {count !== undefined && (
-            <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+            <span className="ml-auto min-w-4 shrink-0 text-end text-xs text-muted-foreground tabular-nums">
               {count}
             </span>
           )}

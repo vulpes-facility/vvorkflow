@@ -1,10 +1,33 @@
 use super::{EngineState, Workbenches};
+use std::sync::{Arc, Mutex, Weak};
 use tauri::State;
-use vvorkflow_server::agent_tools::{self, Inventory};
+use tokio::sync::OnceCell;
+use vvorkflow_protocol::{DisplayInventory, DisplaySlice, EngineError};
+use vvorkflow_server::agent_tools;
 
-fn local(engine: &EngineState) -> Result<(), String> {
+type Scan = OnceCell<Result<DisplayInventory, EngineError>>;
+
+/// Only concurrent callers share a scan. The base owns the retained answer.
+#[derive(Default)]
+pub(super) struct Scans(Mutex<Weak<Scan>>);
+
+impl Scans {
+    fn pending(&self) -> Arc<Scan> {
+        let mut last = self.0.lock().unwrap();
+        if let Some(scan) = last.upgrade() {
+            return scan;
+        }
+        let scan = Arc::new(Scan::new());
+        *last = Arc::downgrade(&scan);
+        scan
+    }
+}
+
+fn local(engine: &EngineState) -> Result<(), EngineError> {
     if !engine.as_ref().is_ok_and(|router| router.is_local()) {
-        return Err("User instructions are available on the local engine only.".into());
+        return Err(EngineError::failed(
+            "User instructions are available on the local engine only.",
+        ));
     }
     Ok(())
 }
@@ -13,11 +36,26 @@ fn local(engine: &EngineState) -> Result<(), String> {
 pub async fn agent_home(
     window: tauri::Window,
     views: State<'_, Workbenches>,
-) -> Result<Inventory, String> {
+) -> Result<DisplayInventory, EngineError> {
     local(&views.router(window.label()))?;
-    tauri::async_runtime::spawn_blocking(agent_tools::inventory)
-        .await
-        .map_err(|error| error.to_string())?
+    let scan = views.base.inventory.pending();
+    let inventory = scan
+        .get_or_init(|| async {
+            let at = views.base.version().await;
+            let answer =
+                crate::blocking::run(|| agent_tools::inventory().map(|home| home.into_display()))
+                    .await??;
+            if let Some(at) = at {
+                views
+                    .base
+                    .publish(&at, None, DisplaySlice::Inventory(answer.clone()))
+                    .await;
+            }
+            Ok(answer)
+        })
+        .await;
+    local(&views.router(window.label()))?;
+    inventory.clone()
 }
 
 #[tauri::command]
@@ -25,18 +63,16 @@ pub async fn read_agent_instruction(
     window: tauri::Window,
     views: State<'_, Workbenches>,
     label: String,
-) -> Result<String, String> {
+) -> Result<String, EngineError> {
     local(&views.router(window.label()))?;
-    tauri::async_runtime::spawn_blocking(move || agent_tools::read_instruction(&label))
-        .await
-        .map_err(|error| error.to_string())?
+    crate::blocking::run(move || agent_tools::read_instruction(&label)).await?
 }
 
 #[tauri::command]
 pub async fn pager_hooks(
     window: tauri::Window,
     views: State<'_, Workbenches>,
-) -> Result<agent_tools::PagerHooks, String> {
+) -> Result<agent_tools::PagerHooks, EngineError> {
     local(&views.router(window.label()))?;
     Ok(agent_tools::pager_hooks().await)
 }
@@ -46,15 +82,19 @@ pub async fn claude_status_line(
     window: tauri::Window,
     views: State<'_, Workbenches>,
     enabled: Option<bool>,
-) -> Result<agent_tools::StatusLine, String> {
+) -> Result<agent_tools::StatusLine, EngineError> {
     local(&views.router(window.label()))?;
-    let program = super::engine_file::program().map_err(|e| e.to_string())?;
-    if !program.is_file() {
-        return Err("The local vvorkflow server is unavailable.".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || agent_tools::status_line(&program, enabled))
-        .await
-        .map_err(|error| error.to_string())?
+    crate::blocking::run(move || {
+        let program = super::engine_file::program()
+            .map_err(|error| EngineError::failed(error.to_string()))?;
+        if !program.is_file() {
+            return Err(EngineError::failed(
+                "The local vvorkflow server is unavailable.",
+            ));
+        }
+        agent_tools::status_line(&program, enabled)
+    })
+    .await?
 }
 
 const MAIL_REQUIREMENTS: &[u8] =
@@ -68,15 +108,18 @@ struct MailRelease {
     minimum_engine: std::collections::HashMap<String, semver::Version>,
 }
 
-fn check_release(data: &[u8], command: &str, engine: &str) -> Result<(), String> {
-    let release: MailRelease = serde_json::from_slice(data).map_err(|_| CHECK_FAILED)?;
-    let minimum = release.minimum_engine.get(command).ok_or(CHECK_FAILED)?;
-    let current = semver::Version::parse(engine).map_err(|_| CHECK_FAILED)?;
+/// Refuses a Pager release that needs a later engine than `engine`, and a
+/// release or a command that the check cannot read (`failedPrecondition`).
+fn check_release(data: &[u8], command: &str, engine: &str) -> Result<(), EngineError> {
+    let unchecked = || EngineError::failed(CHECK_FAILED);
+    let release: MailRelease = serde_json::from_slice(data).map_err(|_| unchecked())?;
+    let minimum = release.minimum_engine.get(command).ok_or_else(unchecked)?;
+    let current = semver::Version::parse(engine).map_err(|_| unchecked())?;
     if current.cmp_precedence(minimum).is_lt() {
-        return Err(format!(
+        return Err(EngineError::failed(format!(
             "Pager {} requires engine {minimum} or later. Update vvorkflow (current engine {current}).",
             release.version
-        ));
+        )));
     }
     Ok(())
 }
@@ -86,7 +129,7 @@ pub async fn check_mail_plugin(
     window: tauri::Window,
     views: State<'_, Workbenches>,
     command: String,
-) -> Result<(), String> {
+) -> Result<(), EngineError> {
     local(&views.router(window.label()))?;
     check_release(
         MAIL_REQUIREMENTS,
@@ -100,6 +143,17 @@ mod tests {
     use super::*;
 
     const RELEASE: &[u8] = MAIL_REQUIREMENTS;
+
+    #[test]
+    fn concurrent_windows_share_a_scan_but_a_later_open_reads_again() {
+        let scans = Scans::default();
+        let first = scans.pending();
+        assert!(Arc::ptr_eq(&first, &scans.pending()));
+        let old = Arc::downgrade(&first);
+        drop(first);
+        assert!(old.upgrade().is_none());
+        assert!(scans.pending().get().is_none());
+    }
 
     #[test]
     fn every_manifest_matches_the_install_check() {
@@ -136,6 +190,7 @@ mod tests {
                 assert!(
                     check_release(RELEASE, command, &old)
                         .unwrap_err()
+                        .message
                         .contains(&format!("requires engine {minimum}")),
                     "{old}"
                 );

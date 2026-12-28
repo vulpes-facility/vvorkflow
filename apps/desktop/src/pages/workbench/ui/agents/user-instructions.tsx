@@ -2,7 +2,8 @@ import { InstructionAgent } from './instruction-agent'
 import { useQuery } from '@tanstack/react-query'
 import { FileText } from 'lucide-react'
 import type { agentHome } from '@/shared/api'
-import type { Platform } from '@/shared/lib'
+import { instructionQuery } from '../../model/plugin-notices'
+import { errorText, type Platform } from '@/shared/lib'
 import { CodeEditor } from '../editor/code-editor'
 
 /**
@@ -14,7 +15,7 @@ export function UserInstructions({
   open,
 }: {
   files: string[]
-  open: (path: string) => void
+  open?: (path: string) => void
 }) {
   if (!files.length)
     return <p className="px-3 text-muted-foreground">No user instructions</p>
@@ -24,7 +25,8 @@ export function UserInstructions({
         <button
           type="button"
           key={path}
-          onClick={() => open(path)}
+          disabled={!open}
+          onClick={() => open?.(path)}
           className="flex min-h-7 items-center gap-2 rounded-md px-1 text-left wrap-anywhere hover:bg-hover focus-visible:outline-ring"
         >
           <FileText
@@ -48,12 +50,7 @@ export function InstructionFile({
   read: typeof agentHome.read
   platform: Platform
 }) {
-  const file = useQuery({
-    queryKey: ['agent-instruction', path],
-    queryFn: () => read(path),
-    retry: false,
-    gcTime: 0,
-  })
+  const file = useQuery(instructionQuery(path, read))
   if (file.isPending)
     return (
       <p role="status" className="p-4 text-ui">
@@ -63,7 +60,7 @@ export function InstructionFile({
   if (file.isError)
     return (
       <p role="alert" className="p-4 text-ui wrap-anywhere text-destructive">
-        {String(file.error)}
+        {errorText(file.error)}
       </p>
     )
   return (

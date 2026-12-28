@@ -33,8 +33,15 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
 4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the pools of the clients and of the mail connections are for all listeners.
 5. A remote client can open and reach only the projects root and the projects of the [shared workspaces](#shared-workspaces), also after a symbolic link (`permissionDenied`).\
    For a path out of that reach, also through a symbolic link, the answer is the same whether or not the path exists.\
-   The engine tells that a path is missing only when the part of it that exists is in the reach.\
-   A local client can open each folder of its computer, as in VS Code.
+   The engine tells that a path is missing only when the part of it that exists leads, after its links, into the reach; a link that leads nowhere gets the answer of a path out of the reach, so no answer tells whether the target of a link exists.\
+   A local client can open each folder of its computer, as in VS Code.\
+   `folder.browse` reads the folders of one folder for the folder picker of a window on another computer, and never its files.\
+   For a device with no terminal permission, it reads only in the reach of this rule.\
+   A device with the terminal permission, or a client with the token of the loopback listener, can already run each command on the engine computer, so it reads each folder of a volume of that computer, except the private folder of the projects root.\
+   The engine process gives that grant to the engine through a port (`vvorkflow_engine::Grant`), and a request with no grant has the reach of a device with no terminal.\
+   A browse needs the read permission, and answers the real path of the folder, the folder above it when the device reaches that folder too, its folders by name up to the [limit](limits.md#memory-limits), whether the folder can open as a workspace, why not, and whether that open shares it.\
+   A link counts only when it leads to a folder in the reach, on a volume of the engine computer, so an answer never names a link that leads out.\
+   A device with no terminal can open only a folder that it can open today, and its open never shares; a workspace that the owner hid does not open from the picker, for each device.
 6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
 
 ### Shared workspaces
@@ -52,12 +59,21 @@ The owner decides which workspaces the other devices see, and which projects out
    The check of a folder uses only the part of the path up to that folder.
    Thus a name after the folder that needs the verbatim form cannot change the check.\
    The same holds for the file of a `workspace.write` and for each project that a workspace file lists: a project whose text is out of the reach is left out of the remote list with no lookup, also when a link would lead into the reach, and the list then has no version.\
-   `notFound` comes only for a path in the reach.
+   `notFound` comes only for a path in the reach.\
+   A `workspace.open` with `pickedFolderVersion` is the open of the folder picker (rule 2): it names only a folder that the browse of the device can open ([Remote engine](#remote-engine), rule 5), with the same checks of the text first, and refuses a watch (`invalidArgument`).
 2. The owner shares a workspace on the computer of the engine.\
    For each open that the user asks for, the desktop app sends `approve` with `workspace.open`, and the engine then keeps an approval of the workspace with the projects outside the projects root that it shows then.\
    The read of the workspace, its approval and its place in the recent workspaces happen under one hold of the lock of the changes, and the approval takes the identity of the file that this read read: a file that changes during the open gives `conflict`.\
    The restore of the last workspace at the start of the app sends no `approve`, so recency alone never shares a workspace.\
-   The engine ignores `approve` from a remote client.\
+   The engine ignores `approve` from a remote client, except in the open of the folder picker of a remote window.\
+   A device with the terminal permission, or a client with the token, can already run each command on the engine computer, so its `workspace.open` with `approve` and `pickedFolderVersion` shares the folder as an open of the owner does.\
+   `pickedFolderVersion` MUST be the identity that `folder.browse` read of that folder: another folder at the same path gives `conflict`, and the user reads the folder again.\
+   It proves no permission: the open opens only a folder, never a workspace file, and under one hold of the lock of the changes the engine checks the admission, the hidden workspaces, the private folder, the path, and the volume and the identity on one handle of the folder again.\
+   Just before the approval and the recent workspace land, under the same hold, the path MUST still lead to that handle (`conflict`), and then the engine checks the grant of the device once, with no work on the file system after it.\
+   The approval takes the identity of that handle for the folder and for its one project.\
+   Any other open with `pickedFolderVersion`, also after the device lost the terminal permission, has the reach of rule 1 and shares nothing.\
+   Each paired device with the read permission, also a phone, then reaches the folder and its files, so the picker shows the path and a warning before **OK**; sharing a drive or a home folder shares much more than one project.\
+   A later loss of the terminal permission does not undo the approval; a hide, a forget, an eviction and a change of the folder do (rules 4 and 7).\
    The owner can also share a recent workspace without an open, with **Share** in Settings or in the Workspaces view (rule 13): the engine reads it and approves it in the same way, and it stays where it is in the recent workspaces.
 3. A workspace in the projects root is visible with no approval, but its projects outside the projects root are in the reach only with an approval, as for a workspace outside the root.
 4. The engine keeps the approvals in `.vvorkflow/state/shared.json` of the projects root.\
@@ -97,7 +113,7 @@ The owner decides which workspaces the other devices see, and which projects out
 11. A check that finds a shared entry that changed makes the policy again at once, on another thread.\
     An engine that takes over from an earlier engine on the same computer makes its policy again after the claim, because the earlier engine served until then.
 12. The engine refuses each shared project and workspace file that is not on a volume of its computer, each entry that a remote request opens in a root, and the folder of each entry that a remote request makes, moves or reads, and a probe that fails is a refusal.\
-    For a remote request, it also checks each folder that `folder.open` opens before git reads it, each workspace file and folder that `workspace.open` reads, and the folder of a workspace file before `workspace.write` makes anything in it.\
+    For a remote request, it also checks each folder that `folder.open` opens before git reads it, each folder that `folder.browse` reads, each workspace file and folder that `workspace.open` reads, also a picked folder before its approval, and the folder of a workspace file before `workspace.write` makes anything in it.\
     It checks the folder of a new entry again under the lock of the changes, because a folder can change in between.\
     So a mount in a root that leads to another volume is refused at each child that a remote request opens.\
     On Windows, the path MUST have a drive letter, and its volume, also a volume in a folder, MUST be a removable, fixed, CD-ROM or RAM drive (`GetVolumePathNameW` and `GetDriveTypeW`); an open entry is checked by the final path of its handle (`GetFinalPathNameByHandleW`).\
@@ -107,7 +123,7 @@ The owner decides which workspaces the other devices see, and which projects out
     On Linux, the file system of an open entry MUST NOT be NFS, CIFS, SMB, SMB2, 9p (also the host drives of WSL), Ceph or AFS.\
     Known limit: on Linux, FUSE cannot tell a network file system such as sshfs or rclone from a local one, so the engine allows FUSE.\
     The engine does not check the volume of the projects root, which the owner chose.
-13. The owner changes the list of the hidden workspaces and shares a workspace only on the computer of the engine, with the actions `readSharing`, `hideWorkspace`, `showWorkspace`, `shareWorkspace` and `resetHidden` of the local access endpoint `/access/v1`, which no remote client reaches.\
+13. The owner changes the list of the hidden workspaces and shares a workspace, except with the folder picker of rule 2, only on the computer of the engine, with the actions `readSharing`, `hideWorkspace`, `showWorkspace`, `shareWorkspace` and `resetHidden` of the local access endpoint `/access/v1`, which no remote client reaches.\
     Only the primary engine, which holds the listeners of the other devices, makes a change, between its handovers: the manager of the access settings runs it, so a handover comes before it or after it, and the next owner reads the list again after its claim and before it serves (rule 11).\
     A secondary engine refuses a change, as it refuses a change of the other access settings, and changes nothing.\
     The engine changes the list and makes the policy again under one hold of the lock of the changes, and a show takes out each spelling of the key that hides it.\
@@ -116,16 +132,38 @@ The owner decides which workspaces the other devices see, and which projects out
     A change that is saved but waits too long for a connection fails with that problem, and each window reads the list again.\
     Each engine process watches the list of its root and makes its policy again when the file changes, so an earlier engine that keeps the connections of other devices after a handover ends the ones that a hide on the primary engine takes away, soon after the answer.\
     A workspace in the projects root is **Shared** when it lists no project outside the root or when its approval holds, and a workspace outside the root is **Shared** only when its approval holds.\
-    The **Engine** category of Settings lists them with the action that changes each one, **Hide**, **Show** or **Share**.\
-    The status bar tells the problems of this list while the Settings tab is the active one, and a list that cannot be read has the action **Reset list** there, so the rows never move.\
+    The **Engine** category of Settings shows them in one row, **Shared workspaces**, which the search of Settings finds: the number of the workspaces in each state, such as `2 shared, 1 hidden, 1 not shared`, and the button **Manage…**.\
+    The row keeps one height and shows the summary from the base engine until the live read succeeds.\
+    With no earlier answer it shows **Reading…** during the first read or **Unavailable** after a failure.\
+    A connection failure keeps the last summary.\
+    A corrupt list invalidates the stored summary and disables changes until the owner resets the list.\
+    **Manage…** opens a modal dialog that reads the list again and shows each workspace with its state and the action that changes it, **Hide**, **Show** or **Share**.\
+    An action keeps the focus on its button, and the footer of the dialog tells a failed action and the problems of the list in two lines that scroll, so the rows never move.\
+    The status bar tells the problems of this list while the Settings tab is the active one, and a list that cannot be read has the action **Reset list** there.\
     The menu of a row of the local engine in the Workspaces view has the same action ([Workspaces view](workbench.md#workspaces-view), rule 4).
 
 Status: testing.\
 The engine tests in `crates/vvorkflow-engine/tests/sharing.rs` cover the rules above with real folders, also a write, a read and a handover that a contraction comes during, past their admission.\
+The engine tests in `crates/vvorkflow-engine/tests/browse.rs` cover the browse and the open of the folder picker for each grant, also a folder that changed, a watch, a workspace file, the private folder, a hidden workspace and a grant that changed.\
 The unit tests in `crates/vvorkflow-engine/src/sharing.rs` cover the commit after a contraction, a watch that a contraction comes during, the spellings of a hidden key and the volume checks on Windows, macOS and Linux, and the unit test in `crates/vvorkflow-server/src/connection.rs` covers a watch that a worker registers while its connection ends.\
 The unit tests in `crates/vvorkflow-server/src/hidden.rs` cover the rules of the list and its marker, the lock with eight stores of one root, a late reset, two roots and the watch of an engine; the unit test in `crates/vvorkflow-server/src/sharing.rs` covers the wait for the connections that a change ends, the one in `crates/vvorkflow-server/src/direct/access/primary.rs` covers the refusal of a secondary engine, the one in `crates/vvorkflow-server/src/connection.rs` covers the stop of the writer before the end of its connection, and `crates/vvorkflow-server/tests/server.rs` covers a hide and a show on the local access endpoint with a remote client.\
-The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover Settings and the menu of the Workspaces view.\
+The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover the row and the dialog of Settings and the menu of the Workspaces view, and the unit tests in `apps/desktop/tests/sharing.test.ts` cover the numbers of the row.\
 The [workspace commands](../../README.md#manage-workspace-visibility-from-the-terminal) run against a disposable engine in `crates/vvorkflow-server/tests/admin.rs`.
+
+### Permissions for workspace resume
+
+A device MUST have Read files for `workspace.resume`.
+The engine uses the same recent list, picker identity, workspace approval, sharing and volume checks as the individual requests.
+It filters the workspace before it assigns project slots.
+A project outside the device's reach has no slot, path or error in the reply.
+A hint cannot add a project or authorize an unregistered worktree.
+The app core MUST replace hints from the WebView and keep the local managed root off remote routes.
+
+Only the terminal permission allows the session section on a paired device.
+A read-only device receives `permissionDenied` in that section and can still open a permitted workspace.
+The engine MUST check the grant and the admission again before delivery.
+It MUST omit saved tab and draft data on a remote route.
+The desktop owns those backups by peer and canonical workspace key.
 
 ### Local administration
 
@@ -135,6 +173,11 @@ The CLI checks the endpoint lock, primary status, profile header and `hello` rel
 It then requests the managed state from `/access/v1`.\
 The profile key uses the canonical projects root, the path of `listener.json` beside the desktop settings and the build type, as in [Engine versions](engine.md#engine-versions).\
 The first explicit bind can initialize the trust file. Restoring a listener MUST NOT replace saved grants.
+
+The [desktop display requests](protocol.md#desktop-display-values) are available only on `/workbench/v1` through the local endpoint of the same OS user.\
+The engine MUST check the origin of the connection before it reads or changes the store.\
+It MUST refuse a TCP client with a token and a paired device with any grant, including administration.\
+The local path `/` for earlier engines also has no access.
 
 Both pairing commands require terminal input and a terminal for the code.\
 A permission list does not confirm the code.\
@@ -172,6 +215,7 @@ The update preserves the device identity, permissions and routes.
    The app core reuses validated credentials in memory until it exits, the user removes the connection or the user turns off remote connections.\
    The credential store can be slow or wait for the user.\
    So the app core MUST NOT hold the list of engines or the credentials in memory while it reads, writes or deletes a credential, and the list of the manager MUST NOT be read on the UI thread.\
+   A read of a credential that can show a dialog of the store MUST NOT hold the lock of the engine changes, so that no other change waits behind the dialog ([Engineering](../conventions/engineering.md#keep-blocking-work-off-the-main-thread)).\
    At start, the app core reads the credential of the first window on a thread of its own and opens that window after the read, so the thread that starts the app and runs its windows never waits for the store.\
    If a read fails, Settings shows **Retry access** for that connection.\
    A retry for an engine that this window does not use MUST keep the window on its engine.\
@@ -187,11 +231,21 @@ The update preserves the device identity, permissions and routes.
    When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
 6. The manager reads the local engine version and outgoing mail connections from the private local access endpoint when it opens or the user requests a refresh.\
    The snapshot contains no credentials.\
+   During a read, the manager can show the last version of each engine and the [local access summary](protocol.md#desktop-display-values).\
+   The summary MUST NOT enable changes to local access.\
+   An earlier reachability check cannot confirm a Pager connection.\
    A link is connected after authentication and the first roster exchange, even if the remote roster is empty.\
    Older engines can omit the snapshot.\
    The manager MUST distinguish missing status from a disconnected link.
+7. For the current remote connection, compare the stable `engineVersion` from the current authenticated greeting with the release of the app.\
+   If the engine is older, **Server update available** takes the place of the engine icon and opens the [Linux update commands](../../README.md#update-the-linux-user-service) over the list.\
+   The header of the section of that engine in the [Workspaces view](workbench.md#workspaces-view) (rule 12) has the same button.\
+   Each command has its own copy button.\
+   The app MUST NOT use a display label for the comparison, query a release feed for this notice or run a command on the server.\
+   A local engine, a missing or invalid version and a connection that is recovering have no notice.\
+   Read the greeting again after recovery.
 
-Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
+Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager in `apps/desktop/src/pages/workbench/ui/engines/`.\
 CI checks the credential store of macOS, Windows, and Linux with gnome-keyring (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\
 The `app` and `app-windows` jobs of CI check the connection manager in the real app on Linux and Windows: they add a remote engine with its token, open a folder of its projects root from the Workspaces view, which moves the window, and after a new start open its file and a terminal in the same window.
 
@@ -323,7 +377,8 @@ The grants in memory then change in the order of the file, so a read of an earli
 This lock also keeps Windows from refusing to replace a file that another handle reads.\
 Each active connection has a reference to its grant.\
 Removing a grant or changing its permissions closes the affected connections.\
-An invalid trust file disables incoming direct access and paired mail routes.
+An invalid trust file disables incoming direct access and paired mail routes.\
+The connection manager then lists the saved engines without the paired devices, and each window shows the error of the read as a notice in the status bar ([Status bar notices](workbench.md#status-bar-notices)).
 
 The authenticated device is the principal for direct requests.\
 The engine checks the WebSocket path first.\
@@ -336,7 +391,7 @@ For workbench requests, [the permission map](../../crates/vvorkflow-server/src/d
 The JSON file lists grants, with no expressions or shell command rules.\
 A new request variant MUST specify its required permission.\
 For example, `file.write` requires `files.write`, `session.write` and `agent.usage` require `terminal`, and `mail.read`, `mail.history`, `mail.clear` and `shutdown` require `admin`.\
-`agent.launchPolicy`, `agent.setLaunchPolicy` and `agent.catalog` require `admin`, because they control what agents may launch.\
+`agent.launchPolicy`, `agent.setLaunchPolicy`, `agent.setCommands` and `agent.catalog` require `admin`, because they control what agents may launch.\
 `ide.watch` requires `files.read`, and names the workspace; the connection gets `session.created` only when it has `terminal` too.\
 `workspace.forget` requires `files.write`, as `workspace.saveState` does.\
 The permissions do not imply one another.\

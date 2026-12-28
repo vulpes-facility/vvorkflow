@@ -5,6 +5,7 @@ import {
   detachSession,
   EngineRequestError,
   hideSession,
+  killSession,
   resizeSession,
   writeSession,
   type SessionInfo,
@@ -13,6 +14,7 @@ import {
   type TerminalPixels,
 } from './engine'
 import { counted } from '../lib/plural'
+import { createEmitter } from '../lib/state/emitter'
 import type { RecoveryPart } from './recovery'
 
 /**
@@ -65,6 +67,14 @@ export interface TerminalSession {
    */
   shell?: SessionShell
   /**
+   * The release of the earlier engine on the same computer that runs the
+   * session, or none for a session of the engine of the window
+   * (`docs/architecture/engine.md`, "Engine versions").
+   */
+  engineVersion?: string
+  /** Ask the engine to keep this much history on the next screen. */
+  setScrollback?: (lines: number) => void
+  /**
    * Sends the screen and the output of the session to `sink`, until the
    * returned function stops it.
    */
@@ -91,10 +101,11 @@ export interface TerminalSession {
 
 /** The requests of a session that the hub sends, which a test can replace. */
 export interface SessionRequests {
-  attach: (session: string) => Promise<unknown>
+  attach: (session: string, scrollback?: number) => Promise<unknown>
   detach: (session: string) => Promise<unknown>
   hide: (session: string) => Promise<unknown>
   write: (session: string, data: string, binary: boolean) => Promise<unknown>
+  kill: typeof killSession
   clear: typeof clearSession
   resize: typeof resizeSession
   acknowledge: (bytes: number) => void
@@ -102,6 +113,7 @@ export interface SessionRequests {
 
 /** One session of the engine, and the terminals that show it. */
 interface Entry {
+  scrollback?: number
   session: TerminalSession
   /** Each terminal, and the `done` of each frame that it did not take yet. */
   sinks: Map<TerminalSink, Set<() => void>>
@@ -116,7 +128,7 @@ interface Entry {
   pendingBytes: number
   generation: number
   inputError?: string
-  ending: boolean
+  ending?: Promise<void>
   ended: boolean
 }
 
@@ -125,6 +137,7 @@ const engineRequests: SessionRequests = {
   detach: detachSession,
   hide: hideSession,
   write: writeSession,
+  kill: killSession,
   clear: clearSession,
   resize: resizeSession,
   acknowledge,
@@ -145,7 +158,7 @@ export class SessionHub implements RecoveryPart {
   private readonly encoder = new TextEncoder()
   private readonly entries = new Map<string, Entry>()
   private readonly requests: SessionRequests
-  private readonly endListeners = new Set<(session: string) => void>()
+  private readonly ends = createEmitter<[session: string]>()
 
   constructor(requests: SessionRequests = engineRequests) {
     this.requests = requests
@@ -156,16 +169,22 @@ export class SessionHub implements RecoveryPart {
    * terminals got the end. Returns the function that removes it.
    */
   onEnd(listener: (session: string) => void): () => void {
-    this.endListeners.add(listener)
-    return () => {
-      this.endListeners.delete(listener)
-    }
+    return this.ends.subscribe(listener)
   }
 
-  /** The terminal session of `info`: the same object for the same id. */
+  /**
+   * The terminal session of `info`: the same object for the same id, so that
+   * its terminals and its attachment stay. Each new list gives it the
+   * release of the earlier engine that runs it, or none, as after a handover
+   * of the primary engine. The list is the state of the page, and the page
+   * calls this as it renders, so each render reads the release of its list.
+   */
   session(info: SessionInfo): TerminalSession {
     const known = this.entries.get(info.id)
-    if (known) return known.session
+    if (known) {
+      known.session.engineVersion = info.engineVersion ?? undefined
+      return known.session
+    }
     const id = info.id
     const entry: Entry = {
       sinks: new Map(),
@@ -175,7 +194,6 @@ export class SessionHub implements RecoveryPart {
       sizes: Promise.resolve(),
       pendingBytes: 0,
       generation: 0,
-      ending: false,
       ended: false,
       session: {
         id,
@@ -183,6 +201,18 @@ export class SessionHub implements RecoveryPart {
         folder: info.folder,
         fromAgent: Boolean(info.launched),
         shell: info.shell ?? undefined,
+        engineVersion: info.engineVersion ?? undefined,
+        setScrollback: (lines) => {
+          if (entry.scrollback === lines) return
+          entry.scrollback = lines
+          if (
+            entry.sinks.size &&
+            !entry.hidden &&
+            !entry.ending &&
+            !entry.ended
+          )
+            this.attach(entry)
+        },
         subscribe: (sink) => {
           if (!entry.sinks.has(sink)) entry.sinks.set(sink, new Set())
           if (entry.inputError) sink.inputError?.(entry.inputError)
@@ -199,7 +229,7 @@ export class SessionHub implements RecoveryPart {
             else if (entry.sinks.size === 0 && !entry.ending) {
               entry.hidden = false
               this.barrier(entry, () => this.requests.detach(id))
-            } else this.showOrHide(entry)
+            } else if (entry.sinks.size) this.showOrHide(entry)
             // A terminal that stops takes no more: its frames count as taken.
             for (const done of [...untaken]) done()
           }
@@ -221,13 +251,13 @@ export class SessionHub implements RecoveryPart {
             try {
               await this.requests.clear(id)
             } catch (error) {
-              // Only an older engine that does not know the method permits
-              // a local clear. Never hide a denial or an ambiguous failure.
+              // Only the fixed answer of the primary for an earlier engine
+              // that does not know the method permits a local clear. Never
+              // hide a denial or an ambiguous failure.
               if (
                 !entry.ended &&
                 error instanceof EngineRequestError &&
-                error.code === 'invalidArgument' &&
-                error.message.includes('unknown variant `session.clear`')
+                error.code === 'failedPrecondition'
               )
                 for (const sink of entry.sinks.keys()) sink.clear?.()
             }
@@ -265,11 +295,27 @@ export class SessionHub implements RecoveryPart {
     return entry.session
   }
 
-  /** A successful kill can close the tab before the shell actually exits.
-   * Older engines send the end only while the session is attached. */
-  keepUntilEnd(id: string) {
+  /**
+   * The final screen can arrive before the answer to the kill. Skip its
+   * restore only here. Older engines still need the attachment for the end.
+   */
+  kill(id: string): Promise<void> {
     const entry = this.entries.get(id)
-    if (entry) entry.ending = true
+    if (!entry) return this.requests.kill(id)
+    entry.ending ??= this.requests.kill(id).catch((error: unknown) => {
+      entry.ending = undefined
+      // A refused close leaves the tab open. Recover any skipped screen.
+      if (!entry.ended) {
+        if (entry.sinks.size === 0)
+          this.barrier(entry, () => this.requests.detach(id))
+        else {
+          this.attach(entry)
+          if (entry.hidden) this.hide(entry)
+        }
+      }
+      throw error
+    })
+    return entry.ending
   }
 
   /** Takes one message of the stream. */
@@ -277,11 +323,12 @@ export class SessionHub implements RecoveryPart {
     const { size } = message
     if ('frame' in message) {
       const { frame } = message
-      const sinks = [...(this.entries.get(frame.session)?.sinks ?? [])]
-      if (sinks.length === 0) {
+      const entry = this.entries.get(frame.session)
+      if (!entry?.sinks.size || (entry.ending && frame.kind === 'screen')) {
         this.requests.acknowledge(size)
         return
       }
+      const sinks = [...entry.sinks]
       // Only the first terminal answers the queries of the program.
       const [[responder]] = sinks
       let left = sinks.length
@@ -312,6 +359,9 @@ export class SessionHub implements RecoveryPart {
         this.end(session, exitCode, signal)
         break
       }
+      case 'session.detached':
+        this.detached(event.params.sessions)
+        break
     }
     this.requests.acknowledge(size)
   }
@@ -323,6 +373,24 @@ export class SessionHub implements RecoveryPart {
   closed(): void {
     for (const entry of this.entries.values())
       if (!entry.ended && entry.pendingBytes) this.pauseInput(entry)
+  }
+
+  /**
+   * The primary engine lost its connection to the earlier engine of these
+   * sessions, and their attachments with it, while the connection of the app
+   * core stays: only they pause their input and attach again, as after
+   * {@link closed} and {@link restored}. An attach of a session whose engine
+   * stopped tells that it ended.
+   */
+  private detached(sessions: readonly string[]): void {
+    for (const id of sessions) {
+      const entry = this.entries.get(id)
+      if (!entry || entry.ended) continue
+      if (entry.pendingBytes) this.pauseInput(entry)
+      if (entry.sinks.size === 0) continue
+      this.attach(entry)
+      if (entry.hidden) this.hide(entry)
+    }
   }
 
   /**
@@ -349,7 +417,7 @@ export class SessionHub implements RecoveryPart {
     const id = entry.session.id
     this.barrier(entry, async () => {
       try {
-        await this.requests.attach(id)
+        await this.requests.attach(id, entry.scrollback)
       } catch (error) {
         // The session ended while no terminal showed it.
         if (error instanceof EngineRequestError && error.code === 'notFound')
@@ -390,7 +458,7 @@ export class SessionHub implements RecoveryPart {
       for (const sink of entry.sinks.keys()) sink.end(code, signal)
       if (entry.sinks.size === 0) this.forget(entry)
     }
-    for (const listener of this.endListeners) listener(session)
+    this.ends.emit(session)
   }
 
   /** Drops a session that ended, once no terminal shows it. */

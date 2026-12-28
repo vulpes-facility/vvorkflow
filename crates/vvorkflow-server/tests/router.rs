@@ -175,7 +175,10 @@ async fn the_sessions_of_an_earlier_engine_stay_until_they_end() {
 
     let router = router(&place);
     let mut stream = stream_of(&router);
-    assert_eq!(ids(&router.request(list()).await.unwrap()), [old.as_str()]);
+    let listed = router.request(list()).await.unwrap();
+    assert_eq!(ids(&listed), [old.as_str()]);
+    // The names of its files have no release.
+    assert!(listed[0].get("engineVersion").is_none());
 
     // The requests of that session go to its engine.
     router
@@ -217,6 +220,56 @@ async fn the_sessions_of_an_earlier_engine_stay_until_they_end() {
         .request(Request::KillSession(session(&new)))
         .await
         .unwrap();
+    own_engine.abort();
+}
+
+/// The list names the release of the earlier engine of each session, from
+/// the names of its files, so that the workbench can show it; a session of
+/// the engine of this version has no release in the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_session_of_an_earlier_engine_names_its_release() {
+    let place = place();
+    let earlier = own(&place).of_version("0.0.1");
+    let earlier_engine = engine(&place, earlier.clone());
+    listening(&earlier).await;
+    let old = client(earlier).request(create()).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let own_engine = engine(&place, own(&place));
+    listening(&own(&place)).await;
+
+    let router = router(&place);
+    let _stream = stream_of(&router);
+    let new = router.request(create()).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let resume = serde_json::from_value(
+        json!({"method":"workspace.resume","params":{"target":{"kind":"last"}}}),
+    )
+    .unwrap();
+    let answer = router.request(resume).await.unwrap();
+    let listed = router.request(list()).await.unwrap();
+    let resumed = &answer["sessions"]["value"];
+    for sessions in [resumed, &listed] {
+        assert_eq!(ids(sessions), [old.as_str(), new.as_str()]);
+        assert_eq!(sessions[0]["engineVersion"], "0.0.1");
+        assert!(sessions[1].get("engineVersion").is_none());
+    }
+    // The shell can set its title between workspace.resume and session.list.
+    for i in 0..2 {
+        assert_eq!(resumed[i]["folder"], listed[i]["folder"]);
+        assert_eq!(resumed[i].get("shell"), listed[i].get("shell"));
+    }
+
+    for id in [old, new] {
+        router
+            .request(Request::KillSession(session(&id)))
+            .await
+            .unwrap();
+    }
+    earlier_engine.abort();
     own_engine.abort();
 }
 
@@ -399,6 +452,7 @@ async fn an_engine_that_takes_no_protocol_of_the_app_keeps_its_sessions() {
 /// answers it only after the test sends `true` on the release.
 fn holding_engine(
     endpoint: &Endpoint,
+    hold_list: bool,
     id: &'static str,
 ) -> (
     JoinHandle<()>,
@@ -423,9 +477,15 @@ fn holding_engine(
                     let message: Value = serde_json::from_str(&text).unwrap();
                     let result = match message["method"].as_str() {
                         Some("hello") => json!({"protocol": message["params"]["protocol"]}),
-                        Some("session.list") => json!([{
-                            "id": id, "title": "shell", "folder": "/", "columns": 80, "rows": 24
-                        }]),
+                        Some("session.list") => {
+                            if hold_list && !*released.borrow() {
+                                let _ = taken.send(message.clone());
+                                let _ = released.wait_for(|free| *free).await;
+                            }
+                            json!([{
+                                "id": id, "title": "shell", "folder": "/", "columns": 80, "rows": 24
+                            }])
+                        }
                         _ => {
                             let _ = taken.send(message.clone());
                             let _ = released.wait_for(|free| *free).await;
@@ -447,6 +507,136 @@ fn holding_engine(
     (engine, held, release)
 }
 
+/// An engine of an earlier version with the session `id`, which takes the
+/// protocols up to `protocol`, as an engine of that release does. It answers
+/// each request, gives the method of each request after `hello` to the test,
+/// and closes each of its connections when the test notifies `drop`.
+fn engine_of_protocol(
+    endpoint: &Endpoint,
+    id: &'static str,
+    protocol: u32,
+) -> (
+    JoinHandle<()>,
+    mpsc::UnboundedReceiver<String>,
+    Arc<tokio::sync::Notify>,
+) {
+    endpoint.prepare().unwrap();
+    let lock = endpoint.lock().unwrap();
+    let mut listener = endpoint.bind().unwrap();
+    let (taken, methods) = mpsc::unbounded_channel();
+    let drop = Arc::new(tokio::sync::Notify::new());
+    let dropping = Arc::clone(&drop);
+    let engine = tokio::spawn(async move {
+        let _lock = lock;
+        loop {
+            let stream = listener.accept().await.unwrap();
+            let (taken, dropping) = (taken.clone(), Arc::clone(&dropping));
+            tokio::spawn(async move {
+                let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+                    return;
+                };
+                loop {
+                    let text = tokio::select! {
+                        next = socket.next() => match next {
+                            Some(Ok(Message::Text(text))) => text,
+                            _ => return,
+                        },
+                        () = dropping.notified() => return,
+                    };
+                    let message: Value = serde_json::from_str(&text).unwrap();
+                    let method = message["method"].as_str().unwrap_or_default().to_owned();
+                    let answer = if method == "hello" {
+                        let asked = message["params"]["protocol"].as_u64().unwrap();
+                        if asked > u64::from(protocol) {
+                            let refusal = json!({"id": message["id"], "error": {
+                                "code": "failedPrecondition", "message": "Another protocol."
+                            }});
+                            let _ = socket.send(Message::text(refusal.to_string())).await;
+                            return;
+                        }
+                        json!({"id": message["id"], "result": {"protocol": asked}})
+                    } else {
+                        let _ = taken.send(method.clone());
+                        let result = if method == "session.list" {
+                            json!([{
+                                "id": id, "title": "shell", "folder": "/", "columns": 80, "rows": 24
+                            }])
+                        } else {
+                            json!({})
+                        };
+                        json!({"id": message["id"], "result": result})
+                    };
+                    if socket
+                        .send(Message::text(answer.to_string()))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (engine, methods, drop)
+}
+
+/// The primary answers `session.clear` for an engine of a protocol before
+/// it with a fixed refusal, and sends nothing to that engine. When its
+/// connection to that engine ends, only the sessions of that engine attach
+/// again (`session.detached`): the connection of the workbench stays, with
+/// no `connection.closed`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_primary_knows_the_protocol_and_the_connection_of_each_earlier_engine() {
+    const OLD: &str = "earlier-session0";
+    let place = place();
+    let (earlier, mut methods, drop) =
+        engine_of_protocol(&own(&place).of_version("0.0.1"), OLD, 17);
+    let own_engine = engine(&place, own(&place));
+    listening(&own(&place)).await;
+    let router = router(&place);
+    let mut stream = stream_of(&router);
+    assert_eq!(ids(&router.request(list()).await.unwrap()), [OLD]);
+    assert_eq!(methods.recv().await.unwrap(), "session.list");
+    router
+        .request(Request::AttachSession(session(OLD).into()))
+        .await
+        .unwrap();
+    assert_eq!(methods.recv().await.unwrap(), "session.attach");
+
+    let refusal = router
+        .request(Request::ClearSession(session(OLD)))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refusal.code,
+        vvorkflow_protocol::ErrorCode::FailedPrecondition
+    );
+    assert!(
+        methods.try_recv().is_err(),
+        "the earlier engine got a clear"
+    );
+
+    drop.notify_waiters();
+    let event = next_for(&mut stream, OLD).await;
+    let event: Value = serde_json::from_slice(&event).unwrap();
+    assert_eq!(event["event"], "session.detached");
+    assert_eq!(event["params"]["sessions"], json!([OLD]));
+    while let Ok(bytes) = stream.try_recv() {
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("connection.closed"),
+            "the connection of the workbench ended"
+        );
+    }
+    // The next request opens a new connection to the earlier engine.
+    router
+        .request(Request::AttachSession(session(OLD).into()))
+        .await
+        .unwrap();
+    assert_eq!(methods.recv().await.unwrap(), "session.attach");
+    earlier.abort();
+    own_engine.abort();
+}
+
 fn write(id: &str, data: &str) -> Request {
     Request::WriteSession(vvorkflow_protocol::WriteSession {
         session: id.to_owned(),
@@ -460,7 +650,7 @@ fn write(id: &str, data: &str) -> Request {
 async fn an_earlier_engine_that_does_not_answer_holds_no_request_of_this_engine() {
     const OLD: &str = "earlier-session0";
     let place = place();
-    let (earlier, mut held, release) = holding_engine(&own(&place).of_version("0.0.1"), OLD);
+    let (earlier, mut held, release) = holding_engine(&own(&place).of_version("0.0.1"), false, OLD);
     let own_engine = engine(&place, own(&place));
     listening(&own(&place)).await;
     let router = Arc::new(router(&place));
@@ -504,7 +694,7 @@ async fn an_earlier_engine_that_does_not_answer_holds_no_request_of_this_engine(
 async fn many_writes_to_a_stalled_earlier_terminal_keep_the_connection() {
     const OLD: &str = "earlier-session0";
     let place = place();
-    let (earlier, mut held, release) = holding_engine(&own(&place).of_version("0.0.1"), OLD);
+    let (earlier, mut held, release) = holding_engine(&own(&place).of_version("0.0.1"), false, OLD);
     let own_engine = engine(&place, own(&place));
     listening(&own(&place)).await;
     let router = Arc::new(router(&place));
@@ -581,4 +771,68 @@ fn the_endpoints_of_the_other_versions_are_those_of_the_folder() {
         .map(|other| other.name().to_owned())
         .collect();
     assert_eq!(names, ["engine", "engine-0.2.1"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_times_out_only_the_earlier_list_and_keeps_routing() {
+    let place = place();
+    let (earlier, mut held, release) =
+        holding_engine(&own(&place).of_version("0.0.1"), true, "held-list");
+    let primary = engine(&place, own(&place));
+    listening(&own(&place)).await;
+    let router = router(&place);
+    let request = serde_json::from_value(
+        json!({"method":"workspace.resume","params":{"target":{"kind":"path","path":place.root}}}),
+    )
+    .unwrap();
+    let running = router.request(request);
+    tokio::pin!(running);
+    let reply = tokio::time::timeout(Duration::from_secs(6), async {
+        tokio::select! {
+            msg = held.recv() => assert_eq!(msg.unwrap()["method"], "session.list"),
+            r = &mut running => panic!("unexpected early response: {r:?}"),
+        }
+        router
+            .request(Request::ListProjects(vvorkflow_protocol::ListProjects {}))
+            .await
+            .unwrap();
+        running.await.unwrap()
+    })
+    .await
+    .unwrap();
+    assert_eq!(reply["sessions"]["error"]["code"], "unavailable");
+    assert!(reply["opened"]["workspace"]["key"].is_string());
+    release.send(true).unwrap();
+    assert_eq!(ids(&router.request(list()).await.unwrap()), ["held-list"]);
+    earlier.abort();
+    primary.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_drops_the_ordered_wait_when_the_workbench_disconnects() {
+    let place = place();
+    let (earlier, mut held, release) =
+        holding_engine(&own(&place).of_version("0.0.1"), true, "continued");
+    let primary = engine(&place, own(&place));
+    listening(&own(&place)).await;
+    let first = router(&place);
+    let pending = tokio::spawn(async move {
+        let request = serde_json::from_value(
+            json!({"method":"workspace.resume","params":{"target":{"kind":"last"}}}),
+        )
+        .unwrap();
+        first.request(request).await
+    });
+    let request = tokio::time::timeout(Duration::from_secs(5), held.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(request["method"], "session.list");
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
+    release.send(true).unwrap();
+    let next = router(&place);
+    assert_eq!(ids(&next.request(list()).await.unwrap()), ["continued"]);
+    earlier.abort();
+    primary.abort();
 }

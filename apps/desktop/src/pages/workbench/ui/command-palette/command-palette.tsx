@@ -1,43 +1,25 @@
 import { Check, ChevronDown } from 'lucide-react'
-import type { ExplorerSource } from '../../model/explorer'
 import { localKey } from '../../model/command-input'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { FileTypeIcon } from '@/shared/file-icon'
-import { cn, useQuickOpen, type Platform } from '@/shared/lib'
+import { cn, errorText, useQuickOpen } from '@/shared/lib'
 import {
   Button,
   Dialog,
   focusOrigin,
   DialogContent,
   DialogTitle,
+  LastFocus,
   Shortcut,
 } from '@/shared/ui'
 import {
   matchChoices,
   matchCommands,
-  type Choice,
+  type Choices,
   type Command,
+  type PaletteSource,
 } from '../../model/commands'
-
-interface FilePicker {
-  source: string
-  worktrees: string[]
-  list: NonNullable<ExplorerSource['searchFiles']>
-  open: (worktree: string, path: string) => void
-}
-
-interface Choices {
-  label: string
-  value: string
-  options: Choice[]
-  choose: (id: string) => void
-}
-
-export type PaletteSource =
-  | { commands: Command[]; platform: Platform }
-  | { files: FilePicker }
-  | { choices: Choices }
 
 interface CommandPaletteProps {
   source?: PaletteSource
@@ -95,11 +77,14 @@ export function ChoiceButton({
  * active command after the palette closes.
  */
 export function CommandPalette({ source, onClose }: CommandPaletteProps) {
-  // The element that had the focus before the palette took it.
-  const before = useRef<HTMLElement | null>(null)
-  const remember = useCallback((element: HTMLElement) => {
-    before.current = element
-  }, [])
+  // The element that had the focus before the palette took it. A focus
+  // that moves while the palette closes skips `finalFocus`, so the element
+  // stays until the next opening: only weakly.
+  const before = useRef(new LastFocus<HTMLElement>())
+  const remember = useCallback(
+    (element: HTMLElement) => before.current.remember(element),
+    [],
+  )
   return (
     <Dialog
       open={!!source}
@@ -121,8 +106,8 @@ export function CommandPalette({ source, onClose }: CommandPaletteProps) {
         finalFocus={() => {
           // As Base UI does for `true`, a focus that a command moved out of
           // the palette stays there.
-          const target = before.current
-          before.current = null
+          const target = before.current.recall()
+          before.current.forget()
           const active = document.activeElement
           if (
             active instanceof HTMLElement &&
@@ -189,7 +174,9 @@ function Palette({
   })
   const notice = listed.pending
     ? 'Finding files…'
-    : (listed.error?.message ?? '')
+    : listed.error
+      ? errorText(listed.error)
+      : ''
   // A file of Quick Open shows the icon of its type before its name.
   const shown: (Command & { detail?: string; file?: string })[] =
     'files' in source
@@ -307,6 +294,7 @@ function Palette({
         className="max-h-80 overflow-y-auto p-1"
       >
         {shown.map((command, index) => (
+          // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- The input of the palette takes the keys of the list (aria-activedescendant).
           <li
             key={command.id}
             id={optionId(index)}

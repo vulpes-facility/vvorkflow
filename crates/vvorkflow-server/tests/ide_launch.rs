@@ -3,15 +3,19 @@
 //! fake agent program. The child gets its variables and its model, registers
 //! itself, names its parent, wakes on a Pager message and exits, which frees
 //! its place for the next launch.
+#[path = "../../vvorkflow-engine/tests/support/programs.rs"]
+mod programs;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{
-    AgentLaunchPolicy, AgentLaunchProfile, LaunchProfiles, MailHistoryKind, MailHistoryTarget,
-    OpenFolder, OpenWorkspace, ReadMail, ReadMailHistory, Request, ShellLaunchProfile,
+    AgentCommands, AgentLaunchPolicy, AgentLaunchProfile, LaunchProfiles, MailHistoryKind,
+    MailHistoryTarget, OpenFolder, OpenWorkspace, ReadMail, ReadMailHistory, Request,
+    ShellLaunchProfile,
 };
 use vvorkflow_server::{Endpoint, EngineClient, Limits, serve_configured};
 
@@ -20,7 +24,8 @@ const CHILD: &str = "22222222-2222-4222-8222-222222222222";
 const CLI: &str = env!("CARGO_BIN_EXE_vvorkflow-server");
 
 /// Waits up to 60 s for `check` to give a value, and else fails with the
-/// files that the shells of `root` wrote.
+/// names and sizes of the files that the shells of `root` wrote. Their text
+/// can hold a prompt or the environment, so the failure never shows it.
 async fn until<T>(root: &Path, what: &str, mut check: impl FnMut() -> Option<T>) -> T {
     for _ in 0..600 {
         if let Some(value) = check() {
@@ -30,16 +35,28 @@ async fn until<T>(root: &Path, what: &str, mut check: impl FnMut() -> Option<T>)
     }
     let mut files = String::new();
     for entry in std::fs::read_dir(root).unwrap().flatten() {
-        let path = entry.path();
-        if path.is_file() {
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            files += &format!("\n--- {}\n{text}", path.display());
+        match entry.metadata() {
+            Ok(meta) if meta.is_file() => {
+                let name = entry.file_name();
+                files += &format!("\n{}: {} bytes", name.to_string_lossy(), meta.len());
+            }
+            _ => {}
         }
     }
     panic!("Timed out: {what}{files}");
 }
 
 /// The text of a file that a shell wrote, once it is there and not empty.
+/// Sets the commands of the agent programs of the engine, as the desktop app
+/// does for its local engine.
+async fn set_commands(client: &EngineClient, commands: Value) {
+    let commands: AgentCommands = serde_json::from_value(commands).unwrap();
+    client
+        .request(Request::SetAgentCommands(commands))
+        .await
+        .unwrap();
+}
+
 fn text(path: &Path) -> Option<String> {
     std::fs::read_to_string(path)
         .ok()
@@ -51,21 +68,29 @@ fn json_file(path: &Path) -> Option<Value> {
     serde_json::from_str(&text(path)?).ok()
 }
 
+/// The names of the fields of an answer, for a failure. A failure of this
+/// test shows no values of files, answers or terminals, which can hold a
+/// prompt or the environment: only fixed labels, names and counts.
+fn fields(value: &Value) -> String {
+    value
+        .as_object()
+        .map(|object| object.keys().cloned().collect::<Vec<_>>().join(", "))
+        .unwrap_or_else(|| "no object".into())
+}
+
 /// A program of the test that runs `lines` in the shell of the system.
 fn script(root: &Path, name: &str, lines: &[String]) -> PathBuf {
     #[cfg(windows)]
     {
         let path = root.join(format!("{name}.cmd"));
         let body: String = lines.iter().map(|line| format!("{line}\r\n")).collect();
-        std::fs::write(&path, format!("@echo off\r\n{body}")).unwrap();
+        programs::write_program(&path, &format!("@echo off\r\n{body}"));
         path
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         let path = root.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{}\n", lines.join("\n"))).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        programs::write_program(&path, &format!("#!/bin/sh\n{}\n", lines.join("\n")));
         path
     }
 }
@@ -147,13 +172,6 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     let config = root.join("config");
     std::fs::create_dir(&config).unwrap();
     let settings = config.join("settings.json");
-    // The arguments of Codex set the model, so no policy approves Codex with
-    // models.
-    let commands = json!({"agentCommands": {
-        "local:claude": {"program": fake, "args": []},
-        "local:codex": {"program": "", "args": "-m gpt-5.5"},
-    }});
-    std::fs::write(&settings, commands.to_string()).unwrap();
 
     let endpoint = Endpoint::in_folder(root.join("vvorkflow"));
     let engine = Arc::new(Engine::new(&root).unwrap());
@@ -163,7 +181,7 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     std::fs::create_dir(&bin).unwrap();
     let cli_path = bin.join(if cfg!(windows) { "vv.exe" } else { "vv" });
     if std::fs::hard_link(CLI, &cli_path).is_err() {
-        std::fs::copy(CLI, &cli_path).unwrap();
+        programs::copy_program(Path::new(CLI), &cli_path);
     }
     engine.sessions().set_cli_dir(&bin);
     let server = {
@@ -187,6 +205,16 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let client = EngineClient::new(endpoint.clone(), || panic!("engine already running"));
+    // The arguments of Codex set the model, so no policy approves Codex with
+    // models.
+    set_commands(
+        &client,
+        json!({
+            "claude": {"program": fake, "args": []},
+            "codex": {"program": "", "args": "-m gpt-5.5"},
+        }),
+    )
+    .await;
     let policy = AgentLaunchPolicy {
         enabled: true,
         max_concurrent: 1,
@@ -212,14 +240,22 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         .request(Request::SetLaunchPolicy(conflict))
         .await
         .unwrap();
-    assert_eq!(refused["policy"]["enabled"], false, "{refused}");
-    assert_eq!(refused["problems"][0]["profile"], "codex", "{refused}");
-    assert_eq!(refused["problems"][0]["field"], "models", "{refused}");
+    assert!(
+        refused["policy"]["enabled"] == false
+            && refused["problems"][0]["profile"] == "codex"
+            && refused["problems"][0]["field"] == "models",
+        "the conflicting policy was not refused for the models of codex (fields: {})",
+        fields(&refused)
+    );
     let saved = client
         .request(Request::SetLaunchPolicy(policy))
         .await
         .unwrap();
-    assert_eq!(saved["problems"], json!([]), "{saved}");
+    assert!(
+        saved["problems"] == json!([]),
+        "the policy has {} problems",
+        saved["problems"].as_array().map_or(0, Vec::len)
+    );
 
     // The terminal of the parent, in its open workspace.
     let project_path = project.to_str().unwrap().to_owned();
@@ -235,6 +271,7 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
             approve: None,
             watch: None,
             path: project_path,
+            picked_folder_version: None,
         })
         .unwrap()
         .key;
@@ -286,13 +323,23 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         json_file(&root.join("launch-1.json"))
     })
     .await;
-    assert_eq!(launch["launched"], true, "{launch}");
-    assert_eq!(launch["model"], "sonnet[1m]");
+    assert!(
+        launch["launched"] == true,
+        "the first launch did not start (fields: {})",
+        fields(&launch)
+    );
+    assert!(
+        launch["model"] == "sonnet[1m]",
+        "the first launch has another model"
+    );
     let child_session = launch["session"].as_str().unwrap().to_owned();
     // The session names the program of the agent that launched it, for the
     // notice of the workbench.
     let origin = engine.sessions().get(&child_session).unwrap();
-    assert_eq!(origin.info().title, "claude");
+    assert!(
+        origin.info().title == "claude",
+        "the child session has another title"
+    );
     assert_eq!(
         origin.launched().and_then(|l| l.prompt_bytes),
         Some(prompt.len())
@@ -347,19 +394,31 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         .iter()
         .find(|row| row["launch"]["session"] == child_session)
         .unwrap();
-    assert_eq!(record["launch"]["profile"], "claude");
-    assert_eq!(record["launch"]["prompt"], prompt);
+    assert!(
+        record["launch"]["profile"] == "claude",
+        "the history record has another profile"
+    );
+    assert!(
+        record["launch"]["prompt"] == prompt,
+        "the history record has another prompt ({} bytes, not {})",
+        record["launch"]["prompt"].as_str().map_or(0, str::len),
+        prompt.len()
+    );
     let env = text(&root.join("child-env.txt")).unwrap();
+    // The environment can hold secrets of the computer, so a failure tells
+    // only its size.
     assert!(
         env.contains(&format!("VVORKFLOW_SESSION={child_session}")),
-        "{env}"
+        "child-env.txt ({} bytes) has no VVORKFLOW_SESSION of the child",
+        env.len()
     );
     assert!(!env.contains("KITTY_WINDOW_ID=") && !env.contains("CLAUDE_CODE_EFFORT_LEVEL="));
     assert!(!env.contains("VVORKFLOW_LAUNCH") && !env.contains(prompt));
     let args = text(&root.join("child-args.txt")).unwrap();
     assert!(
         args.contains("sonnet[1m]") && args.contains("high") && args.contains(prompt),
-        "{args}"
+        "child-args.txt ({} bytes) lacks the model, the effort or the prompt",
+        args.len()
     );
 
     // The one place is taken.
@@ -379,14 +438,21 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         .iter()
         .find(|entry| entry["id"] == child_session)
         .unwrap();
-    assert_eq!(launched["profile"], "claude");
-    assert_eq!(launched["promptBytes"], prompt.len());
+    assert!(
+        launched["profile"] == "claude",
+        "the launched terminal has another profile"
+    );
+    assert_eq!(launched["promptBytes"].as_u64(), Some(prompt.len() as u64));
     write(cli(&root, "ide launch shell", None, "launch-2.json"));
     let refused = until(&root, "the refused launch", || {
         text(&root.join("launch-2.json.err"))
     })
     .await;
-    assert!(refused.contains("At most 1"), "{refused}");
+    assert!(
+        refused.contains("At most 1"),
+        "the refusal ({} bytes) does not name the limit",
+        refused.len()
+    );
 
     // A Pager message wakes the child, which exits and frees its place.
     write(cli(
@@ -409,7 +475,11 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         json_file(&root.join("launch-3.json"))
     })
     .await;
-    assert_eq!(again["launched"], true, "{again}");
+    assert!(
+        again["launched"] == true,
+        "the launch after the end did not start (fields: {})",
+        fields(&again)
+    );
     assert!(!parent_id.is_empty());
 
     let open = again["session"].as_str().unwrap();
@@ -467,7 +537,11 @@ async fn check_arguments(
         }))
         .await
         .unwrap();
-    assert_eq!(saved["problems"], json!([]), "{saved}");
+    assert!(
+        saved["problems"] == json!([]),
+        "the policy has {} problems",
+        saved["problems"].as_array().map_or(0, Vec::len)
+    );
     let profiles = engine.list_profiles(vvorkflow_protocol::ListProfiles {});
     let shells: Vec<_> = profiles
         .iter()
@@ -482,10 +556,14 @@ async fn check_arguments(
             }
         })
         .collect();
-    assert!(!shells.is_empty(), "{profiles:?}");
+    assert!(
+        !shells.is_empty(),
+        "no shell to check among {} profiles",
+        profiles.len()
+    );
     #[cfg(windows)]
     if std::env::var_os("CI").is_some() {
-        assert_eq!(shells.len(), 3, "{profiles:?}");
+        assert_eq!(shells.len(), 3, "{} profiles", profiles.len());
     }
 
     // The command line sees none of these characters. Include a literal
@@ -512,10 +590,11 @@ async fn check_arguments(
     for (n, (shell, agent, path, prompt)) in cases.into_iter().enumerate() {
         // The real admission rule waits at least three seconds between launches.
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let settings = json!({"agentCommands": {
-            format!("local:{agent}"): {"program": path, "args": "--verbose"}
-        }});
-        std::fs::write(root.join("config/settings.json"), settings.to_string()).unwrap();
+        set_commands(
+            client,
+            json!({agent: {"program": path, "args": "--verbose"}}),
+        )
+        .await;
         std::fs::write(root.join("prompt.txt"), prompt).unwrap();
         let out = format!("args-{n}.json");
         let launch = format!(r#"ide launch {agent} --profile "{shell}" --prompt -"#);
@@ -531,23 +610,25 @@ async fn check_arguments(
         } else {
             "--"
         };
-        assert_eq!(
-            String::from_utf8(bytes).unwrap(),
-            ["--verbose", flag, prompt].join("\0"),
-            "{launch}"
+        let expected = ["--verbose", flag, prompt].join("\0");
+        assert!(
+            bytes == expected.as_bytes(),
+            "{launch}: the agent got {} bytes in {} arguments, not {} bytes in 3",
+            bytes.len(),
+            bytes.split(|byte| *byte == 0).count(),
+            expected.len()
         );
         // A Ctrl+C reaches the agent, which handles it. The helper and the
         // shell keep the terminal until the agent exits, with its status.
         // A batch file is left out: after a Ctrl+C, cmd.exe asks whether to
         // end the batch job when its program exits, as in any terminal.
-        let mut screen = Vec::new();
+        // A failure shows no bytes of the terminal, which can hold the
+        // prompt or the environment: only the state of the exit marker.
         let mut ended = None;
-        let collect = |items: Vec<Delivery>, screen: &mut Vec<u8>, ended: &mut Option<Exit>| {
+        let collect = |items: Vec<Delivery>, ended: &mut Option<Exit>| {
             for item in items {
-                match item {
-                    Delivery::Output { bytes, .. } => screen.extend(bytes),
-                    Delivery::Ended(exit) => *ended = Some(exit),
-                    _ => {}
+                if let Delivery::Ended(exit) = item {
+                    *ended = Some(exit);
                 }
             }
         };
@@ -560,28 +641,47 @@ async fn check_arguments(
             })
             .await;
             tokio::time::sleep(Duration::from_millis(500)).await;
-            collect(session.take(u64::MAX), &mut screen, &mut ended);
-            assert!(
-                ended.is_none(),
-                "{launch} ended after Ctrl+C: {ended:?}\n{}",
-                String::from_utf8_lossy(&screen)
-            );
+            collect(session.take(u64::MAX), &mut ended);
+            assert!(ended.is_none(), "{launch} ended after Ctrl+C: {ended:?}");
             std::fs::remove_file(mark).unwrap();
         }
         std::fs::remove_file(result).unwrap();
-        for _ in 0..100 {
-            collect(session.take(u64::MAX), &mut screen, &mut ended);
-            if ended.is_some() {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            collect(session.take(u64::MAX), &mut ended);
+            if ended.is_some() || Instant::now() >= deadline {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        // The marker shows that the agent reached its exit, not that its
+        // process ended.
+        let marker = bin.join("argv.exit");
+        let reached = marker.try_exists();
         let exit = ended.unwrap_or_else(|| {
+            let state = match &reached {
+                Ok(true) => match std::fs::metadata(&marker)
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|time| time.elapsed().ok())
+                {
+                    Some(age) => format!(
+                        "the agent reached the exit marker {:.1} s ago",
+                        age.as_secs_f64()
+                    ),
+                    None => "the agent reached the exit marker".into(),
+                },
+                Ok(false) => "the exit marker was not observed".into(),
+                Err(error) => format!("the exit marker could not be checked: {:?}", error.kind()),
+            };
             panic!(
-                "{launch} did not end:\n{}",
-                String::from_utf8_lossy(&screen)
+                "{launch} did not end in 10 s: {state}; ended after the deadline: {}",
+                session.has_ended()
             )
         });
+        if matches!(reached, Ok(true)) {
+            std::fs::remove_file(marker).unwrap();
+        }
         assert_eq!(exit.code, Some(23), "{launch}");
         eprintln!("Checked {agent} argv and exit through {shell} ({path:?})");
     }
@@ -592,15 +692,15 @@ async fn check_arguments(
     {
         tokio::time::sleep(Duration::from_secs(3)).await;
         let shim = bin.join("codex.cmd");
-        let settings = json!({"agentCommands": {"local:codex": {"program": shim}}});
-        std::fs::write(root.join("config/settings.json"), settings.to_string()).unwrap();
+        set_commands(client, json!({"codex": {"program": shim, "args": ""}})).await;
         std::fs::write(root.join("prompt.txt"), "%".repeat(1100)).unwrap();
         let launch = "ide launch codex --prompt -";
         write(cli(root, launch, Some("prompt.txt"), "long.json"));
         let refused = until(root, launch, || text(&root.join("long.json.err"))).await;
         assert!(
             refused.contains("codex.cmd is a Windows batch file") && !refused.contains("%%"),
-            "{refused}"
+            "the refusal ({} bytes) does not name the batch file or shows the prompt",
+            refused.len()
         );
         assert_eq!(engine.sessions().count_launched(), 0);
     }

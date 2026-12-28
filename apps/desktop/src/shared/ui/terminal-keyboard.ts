@@ -22,30 +22,15 @@
  * 4. It sends a record for the keyup of a key of an IME composition. The IME
  *    owns these keys (the keyboard rule, rule 1), and a write before the
  *    text of the IME makes that text wait for the answer of the write.
+ *
+ * The private parts of xterm.js that these rules change are in
+ * `xterm-internals.ts`.
  */
+import { keyModes, win32Records } from './xterm-internals'
 
 /** The options of xterm.js that the keyboard modes need. */
 interface KeyboardTerminal {
   options: { vtExtensions?: object }
-}
-
-/** The encoder of win32 input records of xterm.js, which is private. */
-interface Win32Encoder {
-  _getVirtualKeyCode(event: KeyboardEvent): number
-  _getUnicodeChar(event: KeyboardEvent): number
-  _getControlKeyState(event: KeyboardEvent): number
-}
-
-/** The keyboard service of xterm.js, which is private. */
-interface KeyboardService {
-  readonly useKitty: boolean
-  readonly useWin32InputMode: boolean
-  _getWin32InputMode(): Win32Encoder
-  evaluateKeyUp(event: KeyboardEvent): unknown
-}
-
-interface Core {
-  _core?: { _keyboardService?: KeyboardService }
 }
 
 /** The lock states of a win32 input record (`dwControlKeyState`). */
@@ -59,35 +44,6 @@ const LOCKS = [
 const layoutKeyCode = (event: KeyboardEvent) =>
   event.keyCode && event.keyCode !== 229 ? event.keyCode : undefined
 
-/**
- * The private parts of xterm.js that {@link windowsKeys} changes.
- *
- * @returns `undefined` if this version of xterm.js does not have each of
- * them. `terminal-keyboard.test.ts` fails for the installed package then.
- */
-export function keyboardParts(terminal: object) {
-  const service = (terminal as Core)._core?._keyboardService
-  if (
-    !service ||
-    typeof service._getWin32InputMode !== 'function' ||
-    typeof service.evaluateKeyUp !== 'function'
-  )
-    return
-  const records = Object.getOwnPropertyDescriptor(
-    Object.getPrototypeOf(service),
-    'useWin32InputMode',
-  )?.get
-  if (!records || !('useKitty' in service)) return
-  const encoder = service._getWin32InputMode()
-  if (
-    typeof encoder._getVirtualKeyCode !== 'function' ||
-    typeof encoder._getUnicodeChar !== 'function' ||
-    typeof encoder._getControlKeyState !== 'function'
-  )
-    return
-  return { service, records, encoder }
-}
-
 let warned = false
 
 /**
@@ -100,9 +56,9 @@ let warned = false
  * @returns Whether the terminal sends win32 input records.
  */
 export function windowsKeys(terminal: KeyboardTerminal): boolean {
-  const parts = keyboardParts(terminal)
+  const records = win32Records(terminal)
   const vtExtensions = terminal.options.vtExtensions
-  if (!parts) {
+  if (!records) {
     if (!warned)
       console.warn(
         'xterm.js has changed: the terminals of sessions on Windows send no win32 input records.',
@@ -111,35 +67,24 @@ export function windowsKeys(terminal: KeyboardTerminal): boolean {
     terminal.options.vtExtensions = { ...vtExtensions, kittyKeyboard: true }
     return false
   }
-  const { service, records, encoder } = parts
-  Object.defineProperty(service, 'useWin32InputMode', {
-    get(this: KeyboardService) {
-      return !this.useKitty && records.call(this)
+  records.sendWhen((own, kitty) => !kitty && own())
+  records.keyUpsWhen((event) => !event.isComposing && event.keyCode !== 229)
+  records.fields({
+    virtualKeyCode: (event, own) => layoutKeyCode(event) ?? own(),
+    unicodeChar: (event, own) => {
+      const code = records.virtualKeyCode(event)
+      const letter = code >= 0x41 && code <= 0x5a
+      return event.ctrlKey && !event.altKey && !event.metaKey && letter
+        ? code - 0x40
+        : own()
     },
+    controlKeyState: (event, own) =>
+      LOCKS.reduce(
+        (flags, [lock, flag]) =>
+          event.getModifierState?.(lock) ? flags | flag : flags,
+        own(),
+      ),
   })
-  const keyUp = service.evaluateKeyUp
-  service.evaluateKeyUp = (event) =>
-    event.isComposing || event.keyCode === 229
-      ? undefined
-      : keyUp.call(service, event)
-  const position = encoder._getVirtualKeyCode
-  const character = encoder._getUnicodeChar
-  const state = encoder._getControlKeyState
-  encoder._getVirtualKeyCode = (event) =>
-    layoutKeyCode(event) ?? position.call(encoder, event)
-  encoder._getUnicodeChar = (event) => {
-    const code = encoder._getVirtualKeyCode(event)
-    const letter = code >= 0x41 && code <= 0x5a
-    return event.ctrlKey && !event.altKey && !event.metaKey && letter
-      ? code - 0x40
-      : character.call(encoder, event)
-  }
-  encoder._getControlKeyState = (event) =>
-    LOCKS.reduce(
-      (flags, [lock, flag]) =>
-        event.getModifierState?.(lock) ? flags | flag : flags,
-      state.call(encoder, event),
-    )
   terminal.options.vtExtensions = {
     ...vtExtensions,
     win32InputMode: true,
@@ -153,8 +98,8 @@ export function windowsKeys(terminal: KeyboardTerminal): boolean {
  * mode, which leaves some keys to the host, such as Ctrl+Shift and a letter.
  */
 export function legacyKeys(terminal: object): boolean {
-  const service = (terminal as Core)._core?._keyboardService
-  return !service?.useKitty && !service?.useWin32InputMode
+  const modes = keyModes(terminal)
+  return !modes?.kitty && !modes?.records
 }
 
 /**

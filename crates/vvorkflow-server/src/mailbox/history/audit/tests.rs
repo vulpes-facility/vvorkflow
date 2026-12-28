@@ -1,5 +1,6 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
+use vvorkflow_protocol::ErrorCode;
 
 const START: u64 = 1_800_000_000_000;
 

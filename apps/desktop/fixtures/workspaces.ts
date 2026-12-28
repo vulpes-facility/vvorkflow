@@ -1,12 +1,19 @@
 // Sample workspaces for the stories and the screen capture. It never goes into `src/`.
-import type {
-  SettingsLayer,
-  WelcomeWorkspace,
-  WorkspaceGroup,
-  WorkspaceList,
-  WorkspaceTabs,
+import {
+  remoteFolderSource,
+  switchToRow,
+  type SettingsLayer,
+  type WelcomeWorkspace,
+  type WorkspaceGroup,
+  type WorkspaceList,
+  type WorkspaceTabs,
 } from '../src/pages/workbench'
-import type { EngineList } from '../src/shared/api'
+import type {
+  EngineList,
+  BrowseFolder,
+  FolderListing,
+  PickedFolder,
+} from '../src/shared/api'
 import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
 
@@ -29,10 +36,11 @@ declare global {
      * name or the path of a new workspace or a folder.
      */
     workspaceActions?: [string, string | null, string][]
-    /** A test makes the next Start of the local engine fail with this reason. */
-    refuseEngineStart?: string
     /** A test gives the projects root of Build box no folders. */
     noEngineFolders?: boolean
+    pickedFolders?: PickedFolder[]
+    resumeFolderRead?: () => void
+    refuseFolderOpen?: string
     /** The number of requests to read the workspace list again. */
     workspaceRefreshes?: number
     refuseWorkspaceSwitch?: string
@@ -41,6 +49,11 @@ declare global {
      * in this order, as a new read of the list would.
      */
     reorderWorkspaces?: (keys: string[]) => void
+    /**
+     * Ends the refresh of a sample list that shows the last answers, as the
+     * first answer after the view opens would.
+     */
+    endWorkspaceRefresh?: () => void
   }
 }
 
@@ -58,30 +71,26 @@ export const workspaceEngines: EngineList = {
  * The sample workspace list in a store. After `reset`,
  * `window.reorderWorkspaces` changes it as a new read of the list would: the
  * local workspaces of its keys, in their order, and the others leave the
- * list. With `remote`, the window is on Build box and the local engine does
- * not run, until Start, after which the list reads its workspaces.
+ * list. With `remote`, the window is on Build box. With
+ * `refreshing`, each section shows the last answer of its engine until
+ * `window.endWorkspaceRefresh`. `window.reorderWorkspaces` gives the local
+ * engine the sample workspaces of its keys, also ones that an earlier order
+ * left out, as a new answer does.
  */
-export function workspaceListStore(remote = false) {
-  let list = sampleWorkspaceList(remote)
+export function workspaceListStore(remote = false, refreshing = false) {
+  const sample = () => {
+    const list = sampleWorkspaceList(remote)
+    return refreshing
+      ? {
+          ...list,
+          groups: list.groups.map((group) => ({ ...group, refreshing: true })),
+        }
+      : list
+  }
+  let list = sample()
   const listeners = new Set<() => void>()
   const changed = () => {
     for (const listener of listeners) listener()
-  }
-  const start = async () => {
-    window.workspaceActions = [
-      ...(window.workspaceActions ?? []),
-      ['start', null, ''],
-    ]
-    const refused = window.refuseEngineStart
-    if (refused) throw new Error(refused)
-    const running = sampleWorkspaceList(false).groups[0]!
-    list = {
-      ...list,
-      groups: list.groups.map((group) =>
-        group.engine === null ? { ...running, current: false } : group,
-      ),
-    }
-    changed()
   }
   return {
     get: () => list,
@@ -90,7 +99,14 @@ export function workspaceListStore(remote = false) {
       return () => void listeners.delete(listener)
     },
     reset: () => {
-      list = { ...sampleWorkspaceList(remote), start }
+      list = sample()
+      window.endWorkspaceRefresh = () => {
+        list = {
+          ...list,
+          groups: list.groups.map((group) => ({ ...group, refreshing: false })),
+        }
+        changed()
+      }
       window.reorderWorkspaces = (keys) => {
         list = {
           ...list,
@@ -99,7 +115,9 @@ export function workspaceListStore(remote = false) {
               ? {
                   ...group,
                   entries: keys.flatMap((key) =>
-                    group.entries.filter((entry) => entry.key === key),
+                    sampleWorkspaceList().groups[0]!.entries.filter(
+                      (entry) => entry.key === key,
+                    ),
                   ),
                 }
               : group,
@@ -111,17 +129,59 @@ export function workspaceListStore(remote = false) {
   }
 }
 
-/** The folders in the projects root of Build box. */
-export const buildFolders = [
-  { name: 'deploy', path: '/srv/ci/deploy' },
-  { name: 'runner', path: '/srv/ci/runner' },
-]
+/** The remote engine of the folder picker stories. */
+async function browseSample({
+  path = '/srv/ci',
+  child,
+}: BrowseFolder): Promise<FolderListing> {
+  const root = '/srv/ci'
+  const requested = child ? path + '/' + child : path || root
+  const current = requested === root + '/linked' ? '/home/build' : requested
+  if (current === '/wait')
+    await new Promise<void>((resolve) => {
+      window.resumeFolderRead = resolve
+    })
+  if (current === '/offline') throw new Error('Connection lost.')
+  if (current === '/denied' || (window.noEngineFolders && current !== root))
+    throw Object.assign(new Error('Folder access denied.'), {
+      code: 'permissionDenied',
+    })
+  const names =
+    current === root && !window.noEngineFolders
+      ? ['deploy', 'linked', 'runner']
+      : current === root + '/runner'
+        ? ['deploy', 'logs']
+        : current === '/srv'
+          ? ['ci']
+          : []
+  return {
+    key: current === 'C:\\repo' ? '\\\\?\\C:\\repo' : current,
+    path: current,
+    parent:
+      current === '/'
+        ? undefined
+        : current.slice(0, current.lastIndexOf('/')) || '/',
+    folders: names.map((name) => ({
+      name,
+      path: current + '/' + name,
+      link: name === 'linked',
+    })),
+    canOpen: current !== '/hidden',
+    reason: current === '/hidden' ? 'The owner hid this workspace.' : undefined,
+    sharesOnOpen:
+      current !== '/hidden' &&
+      current !== root &&
+      !current.startsWith(root + '/'),
+    folderVersion: current === '/hidden' ? undefined : 'version-' + current,
+    truncated: current === '/many',
+  }
+}
 
 /**
- * The local engine and three saved remote engines without windows.
- * One lists a workspace, one is offline and one refuses access. Each action goes to
- * `window.workspaceActions`. With `remote`, the window is on Build box, and
- * the local engine does not run.
+ * The local engine and three saved remote engines. One remote engine lists
+ * a workspace, one is offline and one refuses access. Each action goes to
+ * `window.workspaceActions`. With `remote`, the window is on Build box and
+ * the local section keeps all four workspaces.
  */
 export function sampleWorkspaceList(remote = false): WorkspaceList {
   const local: WorkspaceGroup = {
@@ -169,7 +229,13 @@ export function sampleWorkspaceList(remote = false): WorkspaceList {
   }
   const groups: WorkspaceGroup[] = [
     remote
-      ? { engine: null, current: false, stopped: true, entries: [] }
+      ? {
+          ...local,
+          current: false,
+          entries: local.entries.map((entry) =>
+            entry.window === 'this' ? { ...entry, window: undefined } : entry,
+          ),
+        }
       : local,
     {
       engine: 'build',
@@ -215,7 +281,16 @@ export function sampleWorkspaceList(remote = false): WorkspaceList {
     refresh: () => {
       window.workspaceRefreshes = (window.workspaceRefreshes ?? 0) + 1
     },
-    switchTo: record('switch'),
+    // The steps of the app, with the sample groups as the fresh answers.
+    switchTo: (group, entry, ready = () => Promise.resolve(true)) =>
+      switchToRow(group, entry, {
+        answer: (engine) =>
+          Promise.resolve(groups.find((item) => item.engine === engine)),
+        runSwitch: (_name, run) => run(() => true),
+        ready,
+        focus: record('switch'),
+        open: (group, entry) => record('switch')(group, entry),
+      }),
     openInWindow: record('window'),
     forget: record('forget'),
     hide: record('hide'),
@@ -235,15 +310,19 @@ export function sampleWorkspaceList(remote = false): WorkspaceList {
       )
     },
     chooseFolder: () => Promise.resolve('~/code/picked'),
-    folders: (group) =>
-      Promise.resolve(
-        group.engine === 'build' && !window.noEngineFolders ? buildFolders : [],
-      ),
+    folderSource: (_, current) =>
+      remoteFolderSource(current ? '/srv/ci/runner' : undefined, browseSample),
     focusFolder: (group, path) =>
       record('focus')(group, { key: path }).then(
         () => path === '/srv/ci/runner',
       ),
-    openFolder: (group, path) => record('folder')(group, { key: path }),
+    openFolder: async (group, path, picked) => {
+      if (picked) {
+        window.pickedFolders = [...(window.pickedFolders ?? []), picked]
+        if (window.refuseFolderOpen) throw new Error(window.refuseFolderOpen)
+      }
+      await record('folder')(group, { key: path })
+    },
   }
 }
 

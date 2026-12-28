@@ -2,13 +2,14 @@ import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import { protocol } from './protocol.gen.ts'
 import { errorText } from '../lib/error-text'
+import { serialQueue } from '../lib/timing/serial-queue'
 
 // The types come from `protocol.gen.ts`, which `pnpm generate:protocol` makes
 // from the JSON Schema of the Rust crate `vvorkflow-protocol`.
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 20
+export const PROTOCOL_VERSION = 21
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -17,12 +18,28 @@ export const PROTOCOL_VERSION = 20
  */
 export const methods = {
   hello: { params: types.hello, result: types.welcome },
+  'display.snapshot': {
+    params: types.read_display,
+    result: types.display_snapshot,
+  },
+  'display.publish': {
+    params: types.publish_display,
+    result: types.display_version,
+  },
+  'display.invalidate': {
+    params: types.invalidate_display,
+    result: types.display_version,
+  },
   'project.list': {
     params: types.list_projects,
     result: types.project.array(),
   },
   'project.create': { params: types.create_project, result: types.project },
   'folder.open': { params: types.open_folder, result: types.repository },
+  'folder.browse': {
+    params: types.browse_folder,
+    result: types.folder_listing,
+  },
   'directory.list': {
     params: types.list_directory,
     result: types.directory_entry.array(),
@@ -77,6 +94,8 @@ export const methods = {
     params: types.agent_launch_policy,
     result: types.launch_policy_saved,
   },
+  // The app core sends the commands of the local engine; no page sends them.
+  'agent.setCommands': { params: types.agent_commands, result: types.done },
   'agent.catalog': {
     params: types.read_agent_catalog,
     result: types.agent_catalog.array(),
@@ -136,6 +155,7 @@ export const methods = {
   'search.more': { params: types.search_ref, result: types.search_result },
   'search.cancel': { params: types.search_ref, result: types.done },
   'workspace.open': { params: types.open_workspace, result: types.workspace },
+  'workspace.resume': { params: types.resume_workspace, result: types.resumed },
   'workspace.write': { params: types.write_workspace, result: types.workspace },
   'workspace.recent': {
     params: types.list_recent_workspaces,
@@ -168,6 +188,15 @@ export type TerminalPixels = NonNullable<
 >
 export type TerminalProfile = z.infer<typeof types.terminal_profile>
 export type Workspace = z.infer<typeof types.workspace>
+export type ResumeTarget =
+  | { kind: 'last' }
+  | {
+      kind: 'path'
+      path: string
+      approve?: boolean
+      pickedFolderVersion?: string
+    }
+export type Resumed = z.infer<typeof types.resumed>
 export type WorkspaceSettings = z.infer<typeof types.workspace_settings>
 export type RecentWorkspace = z.infer<typeof types.recent_workspace>
 export type EngineEvent = z.infer<typeof types.event>
@@ -224,8 +253,10 @@ async function request<M extends Method>(
  * Starts the connection: the engine checks the protocol version of the app.
  *
  * @returns The protocol version and the projects root. Throws
- *   `failedPrecondition` when the engine uses another protocol, or did not
- *   start, for example because the projects root is not a folder.
+ *   `connectionRefused` when the engine uses another protocol, with both
+ *   versions and the side to update, or did not start, for example because
+ *   the projects root is not a folder, and `unavailable` when the app core
+ *   cannot reach the engine.
  */
 export function hello(): Promise<Welcome> {
   return request('hello', { protocol: PROTOCOL_VERSION })
@@ -240,14 +271,25 @@ const engineList = z.object({
   engines: z.array(remoteEngine),
   current: z.string().nullable(),
   unavailableCredentials: z.array(z.string()).optional(),
+  openEngines: z.array(z.string()).optional(),
+  remoteEnabled: z.boolean().optional(),
+  /** Why the app core cannot read the paired devices, which the list then lacks. */
+  pairedProblem: z.string().optional(),
 })
 /** A remote engine of the connection manager, with no token. */
 export type RemoteEngine = z.infer<typeof remoteEngine>
 /** The remote engines, and the one that the app uses: `null` for the local engine. */
 export type EngineList = z.infer<typeof engineList>
 
-/** Calls a command of the app core, and parses its value. */
-async function command<T>(
+/**
+ * Calls a command of the app core, and parses its value, because a value
+ * from another process can be wrong.
+ *
+ * @throws {EngineRequestError} With the code of the refusal of the app core,
+ *   or with `invalidResponse` when the refusal or the value does not match
+ *   the protocol.
+ */
+export async function command<T>(
   name: string,
   args: Record<string, unknown>,
   value: z.ZodType<T>,
@@ -289,6 +331,7 @@ const appSettings = z.object({
   colorTheme: z.enum(['system', 'light', 'dark']),
   stopEngineWhenIdle: z.boolean().optional(),
   previewTabs: z.boolean().optional(),
+  pagerAgentGrouping: z.enum(['workspace', 'machine', 'none']).optional(),
   editorFontFamily: z.string().nullish(),
   editorFontSize: z.number().nullish(),
   editorLineHeight: z.number().nullish(),
@@ -299,6 +342,7 @@ const appSettings = z.object({
   terminalFontSize: z.number().nullish(),
   terminalLineHeight: z.number().nullish(),
   terminalScrollback: z.number().nullish(),
+  terminalDefaultAppExtensions: z.array(z.string()).optional(),
   terminalCursorStyle: z.enum(['block', 'bar', 'underline']).optional(),
   terminalScreenReader: z.boolean(),
   terminalProfile: z.string().nullable(),
@@ -307,6 +351,72 @@ const appSettings = z.object({
 })
 /** The settings of the app, which the app core keeps. */
 export type AppSettings = z.infer<typeof appSettings>
+
+const layout = z.object({
+  view: z.enum([
+    'explorer',
+    'workspaces',
+    'search',
+    'source-control',
+    'agents',
+    'mail',
+  ]),
+  sideBarOpen: z.boolean(),
+})
+const baseStatus = z.enum([
+  'starting',
+  'ready',
+  'unavailable',
+  'stopped',
+  'retired',
+])
+const bootstrap = z.object({
+  settings: appSettings,
+  engines: engineList,
+  layout: layout.nullable(),
+  status: baseStatus,
+  display: types.display_snapshot.nullable(),
+  overlays: z.array(
+    z.object({
+      engine: z.string().nullable(),
+      key: z.string(),
+      window: z.enum(['this', 'other']).nullable(),
+      drafts: z.number().int().nonnegative().nullable(),
+    }),
+  ),
+})
+
+export type BaseStatus = z.infer<typeof baseStatus>
+export type Bootstrap = z.infer<typeof bootstrap>
+
+const deferred = bootstrap.pick({ layout: true, status: true }).strict()
+const surfaceDisplay = bootstrap.pick({ display: true, overlays: true })
+
+export function readSurfaceDisplay(surface: 'engines' | 'workspaces') {
+  return command('surface_display', { surface }, surfaceDisplay.nullable())
+}
+
+export async function readBootstrap(
+  changed: (status: BaseStatus) => void,
+): Promise<Bootstrap> {
+  const changes = new Channel<unknown>()
+  changes.onmessage = (message) => {
+    const status = baseStatus.safeParse(message)
+    if (status.success) changed(status.data)
+  }
+  const first = await command(
+    'bootstrap',
+    { changes },
+    z.union([bootstrap, deferred]),
+  )
+  if ('settings' in first) return first
+  const [settings, engines] = await Promise.all([readSettings(), listEngines()])
+  return { ...first, settings, engines, display: null, overlays: [] }
+}
+
+export function rememberLayout(layout: NonNullable<Bootstrap['layout']>) {
+  return invoke<void>('remember_layout', { layout })
+}
 
 const aboutApp_ = z.object({
   buildLabel: z.string().optional(),
@@ -361,14 +471,28 @@ export function readSettings(): Promise<AppSettings> {
   return command('read_settings', {}, appSettings)
 }
 
+// The app core writes the settings off its main thread, where two writes
+// can run at the same time and end in either order. Each write of a window
+// goes through this one queue: the settings view, the zoom and the Pager
+// controls.
+const settingsWrites = serialQueue()
+
 /**
- * Keeps new settings of the app, and gives them back.
+ * Applies a change of the settings of the app, a JSON Merge Patch with the
+ * approvals to add or remove, to the settings of now, and gives them back.
+ * The window sends each change after the answer to the change before it, so
+ * that the settings take the changes in the order of the user.
  *
- * @throws {EngineRequestError} `failedPrecondition` when the app cannot
- *   write them; the old settings then stay.
+ * @throws {EngineRequestError} `invalidArgument` for a setting that the app
+ *   does not have or a value out of its range, and `failedPrecondition` when
+ *   the app cannot write them; the old settings then stay.
  */
-export function writeSettings(next: AppSettings): Promise<AppSettings> {
-  return command('write_settings', { next }, appSettings)
+export function writeSettings(
+  patch: Record<string, unknown>,
+): Promise<AppSettings> {
+  return settingsWrites.run(() =>
+    command('write_settings', { patch }, appSettings),
+  )
 }
 
 const externalTerminal = z.object({
@@ -447,8 +571,8 @@ const remoteFileClassSchema = z.enum(['executable', 'macroOffice', 'other'])
 export type RemoteFileClass = z.infer<typeof remoteFileClassSchema>
 
 /**
- * The class of a file of the remote engine of the window, by its name, its
- * first bytes and its execute bit, from the app core.
+ * The app core probes the name, first bytes and execute bit on the window's
+ * engine. Terminal links also use this check for a local default-app click.
  */
 export function remoteFileClass(
   target: ExternalTarget,
@@ -518,11 +642,7 @@ export async function engineDrafts(id: string): Promise<number> {
  *   password; `failedPrecondition` when the system opens nothing.
  */
 export async function openLink(url: string): Promise<void> {
-  try {
-    await invoke('open_link', { url })
-  } catch (thrown) {
-    throw refusal(thrown)
-  }
+  await command('open_link', { url }, z.unknown())
 }
 
 /**
@@ -647,16 +767,25 @@ export function listDirectory(
   return request('directory.list', { worktree, path })
 }
 
+/**
+ * Reads a PDF document of an open worktree, or an Office document that the
+ * app core converts to PDF.
+ *
+ * @throws {EngineRequestError} With the code of the app core or of the
+ *   engine, such as `notFound`, `invalidArgument` for a type with no
+ *   preview, or `tooLarge` for a document of more than 64 MiB.
+ */
 export async function readDocument(
   worktree: string,
   path: string,
 ): Promise<Uint8Array> {
-  try {
-    const bytes = await invoke<ArrayBuffer>('read_document', { worktree, path })
-    return new Uint8Array(bytes)
-  } catch (reason) {
-    throw new Error(errorText(reason), { cause: reason })
-  }
+  return new Uint8Array(
+    await command(
+      'read_document',
+      { worktree, path },
+      z.instanceof(ArrayBuffer),
+    ),
+  )
 }
 
 /**
@@ -715,10 +844,10 @@ let mediaBase: Promise<string> | undefined
 
 function baseOfMedia(): Promise<string> {
   const scheme = () => convertFileSrc('', 'vvfile')
-  mediaBase ??= invoke<string | null>('media_base').then(
-    (base) => base ?? scheme(),
-    scheme,
-  )
+  // A refusal or a reply of another shape falls back to the scheme too.
+  mediaBase ??= invoke('media_base')
+    .then((base) => z.string().nullable().parse(base) ?? scheme())
+    .catch(scheme)
   return mediaBase
 }
 
@@ -932,8 +1061,6 @@ const workspaceSection = z.object({
   engine: z.string().nullable(),
   /** Whether this window uses the engine. */
   current: z.boolean(),
-  /** Whether the local engine does not run, which the list never starts. */
-  stopped: z.boolean(),
   error: z.string().nullable(),
   /** Whether the fix of the error is in Settings > Engine. */
   settings: z.boolean(),
@@ -955,20 +1082,11 @@ const workspaceSection = z.object({
  */
 export type WorkspaceSection = z.infer<typeof workspaceSection>
 
-/**
- * The section of the local engine for the shown Workspaces view, when no
- * window uses it: stopped when it does not run, which this never changes.
- * `null` when a window uses it, as the list then has its section.
- */
-export function probeLocalWorkspaces(): Promise<WorkspaceSection | null> {
-  return command('probe_local_workspaces', {}, workspaceSection.nullable())
-}
-
-/** The engines of open windows and, for the view, saved remote engines. */
+/** Read one live source. The native app resolves the catalog and credentials. */
 export function listWorkspaces(
-  includeSaved: boolean,
-): Promise<WorkspaceSection[]> {
-  return command('list_workspaces', { includeSaved }, workspaceSection.array())
+  engine: string | null,
+): Promise<WorkspaceSection> {
+  return command('list_workspaces', { engine }, workspaceSection)
 }
 
 /**
@@ -990,14 +1108,6 @@ export async function switchWorkspace(
 }
 
 /**
- * Starts the local engine, which no window uses: this window stays on its
- * engine (`docs/architecture/workbench.md`, "Workspaces view").
- */
-export async function startLocalEngine(): Promise<void> {
-  await command('start_local_engine', {}, z.null())
-}
-
-/**
  * Makes the project `name` in the projects root of the engine `engine`
  * (`null` for the local one).
  *
@@ -1011,9 +1121,23 @@ export function createEngineWorkspace(
   return command('create_engine_workspace', { engine, name }, z.string())
 }
 
-/** The projects in the projects root of the engine `engine`, in 3 seconds. */
-export function listEngineProjects(engine: string | null): Promise<Project[]> {
-  return command('list_engine_projects', { engine }, types.project.array())
+export type FolderListing = z.infer<typeof types.folder_listing>
+export type BrowseFolder = z.infer<typeof types.browse_folder>
+export interface PickedFolder {
+  version: string
+  approve: boolean
+}
+
+/** Reads a folder on the selected engine, including one with no window. */
+export function browseEngineFolder(
+  engine: string,
+  folder: BrowseFolder,
+): Promise<FolderListing> {
+  return command(
+    'browse_engine_folder',
+    { engine, folder },
+    types.folder_listing,
+  )
 }
 
 /**
@@ -1037,10 +1161,11 @@ export function focusEngineFolder(
 export async function openEngineFolder(
   engine: string | null,
   path: string,
+  picked?: PickedFolder,
 ): Promise<void> {
   const moved = await command(
     'open_engine_folder',
-    { engine, path },
+    { engine, path, picked },
     z.boolean(),
   )
   if (moved) window.location.reload()
@@ -1246,8 +1371,8 @@ export function createSession(
  *
  * `approve` tells that the user asked for this open, so that the engine on
  * this computer shares the workspace with the devices that reach it; the
- * restore of the last workspace leaves it out, and a remote engine ignores
- * it.
+ * restore of the last workspace leaves it out. A remote engine accepts
+ * approval only for a picked folder with the terminal permission.
  *
  * @returns The workspace with its projects, its settings, and the state of
  *   its tabs. Throws `invalidArgument` for a path that is not a workspace
@@ -1258,8 +1383,37 @@ export function createSession(
 export function openWorkspace(
   path: string,
   approve = false,
+  pickedFolderVersion?: string,
 ): Promise<Workspace> {
-  return request('workspace.open', approve ? { path, approve } : { path })
+  return request('workspace.open', {
+    path,
+    ...(approve && { approve }),
+    ...(pickedFolderVersion !== undefined && { pickedFolderVersion }),
+  })
+}
+
+// The generated schema cannot check the correspondence between the target,
+// the ordered projects and their results.
+export async function resumeWorkspace(target: ResumeTarget): Promise<Resumed> {
+  const result = await request('workspace.resume', { target })
+  const { opened } = result
+  const projects = opened?.projects
+  if (
+    opened === undefined ||
+    (!opened && target.kind === 'path') ||
+    (projects &&
+      ('entries' in projects
+        ? projects.entries.length !== opened.workspace.projects.length ||
+          projects.entries.some(
+            (entry) => 'deferred' in entry && !entry.deferred,
+          )
+        : !projects.deferred))
+  )
+    throw new EngineRequestError(
+      'invalidResponse',
+      'Invalid workspace resume result.',
+    )
+  return result
 }
 
 export function watchWorkspace(path: string): Promise<Workspace> {
@@ -1378,8 +1532,15 @@ export function listSessions(): Promise<SessionInfo[]> {
  * Attaches the connection to a session: its screen comes on the stream, then
  * its output. Throws `notFound` for a session that ended.
  */
-export function attachSession(session: string): Promise<SessionInfo> {
-  return request('session.attach', { session, passiveOutput: true })
+export function attachSession(
+  session: string,
+  scrollback?: number,
+): Promise<SessionInfo> {
+  return request('session.attach', {
+    session,
+    passiveOutput: true,
+    ...(scrollback === undefined ? {} : { scrollback }),
+  })
 }
 
 /** Detaches the connection from a session, which continues. */

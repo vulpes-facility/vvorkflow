@@ -3,10 +3,9 @@ import { Partial } from './partial'
 import { useContext, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { DockviewPanelApi } from 'dockview-react'
-import { EngineRequestError } from '@/shared/api'
-import type { Platform } from '@/shared/lib'
+import { useActiveEngine, type Platform } from '@/shared/lib'
 import { ChangesContext } from '../../model/changes'
-import type { GitSource } from '../../model/source-control'
+import { reviewQuery, type GitSource } from '../../model/source-control'
 import { DiffEditor } from '../editor/diff-editor'
 
 interface Props {
@@ -43,13 +42,6 @@ export function Review({
   const pair = comparison.split('..')
   const working = comparison === 'working'
   const staged = comparison === 'staged'
-  const refs = working
-    ? ['index', 'disk']
-    : staged
-      ? ['HEAD', 'index']
-      : pair.length === 2
-        ? pair
-        : [comparison + '^', comparison]
   const title = working
     ? 'Index → Working Tree (saved)'
     : staged
@@ -58,41 +50,8 @@ export function Review({
         ? pair.map((id) => id.slice(0, 8)).join(' → ')
         : 'First parent → ' + comparison.slice(0, 8)
   const query = useQuery({
-    queryKey: [
-      working || staged ? 'git' : 'commit-review',
-      tree,
-      'review',
-      path,
-      comparison,
-    ],
+    ...reviewQuery(useActiveEngine(), source, changes, tree, path, comparison),
     enabled: visible,
-    retry: false,
-    gcTime: 0,
-    queryFn: async () => {
-      if (working || staged) await changes?.watch(tree)
-      const sides = await Promise.all(
-        refs.map((ref) => source.snapshot(tree, path, ref)),
-      ).catch(async (reason: unknown) => {
-        if (
-          (working || staged) &&
-          reason instanceof EngineRequestError &&
-          (reason.code === 'notText' || reason.code === 'tooLarge')
-        ) {
-          const { patch } = await source.patch(tree, path, staged)
-          if (patch) return { patch }
-        }
-        throw reason
-      })
-      if ('patch' in sides) return sides
-      const [before, after] = sides
-      if (!before && !after)
-        throw new Error('This file is absent from both revisions.')
-      if ((working || staged) && before?.text === after?.text) {
-        const { patch } = await source.patch(tree, path, staged)
-        if (patch) return { patch }
-      }
-      return { before, after }
-    },
   })
   const data = query.data
   return (
@@ -131,6 +90,7 @@ export function Review({
         </p>
       ) : 'patch' in data ? (
         <pre
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The patch scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
           tabIndex={0}
           className="min-h-0 overflow-auto p-3 font-mono text-xs select-text"
         >

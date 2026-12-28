@@ -1,4 +1,5 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
+import { LastFocus } from '@/shared/ui'
 
 function isUsable(element: HTMLElement) {
   return element.isConnected && element.closest('[hidden], [inert]') === null
@@ -26,22 +27,24 @@ export function useFocusRescue(
   root: RefObject<HTMLElement | null>,
   { sideBarOpen, drawer, view, contentFocusable }: SideBarState,
 ) {
-  const lastFocused = useRef<HTMLElement | null>(null)
+  const [lastFocused] = useState(() => new LastFocus<HTMLElement>())
   useEffect(() => {
     function onFocusIn(event: FocusEvent) {
       if (event.target instanceof HTMLElement)
-        lastFocused.current = event.target
+        lastFocused.remember(event.target)
     }
     document.addEventListener('focusin', onFocusIn)
     return () => document.removeEventListener('focusin', onFocusIn)
-  }, [])
+  }, [lastFocused])
 
   useEffect(() => {
     const container = root.current
-    const last = lastFocused.current
-    if (!container || !last || (!container.contains(last) && last.isConnected))
-      return
-    const lost = !isUsable(last) || document.activeElement === document.body
+    if (!container || !lastFocused.remembers) return
+    // An element that the garbage collector took had left the page.
+    const last = lastFocused.recall()
+    if (last?.isConnected && !container.contains(last)) return
+    const lost =
+      !last || !isUsable(last) || document.activeElement === document.body
     if (!lost) return
     const target = sideBarOpen
       ? [
@@ -51,5 +54,5 @@ export function useFocusRescue(
         ].find(isUsable)
       : container.querySelector<HTMLElement>('nav [role="tab"][tabindex="0"]')
     target?.focus()
-  }, [root, sideBarOpen, drawer, view, contentFocusable])
+  }, [root, lastFocused, sideBarOpen, drawer, view, contentFocusable])
 }

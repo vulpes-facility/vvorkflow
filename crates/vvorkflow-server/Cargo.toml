@@ -22,7 +22,7 @@ serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 shell-words = { version = "1.1.1", optional = true }
 tempfile = "3.27.0"
-time = { version = "0.3", features = ["parsing"], optional = true }
+time = { version = "0.3", features = ["formatting", "parsing"], optional = true }
 sha2 = "0.10.9"
 subtle = { version = "2", optional = true }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "fs"] }

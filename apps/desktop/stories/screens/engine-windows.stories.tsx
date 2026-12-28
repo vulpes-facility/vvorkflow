@@ -1,6 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
-import { Workbench } from '../../src/pages/workbench'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { seedDesktop } from '../../src/app/bootstrap'
+import { baseStatus, readBootstrap } from '../../src/shared/api'
+import { Workbench, useLayout } from '../../src/pages/workbench'
 import { FakeEngine, fakeRoot } from '../../fixtures/fake-engine'
 
 /**
@@ -8,11 +11,12 @@ import { FakeEngine, fakeRoot } from '../../fixtures/fake-engine'
  * one engine to the pages of two windows, so that the windows share the
  * sessions and the workspaces as the windows of one app do.
  */
+let cache: QueryClient
 const meta = {
   title: 'Screens/Engine windows',
   component: Workbench,
   args: { platform: 'windows' },
-  beforeEach: () => {
+  beforeEach: async () => {
     const local = new FakeEngine(
       ['atlas-api', 'atlas-web'].map((name) => `${fakeRoot}/${name}`),
     )
@@ -25,11 +29,21 @@ const meta = {
       if ('refusal' in answer) throw answer.refusal
       return answer.value
     })
+    cache = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    await seedDesktop(
+      cache,
+      document.createElement('div'),
+      readBootstrap,
+      baseStatus,
+      useLayout,
+    )
   },
   decorators: [
     (Story) => (
       <div className="flex h-dvh min-h-0 flex-col bg-background">
-        <Story />
+        <QueryClientProvider client={cache}>
+          <Story />
+        </QueryClientProvider>
       </div>
     ),
   ],

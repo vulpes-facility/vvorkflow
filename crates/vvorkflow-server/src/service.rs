@@ -1,4 +1,5 @@
 //! Linux service entry points. Only the CLI talks to the service manager.
+mod auto;
 mod files;
 mod systemd;
 mod update;
@@ -16,8 +17,7 @@ use crate::admin::{check_environment, display, settings_path};
 use files::Layout;
 use systemd::{Manager, Systemd, Unit, instance};
 
-const USAGE: &str =
-    "Use vvorkflow-server service install|status|uninstall or vvorkflow-server update check|apply.";
+const USAGE: &str = "Use vvorkflow-server service install|status|uninstall or vvorkflow-server update check|apply or vvorkflow-server update auto on|off|status.";
 const WAIT: Duration = Duration::from_secs(30);
 
 fn error(e: impl std::fmt::Display) -> String {
@@ -69,12 +69,14 @@ pub(super) fn run(group: &str, args: Vec<OsString>, failure: &mut ExitCode) -> R
         }
         return result;
     }
-    let [command] = args.as_slice() else {
-        return Err(USAGE.into());
-    };
-    let action = match (group, command.to_str()) {
-        ("service", Some(action @ ("install" | "status" | "uninstall")))
-        | ("update", Some(action @ ("check" | "apply"))) => action,
+    let words: Vec<_> = args.iter().map(|arg| arg.to_str().unwrap_or("")).collect();
+    let action = match (group, words.as_slice()) {
+        ("service", [action @ ("install" | "status" | "uninstall")])
+        | ("update", [action @ ("check" | "apply")]) => *action,
+        ("update", ["auto", "on"]) => "auto on",
+        ("update", ["auto", "off"]) => "auto off",
+        ("update", ["auto", "status"]) => "auto status",
+        ("update", ["auto", "run"]) => "auto run",
         _ => return Err(USAGE.into()),
     };
     tokio::runtime::Builder::new_current_thread()
@@ -286,6 +288,9 @@ async fn switch_service(
         layout.check_loaded(&old, version)?;
         manager.control(&["disable", &instance(version)]).await?;
     }
+    if deb {
+        manager.disable_schedule(layout).await?;
+    }
     layout.link_command(ENGINE_VERSION, deb)?;
     layout.finish()?;
     println!("{name} is ready and enabled.");
@@ -305,7 +310,7 @@ async fn uninstall(
     let unit = manager.unit(ENGINE_VERSION).await?;
     if unit.load == "not-found" {
         layout.cancel_switch()?;
-        return layout.unlink_command();
+        return auto::unlink(manager, layout).await;
     }
     layout.check_loaded(&unit, ENGINE_VERSION)?;
     layout.check_root(profile.root.as_path())?;
@@ -329,7 +334,7 @@ async fn uninstall(
     layout.remove_override()?;
     manager.control(&["daemon-reload"]).await?;
     println!("Disabled {name}. The shared template, settings, device and trust files remain.");
-    layout.unlink_command()
+    auto::unlink(manager, layout).await
 }
 
 async fn manage(
@@ -339,6 +344,11 @@ async fn manage(
     action: &str,
 ) -> Result<(), String> {
     let layout = Layout::new()?;
+    match action {
+        "auto status" => return auto::status(manager, &layout, uid).await,
+        "auto off" => return auto::off(manager, &layout).await,
+        _ => {}
+    }
     let root =
         RealPath::resolve(projects_root_from_env().map_err(|e| e.message)?).map_err(error)?;
     let profile = Profile {
@@ -346,6 +356,12 @@ async fn manage(
         settings,
         root,
     };
+    if action == "auto on" {
+        return auto::on(manager, &profile, &layout).await;
+    }
+    if action == "auto run" {
+        return auto::tick(manager, &profile, &layout, uid).await;
+    }
     if matches!(action, "check" | "apply") {
         return update::run(manager, &profile, &layout, uid, action == "apply").await;
     }

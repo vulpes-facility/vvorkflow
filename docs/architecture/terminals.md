@@ -100,7 +100,9 @@ It MUST NOT send input to the program.
 From protocol 18, `session.clear` requires the terminal permission.
 The engine changes the state under the session lock and marks a new screen for each visible attached client.
 A hidden client gets the cleared state at the next attach.
-If an earlier engine reports that it does not know the method, only the local view clears.
+The primary engine knows the protocol that each earlier engine took at `hello`.
+For a session of an earlier engine of a protocol before 18, it answers `session.clear` itself with `failedPrecondition`, and does not send the request to that engine, which does not know it.
+On `failedPrecondition`, only the local view clears.
 In that case the next attach can bring the old lines back.
 
 On Windows, ConPTY keeps its own cursor row.
@@ -235,7 +237,7 @@ It has no rule for one program, such as Claude Code or Codex.
    The link MUST stay, with its pointer and its underline, while the program draws its row again and the pointer does not move, as Claude Code draws its screen many times in a second.\
    xterm.js asks for the links of a row again after each draw of the row of the link, and a file link waits for the engine.\
    Thus each terminal, and so its engine, keeps the answers of the paths of the last line that xterm.js asked for, by the current folder and the text of the path, and gives them at once for the same paths.\
-   A move of the pointer to another line, another current folder or a failed check asks the engine again.\
+   A move of the pointer to another line, another current folder, a change to the extensions in rule 11 or a failed check asks the engine again.\
    A click always looks for the file again: a file that is deleted after the check keeps its underline until the pointer moves to another line, and a click on it tells that it is not there.
 2. A link in plain text can continue on the next rows of a line that wraps, and the whole link opens from each of its rows.\
    The empty cells at the end of a row that wraps are not text:\
@@ -285,11 +287,18 @@ It has no rule for one program, such as Claude Code or Codex.
     A folder outside the open worktrees is not a link.\
     A path on a share of another computer, such as `\\server\share\notes.md`, is not a link either, because a lookup of a share can make the engine wait.\
     A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
-11. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
-    In a window of the local engine, a click on a file outside the open worktrees asks first, and then opens that one file in a tab, at its line and column ([Files outside the worktrees](files.md#files-outside-the-worktrees)).\
-    A PDF or an Office document outside them, and each file outside them in a window of a remote engine, does not open in a tab: the click tells in the status bar that it is not in an open folder of the workspace ([Shared workspaces](peers.md#shared-workspaces), rule 5).\
-    When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.\
-    A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file that is not there, or a relative path without a known folder.
+11. A click on a folder shows it in the Explorer, selected and with the focus.\
+    For a file path in plain text or a `file:` hyperlink, compare the last extension of the file that the engine found with **Open terminal links in default app** ([Settings](workbench.md#settings), rule 6), without regard to case.\
+    For a match inside or outside the open worktrees, the click runs **Open in default app** (rule 16), without the question for a tab.\
+    Before that action, the app MUST check the name, first bytes and execute bit on the local or remote engine.\
+    If the file is a program or shortcut, or the check fails, the click MUST open nothing and tell the reason in the status bar.\
+    A click on a `file:` hyperlink that the workbench cannot resolve tells the reason in the status bar, such as a missing file or a relative path without a known folder.\
+    When the extension does not match, these rules apply:
+    - A file of an open worktree opens in an editor tab at its line and column.
+    - In a window of the local engine, a click on a file outside the open worktrees asks first, and then opens that one file in a tab at its line and column ([Files outside the worktrees](files.md#files-outside-the-worktrees)).
+    - A PDF or an Office document outside the worktrees, and each file outside them in a window of a remote engine, cannot open in a tab.\
+      The click tells in the status bar that the file is not in an open folder of the workspace ([Shared workspaces](peers.md#shared-workspaces), rule 5).\
+      When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.
 12. Links do not change the mouse reports that a program asks for.\
     Use **Shift+right-click** when the program requests mouse reports and **Right-click** otherwise.\
     On a file link or a `file:` hyperlink, the menu shows the items of the link (rule 16) before the items of the terminal menu.\
@@ -321,20 +330,24 @@ It has no rule for one program, such as Claude Code or Codex.
     The connection keeps each token of a `loose` answer, under the admission of the connection.\
     A token ends after 10 minutes, after a contraction of what the engine shares, when the connection ends, which a change of the grants of the device also does, and when the file changes, by its revision; a token that no longer holds goes at its next use.\
     A connection keeps at most 64 tokens, and a new one ends the oldest.\
-    The terminal also asks for an absolute path outside the open worktrees, and a `loose` answer is a link (rule 10), which opens in a tab of a window of the local engine (rule 11), and whose menu opens the file in another app (rule 16).\
+    The terminal also asks for an absolute path outside the open worktrees, and a `loose` answer is a link (rule 10) with the click of rule 11 and the menu of rule 16.\
     The answer is one of these:
     - `worktree`: an entry of a worktree of the request that the rules of an entry allow, also the worktree itself, with the worktree as the client opened it and the path in it; the link then opens as rule 11 says;
     - `loose`: a regular file outside the worktrees of the request, by an opaque token and the name of the file; the token reaches that one file, never its folder, its other files, git, a search or a watch;
     - `none`: one answer for a path that does not exist, that the client does not reach, that has a `.git` name, that is in the private folder, or that is not a file or a folder.
 16. The menu of a link to a file has **Open in default app**, **Open with…** where the system has its chooser, and the action of the file manager of the system: **Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**.\
-    In a window of the local engine, the menu of a file outside the open worktrees that a click opens in a tab (rule 11) starts with **Open in tab**, which asks as the click does.\
+    For a file of an open worktree whose extension matches rule 11, the menu starts with **Open in tab**, which keeps the line and column.\
+    In a window of the local engine, each file outside the open worktrees that supports a [tab](files.md#files-outside-the-worktrees) also has **Open in tab** first, with the question for that tab.\
     The menu of a link to a folder has only the action of the file manager, because the default app of a folder is the file manager.\
     They are the actions of the Explorer menu, through the same command of the app core ([External apps and file managers](files.md#external-apps-and-file-managers)), and they open each type of file, as the system does.\
     A file outside the open worktrees opens by the token of its `loose` answer.\
     For an engine on another computer, a path names nothing on this computer, so:
-    - a link to a file has **Open in default app** and **Open with…**, which open a [checked copy](files.md#copies-of-remote-files) on this computer, and no action of the file manager;
-    - a link to a program has one item that is off: "Programs from another computer do not open here"; the app core tells the class by the probe of the copy, from the name, the first bytes and the execute bit of the file, and a class that the menu cannot get counts as a program;
-    - a link to a folder has one item that is off and tells that the folder is on another computer.
+    - **Open in default app** and **Open with…** open a [checked copy](files.md#copies-of-remote-files) on this computer.\
+      The app copies only that file.\
+      For an HTML page, the copy does not include images, scripts or stylesheets at relative paths.\
+      There is no action of the file manager.
+    - For a program or a failed probe, one disabled item, “Programs from another computer do not open here”, replaces the external actions.
+    - A link to a folder has one item that is off and tells that the folder is on another computer.
 
 ### Keyboard focus and the IME
 
@@ -419,8 +432,8 @@ It has no rule for one program, such as Claude Code or Codex.
    Plain CR is Enter in each mode, so the Pager and the paste still end a line with CR.\
    The terminal sends the [control keys](#control-keys) itself only without either mode, because each mode sends these keys.
 6. xterm.js 6.1 has both modes, but it sends records before the Kitty keys, its record has the code of the US position and no lock states, and it sends records for the keyups of the keys of an IME.\
-   `apps/desktop/src/shared/ui/terminal-keyboard.ts` changes these private parts of xterm.js once for each terminal of a session on Windows, as the limit of REP uses a private function (Screen state, rule 5).\
-   If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/terminal-keyboard.test.ts` fails for the installed xterm.js package.
+   `apps/desktop/src/shared/ui/terminal-keyboard.ts` changes these private parts of xterm.js once for each terminal of a session on Windows, through `apps/desktop/src/shared/ui/xterm-internals.ts`, as the limit of REP uses a private function (Screen state, rule 5).\
+   If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/xterm-internals.test.ts` fails for the installed xterm.js package.
 7. `apps/desktop/e2e/terminal-keyboard-modes.spec.ts` checks the records and the Kitty keys of Enter, Shift+Enter, Ctrl+Enter, and Alt+Enter in Chromium, with one layout for each class: English (US), German (AltGr text), French (AZERTY), and Korean (2-set) with a composition.\
    The `app-windows` job of CI runs a reader of key records and a Kitty program in the real app.
 8. Ctrl+C in a terminal on Windows does what it does in Windows Terminal.\
@@ -541,7 +554,7 @@ An existing shell keeps its host until the session ends.
 ### Screen state
 
 1. The engine reads the output of each session, also while no client is attached, and keeps the state that the output makes:\
-   the screen and the scrollback of at most 5,000 lines, with the lines that wrap;\
+   the screen and the requested scrollback (5,000 lines by default), with the lines that wrap, within the [shared budget](limits.md#scrollback);\
    the alternate screen, and the normal screen under it;\
    the cursor, its saved copy, and the scroll region;\
    the colors and the styles;\
@@ -578,16 +591,23 @@ An existing shell keeps its host until the session ends.
    A program repeats a character in one line, so its output does not change.\
    Without the limit, one REP in the engine could print 2.6 million cells under the lock of the session, and xterm.js copies all the characters into one array before it prints them, so that a count of 2,147,483,647 blocks the window for about a minute.\
    For a larger count, xterm.js without the limit prints more lines, and moves more lines into the scrollback.\
-   For the limit, the terminal of the web UI uses the private function `_core._inputHandler.repeatPrecedingCharacter` of xterm.js: if a later version does not have it, a REP with a larger count prints nothing, so that the line can differ from the engine until the next screen frame, and `apps/desktop/tests/terminal-repeat.test.ts` fails for each installed xterm.js package.\
+   For the limit, the terminal of the web UI uses the private function `_core._inputHandler.repeatPrecedingCharacter` of xterm.js: if a later version does not have it, a REP with a larger count prints nothing, so that the line can differ from the engine until the next screen frame, and `apps/desktop/tests/xterm-internals.test.ts` fails for each installed xterm.js package.\
    The keys of a terminal of a session on Windows also use private parts of xterm.js, with the same kind of test ([Keys on Windows](#keys-on-windows), rule 6).
 6. For each block of output, the engine selects one attached client to answer the queries of the program.\
    The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\
-   The engine selects the first queue that can receive the block, with priority for a client that cannot read passive output.\
+   The engine selects the queue of the most recently active client that can receive the block, with priority for a client that cannot read passive output, as an earlier terminal always answers.\
+   A client is active in a session when it attaches it, writes input to it, changes its size or clears it, as the most recently active client sets the size (Attach, output, and input, rule 6).\
+   So a client whose peer is gone, which the engine ends after its silent time ([Engine process](engine.md#engine-process), rule 7), does not keep the queries from the client that the user works in.\
    A client that watches only for the end, waits for a screen, is behind (Attach, output, and input, rule 4), hid its terminal (Attach, output, and input, rule 2) or would exceed the queue limit cannot receive the block.\
    After a detach, the next block uses the remaining queues.\
    The block that completes a split query sets which client answers it.\
-   If no queue can receive the block, a client that waits for a screen, is behind, or hid its terminal answers its queries, so that each query gets exactly one answer; a terminal that shows comes first:\
-   the engine queues for that client a snapshot of the state after the block, then the bytes of the queries, before the screen that the client waits for, and does not answer them itself.\
+   If no queue can receive the block, a client that waits for a screen, is behind, or hid its terminal can answer its queries.
+   A terminal that shows comes first.\
+   When only a hidden terminal can answer and every query in the block is a cursor report request (`CSI 6 n` or `CSI ? 6 n`), the engine answers directly.
+   It uses the cursor position at each request.
+   This keeps repeated screen restores out of the stream while the WebView is stalled.\
+   For other queries, including a mixed block, each query gets exactly one answer from the selected terminal.
+   The engine queues a snapshot of the state after the block, then the queries, before the screen that the client waits for.\
    The queries are the requests that xterm.js and its image add-on answer: the device attributes, the device status and the cursor position, a mode (DECRQM), the version (XTVERSION), the size of the window or of a cell, the graphics attributes, a color (OSC 4, 10, 11, and 12), a status string (DECRQSS), a capability (XTGETTCAP), and the Kitty graphics commands.\
    Known limit: the answer comes from the state after the block of at most 64 bytes, not from the state at the query, and a query string of more than 4 KiB is not given.\
    If no client is attached for the output, the engine answers only the cursor position and device attributes.\
@@ -596,6 +616,12 @@ An existing shell keeps its host until the session ends.
 ### Attach, output, and input
 
 1. `session.attach` adds the connection to the attached clients of the session, asks for a screen for that client, and answers the session.\
+   The optional `scrollback` field sets the requested number of lines from 500 to 50,000.\
+   The engine MUST reject a value outside this range with `invalidArgument` before it changes the session.\
+   A new session starts with 5,000 lines. The last explicit request applies to all clients and stays in effect while detached and across resets and resizes.\
+   The workbench sends the current setting on attach and asks for a new screen when the setting changes on a visible terminal.\
+   A hidden terminal sends the setting when it shows again. An earlier engine ignores it.\
+   A smaller limit removes the oldest lines immediately. An increase cannot restore removed lines.\
    A client that can draw output without answering queries sets the optional `passiveOutput` field to true.\
    An earlier engine ignores the field.\
    An earlier client always answers, so two such clients or an earlier engine can still give duplicate answers.\
@@ -603,6 +629,8 @@ An existing shell keeps its host until the session ends.
    When the writer of the connection is ready for it, the engine makes the screen frame from the state of that moment and takes the mark away, in one step under the lock of the session; the output after that moment goes to the queue.\
    So the client gets the answer, then the screen, then each byte of output after it, with no byte lost and no byte twice, and the engine keeps at most one screen frame for a client at a time.\
    The writer of the connection sends the answers before the frames that are ready at the same time, so that the answer of a request comes before the frames that it causes.\
+   The sessions of a connection take turns: in each take, the writer takes at most 16 KiB of the queued output of each session, and the rest of that session at its next turn, after the answers that wait.\
+   So the echo of one terminal, such as the composition of Korean input, waits behind at most 16 KiB of the output of each other session of the connection, and not behind all of it.\
    `session.attach` on an attached session asks for the screen again.\
    A session that ended answers `notFound`, and sends nothing.
 2. `session.detach` stops the screen and output for this client.\
@@ -612,9 +640,10 @@ An existing shell keeps its host until the session ends.
    Closing the connection removes the watch and the session continues.\
    From protocol 14, `session.hide` hides the terminal of an attached client, which does not show, for example in a hidden tab.\
    Until the next `session.attach`, which brings the full screen, the engine queues no output and no size change of that session for that client.\
-   It queues only what the hidden terminal needs: the title sequence (OSC 2) after each read that sets a title, so that the tab shows it; a snapshot and the query for each query that no other client answers (Screen state, rule 6); and the full screen before the end of the session, so that the terminal shows the last output.\
+   It queues only what the hidden terminal needs: the title sequence (OSC 2) after each read that sets a title, so that the tab shows it; a snapshot and the queries that the hidden terminal must answer (Screen state, rule 6); and the full screen before the end of the session, so that the terminal shows the last output.\
    A client that is not attached gets `notFound`, also for a session of an engine of an earlier version, which keeps sending the output of the session to the terminal.\
-   The web UI hides a session while none of its terminals shows, and attaches it again when one shows; after `connection.closed`, it attaches each session again and hides it again if no terminal of it shows.
+   The web UI hides a session while none of its terminals shows, and attaches it again when one shows; after `connection.closed`, it attaches each session again and hides it again if no terminal of it shows.\
+   After `session.detached` ([Protocol](protocol.md#protocol), rule 13), it does the same only for the sessions that the event names.
 3. Terminal output is a binary frame.\
    Byte 0 is the kind, and bytes 1 to 16 are the session id.\
    Kind 0 is output: the other bytes are the next bytes of the program.\
@@ -649,7 +678,12 @@ An existing shell keeps its host until the session ends.
    The web UI sends the width and height of the grid in CSS pixels in the optional `pixels` field, even if only the pixel size changes.\
    The engine passes these values to the pseudo-terminal so that a program can calculate the size of a cell.\
    If the client omits this field, the pixel dimensions are zero.\
-   A session has one size: the last `session.resize` of any client sets it.\
+   A session has one size, set by the most recently active client.\
+   The engine applies the last `session.resize`, and keeps that size when a client disconnects.\
+   A visible terminal checks its fit when it gets focus or user input, when its tab or page becomes visible, and when the window gets focus.\
+   A visible terminal in the active window requests a changed fit immediately after a window or font size change and checks the fit again when it restores the screen after reattachment.\
+   If the session grid differs from the local fit, the terminal MUST request its fitted size once.\
+   A size event alone MUST NOT start another request, so two clients with different sizes can stay attached.\
    The engine then sends the event `session.resized` with the size to each attached client, before the output that follows the change; each terminal takes that size.\
    A terminal MUST change its size only at that event, after it draws the output that came before the event.\
    The output before the event is for the size before it: a terminal that changes its size first draws that output in the wrong cells, and its screen is no longer the screen of the engine.\
@@ -671,12 +705,27 @@ An existing shell keeps its host until the session ends.
 9. `session.kill` does what the close of a terminal window does: the engine sends SIGHUP to the shell and to the foreground job, and closes the pseudo-terminal when the shell ends.\
    A condition variable wakes the waiting thread when the session ends.\
    If the session is still running at the 3-second deadline, the engine sends SIGKILL to the shell and the foreground job.\
+   When the user closes a terminal, only that client MUST acknowledge screen frames without restoring them from the time it requests `session.kill`.\
+   If the request fails, the client MUST attach again to recover the screen of an open tab.\
+   When the shell exits on its own, each attached terminal MUST still show the last output, even in a hidden tab.\
+   When the web UI disposes of a terminal, it releases the history of that terminal and its reference to the find controls.\
    On Windows, it closes the ConPTY and continues to read the output on its own thread until the end.\
    If a tab or the engine closes during shell startup, stop the starting process before closing its console.\
    Closing the console first can make Windows report a startup error (`0xc0000142`).\
    Check immediate close with and without an attached client, normal shell exit, and shutdown of active sessions.\
    The change MUST preserve the exit event and MUST NOT affect a different session.\
    Known limit: a program that left the terminal, or a background job that ignores SIGHUP, can continue.
+10. On Windows, the console host of a session (`OpenConsole.exe` or `conhost.exe`) MUST end with the session.\
+    The host usually ends when its ConPTY closes or when the engine process ends.\
+    A host that another program holds, or that hangs, does not: it stays with its shell, and its program file stays in use, which blocks a later build or update.\
+    So the engine puts the host and the shell of each session in a job object that ends them when it closes.\
+    The job closes when the session is gone and when the engine process ends in any way, also in a crash or a failed test.\
+    10 seconds after the ConPTY closes, the engine also ends what is left in the job.\
+    That is longer than the time that Windows gives each console program to handle the close of its console (5 seconds by default).\
+    The close of the ConPTY can wait for the host, so it runs on its own thread.\
+    A program that the shell starts is not in the job, so it continues as after the close of a console window.\
+    The engine finds the host of each new ConPTY as the new `OpenConsole.exe` or `conhost.exe` child of its own process, and it opens one ConPTY at a time for this.\
+    Known limit: a host that the engine cannot find, or a session whose job the system refuses, has no job, and its host can stay as before.
 
 ### Engine stop with sessions
 

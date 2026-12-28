@@ -2,13 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Download, Laptop, X } from 'lucide-react'
 import { useState, useSyncExternalStore } from 'react'
 import { errorText } from '@/shared/lib'
-import {
-  checkRelease,
-  dismissedNotice,
-  dismissNotice,
-  openReleasePage,
-} from '../api/release'
-import { androidSettings } from '../api/settings-storage'
+import { usePorts } from '../model/ports'
+import { releaseQuery } from '../model/queries'
 import { versionNotice, type VersionNotice } from '../model/version-notice'
 import { IconAction, Row } from './controls'
 
@@ -29,17 +24,14 @@ function words(notice: Exclude<VersionNotice, { kind: 'current' }>) {
  * (docs/architecture/android.md, "Update notice").
  */
 export function UpdateNotice({ failure }: { failure?: unknown }) {
+  const ports = usePorts()
+  const { settings, app } = ports
   const automatic = useSyncExternalStore(
-    androidSettings.subscribe,
-    () => androidSettings.snapshot().autoCheckUpdates,
+    settings.subscribe,
+    () => settings.snapshot().autoCheckUpdates,
   )
-  const check = useQuery({
-    enabled: automatic,
-    queryKey: ['release'],
-    queryFn: checkRelease,
-    staleTime: Infinity,
-  })
-  const [dismissed, setDismissed] = useState(dismissedNotice)
+  const check = useQuery({ ...releaseQuery(ports), enabled: automatic })
+  const [dismissed, setDismissed] = useState(app.dismissedNotice)
   const notice = versionNotice({
     release: automatic ? check.data : undefined,
     failure: failure == null ? undefined : errorText(failure),
@@ -53,13 +45,13 @@ export function UpdateNotice({ failure }: { failure?: unknown }) {
             icon={notice.kind === 'pc-behind' ? Laptop : Download}
             {...words(notice)}
             // Android shows the release in the browser; a failure leaves the notice.
-            action={() => void openReleasePage(notice.tag).catch(() => {})}
+            action={() => void app.openReleasePage(notice.tag).catch(() => {})}
           />
           <IconAction
             label="Dismiss notice"
             icon={X}
             action={() => {
-              dismissNotice(notice.key)
+              app.dismissNotice(notice.key)
               setDismissed(notice.key)
             }}
           />

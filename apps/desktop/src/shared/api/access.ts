@@ -1,6 +1,7 @@
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { Channel } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import presets from '../../../../../crates/vvorkflow-protocol/pairing-presets.json'
+import { command } from './engine'
 import { onWindowEvent } from './window'
 
 const permission = z.enum([
@@ -106,32 +107,18 @@ export interface LocalSharing {
 
 export const localSharing: LocalSharing = {
   subscribe: (changed) => onWindowEvent('sharing-changed', () => changed()),
-  change: async (action) =>
-    sharingState.parse(await invoke('local_sharing', { action })),
-}
-
-/**
- * Reads what the local engine shares, only while it runs: a local engine
- * that does not run gives an error and does not start, so that a read of the
- * Workspaces view keeps its idle stop.
- */
-export async function readRunningSharing(): Promise<SharingState> {
-  return sharingState.parse(
-    await invoke('local_sharing', {
-      action: { action: 'readSharing' },
-      start: false,
-    }),
-  )
+  change: (action) => command('local_sharing', { action }, sharingState),
 }
 
 export const deviceAccess: DeviceAccess = {
   subscribe: (changed) => onWindowEvent('peers-changed', () => changed()),
-  change: async (action) =>
-    state.parse(await invoke('local_access', { action })),
+  change: (action) => command('local_access', { action }, state),
   pair: async (id, target, show) => {
     const channel = new Channel<unknown>()
     channel.onmessage = (value) => show(prompt.parse(value))
-    await invoke('pair_device', { id, target, channel })
+    await command('pair_device', { id, target, channel }, z.unknown())
   },
-  decide: (id, permissions) => invoke('pairing_decision', { id, permissions }),
+  decide: async (id, permissions) => {
+    await command('pairing_decision', { id, permissions }, z.null())
+  },
 }

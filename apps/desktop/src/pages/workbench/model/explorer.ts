@@ -1,3 +1,4 @@
+import { queryOptions } from '@tanstack/react-query'
 import type { FileLinkItem } from '@/shared/ui'
 import type {
   ExternalEntryApps,
@@ -7,8 +8,10 @@ import type {
 import type { Platform } from '@/shared/lib'
 import type { ChangeSource } from './changes'
 import { displayPath } from './display-path'
+import { engineKeys } from './query-keys'
 import type { SearchOptions, SearchResult } from './search'
 import { pathStatus, type GitStatus } from '@/shared/git'
+import { absoluteName, relativeParent } from '@/shared/lib'
 export { gitStatusNames, pathStatus, type GitStatus } from '@/shared/git'
 
 /** One worktree of a repository: in vvorkflow, one worktree is one project. */
@@ -44,18 +47,35 @@ export interface DirectoryItem {
  * the read, so that a change reads the folder again.
  */
 export function directoryQuery(
+  engine: string,
   source: Pick<ExplorerSource, 'id' | 'listDirectory'>,
   changes: ChangeSource | undefined,
   worktree: string,
   path: string,
 ) {
-  return {
-    queryKey: ['explorer', source.id, 'directory', worktree, path],
+  return queryOptions({
+    queryKey: engineKeys.directory(engine, source.id, worktree, path),
     queryFn: async () => {
       await changes?.watch(worktree)
       return source.listDirectory(worktree, path)
     },
-  }
+  })
+}
+
+/** The query of the git status of a worktree in the Explorer, after its watch. */
+export function statusQuery(
+  engine: string,
+  source: Pick<ExplorerSource, 'id' | 'readStatus'>,
+  changes: ChangeSource | undefined,
+  worktree: string,
+) {
+  return queryOptions({
+    queryKey: engineKeys.status(engine, source.id, worktree),
+    queryFn: async () => {
+      await changes?.watch(worktree)
+      return source.readStatus(worktree)
+    },
+  })
 }
 
 /**
@@ -191,9 +211,7 @@ export function placeOf(
 
 /** The folder of a place where a new entry goes: a folder or a worktree itself, or the folder of a file. */
 export function folderOf(place: RowPlace): string {
-  if (place.kind !== 'file') return place.path
-  const slash = place.path.lastIndexOf('/')
-  return slash < 0 ? '' : place.path.slice(0, slash)
+  return place.kind === 'file' ? relativeParent(place.path) : place.path
 }
 
 /** A path in a folder of a worktree. */
@@ -360,7 +378,7 @@ export function buildTree(
             id,
             kind: 'worktree',
             // A detached HEAD or a plain folder has no branch: show its folder.
-            label: worktree.branch ?? worktree.path.split(/[\\/]/).pop() ?? '',
+            label: worktree.branch ?? absoluteName(worktree.path),
             detail: displayPath(worktree.path),
             current: worktree.current,
             status: pathStatus(changes(worktree.path), '', true),

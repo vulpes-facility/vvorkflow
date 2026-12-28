@@ -1,6 +1,9 @@
+// The one way to run work that can wait off the main thread and the
+// workers of the async runtime.
+mod blocking;
 mod drafts;
 mod links;
-// The third-party notices, which About shows on the desktop and Android.
+// The third-party notices for desktop About and Android Settings.
 mod notices;
 // The copies of remote files, which the desktop and Android share.
 mod remote_copies;

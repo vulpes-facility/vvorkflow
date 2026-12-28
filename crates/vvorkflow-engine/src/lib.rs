@@ -5,6 +5,8 @@
 //! Each method takes a request of `vvorkflow-protocol` and returns its value
 //! or an [`EngineError`].
 
+mod browse;
+pub use browse::{Grant, MAX_FOLDERS};
 pub mod copy;
 mod entries;
 mod file_lists;
@@ -13,6 +15,7 @@ mod git;
 pub mod input_trace;
 mod locale;
 pub mod locate;
+pub mod names;
 pub mod paths;
 pub use paths::RealPath;
 pub mod process;
@@ -40,6 +43,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
+use vvorkflow_protocol::locks;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -92,7 +96,7 @@ pub fn projects_root(
     value: Option<OsString>,
     home: Option<PathBuf>,
 ) -> Result<PathBuf, EngineError> {
-    let refused = |message: String| error(ErrorCode::FailedPrecondition, message);
+    let refused = |message: String| EngineError::failed(message);
     let path = match value.filter(|value| !value.is_empty()) {
         Some(value) => {
             let path = PathBuf::from(&value);
@@ -157,21 +161,23 @@ struct Root {
 }
 
 fn is_private_folder(relative: &Path) -> bool {
-    matches!(relative.components().next(), Some(Component::Normal(name)) if name.eq_ignore_ascii_case(".vvorkflow"))
+    matches!(relative.components().next(), Some(Component::Normal(name)) if names::is_private(name))
 }
 
-/// Whether `path` is `base` or in it, with each name in any letter case.
+/// Whether `path` is `base` or in it, with each name compared by
+/// [`names::same`].
 fn starts_with_any_case(path: &Path, base: &Path) -> bool {
     strip_prefix_any_case(path, base).is_some()
 }
 
-/// The part of `path` after `base`, with each name in any letter case.
+/// The part of `path` after `base`, with each name compared by
+/// [`names::same`].
 fn strip_prefix_any_case<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
     let mut parts = path.components();
     let matches = base.components().all(|part| {
         parts
             .next()
-            .is_some_and(|other| other.as_os_str().eq_ignore_ascii_case(part.as_os_str()))
+            .is_some_and(|other| names::same(other.as_os_str(), part.as_os_str()))
     });
     matches.then_some(parts.as_path())
 }
@@ -183,32 +189,67 @@ impl Root {
             .is_some_and(|private| starts_with_any_case(path, private))
     }
 
+    /// Whether the text of `path` is in the private folder or in a nested
+    /// worktree, with each name compared by [`names::same`]. A check of an
+    /// entry also compares the entries of the file system
+    /// ([`Root::refuse_protected`]).
     fn in_nested_tree(&self, path: &Path) -> bool {
-        self.private_path(path) || self.nested.iter().any(|tree| path.starts_with(tree))
+        self.private_path(path)
+            || self
+                .nested
+                .iter()
+                .any(|tree| starts_with_any_case(path, tree))
     }
 
-    fn check_private(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
-        if let Some(private) = &self.private
-            && !path.as_os_str().is_empty()
-        {
-            files::refuse_internal(&self.dir, path, shown, &private.to_string_lossy())?;
+    /// The folders that no request of this root reaches: the private folder
+    /// first, when this root holds it, and then each nested worktree.
+    fn protected(&self) -> Vec<&Path> {
+        self.private
+            .iter()
+            .chain(&self.nested)
+            .map(PathBuf::as_path)
+            .collect()
+    }
+
+    /// The refusal of a path in the protected folder `index` of
+    /// [`Root::protected`].
+    fn refusal(&self, index: usize, shown: &str) -> EngineError {
+        match &self.private {
+            Some(private) if index == 0 => EngineError::denied(format!(
+                "{shown} is in the protected folder {}.",
+                private.to_string_lossy()
+            )),
+            _ => nested_refusal(),
         }
-        Ok(())
     }
 
+    /// Refuses a path whose text is in a protected folder
+    /// ([`Root::in_nested_tree`]).
     fn refuse_nested(&self, path: &Path) -> Result<(), EngineError> {
         if self.in_nested_tree(path) {
-            return Err(error(
-                ErrorCode::PermissionDenied,
-                "Open this entry in its own worktree.".into(),
-            ));
+            return Err(nested_refusal());
         }
         Ok(())
+    }
+
+    /// Refuses a path in the private folder or in a nested worktree: by its
+    /// text, and by the entries of the file system on its path after the
+    /// links in the root ([`files::protected_folder`]), so another letter
+    /// case, a name that the system reads as the same name, and a link or a
+    /// junction into such a folder are refused too.
+    fn refuse_protected(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
+        self.refuse_nested(path)?;
+        if path.as_os_str().is_empty() {
+            return Ok(());
+        }
+        match files::protected_folder(&self.dir, path, shown, &self.protected())? {
+            Some(index) => Err(self.refusal(index, shown)),
+            None => Ok(()),
+        }
     }
 
     fn check_entry(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
-        self.refuse_nested(path)?;
-        self.check_private(path, shown)?;
+        self.refuse_protected(path, shown)?;
         files::refuse_git(&self.dir, path, shown)
     }
 
@@ -251,28 +292,31 @@ impl Root {
     }
 
     /// Refuses a copy, a move or a delete of an entry that is in another
-    /// worktree or in the private folder of the engine, or that holds one.
-    fn protect_worktrees(&self, path: &Path) -> Result<(), EngineError> {
-        let private = self.private.as_ref().is_some_and(|private| {
-            starts_with_any_case(path, private) || starts_with_any_case(private, path)
+    /// worktree or in the private folder of the engine, or that holds one:
+    /// by the text of the paths, and by the entry itself, which is compared
+    /// with each folder on the way to a protected folder
+    /// ([`files::holds_protected`]), so a folder in another letter case or
+    /// under another name of the system is refused too. The caller also
+    /// checks the entry with [`Root::check_entry`] or
+    /// [`Root::check_entry_itself`].
+    fn protect_worktrees(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
+        let protected = self.protected();
+        let by_text = protected.iter().position(|folder| {
+            starts_with_any_case(path, folder) || starts_with_any_case(folder, path)
         });
-        if private {
-            return Err(error(
-                ErrorCode::PermissionDenied,
-                "This entry contains or belongs to the private folder of the engine.".into(),
-            ));
+        let index = match by_text {
+            Some(index) => Some(index),
+            None => files::holds_protected(&self.dir, path, shown, &protected)?,
+        };
+        match index {
+            Some(0) if self.private.is_some() => Err(EngineError::denied(
+                "This entry contains or belongs to the private folder of the engine.",
+            )),
+            Some(_) => Err(EngineError::denied(
+                "This entry contains or belongs to another worktree.",
+            )),
+            None => Ok(()),
         }
-        if self
-            .nested
-            .iter()
-            .any(|tree| tree.starts_with(path) || path.starts_with(tree))
-        {
-            return Err(error(
-                ErrorCode::PermissionDenied,
-                "This entry contains or belongs to another worktree.".into(),
-            ));
-        }
-        Ok(())
     }
 
     /// Refuses, for a remote request, an entry whose folder is not on a
@@ -280,7 +324,7 @@ impl Root {
     /// the request makes, moves or reads. A folder that is not there makes
     /// nothing, and the request then gives its own answer.
     fn check_folder_volume(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
-        if !sharing::remote_request() {
+        if !sharing::remote_request(shown)? {
             return Ok(());
         }
         let folder = match path.parent() {
@@ -313,6 +357,12 @@ pub struct Engine {
     changes: RwLock<()>,
     /// What remote clients reach (`sharing.rs`).
     sharing: sharing::Sharing,
+    /// The worktrees whose commit runs: a commit runs outside the lock of the
+    /// changes, and each other change of Git in its worktree waits for it
+    /// (`source_control.rs`).
+    commits: source_control::Commits,
+    /// The journals of the states of the workspaces (`workspaces.rs`).
+    journals: vvorkflow_protocol::journal::Journals,
 }
 
 /// The projects root, opened as a handle when the engine starts.
@@ -335,11 +385,12 @@ impl Engine {
     /// Refuses a path that is not an absolute path to a folder that the engine
     /// can open.
     pub fn new(projects_root: &Path) -> Result<Engine, EngineError> {
+        let _reach = crate::sharing::local();
         if !projects_root.is_absolute() {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                format!("{} is not an absolute path.", projects_root.display()),
-            ));
+            return Err(EngineError::invalid(format!(
+                "{} is not an absolute path.",
+                projects_root.display()
+            )));
         }
         let canonical = resolved(projects_root, &projects_root.to_string_lossy())?;
         Ok(Engine {
@@ -354,6 +405,8 @@ impl Engine {
             file_lists: file_lists::FileLists::new(file_lists::IDLE),
             changes: RwLock::default(),
             sharing: sharing::Sharing::default(),
+            commits: source_control::Commits::default(),
+            journals: vvorkflow_protocol::journal::Journals::new(workspaces::MAX_STATE),
         })
         .inspect(Engine::refresh_sharing)
     }
@@ -363,13 +416,24 @@ impl Engine {
     /// access"): a folder to open, after its symbolic links, and an open
     /// worktree, with the path that the request uses. Leaves each request
     /// that reaches no folder.
+    ///
+    /// It checks a remote request, so it does not make this thread local: a
+    /// check of the volumes in it refuses when the engine process did not
+    /// admit the request first ([`Engine::admitted`]).
     pub fn refuse_outside_projects(&self, request: &Request) -> Result<(), EngineError> {
+        self.refuse_outside_reach(request, browse::no_terminal())
+    }
+
+    /// [`Engine::refuse_outside_projects`] for a device with `grant`, which
+    /// decides the reach of the folder picker (`browse.rs`).
+    fn refuse_outside_reach(
+        &self,
+        request: &Request,
+        grant: &dyn Grant,
+    ) -> Result<(), EngineError> {
         let worktree = match request {
             Request::ResolveEntry(_) | Request::ResolveLoose(_) => {
-                return Err(error(
-                    ErrorCode::PermissionDenied,
-                    "Only the local app can ask for a system path.".to_owned(),
-                ));
+                return Err(EngineError::denied("Only the local app can ask for a system path."));
             }
             // A tab of a file outside the worktrees is only of the local app
             // (`docs/architecture/files.md`, "Files outside the worktrees").
@@ -378,10 +442,7 @@ impl Engine {
             | Request::ReadLoose(_)
             | Request::WriteLoose(_)
             | Request::CreateLoose(_) => {
-                return Err(error(
-                    ErrorCode::PermissionDenied,
-                    "Only the local app can open a file outside the open folders.".to_owned(),
-                ));
+                return Err(EngineError::denied("Only the local app can open a file outside the open folders."));
             }
             Request::OpenFolder(open) => {
                 return self
@@ -394,6 +455,9 @@ impl Engine {
                     self.remote_project(&root.path, worktree)?;
                 }
                 return Ok(());
+            }
+            Request::ReadDisplay(_) | Request::PublishDisplay(_) | Request::InvalidateDisplay(_) => {
+                return Err(EngineError::denied("Local display only."));
             }
             Request::ListDirectory(ListDirectory { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
@@ -427,6 +491,12 @@ impl Engine {
                 worktree: Some(worktree),
                 ..
             }) => worktree,
+            // A folder of the folder picker has the reach of the browse of
+            // the device, and the open of a device that may run terminals
+            // can share it (`browse.rs`).
+            Request::OpenWorkspace(open) if open.picked_folder_version.is_some() => {
+                return self.picked_folder(open, Some(grant)).map(drop);
+            }
             Request::OpenWorkspace(open) => return self.check_remote_workspace(&open.path),
             Request::SaveWorkspaceState(save) => return self.check_remote_workspace(&save.key),
             Request::ForgetWorkspace(forget) => return self.check_remote_workspace(&forget.key),
@@ -453,7 +523,10 @@ impl Engine {
                 }
                 return Ok(());
             }
+            // A browse checks its own reach, which the grant of the device
+            // decides (`browse.rs`).
             Request::Hello(_)
+            | Request::BrowseFolder(_)
             | Request::ListProjects(_)
             | Request::CreateProject(_)
             | Request::CreateSession(CreateSession { worktree: None, .. })
@@ -471,9 +544,11 @@ impl Engine {
             | Request::ClearSession(_)
             | Request::ResizeSession(_)
             | Request::KillSession(_)
+            | Request::ResumeWorkspace(_)
             | Request::ListRecentWorkspaces(_)
             | Request::ReadLaunchPolicy(_)
             | Request::SetLaunchPolicy(_)
+            | Request::SetAgentCommands(_)
             | Request::ReadAgentCatalog(_)
             // The connection checked the worktree when the search started.
             | Request::SearchMore(_)
@@ -491,10 +566,7 @@ impl Engine {
             Request::WatchIde(watch) => {
                 return match &watch.workspace {
                     Some(key) => self.check_remote_workspace(key),
-                    None => Err(error(
-                        ErrorCode::PermissionDenied,
-                        "A remote client names the workspace that it watches.".to_owned(),
-                    )),
+                    None => Err(EngineError::denied("A remote client names the workspace that it watches.")),
                 };
             }
         };
@@ -581,13 +653,11 @@ impl Engine {
     }
 
     /// The refusal of a path that does not resolve: the error of the system
-    /// when the part of it that exists is in the reach, and else the one
-    /// answer of a path that is not shared.
+    /// when the part of it that exists leads into the reach, and else the
+    /// one answer of a path that is not shared, also for a link that leads
+    /// nowhere ([`RealPath::resolve_nearest`]).
     fn missing(&self, path: &Path, failed: std::io::Error, name: &str) -> EngineError {
-        let shared = path
-            .parent()
-            .and_then(RealPath::resolve_nearest)
-            .is_some_and(|real| self.reaches(&real));
+        let shared = RealPath::resolve_nearest(path).is_some_and(|real| self.reaches(&real));
         if shared {
             io_error(failed, name)
         } else {
@@ -619,15 +689,29 @@ impl Engine {
 
     /// Does a request of a remote client under `admission` (`sharing.rs`): a
     /// commit after a contraction fails, and so does the answer of a request
-    /// that a contraction came during.
+    /// that a contraction came during. The folder picker has the reach of a
+    /// device with no terminal ([`Engine::handle_granted`]).
     pub fn handle_admitted(
         &self,
         request: Request,
         peer: &[u8; 32],
         admission: sharing::Admission,
     ) -> Result<Response, EngineError> {
+        self.handle_granted(request, peer, admission, browse::no_terminal())
+    }
+
+    /// [`Engine::handle_admitted`] for a device with `grant`, which the
+    /// engine process gives: it decides what the folder picker reaches and
+    /// whether the open of a picked folder shares it (`browse.rs`).
+    pub fn handle_granted(
+        &self,
+        request: Request,
+        peer: &[u8; 32],
+        admission: sharing::Admission,
+        grant: &dyn Grant,
+    ) -> Result<Response, EngineError> {
         self.admitted(admission, || {
-            let response = self.handle_remote_admitted(request, peer);
+            let response = self.handle_remote_admitted(request, peer, grant);
             self.check_admission()?;
             response
         })
@@ -637,10 +721,17 @@ impl Engine {
         &self,
         request: Request,
         peer: &[u8; 32],
+        grant: &dyn Grant,
     ) -> Result<Response, EngineError> {
-        self.refuse_outside_projects(&request)?;
+        self.refuse_outside_reach(&request, grant)?;
         match request {
             Request::OpenFolder(open) => self.open_remote_folder(open).map(Response::Repository),
+            Request::BrowseFolder(browse) => self
+                .browse_folder(&browse, Some(grant))
+                .map(Response::FolderListing),
+            Request::OpenWorkspace(open) if open.picked_folder_version.is_some() => self
+                .open_picked_folder(open, Some(peer), Some(grant))
+                .map(Response::Workspace),
             Request::ListRecentWorkspaces(list) => {
                 let mut recent = self.list_recent_workspaces(list);
                 recent.retain(|entry| {
@@ -679,11 +770,15 @@ impl Engine {
     /// `shutdown` and the requests of a connection to a session
     /// (`failedPrecondition`), which the engine process does itself.
     pub fn handle(&self, request: Request) -> Result<Response, EngineError> {
+        let _reach = crate::sharing::local();
         Ok(match request {
             Request::Hello(hello) => Response::Welcome(self.hello(hello)?),
             Request::ListProjects(list) => Response::Projects(self.list_projects(list)?),
             Request::CreateProject(create) => Response::Project(self.create_project(create)?),
             Request::OpenFolder(open) => Response::Repository(self.open_folder(open)?),
+            Request::BrowseFolder(browse) => {
+                Response::FolderListing(self.browse_folder(&browse, None)?)
+            }
             Request::ListDirectory(list) => Response::Entries(self.list_directory(list)?),
             Request::ResolveEntry(entry) => Response::Entry(self.resolve_entry(entry)?),
             Request::GitState(tree) => Response::Git(self.git_state(&tree.worktree)?),
@@ -738,6 +833,10 @@ impl Engine {
             // The engine process checks the terminals of the earlier engines
             // and the workbenches first.
             Request::Shutdown(_)
+            | Request::ResumeWorkspace(_)
+            | Request::ReadDisplay(_)
+            | Request::PublishDisplay(_)
+            | Request::InvalidateDisplay(_)
             | Request::ForgetWorkspace(_)
             | Request::WatchWorktree(_)
             | Request::UnwatchWorktree(_)
@@ -753,6 +852,7 @@ impl Engine {
             | Request::ResizeSession(_)
             | Request::ReadLaunchPolicy(_)
             | Request::SetLaunchPolicy(_)
+            | Request::SetAgentCommands(_)
             | Request::ReadAgentCatalog(_)
             | Request::WatchIde(_)
             | Request::SearchFiles(_)
@@ -768,10 +868,7 @@ impl Engine {
             | Request::WriteLoose(_)
             | Request::CreateLoose(_)
             | Request::ReadCopyRange(_) => {
-                return Err(error(
-                    ErrorCode::FailedPrecondition,
-                    "Only the engine process does this request.".to_owned(),
-                ));
+                return Err(EngineError::failed("Only the engine process does this request."));
             }
         })
     }
@@ -786,29 +883,24 @@ impl Engine {
     /// shell for the user (`failedPrecondition`), and each refusal of
     /// [`Sessions::create`].
     pub fn create_session(&self, request: CreateSession) -> Result<SessionInfo, EngineError> {
+        let _reach = crate::sharing::local();
         let folder = match &request.worktree {
             Some(worktree) => {
                 let root = self.root(worktree)?;
                 if !same_folder(&root.dir, root.path.as_path()) {
-                    return Err(error(
-                        ErrorCode::PermissionDenied,
-                        format!(
-                            "{} is no longer the open folder.",
-                            root.path.for_external().display()
-                        ),
-                    ));
+                    return Err(EngineError::denied(format!(
+                        "{} is no longer the open folder.",
+                        root.path.for_external().display()
+                    )));
                 }
                 root.path.as_path().to_path_buf()
             }
             None => {
                 if !same_folder(&self.projects.dir, &self.projects.path) {
-                    return Err(error(
-                        ErrorCode::PermissionDenied,
-                        format!(
-                            "{} is no longer the projects root.",
-                            paths::external(&self.projects.path).display()
-                        ),
-                    ));
+                    return Err(EngineError::denied(format!(
+                        "{} is no longer the projects root.",
+                        paths::external(&self.projects.path).display()
+                    )));
                 }
                 self.projects.path.clone()
             }
@@ -816,16 +908,12 @@ impl Engine {
         let mut found = profiles::profiles().into_iter();
         let profile = match &request.profile {
             None => found.find(|profile| profile.default).ok_or_else(|| {
-                error(
-                    ErrorCode::FailedPrecondition,
-                    "The computer names no shell for the user: pick a terminal profile.".to_owned(),
+                EngineError::failed(
+                    "The computer names no shell for the user: pick a terminal profile.",
                 )
             })?,
             Some(name) => found.find(|profile| &profile.name == name).ok_or_else(|| {
-                error(
-                    ErrorCode::InvalidArgument,
-                    format!("The engine has no terminal profile named {name}."),
-                )
+                EngineError::invalid(format!("The engine has no terminal profile named {name}."))
             })?,
         };
         let info = self.sessions.create(
@@ -841,11 +929,13 @@ impl Engine {
     /// Lists the terminal profiles of this computer, read now, with the
     /// default profile first when the operating system names one.
     pub fn list_profiles(&self, _request: ListProfiles) -> Vec<TerminalProfile> {
+        let _reach = crate::sharing::local();
         profiles::profiles()
     }
 
     /// Lists the terminal sessions, in the order of their start.
     pub fn list_sessions(&self, _request: ListSessions) -> Vec<SessionInfo> {
+        let _reach = crate::sharing::local();
         self.sessions.list().into_iter().map(session_info).collect()
     }
 
@@ -853,6 +943,7 @@ impl Engine {
     ///
     /// Refuses a session that does not exist (`notFound`).
     pub fn kill_session(&self, request: SessionRef) -> Result<(), EngineError> {
+        let _reach = crate::sharing::local();
         self.sessions.get(&request.session)?.kill();
         Ok(())
     }
@@ -860,16 +951,20 @@ impl Engine {
     /// Checks the protocol version of a client.
     ///
     /// Returns the version and the projects root. Refuses a client of another
-    /// protocol version (`failedPrecondition`).
+    /// protocol version (`failedPrecondition`) with both versions and the side
+    /// that is behind.
     pub fn hello(&self, request: Hello) -> Result<Welcome, EngineError> {
+        let _reach = crate::sharing::local();
         if request.protocol != PROTOCOL_VERSION {
-            return Err(error(
-                ErrorCode::FailedPrecondition,
-                format!(
-                    "The protocols differ: client {}, engine {PROTOCOL_VERSION}. Update the older one.",
-                    request.protocol
-                ),
-            ));
+            let older = if request.protocol < PROTOCOL_VERSION {
+                "client"
+            } else {
+                "engine"
+            };
+            return Err(EngineError::failed(format!(
+                "The protocols differ: client {}, engine {PROTOCOL_VERSION}. Update the {older}.",
+                request.protocol
+            )));
         }
         Ok(Welcome {
             engine_version: None,
@@ -887,6 +982,7 @@ impl Engine {
     /// UTF-8, and the symbolic links that lead out of the root. Fails when the engine cannot read the
     /// root (`notFound` or `failedPrecondition`).
     pub fn list_projects(&self, _request: ListProjects) -> Result<Vec<Project>, EngineError> {
+        let _reach = crate::sharing::local();
         let root = &self.projects;
         let entries = root
             .dir
@@ -921,19 +1017,17 @@ impl Engine {
     /// path of the root no longer leads to the folder that the engine opened,
     /// or when the engine cannot write in the root (`failedPrecondition`).
     pub fn create_project(&self, request: CreateProject) -> Result<Project, EngineError> {
+        let _reach = crate::sharing::local();
         let name = project_name(&request.name)?;
         let root = &self.projects;
         // The answer gives the path of the project, which `folder.open`
         // takes: it is the new folder only while the path of the root leads
         // to the handle.
         if !same_folder(&root.dir, root.path.as_path()) {
-            return Err(error(
-                ErrorCode::FailedPrecondition,
-                format!(
-                    "{} is no longer the projects root.",
-                    paths::external(&root.path).display()
-                ),
-            ));
+            return Err(EngineError::failed(format!(
+                "{} is no longer the projects root.",
+                paths::external(&root.path).display()
+            )));
         }
         // A remote request that a contraction came after makes nothing.
         let _changes = self.changes()?;
@@ -942,16 +1036,14 @@ impl Engine {
         match root.dir.create_dir(name) {
             Ok(()) => {}
             Err(made) if made.kind() == std::io::ErrorKind::AlreadyExists => {
-                return Err(error(
-                    ErrorCode::FailedPrecondition,
-                    format!("{name} is in the projects root already."),
-                ));
+                return Err(EngineError::failed(format!(
+                    "{name} is in the projects root already."
+                )));
             }
             Err(made) => {
-                return Err(error(
-                    ErrorCode::FailedPrecondition,
-                    format!("The engine cannot make {name} in the projects root: {made}."),
-                ));
+                return Err(EngineError::failed(format!(
+                    "The engine cannot make {name} in the projects root: {made}."
+                )));
             }
         }
         Ok(Project {
@@ -969,10 +1061,14 @@ impl Engine {
     /// Refuses a relative path (`invalidArgument`) and a path that is not a
     /// folder (`notFound`).
     pub fn open_folder(&self, request: OpenFolder) -> Result<Repository, EngineError> {
+        let _reach = crate::sharing::local();
         self.open_scoped_folder(request, false)
     }
 
     /// A remote connection must never see a linked path outside the projects root.
+    /// Run it under the admission of the request ([`Engine::admitted`]): it
+    /// does not make this thread local, and the check of the volume of the
+    /// folder refuses on a thread with no reach.
     pub fn open_remote_folder(&self, request: OpenFolder) -> Result<Repository, EngineError> {
         self.open_scoped_folder(request, true)
     }
@@ -985,10 +1081,10 @@ impl Engine {
         let path = absolute(&request.path)?;
         let folder = resolved(&path, &request.path)?;
         if !folder.as_path().is_dir() {
-            return Err(error(
-                ErrorCode::NotFound,
-                format!("{} is not a folder.", paths::shown(&request.path)),
-            ));
+            return Err(EngineError::not_found(format!(
+                "{} is not a folder.",
+                paths::shown(&request.path)
+            )));
         }
         files::refuse_git_name(folder.as_path(), &request.path)?;
         if remote {
@@ -1058,9 +1154,8 @@ impl Engine {
                             && (git::toplevel(path.as_path()).as_ref() != Some(&path)
                                 || git::common_dir(&git_dir, path.as_path())? != common)
                         {
-                            return Err(error(
-                                ErrorCode::PermissionDenied,
-                                "The worktree no longer belongs to this repository.".into(),
+                            return Err(EngineError::denied(
+                                "The worktree no longer belongs to this repository.",
                             ));
                         }
                         Ok(Root {
@@ -1118,7 +1213,7 @@ impl Engine {
                 (repository, vec![root])
             }
         };
-        let mut known = self.roots.lock().expect("the roots lock is never poisoned");
+        let mut known = locks::lock(&self.roots);
         for root in roots {
             known.insert(root.path.clone(), Arc::new(root));
         }
@@ -1137,6 +1232,7 @@ impl Engine {
         &self,
         request: ListDirectory,
     ) -> Result<Vec<DirectoryEntry>, EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let relative = plain_relative(&request.path)?;
         let folder = {
@@ -1158,7 +1254,7 @@ impl Engine {
             // A name that is not UTF-8 has no exact text in the protocol.
             .filter_map(|entry| entry.file_name().into_string().ok())
             .filter(|name| {
-                !files::is_git_name(name.as_ref()) && !root.in_nested_tree(&relative.join(name))
+                !names::is_git(name.as_ref()) && !root.in_nested_tree(&relative.join(name))
             })
             .map(|name| {
                 // A link to a folder in the root opens as a folder, also when
@@ -1188,6 +1284,7 @@ impl Engine {
     /// Checks an entry through the handle of an open worktree. The desktop
     /// gets a system path, never a command to run.
     pub fn resolve_entry(&self, request: ResolveEntry) -> Result<ResolvedEntry, EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let _changes = self.changes()?;
         let shown = &request.path;
@@ -1209,28 +1306,22 @@ impl Engine {
             } else if meta.is_dir() {
                 EntryKind::Folder
             } else {
-                return Err(error(
-                    ErrorCode::InvalidArgument,
-                    format!("{shown} is not a file or folder."),
-                ));
+                return Err(EngineError::invalid(format!(
+                    "{shown} is not a file or folder."
+                )));
             };
             (root.path.as_path().join(relative), kind)
         };
         if !same_folder(&root.dir, root.path.as_path()) {
-            return Err(error(
-                ErrorCode::PermissionDenied,
-                format!(
-                    "{} is no longer the open folder.",
-                    root.path.for_external().display()
-                ),
-            ));
+            return Err(EngineError::denied(format!(
+                "{} is no longer the open folder.",
+                root.path.for_external().display()
+            )));
         }
-        let path = path.into_os_string().into_string().map_err(|_| {
-            error(
-                ErrorCode::InvalidArgument,
-                "The path is not UTF-8.".to_owned(),
-            )
-        })?;
+        let path = path
+            .into_os_string()
+            .into_string()
+            .map_err(|_| EngineError::invalid("The path is not UTF-8."))?;
         Ok(ResolvedEntry { path, kind })
     }
 
@@ -1244,6 +1335,7 @@ impl Engine {
     /// (`permissionDenied`), and fails when git fails, for example when the
     /// git directory is gone (`failedPrecondition`).
     pub fn read_status(&self, request: ReadStatus) -> Result<Vec<ChangedPath>, EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let Some(git_dir) = &root.git_dir else {
             return Ok(Vec::new());
@@ -1251,13 +1343,10 @@ impl Engine {
         // Git takes a path, not the handle: check that the path is still the
         // opened folder just before git runs.
         if !same_folder(&root.dir, root.path.as_path()) {
-            return Err(error(
-                ErrorCode::PermissionDenied,
-                format!(
-                    "{} is no longer the open folder.",
-                    root.path.for_external().display()
-                ),
-            ));
+            return Err(EngineError::denied(format!(
+                "{} is no longer the open folder.",
+                root.path.for_external().display()
+            )));
         }
         let mut changed = git::status(git_dir, root.path.as_path())?;
         changed.retain(|change| root.shows_git_path(&change.path));
@@ -1275,10 +1364,10 @@ impl Engine {
         request: &vvorkflow_protocol::SearchFiles,
         stop: &AtomicBool,
     ) -> Result<vvorkflow_protocol::FileMatches, EngineError> {
+        let _reach = crate::sharing::local();
         if request.query.chars().count() > 1_000 {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                "The text of Quick Open has at most 1,000 characters.".to_owned(),
+            return Err(EngineError::invalid(
+                "The text of Quick Open has at most 1,000 characters.",
             ));
         }
         let needle = quick_open::needle(&request.query);
@@ -1291,9 +1380,8 @@ impl Engine {
             lists.push(self.best_files(worktree, &needle, stop)?);
         }
         if stop.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(error(
-                ErrorCode::FailedPrecondition,
-                "A newer text of Quick Open replaced this one.".to_owned(),
+            return Err(EngineError::failed(
+                "A newer text of Quick Open replaced this one.",
             ));
         }
         Ok(vvorkflow_protocol::FileMatches {
@@ -1384,13 +1472,10 @@ impl Engine {
         // Git takes a path, not the handle: check that the path is still the
         // opened folder just before git runs.
         if !same_folder(&root.dir, root.path.as_path()) {
-            return Err(error(
-                ErrorCode::PermissionDenied,
-                format!(
-                    "{} is no longer the open folder.",
-                    root.path.for_external().display()
-                ),
-            ));
+            return Err(EngineError::denied(format!(
+                "{} is no longer the open folder.",
+                root.path.for_external().display()
+            )));
         }
         // The watch leaves out the ignored files, so only a list without
         // them stays current with it.
@@ -1424,6 +1509,7 @@ impl Engine {
         stop: &AtomicBool,
         mut found: impl FnMut(Vec<SearchMatch>),
     ) -> Result<bool, EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let matcher = search::matcher(request)?;
         // The times of its parts, only for the performance baseline.
@@ -1477,22 +1563,20 @@ impl Engine {
         &self,
         edit: vvorkflow_protocol::ReplaceMatches,
     ) -> Result<SearchResult, EngineError> {
+        let _reach = crate::sharing::local();
         let worktree = &edit.search.worktree;
         if !search::Filter::new(&edit.search)?.accepts(&edit.path) {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                "The file is outside the search.".into(),
-            ));
+            return Err(EngineError::invalid("The file is outside the search."));
         }
         let original = self.read_file(ReadFile {
             worktree: worktree.clone(),
             path: edit.path.clone(),
         })?;
         if original.version != edit.expected {
-            return Err(error(
-                ErrorCode::Conflict,
-                format!("{} changed since the search.", edit.path),
-            ));
+            return Err(EngineError::conflict(format!(
+                "{} changed since the search.",
+                edit.path
+            )));
         }
         let text = search::replace(&edit, &original.text)?;
         let mut matches = Vec::new();
@@ -1527,6 +1611,7 @@ impl Engine {
     /// that is not UTF-8 or that has a NUL byte (`notText`); and a file of
     /// more than 4 MiB (`tooLarge`), which it does not read past the limit.
     pub fn read_file(&self, request: ReadFile) -> Result<FileText, EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let shown = &request.path;
         let path = files::file_path(shown)?;
@@ -1553,6 +1638,7 @@ impl Engine {
     /// with more than one name (`permissionDenied`); and each path that
     /// [`Engine::read_file`] refuses. A refused write changes nothing.
     pub fn write_file(&self, request: WriteFile) -> Result<FileVersion, EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let shown = &request.path;
         let path = files::file_path(shown)?;
@@ -1569,10 +1655,9 @@ impl Engine {
             Some(expected) => {
                 let mut file = match files::open_file(&root.dir, path, shown, true) {
                     Err(gone) if gone.code == ErrorCode::NotFound => {
-                        return Err(error(
-                            ErrorCode::Conflict,
-                            format!("{shown} is gone since the app read it."),
-                        ));
+                        return Err(EngineError::conflict(format!(
+                            "{shown} is gone since the app read it."
+                        )));
                     }
                     opened => opened?,
                 };
@@ -1594,6 +1679,7 @@ impl Engine {
     /// (`permissionDenied`); and has the other limits and errors of
     /// [`Engine::read_file`].
     pub fn show_file(&self, request: ShowFile) -> Result<FileText, EngineError> {
+        let _reach = crate::sharing::local();
         self.git_text(&request.worktree, &request.path, "HEAD")
     }
 
@@ -1606,22 +1692,16 @@ impl Engine {
         let root = self.root(worktree)?;
         root.check_git_path(shown)?;
         let Some(git_dir) = &root.git_dir else {
-            return Err(error(
-                ErrorCode::NotFound,
-                format!(
-                    "{} is not in a git repository.",
-                    root.path.for_external().display()
-                ),
-            ));
+            return Err(EngineError::not_found(format!(
+                "{} is not in a git repository.",
+                root.path.for_external().display()
+            )));
         };
         if !same_folder(&root.dir, root.path.as_path()) {
-            return Err(error(
-                ErrorCode::PermissionDenied,
-                format!(
-                    "{} is no longer the open folder.",
-                    root.path.for_external().display()
-                ),
-            ));
+            return Err(EngineError::denied(format!(
+                "{} is no longer the open folder.",
+                root.path.for_external().display()
+            )));
         }
         let bytes = git::show(git_dir, root.path.as_path(), revision, shown, TEXT_LIMIT)?;
         let version = files::version(&bytes);
@@ -1640,6 +1720,7 @@ impl Engine {
     /// request, before or after the read (`conflict`); and each path that
     /// [`Engine::read_file`] refuses.
     pub fn read_range(&self, request: ReadRange) -> Result<FileRange, EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let shown = &request.path;
         let path = files::file_path(shown)?;
@@ -1668,6 +1749,7 @@ impl Engine {
     /// Refuses a name that is there (`conflict`), a folder that is not there
     /// for it (`notFound`), and each path that [`Engine::read_file`] refuses.
     pub fn create_directory(&self, request: CreateDirectory) -> Result<(), EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let shown = &request.path;
         let path = files::file_path(shown)?;
@@ -1680,6 +1762,7 @@ impl Engine {
 
     /// Copy a file or folder inside one worktree, without replacing a destination.
     pub fn copy_entry(&self, request: RenameEntry) -> Result<(), EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let from = files::file_path(&request.from)?;
         let to = files::file_path(&request.to)?;
@@ -1688,7 +1771,7 @@ impl Engine {
         let _changes = self.changes()?;
         for (path, shown) in [(from, &request.from), (to, &request.to)] {
             root.check_folder_volume(path, shown)?;
-            root.protect_worktrees(path)?;
+            root.protect_worktrees(path, shown)?;
             root.check_entry(path, shown)?;
         }
         entries::copy(&root.dir, root.path.as_path(), from, to)
@@ -1703,6 +1786,7 @@ impl Engine {
     /// system (`failedPrecondition`), an entry that is not there
     /// (`notFound`), and each path that [`Engine::read_file`] refuses.
     pub fn rename_entry(&self, request: RenameEntry) -> Result<(), EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let from = files::file_path(&request.from)?;
         let to = files::file_path(&request.to)?;
@@ -1711,8 +1795,8 @@ impl Engine {
         let _changes = self.changes()?;
         root.check_folder_volume(from, &request.from)?;
         root.check_folder_volume(to, &request.to)?;
-        root.protect_worktrees(from)?;
-        root.protect_worktrees(to)?;
+        root.protect_worktrees(from, &request.from)?;
+        root.protect_worktrees(to, &request.to)?;
         root.check_entry_itself(from, &request.from)?;
         root.check_entry_itself(to, &request.to)?;
         entries::rename(
@@ -1732,6 +1816,7 @@ impl Engine {
     /// (`permissionDenied`); and each path that [`Engine::read_file`]
     /// refuses.
     pub fn delete_entry(&self, request: DeleteEntry) -> Result<(), EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let shown = &request.path;
         let path = files::file_path(shown)?;
@@ -1739,7 +1824,7 @@ impl Engine {
         let _changes = self.changes()?;
         root.check_folder_volume(path, shown)?;
         root.check_entry_itself(path, shown)?;
-        root.protect_worktrees(path)?;
+        root.protect_worktrees(path, shown)?;
         entries::delete(&root.dir, root.path.as_path(), path, shown)
     }
 
@@ -1756,6 +1841,7 @@ impl Engine {
         client: watch::ClientId,
         wake: watch::Waker,
     ) -> Result<(), EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(worktree)?;
         let git = root.git_dir.as_ref().map(|git_dir| {
             let common =
@@ -1783,6 +1869,7 @@ impl Engine {
 
     /// Removes a client from the watch of a worktree. It is safe to repeat.
     pub fn unwatch_worktree(&self, worktree: &str, client: watch::ClientId) {
+        let _reach = crate::sharing::local();
         // The same name as the watch: the path of the root.
         let name = absolute(worktree).map_or_else(|_| worktree.to_owned(), |path| display(&path));
         self.watches.unwatch(&name, client);
@@ -1790,12 +1877,14 @@ impl Engine {
 
     /// Removes a client from each watch, as at the end of its connection.
     pub fn forget_watches(&self, client: watch::ClientId) {
+        let _reach = crate::sharing::local();
         self.watches.forget(client);
     }
 
     /// Takes the changes of the worktrees that wait for a client: at most one
     /// for each worktree.
     pub fn take_changes(&self, client: watch::ClientId) -> Vec<watch::Change> {
+        let _reach = crate::sharing::local();
         self.watches.take(client)
     }
 
@@ -1810,9 +1899,7 @@ impl Engine {
 
     /// The lock of the changes, with no check of the sharing.
     fn changes_unchecked(&self) -> std::sync::RwLockWriteGuard<'_, ()> {
-        self.changes
-            .write()
-            .expect("the changes lock is never poisoned")
+        locks::write(&self.changes)
     }
 
     /// The private folder of the engine relative to the root `path`, when
@@ -1827,9 +1914,7 @@ impl Engine {
     /// The lock of [`Engine::changes`] for the check and the open of a file
     /// that a search reads, which the readers of a search share.
     fn reads(&self) -> std::sync::RwLockReadGuard<'_, ()> {
-        self.changes
-            .read()
-            .expect("the changes lock is never poisoned")
+        locks::read(&self.changes)
     }
 
     /// The opened root with this path.
@@ -1838,23 +1923,19 @@ impl Engine {
     /// of the repository of an open project. An agent of the workspace
     /// reaches only these (`docs/architecture/limits.md`, "Agent launches").
     pub fn workspace_worktrees(&self, key: &str) -> Result<Vec<RealPath>, EngineError> {
+        let _reach = crate::sharing::local();
         let workspace = self.open_workspace(vvorkflow_protocol::OpenWorkspace {
             approve: None,
             watch: None,
             path: key.to_owned(),
+            picked_folder_version: None,
         })?;
         let projects: Vec<RealPath> = workspace
             .projects
             .iter()
             .filter_map(|project| RealPath::resolve(project).ok())
             .collect();
-        let roots: Vec<Arc<Root>> = self
-            .roots
-            .lock()
-            .expect("the roots lock is never poisoned")
-            .values()
-            .cloned()
-            .collect();
+        let roots: Vec<Arc<Root>> = locks::lock(&self.roots).values().cloned().collect();
         let common = |root: &Root| {
             let git_dir = root.git_dir.as_ref()?;
             git::common_dir(git_dir, root.path.as_path()).ok()
@@ -1880,14 +1961,11 @@ impl Engine {
     /// to the file system: a text in another form names no open folder.
     fn root(&self, path: &str) -> Result<Arc<Root>, EngineError> {
         absolute(path)?;
-        let roots = self.roots.lock().expect("the roots lock is never poisoned");
+        let roots = locks::lock(&self.roots);
         RealPath::issued(path)
             .and_then(|real| roots.get(&real).cloned())
             .ok_or_else(|| {
-                error(
-                    ErrorCode::PermissionDenied,
-                    format!("{} is not an open folder.", paths::shown(path)),
-                )
+                EngineError::denied(format!("{} is not an open folder.", paths::shown(path)))
             })
     }
 }
@@ -1916,6 +1994,8 @@ pub fn session_info(info: session::Info) -> SessionInfo {
                 launched_ms: origin.launched_ms,
             }),
         shell: Some(info.shell),
+        // Only the primary engine names the release of an earlier engine.
+        engine_version: None,
     }
 }
 
@@ -1938,11 +2018,17 @@ pub(crate) fn same_folder(dir: &Dir, path: &Path) -> bool {
     opened == now
 }
 
+/// The refusal of a path in a nested worktree, or by its text in the private
+/// folder of the engine.
+fn nested_refusal() -> EngineError {
+    EngineError::denied("Open this entry in its own worktree.")
+}
+
 fn not_shared(name: &str) -> EngineError {
-    error(
-        ErrorCode::PermissionDenied,
-        format!("{} is not shared with other devices.", paths::shown(name)),
-    )
+    EngineError::denied(format!(
+        "{} is not shared with other devices.",
+        paths::shown(name)
+    ))
 }
 
 fn absolute(path: &str) -> Result<PathBuf, EngineError> {
@@ -1950,10 +2036,10 @@ fn absolute(path: &str) -> Result<PathBuf, EngineError> {
     if path.is_absolute() {
         Ok(path)
     } else {
-        Err(error(
-            ErrorCode::InvalidArgument,
-            format!("{} is not an absolute path.", path.display()),
-        ))
+        Err(EngineError::invalid(format!(
+            "{} is not an absolute path.",
+            path.display()
+        )))
     }
 }
 
@@ -1966,10 +2052,9 @@ fn plain_relative(relative: &str) -> Result<&Path, EngineError> {
     {
         Ok(path)
     } else {
-        Err(error(
-            ErrorCode::InvalidArgument,
-            format!("{relative} is not a plain relative path."),
-        ))
+        Err(EngineError::invalid(format!(
+            "{relative} is not a plain relative path."
+        )))
     }
 }
 
@@ -1977,7 +2062,7 @@ fn plain_relative(relative: &str) -> Result<&Path, EngineError> {
 /// as a file name, so that a project has the same name on each machine. It
 /// does not start with a dot, because such a folder is not a project.
 fn project_name(name: &str) -> Result<&str, EngineError> {
-    let refused = |reason: &str| Err(error(ErrorCode::InvalidArgument, reason.to_owned()));
+    let refused = |reason: &str| Err(EngineError::invalid(reason.to_owned()));
     if name.is_empty() {
         return refused("A project needs a name.");
     }
@@ -1994,19 +2079,17 @@ fn project_name(name: &str) -> Result<&str, EngineError> {
         .chars()
         .find(|character| r#"/\<>:"|?*"#.contains(*character))
     {
-        return Err(error(
-            ErrorCode::InvalidArgument,
-            format!("A project name cannot contain the character {found}."),
-        ));
+        return Err(EngineError::invalid(format!(
+            "A project name cannot contain the character {found}."
+        )));
     }
     if name.chars().any(char::is_control) {
         return refused("A project name cannot contain a control character.");
     }
     if vvorkflow_protocol::windows_names::is_device_name(name) {
-        return Err(error(
-            ErrorCode::InvalidArgument,
-            format!("{name} is the name of a device on Windows."),
-        ));
+        return Err(EngineError::invalid(format!(
+            "{name} is the name of a device on Windows."
+        )));
     }
     Ok(name)
 }
@@ -2020,10 +2103,6 @@ fn display(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-pub(crate) fn error(code: ErrorCode, message: String) -> EngineError {
-    EngineError { code, message }
-}
-
 /// The real path of `path`, the form of the keys and comparisons of the
 /// engine ([`RealPath`]): `notFound` for a missing path, and
 /// `invalidArgument` for a path that is not UTF-8. The engine never puts a
@@ -2031,10 +2110,7 @@ pub(crate) fn error(code: ErrorCode, message: String) -> EngineError {
 pub(crate) fn resolved(path: &Path, name: &str) -> Result<RealPath, EngineError> {
     RealPath::resolve(path).map_err(|failed| {
         if failed.kind() == std::io::ErrorKind::InvalidData {
-            error(
-                ErrorCode::InvalidArgument,
-                format!("{} is not a valid UTF-8 path.", paths::shown(name)),
-            )
+            EngineError::invalid(format!("{} is not a valid UTF-8 path.", paths::shown(name)))
         } else {
             io_error(failed, name)
         }
@@ -2044,15 +2120,12 @@ pub(crate) fn resolved(path: &Path, name: &str) -> Result<RealPath, EngineError>
 pub(crate) fn io_error(error: std::io::Error, path: &str) -> EngineError {
     let path = paths::shown(path);
     match error.kind() {
-        std::io::ErrorKind::NotFound => {
-            self::error(ErrorCode::NotFound, format!("{path} does not exist."))
-        }
+        std::io::ErrorKind::NotFound => EngineError::not_found(format!("{path} does not exist.")),
         // The handle refuses a path that leads out of its folder with this kind.
-        std::io::ErrorKind::PermissionDenied => self::error(
-            ErrorCode::PermissionDenied,
-            format!("The engine cannot read {path} from the open folder."),
-        ),
-        _ => self::error(ErrorCode::FailedPrecondition, format!("{path}: {error}")),
+        std::io::ErrorKind::PermissionDenied => EngineError::denied(format!(
+            "The engine cannot read {path} from the open folder."
+        )),
+        _ => EngineError::failed(format!("{path}: {error}")),
     }
 }
 

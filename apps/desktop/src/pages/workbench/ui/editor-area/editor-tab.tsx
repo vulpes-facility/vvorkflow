@@ -10,6 +10,7 @@ import {
   GitCompare,
   Globe,
   Info,
+  Mail,
   Pin,
   PinOff,
   Settings,
@@ -26,7 +27,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { FileTypeIcon } from '@/shared/file-icon'
-import { cn } from '@/shared/lib'
+import { absoluteName, cn } from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -72,6 +73,7 @@ export interface EditorTabParams {
     | 'review'
     | 'preview'
     | 'settings'
+    | 'pager'
     | 'browser'
     | 'untitled'
   /** The name of an untitled tab, as `Untitled-1`. */
@@ -143,7 +145,7 @@ const fileKinds = new Set<EditorTabParams['kind']>([
  */
 function titleParts(title: string, params: EditorTabParams): [string, string] {
   const name = fileKinds.has(params.kind)
-    ? params.path?.split(/[/\\]/).at(-1)
+    ? params.path && absoluteName(params.path)
     : undefined
   return name && title.startsWith(name)
     ? [name, title.slice(name.length)]
@@ -380,7 +382,7 @@ export function EditorTab({
             )}
             {params.kind === 'file' && (
               <FileTypeIcon
-                name={params.path?.split(/[/\\]/).at(-1) ?? ''}
+                name={params.path ? absoluteName(params.path) : ''}
                 strokeWidth={1.75}
                 className="size-icon-sm"
               />
@@ -401,6 +403,13 @@ export function EditorTab({
             )}
             {params.kind === 'browser' && (
               <Globe
+                aria-hidden
+                strokeWidth={1.75}
+                className="size-icon-sm shrink-0 text-subtle-foreground"
+              />
+            )}
+            {params.kind === 'pager' && (
+              <Mail
                 aria-hidden
                 strokeWidth={1.75}
                 className="size-icon-sm shrink-0 text-subtle-foreground"

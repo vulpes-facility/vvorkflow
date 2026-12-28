@@ -3,7 +3,7 @@
 
 use super::{Workbenches, closed};
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
-use vvorkflow_protocol::{EngineError, ErrorCode};
+use vvorkflow_protocol::EngineError;
 use vvorkflow_server::EngineRouter;
 
 /// The page can ignore a drop while it asks about a copy. Keep the sources
@@ -23,10 +23,9 @@ pub struct Selection {
 
 fn require_paths(allowed: &HashSet<String>, paths: &[String]) -> Result<(), EngineError> {
     if paths.is_empty() || !paths.iter().all(|path| allowed.contains(path)) {
-        return Err(EngineError {
-            code: ErrorCode::PermissionDenied,
-            message: "Drop the files or folders into this window first.".to_owned(),
-        });
+        return Err(EngineError::denied(
+            "Drop the files or folders into this window first.",
+        ));
     }
     Ok(())
 }
@@ -43,10 +42,9 @@ impl Workbenches {
         let view = views.get_mut(label).ok_or_else(closed)?;
         let router = view.engine.clone()?;
         if !router.is_local() {
-            return Err(EngineError {
-                code: ErrorCode::PermissionDenied,
-                message: "Local files cannot be dropped into a remote engine.".to_owned(),
-            });
+            return Err(EngineError::denied(
+                "Local files cannot be dropped into a remote engine.",
+            ));
         }
         check(&mut view.dropped, router)
     }
@@ -84,10 +82,7 @@ impl Workbenches {
         self.local_drop(label, |drop, router| {
             require_paths(&drop.inspected, sources)?;
             if Arc::get_mut(&mut drop.inspected).is_none() {
-                return Err(EngineError {
-                    code: ErrorCode::FailedPrecondition,
-                    message: "The app is already reading this drop.".to_owned(),
-                });
+                return Err(EngineError::failed("The app is already reading this drop."));
             }
             Ok(Selection {
                 router,

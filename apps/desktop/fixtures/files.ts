@@ -29,6 +29,8 @@ export const fileRepositories: SampleRepository[] = repositories.map(
 
 /** The text of a sample file, from its name. */
 function sampleText(path: string): string {
+  if (path === 'page.HTML')
+    return '<!doctype html>\n<title>Page</title>\n<h1>Page</h1>\n'
   if (path.endsWith('.md')) return markdownFile.text
   if (path.endsWith('.json'))
     return '{\n  "name": "@vvorkflow/desktop",\n  "private": true\n}\n'

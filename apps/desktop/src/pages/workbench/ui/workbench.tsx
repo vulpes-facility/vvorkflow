@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   useCallback,
   useEffect,
@@ -7,111 +7,113 @@ import {
   useSyncExternalStore,
 } from 'react'
 import {
-  aboutApp,
-  thirdPartyNotices,
-  agentHome,
-  gitSource,
-  listAgents,
-  isTauri,
-  openExternalEntry,
-  externalEntryApps,
-  openLink,
-  remoteFileClass,
+  enginesQuery,
+  listEngines,
   setWindowTitle,
   type WindowControls,
 } from '@/shared/api'
-import type { Platform } from '@/shared/lib'
-import { appSettings } from '../api/app-settings'
-import { appUpdates } from '../api/app-updates'
-import { browserPages } from '../api/browser-pages'
-import { engineConnections } from '../api/engine-connections'
+import { engineId, errorText, type Platform } from '@/shared/lib'
 import { projectQuery, useEngineExplorer } from '../api/engine-explorer'
-import { engineFiles, engineLooseFiles } from '../api/engine-files'
-import { chooseSavePath } from '../api/save-dialog'
-import { fileDrops } from '../api/file-drops'
 import { useEngineProjects } from '../api/engine-projects'
-import {
-  engineLaunches,
-  engineMail,
-  engineUsage,
-  ideWatch,
-  recovery,
-  worktreeWatch,
-} from '../api/engine-stream'
+import { recovery } from '../api/engine-stream'
+import { nativePorts } from '../api/ports'
 import { terminalWorktree } from '../model/terminal-owner'
 import { WorkspaceJournal } from '../model/workspace-journal'
 import { useEngineTerminals, useSessionList } from '../api/engine-terminals'
 import { useEngineWorkspace } from '../api/engine-workspace'
 import { useEngineWorkspaces } from '../api/engine-workspaces'
+import { choiceId } from '../model/workspace-list'
 import { displayPath } from '../model/display-path'
 import { useExternalTerminals } from '../api/external-terminals'
-import { systemMenuBar } from '../api/menu-bar'
 import { useSettingsLayers } from '../api/settings-layers'
 import type { WorkspaceView } from '../model/workspace-tabs'
+import type {
+  AgentPort,
+  AppPort,
+  ConnectionPort,
+  EnginePort,
+  FilePort,
+  SettingsPort,
+  TerminalPort,
+  WorkspacePort,
+} from './ports'
 import type { WindowContext } from './title-bar/title-bar'
 import { WorkbenchPage } from './workbench-page'
 
 interface WorkbenchProps {
+  baseProblem?: string
   platform: Platform
   /** The native window, or none in a browser. */
   windowControls?: WindowControls
 }
 
 /** The workbench page on the engine and the app core. */
-export function Workbench({ platform, windowControls }: WorkbenchProps) {
+export function Workbench({
+  platform,
+  windowControls,
+  baseProblem,
+}: WorkbenchProps) {
   const [journal] = useState(() => new WorkspaceJournal())
+  // The app core and the system, which a browser does not have.
+  const [native] = useState(() => nativePorts(platform))
+  // The active engine of the window, which supplies its workspace.
+  const engine = engineId(
+    useQuery({ ...enginesQuery(listEngines), enabled: native !== undefined })
+      .data?.current,
+  )
   const list = useSessionList()
   const reconnecting = useSyncExternalStore(
     recovery.subscribe,
     recovery.reconnecting,
   )
+  const refusal = useSyncExternalStore(recovery.subscribe, recovery.refusal)
+  const connectionRefused = useMemo(
+    () =>
+      refusal === undefined
+        ? undefined
+        : { message: errorText(refusal), retry: recovery.retry },
+    [refusal],
+  )
   const workspaces = useEngineWorkspace(journal, list.refresh)
   const workspaceList = useEngineWorkspaces(
-    workspaces.openPath,
+    workspaces.openFolderPath,
     list.sessions,
     workspaces.runSwitch,
+    workspaces.workspace?.file ? undefined : workspaces.workspace?.key,
   )
-  // The Welcome tab shows the recent workspaces of this window's engine.
-  const recent = workspaceList?.groups.find((group) => group.current)
   const recentWorkspaces = useMemo(
     () =>
-      (recent?.entries ?? []).map((entry) => ({
-        id: entry.key,
-        name: entry.name,
-        detail: displayPath(entry.path),
-        file: entry.file,
-        path: entry.path,
-      })),
-    [recent],
-  )
-  const { openPath: openWorkspacePath } = workspaces
-  const openRecent = useCallback(
-    (workspace: { id: string }) =>
-      openWorkspacePath(
-        recentWorkspaces.find(({ id }) => id === workspace.id)?.path ??
-          workspace.id,
-      ),
-    [recentWorkspaces, openWorkspacePath],
+      workspaceList?.groups.flatMap((group) =>
+        group.entries.map((entry) => ({
+          id: choiceId(group, entry),
+          name: entry.name,
+          detail: displayPath(entry.path),
+          file: entry.file,
+        })),
+      ) ?? [],
+    [workspaceList],
   )
   const current = workspaces.workspace
   // The window gets the actions of agents in the workspace that it shows.
   const key = current?.key
-  useEffect(() => {
-    if (isTauri()) ideWatch.watch(key)
-  }, [key])
+  useEffect(() => native?.watchAgents(key), [native, key])
   const { repositories, errors, explorer } = useEngineExplorer(
+    engine,
     current?.projects ?? [],
   )
-  const projectErrors = workspaces.openError
-    ? [workspaces.openError, ...errors]
-    : errors
+  const { openError } = workspaces
+  const projectErrors = useMemo(
+    () => (openError ? [openError, ...errors] : errors),
+    [openError, errors],
+  )
   const {
     projects,
     engineError,
     engineVersion,
+    engineRelease,
     engineProtocol,
     createProject,
-  } = useEngineProjects()
+  } = useEngineProjects(engine)
   const { openPath, saveState, continues } = workspaces
   const workspace: WorkspaceView | undefined = useMemo(
     () =>
@@ -124,6 +126,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     [current, continues, saveState],
   )
   const { layers, profilesFor } = useSettingsLayers(
+    engine,
     current,
     repositories,
     workspaces.writeSettings,
@@ -143,7 +146,10 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       const opened = await Promise.all(
         projectsOfWorkspace.map((project) =>
           queryClient
-            .fetchQuery({ ...projectQuery(project), staleTime: Infinity })
+            .fetchQuery({
+              ...projectQuery(engine, project),
+              staleTime: Infinity,
+            })
             .catch(() => undefined),
         ),
       )
@@ -151,7 +157,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       if (!worktree) throw new Error('No project of this workspace is open.')
       return worktree
     },
-    [projectsOfWorkspace, queryClient],
+    [projectsOfWorkspace, queryClient, engine],
   )
   const {
     terminals,
@@ -165,6 +171,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     killTerminal,
     problem,
   } = useEngineTerminals(
+    engine,
     terminalFolder,
     terminalWorkspace,
     profilesFor,
@@ -188,84 +195,134 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     [name, branch],
   )
 
-  return (
-    <WorkbenchPage
-      platform={platform}
-      context={context}
-      journal={journal}
-      reconnecting={reconnecting}
-      syncProblem={workspaces.syncProblem}
-      switching={workspaces.switching}
-      terminalProblem={problem}
-      windowControls={windowControls}
-      projects={projects}
-      engineError={engineError}
-      engineVersion={engineVersion}
-      engineProtocol={engineProtocol}
-      about={isTauri() ? aboutApp : undefined}
-      notices={isTauri() ? thirdPartyNotices : undefined}
-      onOpenProject={(project) => openPath(project.id)}
-      onCreateProject={
+  const app = useMemo(
+    (): AppPort => ({ platform, windowControls, context, ...native?.app }),
+    [platform, windowControls, context, native],
+  )
+  const connection = useMemo(
+    (): ConnectionPort => ({
+      reconnecting,
+      refused: connectionRefused,
+      baseProblem,
+      switching: workspaces.switching,
+      syncProblem: workspaces.syncProblem,
+      terminalProblem: problem,
+    }),
+    [
+      reconnecting,
+      connectionRefused,
+      baseProblem,
+      workspaces.switching,
+      workspaces.syncProblem,
+      problem,
+    ],
+  )
+  const engines = useMemo(
+    (): EnginePort => ({
+      ...native?.engines,
+      error: engineError,
+      version: engineVersion,
+      release: engineRelease,
+      protocol: engineProtocol,
+    }),
+    [native, engineError, engineVersion, engineRelease, engineProtocol],
+  )
+  const { removeProject, openWorkspace, addProject, addFolder, openFolder } =
+    workspaces
+  const workspacePort = useMemo(
+    (): WorkspacePort => ({
+      journal,
+      projects,
+      current: workspace,
+      recent: recentWorkspaces,
+      list: workspaceList,
+      errors: projectErrors,
+      openWorkspace,
+      addProject,
+      addFolder,
+      openPath: native && openPath,
+      removeProject:
+        removeProject &&
+        ((repository, detached) =>
+          repository.project
+            ? removeProject(repository.project, detached)
+            : undefined),
+      openProject: (project) => openPath(project.id),
+      createProject:
         createProject &&
         (async (name, signal) => {
           const project = await createProject(name)
           if (!signal.aborted) openPath(project.path)
-        })
-      }
-      repositories={repositories}
-      projectErrors={projectErrors}
-      workspace={workspace}
-      recentWorkspaces={recentWorkspaces}
-      onOpenRecentWorkspace={workspaceList && openRecent}
-      workspaceList={workspaceList}
-      onOpenWorkspace={workspaces.openWorkspace}
-      onAddProject={workspaces.addProject}
-      onAddFolder={workspaces.addFolder}
-      onOpenPath={isTauri() ? openPath : undefined}
-      fileDrops={isTauri() ? fileDrops : undefined}
-      onRemoveProject={
-        workspaces.removeProject &&
-        ((repository, detached) =>
-          repository.project
-            ? workspaces.removeProject?.(repository.project, detached)
-            : undefined)
-      }
-      git={isTauri() ? gitSource : undefined}
-      explorer={explorer}
-      files={isTauri() ? engineFiles : undefined}
-      looseFiles={isTauri() ? engineLooseFiles : undefined}
-      chooseSavePath={isTauri() ? chooseSavePath : undefined}
-      changes={isTauri() ? worktreeWatch : undefined}
-      agentActions={isTauri() ? ideWatch : undefined}
-      engines={isTauri() ? engineConnections : undefined}
-      mail={isTauri() ? engineMail : undefined}
-      listAgents={isTauri() ? listAgents : undefined}
-      agentUsage={isTauri() ? engineUsage : undefined}
-      agentLaunches={isTauri() ? engineLaunches : undefined}
-      agentHome={isTauri() ? agentHome : undefined}
-      settings={isTauri() ? appSettings : undefined}
-      settingsLayers={layers}
-      browser={isTauri() ? browserPages : undefined}
-      updates={isTauri() ? appUpdates : undefined}
-      menuBar={isTauri() && platform === 'macos' ? systemMenuBar : undefined}
-      onOpenLink={
-        isTauri() ? (url) => void openLink(url).catch(() => {}) : undefined
-      }
-      onOpenFolder={workspaces.openFolder}
-      terminals={terminals}
-      requestedTerminal={requestedTerminal}
-      otherTerminals={otherTerminals}
-      onShowTerminal={showTerminal}
-      terminalProfiles={profiles}
-      defaultTerminalProfile={defaultProfile}
-      onNewTerminal={workspaces.starting ? undefined : newTerminal}
-      onNewTerminalWith={workspaces.starting ? undefined : newTerminalWith}
-      externalTerminals={externalTerminals.apps}
-      onOpenExternalTerminal={externalTerminals.open}
-      externalEntryApps={isTauri() ? externalEntryApps : undefined}
-      onOpenExternalEntry={isTauri() ? openExternalEntry : undefined}
-      onRemoteFileClass={isTauri() ? remoteFileClass : undefined}
-      onKillTerminal={killTerminal}
+        }),
+      openFolder,
+    }),
+    [
+      journal,
+      projects,
+      workspace,
+      recentWorkspaces,
+      workspaceList,
+      projectErrors,
+      openWorkspace,
+      addProject,
+      addFolder,
+      openFolder,
+      removeProject,
+      native,
+      openPath,
+      createProject,
+    ],
+  )
+  const files = useMemo(
+    (): FilePort => ({ ...native?.files, explorer, repositories }),
+    [native, explorer, repositories],
+  )
+  const { starting } = workspaces
+  const terminalPort = useMemo(
+    (): TerminalPort => ({
+      sessions: terminals,
+      requested: requestedTerminal,
+      others: otherTerminals,
+      show: showTerminal,
+      profiles,
+      defaultProfile,
+      open: starting ? undefined : newTerminal,
+      openWith: starting ? undefined : newTerminalWith,
+      externalApps: externalTerminals.apps,
+      openExternal: externalTerminals.open,
+      kill: killTerminal,
+    }),
+    [
+      terminals,
+      requestedTerminal,
+      otherTerminals,
+      showTerminal,
+      profiles,
+      defaultProfile,
+      starting,
+      newTerminal,
+      newTerminalWith,
+      externalTerminals.apps,
+      externalTerminals.open,
+      killTerminal,
+    ],
+  )
+  const agents = useMemo((): AgentPort => ({ ...native?.agents }), [native])
+  const settings = useMemo(
+    (): SettingsPort => ({ ...native?.settings, layers }),
+    [native, layers],
+  )
+
+  return (
+    <WorkbenchPage
+      app={app}
+      connection={connection}
+      engines={engines}
+      workspaces={workspacePort}
+      files={files}
+      terminals={terminalPort}
+      agents={agents}
+      settings={settings}
     />
   )
 }

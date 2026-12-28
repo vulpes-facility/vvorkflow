@@ -32,7 +32,8 @@ The WebView cannot supply a URL.
 
 Open **Settings** from the top bar of the list of PCs or of **Workspaces**.\
 The screen below stays open, hidden and inactive, with its PC connection, watches and drafts.\
-Back or Escape closes Settings and returns focus to the button that opened it.\
+The single Back handler closes the top layer first.\
+Back or Escape closes the licenses sheet before Settings and returns focus to the button that opened each layer.\
 The screen uses the [window insets](#window-insets) of the activity.
 
 1. **Color theme** starts at **System**, which follows the phone.\
@@ -56,6 +57,15 @@ The screen uses the [window insets](#window-insets) of the activity.
 6. **Reset settings** asks for confirmation before it clears these three keys.\
    It MUST keep paired PCs, device keys, certificates, unsaved drafts and dismissed notices.\
    Settings on the phone MUST NOT write PC settings, change permissions or send requests to a PC.
+7. The last row shows `vvorkflow <version>` with the version from the package information of the app core.\
+   The row keeps its height while the version loads, so it MUST NOT move other content.\
+   It fits a width of 320 CSS pixels.\
+   If the text is too wide for one line, the button moves below the version.
+8. **Third-party licenses** opens the [third-party notices](../conventions/release.md#third-party-notices) of the APK as a sheet of the full height of the window.\
+   The app core reads them from the web bundle in the APK, with no network.\
+   The notices are read-only text in a scroll area.\
+   A build without notices, such as a development build, shows a note in their place.\
+   **Close** returns focus to **Third-party licenses**.
 
 ## Update notice
 
@@ -79,21 +89,6 @@ The screen of the PCs shows one update notice or none.
 5. The notice has a row below the list of PCs, and below the pairing form.\
    The row keeps its height when it has no notice, so a notice MUST NOT move other content.
 
-## Version and licenses
-
-The screen of the PCs ends with one static row below the [update notice](#update-notice).
-
-1. The row shows `vvorkflow <version>`, with the version of the app from the package information of the app core.
-2. **Third-party licenses** opens the [third-party notices](../conventions/release.md#third-party-notices) of the APK as a sheet of the full height of the window.\
-   The app core reads them from the web bundle in the APK, with no network.\
-   The notices are read-only text in a scroll area.\
-   A build without notices, such as a development build, shows a note in their place.
-3. Back or **Close** closes the sheet.\
-   The screen has one handler of Back, which closes the top layer first: the sheet, and with the next Back the pairing, the pairing form or the question before **Forget PC** under it.
-4. The row keeps its height while the version comes, so it MUST NOT move other content.\
-   It fits a width of 320 CSS pixels inside the [window insets](#window-insets).\
-   If the text is too wide for one line, the button moves below the version.
-
 ## PC preview
 
 The macOS [preview build](../../README.md#android-preview) uses a separate Tauri identifier.\
@@ -107,7 +102,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 1. The Tauri app loads a mobile React entry in Android System WebView.\
    The native client uses the same protocol and certificate checks as the desktop app.\
    The phone and the PC MUST use the same protocol version.\
-   A PC of another version refuses `hello` with `failedPrecondition` and a message that names both versions, such as `The protocols differ: client 17, engine 18. Update the older one.` ([Protocol](protocol.md#protocol), rule 3).\
+   A PC of another version refuses `hello` with `failedPrecondition` and a message that names both versions, such as `The protocols differ: client 17, engine 18. Update the client.`, and the app core keeps both versions and names the side to update ([Protocol](protocol.md#protocol), rule 3).\
    It MUST NOT start a local engine, listen for peers or expose Pager messages, administration or local OS commands.
 2. Start [pairing](peers.md#desktop-access-and-pairing) on the PC.\
    The phone sends port zero to identify a client with no return route.\
@@ -138,6 +133,11 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   A workspace can have multiple projects and worktrees.\
   Use paths from the PC and the protocol's relative paths for entries.\
   Each row, top bar and option shows a path of a PC on Windows in its plain form, without `\\?\` ([Engineering](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 6).
+- On selection, the workspace port sends one [workspace resume](protocol.md#workspace-resume) request with the selected path.\
+  The app core MUST reject a last-workspace target, approval, picker identity, worktree root or linked-worktree approvals from the phone.\
+  It restores the local backup by PC and returned workspace key.\
+  Keep project order, list unavailable projects and open only deferred projects separately.\
+  A new connection invalidates an unfinished open.
 - Watch an open worktree before reading its contents.\
   File changes invalidate the relevant queries.\
   A clean editor takes the new text and line endings.\
@@ -187,7 +187,9 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   The editor draws all the removed lines of a chunk when a part of the chunk is in sight, so the phone also shows at most 2,000 removed lines.\
   A larger diff shows a message with its size, and stays on the PC.
 - The app core sends the PC only the requests of these views (`pc_requests.rs`), such as `search.files`, `search.text`, `search.more`, `search.cancel`, `git.status` and `git.show`.\
-  It refuses `search.replace` and each request that changes git.
+  It refuses `search.replace` and each request that changes git.\
+  The phone has no folder picker, so it also refuses `folder.browse` and a `workspace.open` with `approve` or `pickedFolderVersion`: a phone never shares a folder of the PC.\
+  This list only keeps the views simple; the PC checks the grant of the device for each request ([Engine connections](peers.md#how-the-engine-checks-permissions)).
 - **Save** saves the text that the keyboard has delivered: the press on it takes the focus from the editor, which ends an open IME composition before the click.
 - Keep unsaved text and its base version in a [local backup](workspaces.md#workspace-backups) for the PC and workspace.\
   Start a backup 400 ms after the first edit and request a flush when the app goes into the background.\
@@ -278,6 +280,10 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
 ## Terminals and recovery
 
 - Show the sessions of the current workspace only.\
+  Track session ends from before the open request and show the remaining sessions when **Terminal** opens.\
+  Read the list again on entry for sessions that started on the PC.\
+  A denied list on a read-only phone MUST NOT show an error or offer **Retry**.\
+  A temporary failure of the list MUST keep Files available.\
   Start new sessions in the selected worktree on the PC.\
   When the workspace no longer has the selected worktree, a new session starts in its first worktree.\
   Prefer an available shell from the project, then from the workspace, then the default PC shell.\
@@ -285,6 +291,9 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   A PC session that ends MUST disappear from the list without polling.\
   Reuse the desktop terminal renderer, ordered input, screen snapshots and acknowledgments.\
   The top bar of a terminal shows the title that its program sets, as a terminal tab of the desktop does ([Terminals](terminals.md)).
+- The phone and the PC share [one session size](terminals.md#sessions).\
+  Typing on the phone fits the session to the phone.\
+  When the user returns to the PC window or uses its terminal again, the session fits the PC.
 - The soft keyboard of a phone sends text and IME compositions with the key code 229, not the keys of a hardware keyboard.\
   So the terminal takes no keyboard mode of Windows Terminal, neither the win32 input records nor the Kitty keyboard protocol, also for a session of a PC on Windows ([Keys on Windows](terminals.md#keys-on-windows)).\
   The page gives the terminal its keyboard mode, and the terminal does not read the system from the folder of the session.
@@ -320,7 +329,9 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   After `connection.closed`, the one recovery of the web UI probes the PC with `hello` ([Protocol](protocol.md#protocol), rule 14).\
   While the PC cannot be reached, the page shows only **Reconnecting…**, and keeps the draft.\
   When a probe reaches the PC, the page attaches the terminal again, restores the file watches and the workspace, takes the permissions of the answer, and reads the lists and the files again, with no action of the user.\
-  A probe that the PC refuses, for example after it revoked the trust of the device, shows its failure with **Retry**, which opens the connection again.\
+  A probe that the PC refuses, for example after it revoked the trust of the device or after an update of one side to another protocol, shows its failure with **Retry**, which opens the connection again.\
+  A refused connection ends the probes until **Retry**, and the page restores nothing.\
+  When the user leaves the PC after such a refusal, the screen of the PCs shows it, with the [update notice](#update-notice) of a PC of another protocol.\
   **Reconnecting…** and that failure show over the page, above the bar of the workspace and the soft keyboard, so they never move the page or change the size of a terminal.\
   The terminal keeps the soft keyboard open and discards offline input, including an unfinished composition.\
   On a new attachment, the terminal MUST NOT request the same grid size again if the restored screen already fits.\
@@ -331,7 +342,8 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
 CI runs the Android job in the full suite and for each change that reaches the Android app ([CI selection](../conventions/git.md#ci-selection)).\
 The job runs clippy on the app core for ARM64 Android and builds the debug APK for ARM64 devices.\
 It then builds a debug APK for x86_64, starts an emulator of Android 17 (API 37.2) with KVM on the Linux runner, and runs `apps/desktop/e2e-app/android.test.ts` there with a disposable loopback PC engine.\
-The check opens [Settings](#settings) from both screens, restarts the app and resets its preferences with a draft and a terminal on that connection.\
+The check opens the licenses in [Settings](#settings) from both screens and checks the focus after each Back.\
+It restarts the app and resets its preferences with a draft and a terminal on that connection.\
 The emulator uses the image for automated tests (`aosp_atd`), because SurfaceFlinger of the images with the Google APIs restarts again and again in emulator 37.3 on the runner.\
 With `VVORKFLOW_ANDROID_RELEASE_CHECK=1`, the check also calls `check_release` and requires a tag or none, which tests the HTTPS path of the app core on Android.\
 CI does not set the variable, so its result does not depend on GitHub.\

@@ -1,9 +1,16 @@
 import type { MenuItem } from '@/shared/api'
-import { displayPath } from '@/shared/lib'
-import { parentFolder } from './os-drop'
+import { absoluteParent, displayPath } from '@/shared/lib'
 import type { WorkspaceEntry, WorkspaceGroup } from './workspace-list'
 
 const limit = 10
+
+/** A workspace of Open Recent, with the id of its menu item. */
+export interface RecentChoice {
+  id: string
+  name: string
+  group: WorkspaceGroup
+  entry: WorkspaceEntry
+}
 
 /** Menu ids belong to this snapshot of the list. Only the window resolves them. */
 export function recentMenu(
@@ -30,12 +37,7 @@ export function recentMenu(
   }
 
   const items: MenuItem[] = []
-  const choices: {
-    id: string
-    name: string
-    group: WorkspaceGroup
-    entry: WorkspaceEntry
-  }[] = []
+  const choices: RecentChoice[] = []
   for (const [i, group] of available.entries()) {
     if (groups.length > 1) {
       if (items.length) items.push({ kind: 'separator' })
@@ -52,7 +54,7 @@ export function recentMenu(
         (other) => other !== entry && other.name === entry.name,
       )
       const name = duplicate
-        ? `${entry.name} — ${displayPath(parentFolder(entry.path))}`
+        ? `${entry.name} — ${displayPath(absoluteParent(entry.path))}`
         : entry.name
       choices.push({ id, name, group, entry })
       items.push({

@@ -3,9 +3,10 @@ import type { DockviewPanelApi } from 'dockview-react'
 import { FileX } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button, EmptyState } from '@/shared/ui'
-import type { TabFile } from '../../model/files'
+import { mediaQuery, type TabFile } from '../../model/files'
 import type { MediaKind } from '../../model/media'
 import { MediaViewer } from '../media-viewer/media-viewer'
+import { absoluteName, useActiveEngine } from '@/shared/lib'
 
 interface MediaFileProps {
   /** The file, which makes its URLs. */
@@ -25,11 +26,8 @@ interface MediaFileProps {
  * (`docs/architecture.md`, "Files", "Ranges", rule 3).
  */
 export function MediaFile({ file, path, kind, panel, mac }: MediaFileProps) {
-  const name = path.split(/[/\\]/).at(-1) ?? path
-  const url = useQuery({
-    queryKey: ['media', ...file.key],
-    queryFn: () => file.mediaUrl(),
-  })
+  const name = absoluteName(path)
+  const url = useQuery(mediaQuery(useActiveEngine(), file))
   const { refetch } = url
   const [active, setActive] = useState(panel.isVisible)
   useEffect(() => {

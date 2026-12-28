@@ -11,6 +11,7 @@ import {
   shortcutOf,
   startsChord,
   systemKeys,
+  typeAheadKey,
 } from '../src/pages/workbench/model/shortcuts.ts'
 import { terminalKeyTarget } from '../src/pages/workbench/model/terminal-keys.ts'
 
@@ -58,6 +59,25 @@ function pressed(key: string, platform: (typeof platforms)[number]) {
   if (second === undefined) return start
   return `${start} ${chord(press(second, platform), platform, true)}`
 }
+
+describe('type-ahead in a list', () => {
+  it('uses text from AltGr, Windows Ctrl+Alt and macOS Option', () => {
+    expect(typeAheadKey(press('ctrl+alt+ł', 'linux', true), 'linux')).toBe('ł')
+    expect(typeAheadKey(press('ctrl+alt+@', 'windows'), 'windows')).toBe('@')
+    expect(typeAheadKey(press('alt+ø', 'macos'), 'macos')).toBe('ø')
+  })
+
+  it('leaves shortcuts and composition alone', () => {
+    expect(typeAheadKey(press('mod+o', 'macos'), 'macos')).toBeUndefined()
+    expect(typeAheadKey(press('ctrl+alt+o', 'linux'), 'linux')).toBeUndefined()
+    expect(typeAheadKey(press('alt+o', 'windows'), 'windows')).toBeUndefined()
+    const key = press('ctrl+alt+ż', 'windows', true)
+    expect(
+      typeAheadKey({ ...key, isComposing: true }, 'windows'),
+    ).toBeUndefined()
+    expect(typeAheadKey({ ...key, keyCode: 229 }, 'windows')).toBeUndefined()
+  })
+})
 
 describe('the table of the keys', () => {
   it('gives no key to two commands, or to a command and the system, on any platform', () => {

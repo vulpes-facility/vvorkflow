@@ -5,15 +5,17 @@ use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use vvorkflow_protocol::locks;
 
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use vvorkflow_protocol::{
-    EngineError, ListSessions, MAX_OPEN_REQUESTS, Request, Response, SessionInfo,
+    CLEAR_SESSION_PROTOCOL, EngineError, Event, ListSessions, MAX_OPEN_REQUESTS, Request, Response,
+    SessionDetached, SessionInfo,
 };
 
-use crate::client::{Flow, Reach};
+use crate::client::{Ended, Flow, Reach};
 use crate::{Endpoint, EngineClient, Token};
 
 pub(crate) const WORKBENCH: &str = "/workbench/v1";
@@ -57,6 +59,13 @@ impl EngineRouter {
         }
     }
 
+    /// Check just before spawning a local engine, after acquiring its turn.
+    #[must_use]
+    pub fn start_when(mut self, allowed: fn() -> bool) -> Self {
+        self.own = self.own.start_when(allowed);
+        self
+    }
+
     pub fn remote(address: String, token: Token) -> EngineRouter {
         Self {
             own: EngineClient::remote(address, token),
@@ -92,9 +101,11 @@ impl std::ops::Deref for EngineRouter {
     }
 }
 
+/// The earlier engines by their endpoints, and the owner of each of their
+/// sessions by the name of its endpoint.
 #[derive(Default)]
 struct Routes {
-    others: tokio::sync::Mutex<Vec<(String, EngineClient)>>,
+    others: tokio::sync::Mutex<Vec<(Endpoint, EngineClient)>>,
     owners: Mutex<HashMap<String, String>>,
 }
 
@@ -131,7 +142,7 @@ impl SessionRouter {
         let frames = Arc::new(Mutex::new(Vec::new()));
         let queue = frames.clone();
         flow.stream(Arc::new(move |bytes| {
-            queue.lock().unwrap().push(bytes);
+            locks::lock(&queue).push(bytes);
             wake.notify_one();
         }));
         Self {
@@ -145,7 +156,7 @@ impl SessionRouter {
     }
 
     pub(crate) fn take(&self, messages: &mut Vec<Message>) {
-        let frames = std::mem::take(&mut *self.frames.lock().unwrap());
+        let frames = std::mem::take(&mut *locks::lock(&self.frames));
         if frames.is_empty() {
             return;
         }
@@ -177,9 +188,23 @@ impl SessionRouter {
             return false;
         };
         let others = self.routes.others.lock().await;
-        let Some((_, client)) = others.iter().find(|(other, _)| *other == name) else {
+        let Some((_, client)) = others.iter().find(|(other, _)| other.name() == name) else {
             return false;
         };
+        // An engine of an earlier protocol does not know `session.clear`:
+        // the answer is fixed, and the web UI clears only its view.
+        if matches!(request, Request::ClearSession(_))
+            && client
+                .protocol()
+                .is_some_and(|protocol| protocol < CLEAR_SESSION_PROTOCOL)
+        {
+            let refusal = EngineError::failed(
+                "The engine of this terminal is of an earlier version, which cannot \
+                          clear it: only this view clears.",
+            );
+            crate::connection::reply(send, id, Err::<Value, _>(refusal)).await;
+            return true;
+        }
         let (queued, wait) = oneshot::channel();
         let barrier = matches!(request, Request::AttachSession(_)).then_some(wait);
         let value = client.request_before_frames(request.clone(), barrier).await;
@@ -190,79 +215,120 @@ impl SessionRouter {
 
     /// An id shared by two versions always names the primary's session.
     pub(crate) async fn list_sessions(&self, own: Vec<SessionInfo>) -> Vec<SessionInfo> {
+        self.collect_sessions(own).await.0
+    }
+
+    // The ordinary list can still show the engines that answered. Resume
+    // must distinguish a partial answer from an authoritative empty list.
+    async fn collect_sessions(&self, own: Vec<SessionInfo>) -> (Vec<SessionInfo>, bool) {
+        let mut complete = true;
         let mut sessions = Vec::new();
         let mut owners = HashMap::new();
         let mut others = self.routes.others.lock().await;
         let endpoint = &self.endpoint;
-        for found in endpoint.others().unwrap_or_default() {
+        let endpoints = endpoint.others().unwrap_or_else(|_| {
+            complete = false;
+            Vec::new()
+        });
+        for found in endpoints {
             let name = found.name().to_owned();
-            let known =
-                others.iter().any(|(other, _)| *other == name) || self.ignored().contains(&name);
+            let known = others.iter().any(|(other, _)| other.name() == name)
+                || self.ignored().contains(&name);
             if known {
                 continue;
             }
             let routes = Arc::downgrade(&self.routes);
+            let flow = Arc::downgrade(&self.flow);
             let source = name.clone();
-            let on_end = Arc::new(move |session| {
-                // Never wait for the router lock in the socket reader:
-                // it may be reading the answer that releases that lock.
-                if let Some(routes) = routes.upgrade() {
-                    let source = source.clone();
-                    tokio::spawn(async move { routes.ended(source, session).await });
+            let on_end = Arc::new(move |ended| {
+                let Some(routes) = routes.upgrade() else {
+                    return;
+                };
+                match ended {
+                    // Never wait for the router lock in the socket reader:
+                    // it may be reading the answer that releases that lock.
+                    Ended::Session(session) => {
+                        let source = source.clone();
+                        tokio::spawn(async move { routes.ended(source, session).await });
+                    }
+                    // Only the sessions of this engine lost their
+                    // attachments: the connection of the workbench stays.
+                    Ended::Connection => {
+                        let sessions = routes.owned_by(&source);
+                        if let Some(flow) = flow.upgrade()
+                            && !sessions.is_empty()
+                        {
+                            flow.event(&Event::SessionDetached(SessionDetached { sessions }));
+                        }
+                    }
                 }
             });
             let older = found.earlier_than(endpoint);
             if self.scope.profile.is_some() && !older {
                 continue;
             }
-            let client =
-                EngineClient::other(found, Arc::clone(&self.flow), on_end, self.scope.clone());
+            let client = EngineClient::other(
+                found.clone(),
+                Arc::clone(&self.flow),
+                on_end,
+                self.scope.clone(),
+            );
             match client.reach().await {
-                Reach::Ready if older => others.push((name, client)),
+                Reach::Ready if older => others.push((found, client)),
                 Reach::Ready => client.close_quietly().await,
                 Reach::NoProtocol => {
                     self.ignored().insert(name);
                 }
                 // A socket that no engine holds is left from an engine
                 // that stopped.
-                Reach::Absent | Reach::Failed => {}
+                Reach::Absent => {}
+                Reach::Failed => complete = false,
             }
         }
 
-        let mut kept = Vec::new();
+        // A deadline can cancel this future at any await. Keep existing
+        // connections and ownership intact until a pass finishes.
+        let mut remove = HashSet::new();
         let mut seen: HashSet<_> = own.iter().map(|item| item.id.clone()).collect();
-        for (name, client) in others.drain(..) {
+        for (found, client) in others.iter() {
             match client.request(watch_sessions()).await {
                 Ok(Value::Array(list)) if !list.is_empty() => {
+                    // The workbench shows the release of the engine of a
+                    // terminal; an earlier engine does not tell it itself.
+                    let release = found.version().map(|version| version.to_string());
                     for item in list {
-                        if let Ok(info) = serde_json::from_value::<SessionInfo>(item)
-                            && seen.insert(info.id.clone())
-                        {
-                            owners.insert(info.id.clone(), name.clone());
+                        let Ok(mut info) = serde_json::from_value::<SessionInfo>(item) else {
+                            complete = false;
+                            continue;
+                        };
+                        if seen.insert(info.id.clone()) {
+                            info.engine_version.clone_from(&release);
+                            owners.insert(info.id.clone(), found.name().to_owned());
                             sessions.push(info);
                         }
                     }
-                    kept.push((name, client));
                 }
                 Ok(Value::Array(_)) => {
                     client.close_quietly().await;
-                    if !client.stop_when_idle().await {
-                        kept.push((name, client));
+                    if client.stop_when_idle().await {
+                        remove.insert(found.name().to_owned());
                     }
                 }
-                _ => client.close_quietly().await,
+                _ => {
+                    complete = false;
+                    client.close_quietly().await;
+                    remove.insert(found.name().to_owned());
+                }
             }
         }
-        *others = kept;
+        others.retain(|(found, _)| !remove.contains(found.name()));
         *self.routes.owners() = owners;
         sessions.extend(own);
-        sessions
+        (sessions, complete)
     }
 
     fn ignored(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
-        self.ignored
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        locks::lock(&self.ignored)
     }
 }
 
@@ -277,6 +343,10 @@ enum Job {
     /// The sessions of this engine, which the sessions of the earlier
     /// engines go before.
     List { id: u64, own: Vec<SessionInfo> },
+    Resume {
+        own: Vec<SessionInfo>,
+        reply: oneshot::Sender<Vec<SessionInfo>>,
+    },
 }
 
 /// The requests of one workbench for the earlier engines, in the order that
@@ -292,7 +362,9 @@ pub(crate) struct Routing {
 impl Routing {
     /// Starts the task that answers on `answers`. It ends with the routing.
     pub(crate) fn start(router: Arc<SessionRouter>, answers: mpsc::Sender<Message>) -> Routing {
-        let (jobs, queue) = mpsc::channel(MAX_OPEN_REQUESTS);
+        // The ordered requests of the sessions have places of their own in
+        // the client, apart from the other requests (`client.rs`).
+        let (jobs, queue) = mpsc::channel(2 * MAX_OPEN_REQUESTS);
         let (back, unrouted) = mpsc::channel(MAX_OPEN_REQUESTS);
         let worker = tokio::spawn(route(router, queue, answers, back)).abort_handle();
         Routing {
@@ -316,6 +388,14 @@ impl Routing {
     /// Queues the answer to `session.list`, as [`Routing::forward`] does.
     pub(crate) fn list(&self, id: u64, own: Vec<SessionInfo>) -> bool {
         self.jobs.try_send(Job::List { id, own }).is_ok()
+    }
+
+    /// Preserve the order with respect to other terminal operations. The
+    /// caller drops the receiver at its deadline or on disconnect.
+    pub(crate) fn resume(&self, own: Vec<SessionInfo>) -> oneshot::Receiver<Vec<SessionInfo>> {
+        let (reply, receive) = oneshot::channel();
+        let _ = self.jobs.try_send(Job::Resume { own, reply });
+        receive
     }
 
     /// The next request that no earlier engine has, which the reader then
@@ -353,6 +433,17 @@ async fn route(
                     return;
                 }
             }
+            Job::Resume { own, mut reply } => {
+                tokio::select! {
+                    biased;
+                    () = reply.closed() => {}
+                    (sessions, complete) = router.collect_sessions(own) => {
+                        if complete {
+                            let _ = reply.send(sessions);
+                        }
+                    }
+                }
+            }
             Job::List { id, own } => {
                 let sessions = Response::Sessions(router.list_sessions(own).await);
                 crate::connection::reply(&answers, id, Ok::<_, EngineError>(sessions)).await;
@@ -369,16 +460,26 @@ fn watch_sessions() -> Request {
 
 impl Routes {
     fn owners(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
-        self.owners
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        locks::lock(&self.owners)
+    }
+
+    /// The sessions of the earlier engine of the endpoint `name`, in order.
+    fn owned_by(&self, name: &str) -> Vec<String> {
+        let mut sessions: Vec<String> = self
+            .owners()
+            .iter()
+            .filter(|(_, owner)| *owner == name)
+            .map(|(session, _)| session.clone())
+            .collect();
+        sessions.sort();
+        sessions
     }
 
     /// The last observed end can retire this engine without a new UI
     /// request. Never let a stale event stop a different session's engine.
     async fn ended(&self, name: String, session: String) {
         let mut others = self.others.lock().await;
-        let Some(index) = others.iter().position(|(other, _)| *other == name) else {
+        let Some(index) = others.iter().position(|(other, _)| other.name() == name) else {
             return;
         };
         {

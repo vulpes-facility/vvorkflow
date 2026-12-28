@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Platform } from '@/shared/lib'
+import { createStore, type Platform, type Store } from '@/shared/lib'
 import { hasModal } from '../../model/command-input'
 import type { RowPlace, TreeNode } from '../../model/explorer'
 import {
@@ -75,19 +75,7 @@ export interface Shown {
 }
 
 /** The shown state of a drag, which only its layer reads. */
-export class ShownStore {
-  private value: Shown | undefined
-  private readonly listeners = new Set<() => void>()
-  readonly get = () => this.value
-  readonly subscribe = (listener: () => void) => {
-    this.listeners.add(listener)
-    return () => void this.listeners.delete(listener)
-  }
-  set(value: Shown | undefined) {
-    this.value = value
-    for (const listener of this.listeners) listener()
-  }
-}
+export type ShownStore = Store<Shown | undefined>
 
 /** The half or the whole of a group box that a drop at `zone` fills. */
 function zoneBox(rect: DOMRect, zone: GroupZone) {
@@ -154,7 +142,7 @@ export function useExplorerDrag(host: ExplorerDragHost) {
   // A drag ends with no click on its row: the tree takes the next click of
   // the mouse, and the next press forgets it.
   const ended = useRef(false)
-  const [store] = useState(() => new ShownStore())
+  const [store] = useState(() => createStore<Shown | undefined>(undefined))
   const listeners = useRef<AbortController | undefined>(undefined)
 
   function stop() {

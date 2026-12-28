@@ -302,6 +302,30 @@ fn a_write_with_the_read_version_writes_into_the_file() {
     }
 }
 
+/// A save that the client sends again after it lost the answer finds its
+/// text on the disk: it passes with the same version. Another text is still
+/// a conflict, and a new file is never made over a file that is there.
+#[test]
+fn a_save_sent_again_after_a_lost_answer_passes() {
+    let place = Place::new(Plain);
+    place.put("a.txt", b"one\n");
+    let (_, read) = place.read("a.txt").unwrap();
+    let first = place.write("a.txt", "two\n", Some(&read)).unwrap();
+    let again = place.write("a.txt", "two\n", Some(&read)).unwrap();
+    assert_eq!(again, first);
+    assert_eq!(place.on_disk("a.txt"), b"two\n");
+    assert_eq!(
+        code(place.write("a.txt", "three\n", Some(&read))),
+        ErrorCode::Conflict
+    );
+
+    place.write("new.txt", "new\n", None).unwrap();
+    assert_eq!(
+        code(place.write("new.txt", "new\n", None)),
+        ErrorCode::Conflict
+    );
+}
+
 /// A write with another version, or for a file that is gone, is refused and
 /// changes nothing.
 #[test]

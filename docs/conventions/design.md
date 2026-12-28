@@ -69,7 +69,7 @@ The app MUST conform to WCAG 2.2 Level AA.
    For example, a git status has a color and a shape.
 6. Each action that uses a drag MUST also have a way that does not use a drag, for example a context menu item or a command.\
    A tab moves with the items of its menu: move to the next or the previous group, and split right.\
-   Split right moves a terminal, a browser page, Welcome or Settings to a new group, and opens a file in a new pane there, after which **Close** takes the old tab away.\
+   Split right moves a terminal, a browser page, Welcome, Settings or Pager to a new group, and opens a file in a new pane there, after which **Close** takes the old tab away.\
    Shift+F10 or the Menu key opens the menu of the focused tab (`useTabMenuKeys`).\
    The side bar width changes with the menu of its header row, or with the arrow keys on the separator.\
    A double-click on the separator gives the side bar its default width, `--vv-sidebar-w`, as **Default width** in that menu does: the panels of `react-resizable-panels` go back to their `defaultSize` at a double-click on their separator.
@@ -174,6 +174,7 @@ The shell follows value 5 of the [core values](../core-values.md).
 1. A view of the side bar MUST NOT fold out an item in its content.\
    Only these parts fold: a whole section, the Explorer tree, the file groups of the Search results, which are a tree, and the Replace and Filters rows of the Search view, which are tools of the view and fold in their row.\
    Each section that folds as a whole uses `SideBarSection` (`src/pages/workbench/ui/side-bar/side-bar-section.tsx`): one header with the title, an optional count, and optional controls at its end.\
+   While a section reads its items again (`busy`), a spinner takes the place of its count, and the name of its header ends with **Refreshing**.\
    A section is open each time its view opens, and the app MUST NOT keep its state.
 2. Details MUST open with no change of the layout.\
    A summary and a direct link stay in the row.\
@@ -252,7 +253,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 3. Show the app terminal profile first.\
    Put the workspace and project profiles in a disclosure and expand it for matching searches.\
    If the workspace or a project has no available profile of its own, its row shows which profile a new terminal will use and where it comes from.
-4. The engine name in the status bar and the **Engine settings** command MUST open **Engine** in the same Settings tab.\
+4. The **Engine settings** command MUST open **Engine** in the one Settings tab.\
    Clear the search and scroll to the top of the category.\
    Show the remote connections switch, the devices and the idle preference in the category.\
    Show the actions to send and receive pairing requests before the advanced methods for certificates and local forwards.\
@@ -301,26 +302,32 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 
 ## Pager
 
-1. The view has three sections that fold as a whole: **Rooms**, **Agents**, and **Messages** (item 1 of [Side bar views](#side-bar-views)).\
-   Each header shows the count of its items, and the header of **Messages** ends with **Clear history**.\
+1. The side bar has two sections, **Rooms** and **Agents**, which fold as a whole ([Side bar views](#side-bar-views)).\
+   The header of each section shows the count of the items that match.\
    **Rooms** stays when there is no room, and says so.
 2. A room row shows the room ID and the count of its members, or **Ended** for a room that only the history keeps.\
-   Selecting the row shows its records in **Messages** and filters **Agents** by its members, and selecting it again clears the selection.\
-   A room that is gone, neither live nor in the history, clears its selection, so that a later room with the same ID starts unselected.\
-   The details button at the end of the row opens the description and the members in a popover.
-3. An agent row shows the agent name and the first four characters of its ID above the machine and the workspace, with the icon centered across both lines.\
-   An agent that ended has its own icon, and **Ended** after its place.\
-   Its tooltip shows the full ID and the location on hover and keyboard focus.\
-   Selecting the row shows its records, also in a selected room, and selecting it again clears the selection.\
-   An agent that is gone clears its selection in the same way.
-4. A message row shows the sender, the recipient or the room of a room send, the local time, and a mark for the state of its delivery, above a preview of up to two lines.\
-   When both agents have the same name, each name has the first four characters of its ID.\
-   Activating the row opens a modal dialog with the full text as selectable plain text and the delivery details: the sender, the room, the time, the message ID, the reply reference, and the delivery and the acknowledgment of each recipient.
-5. A join and a leave are plain rows with the time. A description change opens the new description in a popover.\
-   When the engine could not save changes of the selected ledger or room log, the first line of **Messages** shows their count with the mark of a failed delivery, such as "2 records were not saved".\
-   **Show older** at the end of **Messages** adds the next page.
-6. **Clear history** opens a modal dialog, which names the scope and the engine and says that unacknowledged messages stay.\
-   The scope is the selected room, the selected agent, or the whole history when the dialog opens (item 2 of [Side bar views](#side-bar-views)).
+   The details button at the end opens the description and the members in a popover.
+3. The **Group agents by** menu in the **Agents** header has three radio items, **Workspace**, **Machine** and **No groups**.\
+   The field above the list filters agent names without regard to case.\
+   Announce the number of matches only while the filter has text.\
+   Each group has a list of agents.\
+   Group headings MUST NOT fold.\
+   Put the current workspace first in **Workspace** and the **Ended** group last in all modes.\
+   Omit empty groups.\
+   A row shows the agent name and the first four characters of its ID above the machine and the workspace, with the icon centered across the lines.\
+   The tooltip shows the full ID and the location on hover and keyboard focus.
+4. Click, Enter or Space on a row activates the [Pager tab](../architecture/workbench.md#pager-view) and focuses its named history region.\
+   The row that the tab shows has `aria-current="true"`.\
+   In a room, **Room member** selects all members or one member.\
+   The name filter in the side bar keeps the selection and the records in the tab.
+5. The tab shows the count of records the engine could not save above the records.\
+   Each message shows the sender, recipient or room, local time, delivery mark, full selectable plain text, message ID, reply reference and each delivery and acknowledgment in the tab.\
+   When the sender and the recipient have the same name, each name has the first four characters of its ID.\
+   A join, a leave and a description change show the time.\
+   A launch shows the details and, when present, the read-only **First prompt**.\
+   **Show older** adds the next page.
+6. **Clear history** in the tab opens a confirmation that names the selected agent, the room or the whole history of the engine when there is no selection.\
+   It says that unacknowledged messages stay and binds the scope when it opens (item 2 of [Side bar views](#side-bar-views)).
 
 ## Workspaces
 
@@ -643,7 +650,9 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    Each preview prefixes its footnote ids, so that two previews do not share an id.
 5. A task list shows a shape (a checked or an empty square) and a name, and has no input.
 6. The preview is a focusable scroll region with the width of the panel and 1 rem of padding on each side and selectable text.\
-   A table and a code block scroll inside themselves.
+   A table and a code block scroll inside themselves.\
+   An image keeps its element only near the visible part of the preview (`Nearness`): it becomes near within one height of the scroll region above or below, and gives its element back beyond three heights, so that the browser can release its decoded pixels.\
+   The place of a far image keeps the size of the image when it loaded, so the text does not move.
 7. The image viewer fits the view and never enlarges.\
    Its buttons and the keys `+`, `-`, and `0` zoom, and its pixel size shows as data.\
    The wheel with Ctrl, or with Option on macOS, zooms one step for each wheel event around the point under the pointer, with the keys of the image preview of VS Code.\

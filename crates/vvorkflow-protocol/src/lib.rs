@@ -4,10 +4,21 @@
 //! A client does not know if the engine is local or remote (core value 2), so
 //! each type is plain data that serializes to JSON. `schema/protocol.schema.json`
 //! is generated from these types, and the TypeScript client is generated from it.
+//!
+//! The engine, the engine process and the app core of each system depend on
+//! this crate, so it also holds what they share: on-disk formats, such as the
+//! journal of the workspace states (`journal`), and small helpers, such as the
+//! lock helpers (`locks`). It stays light: it does no I/O of its own (the
+//! journal reads and writes through a port that each process implements),
+//! and it depends on nothing beyond serde, serde_json and schemars.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod display;
+pub use display::*;
+pub mod journal;
+pub mod locks;
 pub mod windows_names;
 
 /// The permission presets that the desktop and the pairing CLI share.
@@ -15,13 +26,18 @@ pub const PAIRING_PRESETS: &str = include_str!("../pairing-presets.json");
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 20;
+pub const PROTOCOL_VERSION: u32 = 21;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
 /// sessions of an engine of an earlier version (`docs/architecture.md`,
 /// "Engine versions").
 pub const FIRST_SESSION_PROTOCOL: u32 = 4;
+
+/// The first protocol version with `session.clear`. The primary engine
+/// answers `session.clear` for a session of an earlier engine of an earlier
+/// protocol itself, with `failedPrecondition`.
+pub const CLEAR_SESSION_PROTOCOL: u32 = 18;
 
 /// A request to the engine: its method, and its params.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -30,6 +46,15 @@ pub enum Request {
     /// The first request of a connection. Answers [`Welcome`].
     #[serde(rename = "hello")]
     Hello(Hello),
+    /// The display values for a local desktop. Answers [`DisplaySnapshot`].
+    #[serde(rename = "display.snapshot")]
+    ReadDisplay(ReadDisplay),
+    /// Replaces one display value. Answers [`DisplayVersion`].
+    #[serde(rename = "display.publish")]
+    PublishDisplay(PublishDisplay),
+    /// Drops obsolete display values. Answers [`DisplayVersion`].
+    #[serde(rename = "display.invalidate")]
+    InvalidateDisplay(InvalidateDisplay),
     /// Answers each [`Project`] in the projects root.
     #[serde(rename = "project.list")]
     ListProjects(ListProjects),
@@ -39,6 +64,10 @@ pub enum Request {
     /// Answers a [`Repository`].
     #[serde(rename = "folder.open")]
     OpenFolder(OpenFolder),
+    /// Reads the folders of one folder for the folder picker of a window on
+    /// another computer. Answers a [`FolderListing`]. Since protocol 21.
+    #[serde(rename = "folder.browse")]
+    BrowseFolder(BrowseFolder),
     /// Answers each [`DirectoryEntry`] of the folder.
     #[serde(rename = "directory.list")]
     ListDirectory(ListDirectory),
@@ -208,6 +237,9 @@ pub enum Request {
     /// [`Workspace`], and makes it the first of the recent workspaces.
     #[serde(rename = "workspace.open")]
     OpenWorkspace(OpenWorkspace),
+    /// Opens a workspace and reads repositories and live sessions. Answers [`Resumed`].
+    #[serde(rename = "workspace.resume")]
+    ResumeWorkspace(ResumeWorkspace),
     /// Writes the projects and the settings of a workspace to a workspace
     /// file. Answers the [`Workspace`] of that file.
     #[serde(rename = "workspace.write")]
@@ -232,6 +264,10 @@ pub enum Request {
     /// fields. Answers a [`LaunchPolicySaved`]. Since protocol 15.
     #[serde(rename = "agent.setLaunchPolicy")]
     SetLaunchPolicy(AgentLaunchPolicy),
+    /// Replaces the [`AgentCommands`] that the engine runs for `vv ide
+    /// launch` and for the catalog. Answers [`Done`]. Since protocol 21.
+    #[serde(rename = "agent.setCommands")]
+    SetAgentCommands(AgentCommands),
     /// Answers each [`AgentCatalog`], and sends `agent.catalogChanged` once
     /// after its next change. Since protocol 15.
     #[serde(rename = "agent.catalog")]
@@ -278,9 +314,13 @@ pub enum ServerMessage<R = Response> {
 #[serde(untagged)]
 pub enum Response {
     Welcome(Welcome),
+    Display(DisplaySnapshot),
+    DisplayVersion(DisplayVersion),
     Projects(Vec<Project>),
     Project(Project),
     Repository(Repository),
+    // Each of its fields but two is required, and no other answer has them.
+    FolderListing(FolderListing),
     Entries(Vec<DirectoryEntry>),
     Entry(ResolvedEntry),
     Located(Located),
@@ -307,6 +347,7 @@ pub enum Response {
     Files(FileList),
     FileMatches(FileMatches),
     Workspace(Workspace),
+    Resumed(Resumed),
     RecentWorkspaces(Vec<RecentWorkspace>),
     // Before `LaunchPolicy`, whose fields each have a default.
     LaunchPolicySaved(LaunchPolicySaved),
@@ -409,6 +450,68 @@ pub struct OpenFolder {
     /// Exact linked worktree paths approved for this project.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approved: Vec<String>,
+}
+
+/// Reads one folder of the computer of the engine for the folder picker of
+/// a window on another computer (`docs/architecture/peers.md`, "Remote
+/// engine", rule 5): its folders, and never its files. The client never
+/// splits or joins a path of the engine computer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseFolder {
+    /// The absolute path of the folder, as a [`FolderListing`] gave it or as
+    /// the user typed it, or none for the projects root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// One name of a folder in `path`, which the engine joins to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child: Option<String>,
+}
+
+/// One folder for the folder picker, as the device of the request reaches
+/// it (`docs/architecture/peers.md`, "Remote engine", rule 5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderListing {
+    /// The canonical workspace key for focus and open, unchanged on each client.
+    pub key: String,
+    /// The real path of the folder, in the form for a person: on Windows the
+    /// plain form, without `\\?\`, when it names the same folder.
+    pub path: String,
+    /// The path of the folder that holds it, in the same form, when the
+    /// device reaches that folder too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Its folders that the device reaches, by name.
+    pub folders: Vec<FolderRow>,
+    /// The folder has more folders than `folders` has: the user can still
+    /// type the path of one.
+    pub truncated: bool,
+    /// The device can open the folder as a workspace.
+    pub can_open: bool,
+    /// An open of the folder from the picker shares it with each device that
+    /// reads the files of this engine.
+    pub shares_on_open: bool,
+    /// The identity of the folder that this read read, when it can open, so
+    /// that an open of the picker opens this folder and no other one at the
+    /// same path. It grants nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_version: Option<String>,
+    /// Why the folder cannot open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// A folder in a [`FolderListing`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRow {
+    pub name: String,
+    /// The path of the listing with the name after it, which the engine
+    /// joins with no lookup, in the form of [`FolderListing::path`].
+    pub path: String,
+    /// The entry is a link to a folder, which a browse follows.
+    pub link: bool,
 }
 
 /// A repository and its worktrees, or a plain folder as one worktree.
@@ -985,6 +1088,9 @@ pub struct AttachSession {
     /// Accept output frames of kind 2. Older engines ignore this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passive_output: Option<bool>,
+    /// Requested lines of normal screen history. Omit to keep the current limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrollback: Option<u32>,
 }
 
 impl From<SessionRef> for AttachSession {
@@ -992,6 +1098,7 @@ impl From<SessionRef> for AttachSession {
         Self {
             session: target.session,
             passive_output: None,
+            scrollback: None,
         }
     }
 }
@@ -1049,6 +1156,12 @@ pub struct SessionInfo {
     /// "Dropped paths").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<SessionShell>,
+    /// The release of the earlier engine on the same computer that runs the
+    /// session, from the names of its files, which only the primary engine
+    /// sets in `session.list`. None for a session of the engine of the
+    /// connection (`docs/architecture/engine.md`, "Engine versions").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
 }
 
 /// The command language that a terminal session reads, by the program that
@@ -1102,6 +1215,80 @@ pub struct SessionLaunch {
     pub launched_ms: u64,
 }
 
+/// Resumes one workspace on the current connection, without changing its watch.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResumeWorkspace {
+    pub target: ResumeTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<ProjectApprovals>,
+}
+
+/// The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ResumeTarget {
+    Last,
+    Path {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approve: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        picked_folder_version: Option<String>,
+    },
+}
+
+/// Exact linked worktree approvals for one project of this engine.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectApprovals {
+    pub project: String,
+    pub paths: Vec<String>,
+}
+
+/// The workspace is absent only when there was no accessible recent workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Resumed {
+    pub opened: Option<ResumedWorkspace>,
+    pub sessions: ResumeSessions,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ResumedWorkspace {
+    pub workspace: Workspace,
+    pub projects: ResumeProjects,
+}
+
+/// The list is authoritative only on success.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ResumeSessions {
+    Listed { value: Vec<SessionInfo> },
+    Failed { error: EngineError },
+}
+
+/// One slot per visible project, or a single marker when the list cannot fit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ResumeProjects {
+    Entries { entries: Vec<ResumeProject> },
+    Deferred { deferred: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ResumeProject {
+    Opened { value: Repository },
+    Failed { error: EngineError },
+    Deferred { deferred: bool },
+}
+
 /// Opens a workspace (`docs/architecture.md`, "Workspaces").
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1118,10 +1305,21 @@ pub struct OpenWorkspace {
     /// engine (`docs/architecture/peers.md`, "Shared workspaces"). The app
     /// sets it for each open that the user asks for, never for the restore
     /// of the last workspace. The engine takes it only from a client on its
-    /// own computer, and ignores it from a remote client. Earlier clients
-    /// omit it.
+    /// own computer, and ignores it from a remote client, except with
+    /// `pickedFolderVersion`. Earlier clients omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approve: Option<bool>,
+    /// The `folderVersion` of the [`FolderListing`] of the folder that the
+    /// user picked in the folder picker of a remote window. The path MUST
+    /// then be that folder, with that identity (`conflict` when it
+    /// changed), and the open neither watches nor reads a workspace file.
+    /// With `approve`, the open of a device that may run terminals shares
+    /// the folder as an open of the owner does
+    /// (`docs/architecture/peers.md`, "Shared workspaces"); else the open
+    /// has the reach of each remote open. It grants nothing. Since protocol
+    /// 21.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked_folder_version: Option<String>,
 }
 
 /// Writes a workspace file.
@@ -1245,6 +1443,9 @@ pub struct ForgetWorkspace {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", content = "params")]
 pub enum Event {
+    /// A newer primary took over this profile. Local workbenches only.
+    #[serde(rename = "engine.retired")]
+    EngineRetired(Done),
     /// The size of a session changed. The output after it is for this size.
     #[serde(rename = "session.resized")]
     SessionResized(SessionResized),
@@ -1269,7 +1470,7 @@ pub enum Event {
     IdeOpen(IdeOpen),
     /// A terminal session started in a watched workspace. Since protocol 15.
     #[serde(rename = "session.created")]
-    SessionCreated(SessionInfo),
+    SessionCreated(Box<SessionInfo>),
     /// Read the launch policy again. Since protocol 15.
     #[serde(rename = "agent.launchPolicyChanged")]
     LaunchPolicyChanged(LaunchPolicyChanged),
@@ -1279,6 +1480,12 @@ pub enum Event {
     /// The connection of the app core to the engine ended.
     #[serde(rename = "connection.closed")]
     ConnectionClosed(ConnectionClosed),
+    /// The connection of the primary engine to the earlier engine of these
+    /// sessions ended, and the attachments of the client with it, while the
+    /// connection of the client stays. The client attaches again each of
+    /// them that a terminal shows. Since protocol 21.
+    #[serde(rename = "session.detached")]
+    SessionDetached(SessionDetached),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1313,6 +1520,13 @@ pub struct WorktreeChanged {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionClosed {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDetached {
+    /// The ids of the sessions of that earlier engine.
+    pub sessions: Vec<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LaunchPolicyChanged {}
@@ -1353,6 +1567,76 @@ pub enum IdeOpenKind {
 /// Reads the launch policy of the engine.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct ReadLaunchPolicy {}
+
+/// The program and the arguments that the owner sets for an agent program
+/// in **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").
+/// An empty program is the program that the engine finds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentCommand {
+    pub program: String,
+    pub args: AgentArguments,
+}
+
+/// The arguments of an [`AgentCommand`]: the line as the owner entered it,
+/// or the list of separate arguments of older settings, which stays as it is
+/// until the owner edits it. Only the engine knows the shell that reads the
+/// line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum AgentArguments {
+    Line(String),
+    List(Vec<String>),
+}
+
+impl Default for AgentArguments {
+    fn default() -> Self {
+        Self::Line(String::new())
+    }
+}
+
+/// The [`AgentCommand`] of each agent program of an engine, or none for the
+/// program that the engine finds with no arguments.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct AgentCommands {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claude: Option<AgentCommand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex: Option<AgentCommand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agy: Option<AgentCommand>,
+}
+
+impl AgentCommands {
+    /// The command of the agent program `agent`: `claude`, `codex` or `agy`.
+    pub fn get(&self, agent: &str) -> Option<&AgentCommand> {
+        match agent {
+            "claude" => self.claude.as_ref(),
+            "codex" => self.codex.as_ref(),
+            "agy" => self.agy.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The commands of the entries `<prefix><agent>` of `entries`, such as
+    /// the entries `local:claude` of the settings of the app.
+    pub fn of_entries<'a>(
+        entries: impl IntoIterator<Item = (&'a String, &'a AgentCommand)>,
+        prefix: &str,
+    ) -> Self {
+        let mut commands = Self::default();
+        for (key, command) in entries {
+            let slot = match key.strip_prefix(prefix) {
+                Some("claude") => &mut commands.claude,
+                Some("codex") => &mut commands.codex,
+                Some("agy") => &mut commands.agy,
+                _ => continue,
+            };
+            *slot = Some(command.clone());
+        }
+        commands
+    }
+}
 
 /// What the owner lets agents launch through `vv ide`
 /// (`docs/architecture/limits.md`). Each field has a default, so the policy
@@ -2031,6 +2315,70 @@ pub struct EngineError {
     pub message: String,
 }
 
+impl EngineError {
+    /// An error of `code` with the sentence `message` for the user.
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        EngineError {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// `notFound`: the thing that the request names does not exist.
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotFound, message)
+    }
+
+    /// `permissionDenied`: the client may not do the request.
+    pub fn denied(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::PermissionDenied, message)
+    }
+
+    /// `invalidArgument`: the request is not valid.
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InvalidArgument, message)
+    }
+
+    /// `failedPrecondition`: the state does not let the request occur.
+    pub fn failed(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::FailedPrecondition, message)
+    }
+
+    /// `conflict`: the state is not the state that the client read.
+    pub fn conflict(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Conflict, message)
+    }
+
+    /// `notText`: the file is not text.
+    pub fn not_text(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotText, message)
+    }
+
+    /// `tooLarge`: the thing is larger than the limit of the request.
+    pub fn too_large(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::TooLarge, message)
+    }
+
+    /// `unavailable`: the client cannot reach the engine now.
+    pub fn unavailable(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Unavailable, message)
+    }
+
+    /// `connectionRefused`: one side refuses the connection.
+    pub fn connection_refused(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::ConnectionRefused, message)
+    }
+}
+
+/// The sentence for the user: the code is for the program.
+impl std::fmt::Display for EngineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for EngineError {}
+
 /// The kind of an error: `notFound`, the path does not exist;
 /// `permissionDenied`, the path is outside the roots that the engine can
 /// reach; `invalidArgument`, the request is not valid, for example a relative
@@ -2038,8 +2386,18 @@ pub struct EngineError {
 /// example git is missing; `conflict`, the state is not the state that the
 /// client read, for example a file changed after its read; `notText`, the
 /// file is not text; `tooLarge`, the file is larger than the limit of the
-/// request. The variants have no doc comments of their own, so that the
-/// schema keeps them as one plain enum.
+/// request; `unavailable`, the client cannot reach the engine, for example
+/// when the network is down or no engine listens, and the same request can
+/// succeed later. An engine that answers, also with a refusal such as the
+/// refusal of another protocol version, never gives `unavailable`;
+/// `connectionRefused`, the client of the engine could not open the
+/// connection because one side refuses it, for example an engine of another
+/// protocol version, a refused token or certificate, or an engine that does
+/// not start, and the same request fails again until one side changes. Only
+/// the client of the engine gives `unavailable` and `connectionRefused`, and
+/// an engine passes them on only to a client after `hello`, which has the
+/// protocol of the engine (from 21). The variants have no doc comments of
+/// their own, so that the schema keeps them as one plain enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
@@ -2050,6 +2408,8 @@ pub enum ErrorCode {
     Conflict,
     NotText,
     TooLarge,
+    Unavailable,
+    ConnectionRefused,
 }
 
 /// The JSON Schema of each type that the web UI sends or reads, in one document,
@@ -2065,6 +2425,11 @@ pub fn schema() -> schemars::Schema {
         request: Request,
         hello: Hello,
         welcome: Welcome,
+        read_display: ReadDisplay,
+        display_snapshot: DisplaySnapshot,
+        publish_display: PublishDisplay,
+        invalidate_display: InvalidateDisplay,
+        display_version: DisplayVersion,
         list_projects: ListProjects,
         create_project: CreateProject,
         shutdown: Shutdown,
@@ -2072,6 +2437,9 @@ pub fn schema() -> schemars::Schema {
         project: Project,
         open_folder: OpenFolder,
         repository: Repository,
+        browse_folder: BrowseFolder,
+        folder_listing: FolderListing,
+        folder_row: FolderRow,
         list_directory: ListDirectory,
         directory_entry: DirectoryEntry,
         resolve_entry: ResolveEntry,
@@ -2135,6 +2503,8 @@ pub fn schema() -> schemars::Schema {
         search_files: SearchFiles,
         file_matches: FileMatches,
         open_workspace: OpenWorkspace,
+        resume_workspace: ResumeWorkspace,
+        resumed: Resumed,
         write_workspace: WriteWorkspace,
         workspace_settings: WorkspaceSettings,
         workspace: Workspace,
@@ -2145,6 +2515,7 @@ pub fn schema() -> schemars::Schema {
         read_launch_policy: ReadLaunchPolicy,
         agent_launch_policy: AgentLaunchPolicy,
         launch_policy_saved: LaunchPolicySaved,
+        agent_commands: AgentCommands,
         read_agent_catalog: ReadAgentCatalog,
         agent_catalog: AgentCatalog,
         watch_ide: WatchIde,
@@ -2164,6 +2535,78 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    /// An argument line and an older list of arguments both stay as they
+    /// are, and the commands of an engine come from its entries only.
+    #[test]
+    fn agent_commands_keep_each_form_and_take_only_their_entries() {
+        let entries: std::collections::BTreeMap<String, AgentCommand> =
+            serde_json::from_value(json!({
+                "local:claude": {"program": "/opt/claude", "args": ["--a", "b c"]},
+                "local:codex": {"program": "", "args": "-m gpt"},
+                "local:other": {"program": "x", "args": ""},
+                "remote-1:agy": {"program": "agy", "args": ""},
+            }))
+            .unwrap();
+        let commands = AgentCommands::of_entries(&entries, "local:");
+        assert_eq!(
+            commands.get("claude").unwrap().args,
+            AgentArguments::List(vec!["--a".into(), "b c".into()])
+        );
+        assert_eq!(
+            commands.get("codex").unwrap().args,
+            AgentArguments::Line("-m gpt".into())
+        );
+        assert_eq!(commands.get("agy"), None);
+        assert_eq!(
+            serde_json::to_value(&commands).unwrap(),
+            json!({
+                "claude": {"program": "/opt/claude", "args": ["--a", "b c"]},
+                "codex": {"program": "", "args": "-m gpt"},
+            })
+        );
+        assert!(serde_json::from_value::<AgentCommands>(json!({"other": null})).is_err());
+        assert!(
+            serde_json::from_value::<AgentCommand>(json!({"program": "codex"})).is_err(),
+            "a command has its arguments"
+        );
+    }
+
+    /// Each constructor gives its code and keeps the message, which is also
+    /// the text of the error, and the wire form stays the code and the
+    /// message.
+    #[test]
+    fn each_error_constructor_gives_its_code() {
+        let message = "A sentence for the user.";
+        for (error, code) in [
+            (EngineError::not_found(message), ErrorCode::NotFound),
+            (EngineError::denied(message), ErrorCode::PermissionDenied),
+            (EngineError::invalid(message), ErrorCode::InvalidArgument),
+            (EngineError::failed(message), ErrorCode::FailedPrecondition),
+            (EngineError::conflict(message), ErrorCode::Conflict),
+            (EngineError::not_text(message), ErrorCode::NotText),
+            (EngineError::too_large(message), ErrorCode::TooLarge),
+            (EngineError::unavailable(message), ErrorCode::Unavailable),
+            (
+                EngineError::connection_refused(message),
+                ErrorCode::ConnectionRefused,
+            ),
+            (
+                EngineError::new(ErrorCode::Conflict, message),
+                ErrorCode::Conflict,
+            ),
+        ] {
+            assert_eq!(error.code, code);
+            assert_eq!(error.message, message);
+            assert_eq!(error.to_string(), message);
+        }
+        let error: Box<dyn std::error::Error> = Box::new(EngineError::failed(message.to_owned()));
+        assert_eq!(error.to_string(), message);
+        assert_eq!(
+            serde_json::to_value(EngineError::not_found(message)).unwrap(),
+            json!({"code": "notFound", "message": message})
+        );
+    }
 
     /// Each place of a located path reads back as the same answer, not as
     /// another answer with the same fields.
@@ -2189,6 +2632,53 @@ mod tests {
         ] {
             let response = Response::Located(Located { located });
             assert_eq!(serde_json::to_value(&response).unwrap(), value);
+            assert_eq!(serde_json::from_value::<Response>(value).unwrap(), response);
+        }
+    }
+
+    /// A folder of the picker reads back as itself, also an empty one, and
+    /// a browse of the projects root sends no path.
+    #[test]
+    fn a_folder_listing_reads_back_as_itself() {
+        let request: Request =
+            serde_json::from_value(json!({"method": "folder.browse", "params": {}})).unwrap();
+        assert!(matches!(
+            request,
+            Request::BrowseFolder(BrowseFolder {
+                path: None,
+                child: None
+            })
+        ));
+        for listing in [
+            FolderListing {
+                key: "/srv".into(),
+                path: "/srv".into(),
+                parent: Some("/".into()),
+                folders: vec![FolderRow {
+                    name: "ci".into(),
+                    path: "/srv/ci".into(),
+                    link: true,
+                }],
+                truncated: true,
+                can_open: true,
+                shares_on_open: true,
+                folder_version: Some("1:2".into()),
+                reason: None,
+            },
+            FolderListing {
+                key: "/".into(),
+                path: "/".into(),
+                parent: None,
+                folders: Vec::new(),
+                truncated: false,
+                can_open: false,
+                shares_on_open: false,
+                folder_version: None,
+                reason: Some("Hidden.".into()),
+            },
+        ] {
+            let response = Response::FolderListing(listing);
+            let value = serde_json::to_value(&response).unwrap();
             assert_eq!(serde_json::from_value::<Response>(value).unwrap(), response);
         }
     }
@@ -2424,7 +2914,7 @@ mod tests {
         for (event, expected) in events {
             assert_eq!(serde_json::to_value(event).unwrap(), expected);
         }
-        let created = serde_json::to_value(Event::SessionCreated(SessionInfo {
+        let created = serde_json::to_value(Event::SessionCreated(Box::new(SessionInfo {
             id: "s".into(),
             title: "zsh".into(),
             folder: "/r".into(),
@@ -2433,7 +2923,8 @@ mod tests {
             workspace: None,
             launched: None,
             shell: Some(SessionShell::Posix),
-        }))
+            engine_version: None,
+        })))
         .unwrap();
         assert_eq!(created["event"], "session.created");
         assert_eq!(created["params"]["shell"], "posix");
@@ -2465,6 +2956,7 @@ mod tests {
         .unwrap();
         assert_eq!(session.launched, None);
         assert_eq!(session.shell, None);
+        assert_eq!(session.engine_version, None);
         assert!(
             serde_json::to_value(&session)
                 .unwrap()

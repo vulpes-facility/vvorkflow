@@ -1,4 +1,5 @@
 import type { SessionInfo } from './engine'
+import { createEmitter } from '../lib/state/emitter'
 
 /**
  * The terminal sessions of the engine, in the order of their start, for
@@ -8,7 +9,7 @@ import type { SessionInfo } from './engine'
  */
 export class SessionList {
   private readonly list: () => Promise<readonly SessionInfo[]>
-  private readonly listeners = new Set<() => void>()
+  private readonly changed = createEmitter()
   private sessions: readonly SessionInfo[] = []
   /** The changes since the start of the current read. */
   private loading?: Map<string, SessionInfo | null>
@@ -21,12 +22,7 @@ export class SessionList {
   get = (): readonly SessionInfo[] => this.sessions
 
   /** For `useSyncExternalStore`. */
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
+  subscribe = this.changed.subscribe
 
   /** A session started, with its `info`, or ended, with `null`. */
   change = (id: string, info: SessionInfo | null): void => {
@@ -36,32 +32,44 @@ export class SessionList {
     this.set(info ? [...rest, info] : rest)
   }
 
-  /**
-   * Reads the list of the engine again.
-   *
-   * @returns The new list, or none when a later read replaced this one.
-   */
-  refresh = async (): Promise<readonly SessionInfo[] | undefined> => {
+  /** Stage a list read until its owner can publish it. A later read wins. */
+  capture() {
     const changes = new Map<string, SessionInfo | null>()
     this.loading = changes
-    try {
-      const listed = await this.list()
-      if (this.loading !== changes) return
+    const current = () => this.loading === changes
+    const close = () => {
+      if (current()) this.loading = undefined
+    }
+    const replay = (listed: readonly SessionInfo[]) => {
       const live = new Map(listed.map((item) => [item.id, item]))
       for (const [id, info] of changes) {
         if (info) live.set(id, info)
         else live.delete(id)
       }
-      const next = [...live.values()]
+      return [...live.values()]
+    }
+    const commit = (listed: readonly SessionInfo[]) => {
+      if (!current()) return
+      const next = replay(listed)
+      close()
       this.set(next)
       return next
+    }
+    return { current, close, replay, commit }
+  }
+
+  /** Reads the list again, unless a later read replaces this one. */
+  refresh = async (): Promise<readonly SessionInfo[] | undefined> => {
+    const read = this.capture()
+    try {
+      return read.commit(await this.list())
     } finally {
-      if (this.loading === changes) this.loading = undefined
+      read.close()
     }
   }
 
   private set(sessions: readonly SessionInfo[]) {
     this.sessions = sessions
-    for (const listener of this.listeners) listener()
+    this.changed.emit()
   }
 }

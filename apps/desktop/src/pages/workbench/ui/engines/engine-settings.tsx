@@ -11,13 +11,27 @@ import { useContext, useRef, useState } from 'react'
 import { draftWarning, errorText } from '@/shared/lib'
 import { Button, DialogDescription, IconButton, Input } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
+import { ServerUpdate } from './server-update'
 import { AccessSettings } from './access-settings'
-import { SharingSettings } from './sharing-settings'
 import { EngineDialog } from './engine-dialog'
 import { Grants, PermissionNames } from './pairing'
 import { AddEngine, type Method } from './add-engine'
-import type { EngineSource } from '../../model/engines'
-import type { AccessState, Permission } from '@/shared/api'
+import {
+  engineDraftsQuery,
+  localAccessQuery,
+  type EngineSource,
+} from '../../model/engines'
+import { baseKeys } from '../../model/query-keys'
+import {
+  accessDisplay,
+  isTauri,
+  readSurfaceDisplay,
+  engineDisplay,
+  enginesKey,
+  enginesQuery,
+  type AccessState,
+  type Permission,
+} from '@/shared/api'
 
 const questions = {
   remove: {
@@ -46,24 +60,23 @@ function mailStatus(mail: AccessState['mail'], address: string) {
 
 export function EngineSettings({
   version,
+  serverUpdate,
   source,
-  panel,
 }: {
   version?: string
+  serverUpdate?: boolean
   source: EngineSource
-  /** The Settings tab, whose notices the status bar shows. */
-  panel: string
 }) {
-  const list = useQuery({ queryKey: ['engines'], queryFn: source.list })
-  const { access } = source
-  const local = useQuery({
-    queryKey: ['local-access'],
-    queryFn: () => access!.change({ action: 'read' }),
-    enabled: !!access,
-    refetchInterval: ({ state }) => (state.data?.retrying ? 2000 : false),
+  const list = useQuery(enginesQuery(source.list))
+  const latest = useQuery({
+    queryKey: baseKeys.engineSummaries,
+    queryFn: () => readSurfaceDisplay('engines'),
+    enabled: isTauri(),
     retry: false,
-    refetchOnWindowFocus: false,
-  })
+    gcTime: 0,
+  }).data?.display
+  const { access } = source
+  const local = useQuery(localAccessQuery(access))
   const cache = useQueryClient()
   const guard = useContext(CloseGuardContext)
   const [method, setMethod] = useState<Method>()
@@ -90,23 +103,30 @@ export function EngineSettings({
     (confirm.action === 'remove' || confirm.action === 'forget')
       ? confirm.id
       : null
-  const drafts = useQuery({
-    queryKey: ['engine-drafts', removing],
-    queryFn: () => source.drafts!(removing!),
-    enabled: !!removing && !!source.drafts,
-    gcTime: 0,
-    retry: false,
-  })
+  const drafts = useQuery(engineDraftsQuery(removing, source.drafts))
   const counting = !!removing && !!source.drafts && drafts.isPending
   const warning =
     removing && source.drafts && !counting
       ? draftWarning(drafts.isError ? null : drafts.data!, 'engine')
       : undefined
-  const blocked = busy || receiving
+  const summary = access && accessDisplay(latest)
+  const preview =
+    summary && !local.data
+      ? {
+          ...summary,
+          enabled: list.data?.remoteEnabled ?? summary.enabled,
+          address: null,
+          addresses: [],
+          devices: [],
+          problem: null,
+        }
+      : undefined
+  const waitingForAccess = !!access && (local.isFetching || !local.isSuccess)
+  const blocked = busy || receiving || waitingForAccess
   async function refresh() {
     await Promise.all([
-      cache.invalidateQueries({ queryKey: ['engines'] }),
-      access && cache.invalidateQueries({ queryKey: ['local-access'] }),
+      cache.invalidateQueries({ queryKey: enginesKey }),
+      access && cache.invalidateQueries({ queryKey: baseKeys.localAccess }),
     ])
   }
   function clearProblem(id: string | null) {
@@ -154,7 +174,7 @@ export function EngineSettings({
         id: device.id,
         permissions: grants,
       })
-      cache.setQueryData(['local-access'], next)
+      cache.setQueryData(baseKeys.localAccess, next)
       return
     } else if (action === 'route') {
       if (!access || !device) return
@@ -163,7 +183,7 @@ export function EngineSettings({
         id: device.id,
         address: confirm.address ?? '',
       })
-      cache.setQueryData(['local-access'], next)
+      cache.setQueryData(baseKeys.localAccess, next)
       await refresh()
       return
     } else if (id !== null) {
@@ -178,9 +198,11 @@ export function EngineSettings({
     }
     setNotice(undefined)
   }
-  const localState = local.isError ? undefined : local.data
-  const ready = !access || !!(localState?.address && localState.peers)
-  const enabled = localState?.enabled ?? ready
+  const localState = local.data
+  const ready =
+    !access || !!(local.isSuccess && localState?.address && localState.peers)
+  const enabled = localState?.enabled ?? preview?.enabled ?? ready
+  const shown = localState ?? preview
   if (method && ready)
     return (
       <AddEngine
@@ -258,8 +280,20 @@ export function EngineSettings({
           aria-label="Peer connections"
           className="grid min-w-0 gap-3 border-b border-hairline pb-3"
         >
-          {local.isLoading && <p role="status">Checking local engine…</p>}
-          {local.error ? (
+          {local.isLoading && !shown && (
+            <p role="status">Checking local engine…</p>
+          )}
+          {shown && (
+            <AccessSettings
+              access={access}
+              data={shown}
+              disabled={busy || waitingForAccess}
+              onBusy={setBusy}
+              onPairing={setReceiving}
+              onConnect={() => start('pair')}
+            />
+          )}
+          {local.error && (
             <div className="grid justify-items-start gap-2">
               <p
                 role="alert"
@@ -275,28 +309,8 @@ export function EngineSettings({
                 Retry
               </Button>
             </div>
-          ) : (
-            localState && (
-              <AccessSettings
-                access={access}
-                data={localState}
-                disabled={busy || local.isFetching}
-                onBusy={setBusy}
-                onPairing={setReceiving}
-                onConnect={() => start('pair')}
-              />
-            )
           )}
         </section>
-      )}
-      {!receiving && source.sharing && (
-        <div className="border-b border-hairline pb-3">
-          <SharingSettings
-            sharing={source.sharing}
-            disabled={busy}
-            panel={panel}
-          />
-        </div>
       )}
       {!receiving && current && !enabled && (
         <p role="status" className="text-xs">
@@ -340,7 +354,16 @@ export function EngineSettings({
                   engine.id === null
                     ? (localState?.buildLabel ?? localState?.version)
                     : undefined
-                const release = (selected ? version : undefined) ?? localVersion
+                const { facts, reachability } = engineDisplay(
+                  cache,
+                  engine.id,
+                  latest,
+                )
+                const release =
+                  (selected ? version : undefined) ??
+                  localVersion ??
+                  facts?.buildLabel ??
+                  facts?.engineVersion
                 function ask(button: HTMLElement, action: EngineAction) {
                   // In WebKit a click can focus the row. Escape can arrive
                   // before the dialog moves focus to Cancel.
@@ -368,11 +391,16 @@ export function EngineSettings({
                     className="grid min-w-0 gap-2 py-2 focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     <div className="flex flex-wrap items-center gap-2">
-                      <Icon
-                        className="size-icon shrink-0 text-muted-foreground"
-                        strokeWidth={1.75}
-                        aria-hidden
-                      />
+                      {selected && engine.id !== null && serverUpdate ? (
+                        // It occupies the engine icon slot.
+                        <ServerUpdate className="-m-1" />
+                      ) : (
+                        <Icon
+                          className="size-icon shrink-0 text-muted-foreground"
+                          strokeWidth={1.75}
+                          aria-hidden
+                        />
+                      )}
                       <div className="grid min-w-0 flex-1 gap-0.5">
                         <span className="flex flex-wrap items-baseline gap-x-2">
                           <span className="font-medium wrap-anywhere">
@@ -400,9 +428,13 @@ export function EngineSettings({
                           engine.id !== null &&
                           (!device || device.permissions.includes('mail')) && (
                             <span className="text-xs text-muted-foreground">
-                              {local.isFetching
-                                ? 'Checking Pager…'
-                                : mailStatus(status, engine.address)}
+                              {status
+                                ? mailStatus(status, engine.address)
+                                : reachability === 'offline'
+                                  ? 'Last seen offline'
+                                  : !shown && local.isFetching
+                                    ? 'Checking Pager…'
+                                    : 'Pager status unavailable'}
                             </span>
                           )
                         )}
@@ -567,6 +599,7 @@ export function EngineSettings({
               <label className="grid min-w-0 gap-1 text-xs font-medium">
                 Address
                 <Input
+                  // oxlint-disable-next-line jsx-a11y/no-autofocus -- The dialog moves the focus to its field when it opens.
                   autoFocus
                   value={confirm.address ?? ''}
                   placeholder="build-box:7879"

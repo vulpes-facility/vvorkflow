@@ -20,12 +20,17 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use vvorkflow_protocol::locks;
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
-use vvorkflow_protocol::{EngineError, ErrorCode, SessionShell, TerminalPixels, TerminalProfile};
+use vvorkflow_protocol::{EngineError, SessionShell, TerminalPixels, TerminalProfile};
 
 use crate::RealPath;
 use crate::terminal::{COLUMNS, ROWS, Terminal};
+
+#[cfg(windows)]
+mod console_job;
+mod history;
 
 /// The most sessions of an engine.
 pub const MAX_SESSIONS: usize = 64;
@@ -50,6 +55,14 @@ const OUTPUT_PART: usize = 64;
 pub const SNAPSHOT_TIME: Duration = Duration::from_millis(50);
 /// The time that the engine reads the output that is left after the shell ends.
 const DRAIN_TIME: Duration = Duration::from_secs(1);
+
+/// The time from the close of a ConPTY to the end of what is left of its
+/// console host and its shell. It is longer than the time that Windows
+/// gives each console program to handle the close of its console (5 seconds
+/// by default), so that the host ends those programs as the close of a
+/// console window does.
+#[cfg(windows)]
+const HOST_TIME: Duration = Duration::from_secs(10);
 /// The time between SIGHUP and SIGKILL when a session is killed.
 pub const KILL_TIME: Duration = Duration::from_secs(3);
 
@@ -193,21 +206,17 @@ fn admit_launch(
 ) -> Result<(), EngineError> {
     let max = max.clamp(1, MAX_LAUNCHED);
     if live + earlier >= max {
-        return Err(refused(
-            ErrorCode::FailedPrecondition,
-            format!("At most {max} launched terminals run at once: close one first."),
-        ));
+        return Err(EngineError::failed(format!(
+            "At most {max} launched terminals run at once: close one first."
+        )));
     }
     if let Some(last) = last
         && now < last + LAUNCH_GAP
     {
-        return Err(refused(
-            ErrorCode::FailedPrecondition,
-            format!(
-                "Launches are at least {} seconds apart: try again later.",
-                LAUNCH_GAP.as_secs()
-            ),
-        ));
+        return Err(EngineError::failed(format!(
+            "Launches are at least {} seconds apart: try again later.",
+            LAUNCH_GAP.as_secs()
+        )));
     }
     Ok(())
 }
@@ -243,6 +252,9 @@ struct Queue {
     /// The output of the current read changed the queue: the end of the read
     /// calls `wake`.
     changed: bool,
+    /// The turn of the last activity of the client in the session: its
+    /// attach, input, size or clear. A later turn is a more recent activity.
+    active: u64,
     wake: Waker,
 }
 
@@ -266,8 +278,50 @@ impl Queue {
             snapshot_at: None,
             hidden: false,
             changed: false,
+            active: 0,
             wake,
         }
+    }
+
+    /// Takes the first `limit` bytes of the queue, in its order, and splits
+    /// an output frame at the limit: the terminal reads the bytes of the two
+    /// parts as one stream. The end stays for the next take.
+    fn take_part(&mut self, limit: usize) -> Vec<Delivery> {
+        let mut out = Vec::new();
+        let mut room = limit;
+        while room > 0 {
+            let Some(front) = self.items.front_mut() else {
+                break;
+            };
+            let size = match &*front {
+                Delivery::Output { bytes, .. } | Delivery::Screen { bytes, .. } => bytes.len(),
+                Delivery::Resized { .. } => 0,
+                Delivery::Ended(_) => break,
+            };
+            if let Delivery::Output { bytes, passive } = front
+                && size > room
+            {
+                let rest = bytes.split_off(room);
+                let part = std::mem::replace(bytes, rest);
+                self.bytes = self.bytes.saturating_sub(part.len());
+                out.push(Delivery::Output {
+                    bytes: part,
+                    passive: *passive,
+                });
+                break;
+            }
+            if !out.is_empty() && size > room {
+                break;
+            }
+            if let Some(item) = self.items.pop_front() {
+                if let Delivery::Output { bytes, .. } = &item {
+                    self.bytes = self.bytes.saturating_sub(bytes.len());
+                }
+                out.push(item);
+            }
+            room = room.saturating_sub(size);
+        }
+        out
     }
 
     /// Drops the output of the queue, and the state of an overload or of a
@@ -284,11 +338,28 @@ impl Queue {
     }
 }
 
+// The parser has already extracted complete queries. A mixed block
+// stays together for a single terminal to answer in order.
+fn cursor_reports(mut bytes: &[u8]) -> bool {
+    while !bytes.is_empty() {
+        let Some(rest) = bytes
+            .strip_prefix(b"\x1b[6n")
+            .or_else(|| bytes.strip_prefix(b"\x1b[?6n"))
+        else {
+            return false;
+        };
+        bytes = rest;
+    }
+    true
+}
+
 struct State {
     terminal: Terminal,
     clients: Vec<Queue>,
     /// The count of the titles that the hidden terminals got.
     titles: u64,
+    /// The count of the activities of the clients ([`Queue::active`]).
+    turns: u64,
     #[cfg(windows)]
     shell_output: bool,
     ended: bool,
@@ -316,6 +387,21 @@ impl State {
                 true,
                 wake,
             )),
+        }
+        self.note_active(client);
+    }
+
+    /// Notes an activity of `client`, when it is attached for the output: the
+    /// most recently active client answers the queries of the program, as it
+    /// sets the size of the session.
+    fn note_active(&mut self, client: ClientId) {
+        self.turns += 1;
+        if let Some(queue) = self
+            .clients
+            .iter_mut()
+            .find(|queue| queue.client == client && queue.subscription != Subscription::EndOnly)
+        {
+            queue.active = self.turns;
         }
     }
 
@@ -353,9 +439,9 @@ impl State {
     /// no client takes it before its end.
     ///
     /// When no client can take the part, a client that waits for a screen, is
-    /// behind, or hid its terminal still answers its queries: it gets a
+    /// behind, or hid its terminal can answer its queries: it gets a
     /// snapshot of the state and then the queries, so that each query gets
-    /// exactly one answer.
+    /// exactly one answer. Hidden cursor reports can use the engine instead.
     ///
     /// Returns the answers to the queries in the part, and the answers that no
     /// client gives, for the input of the program.
@@ -363,7 +449,9 @@ impl State {
         let replies = self.terminal.write(part);
         let queries = self.terminal.queries();
         // Decide once for this part, before the connections drain their
-        // queues. An old terminal always answers, so give it priority.
+        // queues. An old terminal always answers, so give it priority; then
+        // the most recently active client answers, so that a client whose
+        // peer is gone does not keep the queries from a live one.
         let responder = self
             .clients
             .iter()
@@ -374,7 +462,7 @@ impl State {
                     && !q.hidden
                     && q.bytes + part.len() <= OUTPUT_LIMIT
             })
-            .min_by_key(|q| q.accepts_passive)
+            .min_by_key(|q| (q.accepts_passive, std::cmp::Reverse(q.active)))
             .map(|q| q.client);
         for queue in &mut self.clients {
             if queue.screen || queue.hidden || queue.subscription == Subscription::EndOnly {
@@ -426,7 +514,10 @@ impl State {
     /// Gives `queries` to a client that waits for a screen, is behind, or
     /// hid its terminal, after a snapshot of the state, so that its terminal
     /// answers them from that state. A terminal that shows comes first.
-    /// Returns false when no such client is attached.
+    /// A hidden terminal needs a screen restore to answer each query. If
+    /// only hidden terminals can answer cursor reports, let the engine
+    /// reply directly at the cursor position where it read each request.
+    /// Returns false when the engine should supply its answers.
     fn ask(&mut self, queries: Vec<u8>) -> bool {
         let Some(queue) = self
             .clients
@@ -434,10 +525,13 @@ impl State {
             .filter(|q| {
                 q.subscription != Subscription::EndOnly && (q.screen || q.behind || q.hidden)
             })
-            .min_by_key(|q| (q.hidden, q.accepts_passive))
+            .min_by_key(|q| (q.hidden, q.accepts_passive, std::cmp::Reverse(q.active)))
         else {
             return false;
         };
+        if queue.hidden && cursor_reports(&queries) {
+            return false;
+        }
         queue.items.push_back(Delivery::Screen {
             columns: self.terminal.columns(),
             rows: self.terminal.rows(),
@@ -525,13 +619,25 @@ impl State {
     /// Takes what waits for `client` at the time `now`, as [`Session::take`]
     /// describes.
     fn take(&mut self, client: ClientId, now: Instant) -> Vec<Delivery> {
+        self.take_turn(client, now, usize::MAX).0
+    }
+
+    /// Takes what waits for `client`, as [`State::take`] does, but at most
+    /// about `limit` bytes of output: when more waits, the client takes the
+    /// first `limit` bytes now, and the rest at its next turn, and the second
+    /// value is true. So the sessions of one connection take turns, and the
+    /// echo of one terminal never waits behind the flood of another one.
+    fn take_turn(&mut self, client: ClientId, now: Instant, limit: usize) -> (Vec<Delivery>, bool) {
         let State {
             terminal, clients, ..
         } = self;
         let Some(index) = clients.iter().position(|queue| queue.client == client) else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
         let queue = &mut clients[index];
+        if queue.bytes > limit {
+            return (queue.take_part(limit), true);
+        }
         // The queued output, or the queries for a client that waits for a
         // screen or is behind, each after the snapshot of its state; then the
         // screen of this moment, if one is due; then the end.
@@ -575,7 +681,7 @@ impl State {
             out.push(end);
             clients.remove(index);
         }
-        out
+        (out, false)
     }
 
     /// The time at which a delivery for `client` waits, as [`Session::due`]
@@ -603,7 +709,7 @@ pub struct Session {
     language: SessionShell,
     workspace: Option<String>,
     launched: Option<LaunchOrigin>,
-    state: Turns<State>,
+    state: Arc<Turns<State>>,
     ended: Condvar,
     input: Arc<Input>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -612,21 +718,12 @@ pub struct Session {
     process: Option<u32>,
     #[cfg(windows)]
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
-}
-
-fn refused(code: ErrorCode, message: impl Into<String>) -> EngineError {
-    EngineError {
-        code,
-        message: message.into(),
-    }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // A thread that panics while it holds a lock leaves a state that the
-    // other threads can still read, so the engine goes on with it.
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    /// The job of the console host and the shell, which ends them when the
+    /// session is gone ([`console_job`]).
+    #[cfg(windows)]
+    job: Option<console_job::ConsoleJob>,
+    // Drop the screen and queues before this lease can release unused pages.
+    history: history::Lease,
 }
 
 /// A lock that the reader of the output takes for one part at a time, and
@@ -650,7 +747,7 @@ impl<T> Turns<T> {
     /// The value, for each thread but the reader.
     fn lock(&self) -> MutexGuard<'_, T> {
         self.waiting.fetch_add(1, Ordering::AcqRel);
-        let value = lock(&self.value);
+        let value = locks::lock(&self.value);
         self.waiting.fetch_sub(1, Ordering::AcqRel);
         value
     }
@@ -661,7 +758,7 @@ impl<T> Turns<T> {
         while self.waiting.load(Ordering::Acquire) > 0 {
             std::thread::yield_now();
         }
-        lock(&self.value)
+        locks::lock(&self.value)
     }
 }
 
@@ -679,16 +776,13 @@ pub fn check_size(columns: u16, rows: u16) -> Result<(), EngineError> {
     if COLUMNS.contains(&columns) && ROWS.contains(&rows) {
         Ok(())
     } else {
-        Err(refused(
-            ErrorCode::InvalidArgument,
-            format!(
-                "A size is {} to {} columns and {} to {} rows, not {columns} by {rows}.",
-                COLUMNS.start(),
-                COLUMNS.end(),
-                ROWS.start(),
-                ROWS.end()
-            ),
-        ))
+        Err(EngineError::invalid(format!(
+            "A size is {} to {} columns and {} to {} rows, not {columns} by {rows}.",
+            COLUMNS.start(),
+            COLUMNS.end(),
+            ROWS.start(),
+            ROWS.end()
+        )))
     }
 }
 
@@ -749,13 +843,14 @@ impl Session {
                 }
             }
             if !replies.is_empty() {
-                let mut queue = lock(&self.input.queue);
+                let mut queue = locks::lock(&self.input.queue);
                 if queue.0.len() + replies.len() <= INPUT_LIMIT {
                     queue.0.extend(replies);
                     self.input.ready.notify_one();
                 }
             }
         }
+        self.history.update(&self.state);
     }
 
     /// Adds a client, or asks for a screen again for an attached client.
@@ -776,13 +871,35 @@ impl Session {
         wake: Waker,
         accepts_passive: bool,
     ) -> Result<Info, EngineError> {
+        self.attach_with_history(client, wake, accepts_passive, None)
+    }
+
+    /// The most recent explicit setting also applies while detached.
+    pub fn attach_with_history(
+        &self,
+        client: ClientId,
+        wake: Waker,
+        accepts_passive: bool,
+        scrollback: Option<u32>,
+    ) -> Result<Info, EngineError> {
+        if scrollback.is_some_and(|lines| !(500..=50_000).contains(&lines)) {
+            return Err(EngineError::invalid(
+                "Expected 500 to 50000 scrollback lines.",
+            ));
+        }
         {
             let mut state = self.state.lock();
             if state.ended {
                 return Err(self.gone());
             }
+            if let Some(lines) = scrollback {
+                state.terminal.set_scrollback(lines as usize);
+            }
             // The caller takes the screen after the answer.
             state.attach(client, wake, accepts_passive);
+        }
+        if scrollback.is_some() {
+            self.history.update(&self.state);
         }
         Ok(self.info())
     }
@@ -853,6 +970,14 @@ impl Session {
         self.state.lock().take(client, Instant::now())
     }
 
+    /// Takes what waits for `client`, as [`Session::take`] does, with at
+    /// most about `limit` bytes of output; true when more waits for the next
+    /// turn of the client (`docs/architecture/terminals.md`, "Attach, output,
+    /// and input", rule 4).
+    pub fn take_turn(&self, client: ClientId, limit: usize) -> (Vec<Delivery>, bool) {
+        self.state.lock().take_turn(client, Instant::now(), limit)
+    }
+
     /// The time at which a delivery for a client waits, if one waits for a
     /// time: the writer of the connection takes again at that time, also
     /// when nothing wakes it before.
@@ -866,16 +991,24 @@ impl Session {
         if self.state.lock().ended {
             return Err(self.gone());
         }
-        let mut queue = lock(&self.input.queue);
+        let mut queue = locks::lock(&self.input.queue);
         if queue.0.len() + data.len() > INPUT_LIMIT {
-            return Err(refused(
-                ErrorCode::FailedPrecondition,
+            return Err(EngineError::failed(
                 "The input of the session waits for the program: try again.",
             ));
         }
         queue.0.extend(data);
         self.input.ready.notify_one();
         Ok(())
+    }
+
+    /// Notes an activity of `client` in the session, such as its input, a
+    /// size or a clear: among the clients that can answer the queries of the
+    /// program, with priority for an old terminal that always answers, the
+    /// most recently active one answers (`docs/architecture/terminals.md`,
+    /// "Screen state", rule 6). An attach is an activity too.
+    pub fn note_active(&self, client: ClientId) {
+        self.state.lock().note_active(client);
     }
 
     /// Clear the shared screen without writing input to the program.
@@ -885,6 +1018,8 @@ impl Session {
             return Err(self.gone());
         }
         state.clear_buffer();
+        drop(state);
+        self.history.update(&self.state);
         Ok(())
     }
 
@@ -901,7 +1036,7 @@ impl Session {
         if state.ended {
             return Err(self.gone());
         }
-        if let Some(master) = lock(&self.master).as_ref() {
+        if let Some(master) = locks::lock(&self.master).as_ref() {
             let pixels = pixels.unwrap_or_default();
             let _ = master.resize(PtySize {
                 rows,
@@ -911,6 +1046,8 @@ impl Session {
             });
         }
         state.resize(columns, rows);
+        drop(state);
+        self.history.update(&self.state);
         Ok(())
     }
 
@@ -921,16 +1058,14 @@ impl Session {
         self.hang_up();
         let session = Arc::clone(self);
         let deadline = Instant::now() + KILL_TIME;
-        std::thread::spawn(move || {
+        crate::sharing::spawn_shared(move || {
             let state = session.state.lock();
-            let (state, _) = session
-                .ended
-                .wait_timeout_while(
-                    state,
-                    deadline.saturating_duration_since(Instant::now()),
-                    |state| !state.ended,
-                )
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let (state, _) = locks::wait_timeout_while(
+                &session.ended,
+                state,
+                deadline.saturating_duration_since(Instant::now()),
+                |state| !state.ended,
+            );
             if !state.ended {
                 drop(state);
                 session.force();
@@ -952,7 +1087,7 @@ impl Session {
 
     #[cfg(unix)]
     fn foreground(&self) -> Option<rustix::process::Pid> {
-        let group = lock(&self.master).as_ref()?.process_group_leader()?;
+        let group = locks::lock(&self.master).as_ref()?.process_group_leader()?;
         rustix::process::Pid::from_raw(group)
     }
 
@@ -988,20 +1123,43 @@ impl Session {
             self.force();
             return;
         }
-        lock(&self.master).take();
+        self.close();
     }
 
     #[cfg(windows)]
     pub(crate) fn force(&self) {
-        let _ = lock(&self.killer).kill();
-        lock(&self.master).take();
+        let _ = locks::lock(&self.killer).kill();
+        self.close();
+    }
+
+    /// Closes the pseudo-terminal: it closes when the reader, the writer,
+    /// and the master let go of their descriptors.
+    #[cfg(unix)]
+    fn close(&self) {
+        locks::lock(&self.master).take();
+    }
+
+    /// Closes the ConPTY, after which its console host ends. A host that
+    /// another program holds, or that hangs, does not, and the close can
+    /// wait for it: so the close runs on its own thread, and [`HOST_TIME`]
+    /// after it, the job of the session ends what is left of the host and
+    /// the shell.
+    #[cfg(windows)]
+    fn close(&self) {
+        let Some(master) = locks::lock(&self.master).take() else {
+            return;
+        };
+        crate::sharing::spawn_shared(move || drop(master));
+        if let Some(job) = self.job.clone() {
+            crate::sharing::spawn_shared(move || {
+                std::thread::sleep(HOST_TIME);
+                job.end();
+            });
+        }
     }
 
     fn gone(&self) -> EngineError {
-        refused(
-            ErrorCode::NotFound,
-            format!("The session {} ended.", self.id),
-        )
+        EngineError::not_found(format!("The session {} ended.", self.id))
     }
 
     /// Whether the shell ended: a client that got [`Delivery::Ended`] sees it,
@@ -1023,11 +1181,9 @@ impl Session {
                 (queue.wake)();
             }
         }
-        // The pseudo-terminal closes when the reader, the writer, and the
-        // master let go of their descriptors.
         self.stop.stop();
-        lock(&self.master).take();
-        let mut queue = lock(&self.input.queue);
+        self.close();
+        let mut queue = locks::lock(&self.input.queue);
         queue.1 = true;
         self.input.ready.notify_all();
     }
@@ -1042,6 +1198,7 @@ pub struct Sessions {
     cli_dir: std::sync::OnceLock<std::path::PathBuf>,
     mail_profile: std::sync::OnceLock<String>,
     list: Mutex<Vec<Arc<Session>>>,
+    history: Arc<history::Budget>,
     changed: Condvar,
     on_ended: Mutex<Option<Waker>>,
     on_created: Mutex<Option<Created>>,
@@ -1067,7 +1224,7 @@ fn new_id(counter: u64) -> String {
 impl Sessions {
     /// Look up a caller without reading the screens or titles of other shells.
     pub fn shells_in(&self, processes: &[u32]) -> Vec<String> {
-        lock(&self.list)
+        locks::lock(&self.list)
             .iter()
             .filter(|s| s.has_shell_in(processes) && !s.has_ended())
             .map(|s| s.id.clone())
@@ -1096,32 +1253,27 @@ impl Sessions {
     /// Wakes the engine after each shell ends, also the last one, even
     /// without a client.
     pub fn on_ended(&self, wake: Waker) {
-        *lock(&self.on_ended) = Some(wake);
+        *locks::lock(&self.on_ended) = Some(wake);
     }
 
     /// Tells `created` of each new session, a terminal of the user or a
     /// launch.
     pub fn on_created(&self, created: Created) {
-        *lock(&self.on_created) = Some(created);
+        *locks::lock(&self.on_created) = Some(created);
     }
 
     /// Reserve a non-forced shutdown. A concurrent start must either finish
     /// before this check or see the closed gate before it spawns a shell.
     pub fn close_if_idle(&self) -> Result<(), EngineError> {
-        let mut closed = self.closed.try_lock().map_err(|_| {
-            refused(
-                ErrorCode::FailedPrecondition,
-                "The engine is starting or stopping a session.",
-            )
-        })?;
+        let mut closed = self
+            .closed
+            .try_lock()
+            .map_err(|_| EngineError::failed("The engine is starting or stopping a session."))?;
         let count = self.count();
         if count > 0 {
-            return Err(refused(
-                ErrorCode::FailedPrecondition,
-                format!(
-                    "The engine has {count} terminal sessions: close them, or stop the engine and end them."
-                ),
-            ));
+            return Err(EngineError::failed(format!(
+                "The engine has {count} terminal sessions: close them, or stop the engine and end them."
+            )));
         }
         *closed = true;
         Ok(())
@@ -1131,7 +1283,7 @@ impl Sessions {
     /// ended does not count, also while it closes its pseudo-terminal, which
     /// takes a moment on Windows: a client that got its end never finds it.
     pub fn count(&self) -> usize {
-        lock(&self.list)
+        locks::lock(&self.list)
             .iter()
             .filter(|session| !session.has_ended())
             .count()
@@ -1139,7 +1291,7 @@ impl Sessions {
 
     /// The launched sessions whose shell did not end.
     pub fn count_launched(&self) -> usize {
-        lock(&self.list)
+        locks::lock(&self.list)
             .iter()
             .filter(|session| session.launched.is_some() && !session.has_ended())
             .count()
@@ -1148,7 +1300,7 @@ impl Sessions {
     /// The sessions whose shell did not end, as [`Sessions::count`] counts
     /// them.
     pub fn list(&self) -> Vec<Info> {
-        lock(&self.list)
+        locks::lock(&self.list)
             .iter()
             .filter(|session| !session.has_ended())
             .map(|session| session.info())
@@ -1156,11 +1308,11 @@ impl Sessions {
     }
 
     pub fn get(&self, id: &str) -> Result<Arc<Session>, EngineError> {
-        lock(&self.list)
+        locks::lock(&self.list)
             .iter()
             .find(|session| session.id == id)
             .cloned()
-            .ok_or_else(|| refused(ErrorCode::NotFound, format!("No session has the id {id}.")))
+            .ok_or_else(|| EngineError::not_found(format!("No session has the id {id}.")))
     }
 
     /// Starts the shell of `profile` in a new pseudo-terminal of this size, in
@@ -1194,41 +1346,41 @@ impl Sessions {
         launch: Option<Launch>,
     ) -> Result<Info, EngineError> {
         check_size(columns, rows)?;
-        let closed = lock(&self.closed);
+        let closed = locks::lock(&self.closed);
         if *closed {
-            return Err(refused(ErrorCode::FailedPrecondition, "The engine stops."));
+            return Err(EngineError::failed("The engine stops."));
         }
         if self.count() >= MAX_SESSIONS {
-            return Err(refused(
-                ErrorCode::FailedPrecondition,
-                format!("The engine keeps at most {MAX_SESSIONS} sessions: close one first."),
-            ));
+            return Err(EngineError::failed(format!(
+                "The engine keeps at most {MAX_SESSIONS} sessions: close one first."
+            )));
         }
         if let Some(launch) = &launch {
             admit_launch(
                 self.count_launched(),
                 launch.earlier,
                 launch.max_concurrent,
-                *lock(&self.last_launch),
+                *locks::lock(&self.last_launch),
                 launch.now,
             )?;
         }
         let failed = |error: &dyn std::fmt::Display| {
-            refused(
-                ErrorCode::FailedPrecondition,
-                format!("The shell does not start: {error}."),
-            )
+            EngineError::failed(format!("The shell does not start: {error}."))
         };
         // The folder of a session has the form of the folders of the engine,
         // so the hooks of agents compare it with no call to the file system.
         let folder = RealPath::resolve(folder).map_err(|error| failed(&error))?;
-        let pair = open_pty(PtySize {
+        let size = PtySize {
             rows,
             cols: columns,
             pixel_width: 0,
             pixel_height: 0,
-        })
-        .map_err(|error| failed(&error))?;
+        };
+        #[cfg(windows)]
+        let (pair, job) = console_job::ConsoleJob::open(|| open_pty(size));
+        #[cfg(not(windows))]
+        let pair = open_pty(size);
+        let pair = pair.map_err(|error| failed(&error))?;
         let program = &profile.program;
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
@@ -1286,6 +1438,10 @@ impl Sessions {
             .spawn_command(command)
             .map_err(|error| failed(&error))?;
         drop(pair.slave);
+        #[cfg(windows)]
+        if let (Some(job), Some(shell)) = (&job, child.process_id()) {
+            job.add(shell);
+        }
         let (reader, mut writer, stop) = match port::open(pair.master.as_ref()) {
             Ok(ports) => ports,
             Err(error) => {
@@ -1312,14 +1468,16 @@ impl Sessions {
             workspace,
             launched: launch.as_ref().map(|launch| launch.origin.clone()),
             ended: Condvar::new(),
-            state: Turns::new(State {
+            history: self.history.lease(),
+            state: Arc::new(Turns::new(State {
                 terminal: Terminal::new(columns, rows),
                 clients: Vec::new(),
                 titles: 0,
+                turns: 0,
                 #[cfg(windows)]
                 shell_output: false,
                 ended: false,
-            }),
+            })),
             input: Arc::new(Input {
                 queue: Mutex::new((VecDeque::new(), false)),
                 ready: Condvar::new(),
@@ -1327,35 +1485,34 @@ impl Sessions {
             process: child.process_id(),
             #[cfg(windows)]
             killer: Mutex::new(child.clone_killer()),
+            #[cfg(windows)]
+            job,
             master: Mutex::new(Some(pair.master)),
             stop,
         });
         let info = session.info();
-        lock(&self.list).push(Arc::clone(&session));
+        locks::lock(&self.list).push(Arc::clone(&session));
         if let Some(launch) = &launch {
-            *lock(&self.last_launch) = Some(launch.now);
+            *locks::lock(&self.last_launch) = Some(launch.now);
         }
         drop(closed);
 
         // The reader: it never waits for a client.
         let (drained, drain) = mpsc::channel::<()>();
         let reading = Arc::clone(&session);
-        std::thread::spawn(move || {
+        crate::sharing::spawn_shared(move || {
             reader.read(|bytes| reading.output(bytes));
             let _ = drained.send(());
         });
 
         // The writer of the input, in order.
         let input = Arc::clone(&session.input);
-        std::thread::spawn(move || {
+        crate::sharing::spawn_shared(move || {
             loop {
                 let bytes: Vec<u8> = {
-                    let mut queue = lock(&input.queue);
+                    let mut queue = locks::lock(&input.queue);
                     while queue.0.is_empty() && !queue.1 {
-                        queue = input
-                            .ready
-                            .wait(queue)
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        queue = locks::wait(&input.ready, queue);
                     }
                     if queue.1 {
                         return;
@@ -1372,20 +1529,20 @@ impl Sessions {
         // The end of the shell.
         let sessions = Arc::clone(self);
         let ending = Arc::clone(&session);
-        std::thread::spawn(move || {
+        crate::sharing::spawn_shared(move || {
             let exit = wait(&mut child);
             // Read the output that is left, for a moment.
             let _ = drain.recv_timeout(DRAIN_TIME);
             ending.end(exit);
-            let mut list = lock(&sessions.list);
+            let mut list = locks::lock(&sessions.list);
             list.retain(|session| !Arc::ptr_eq(session, &ending));
             sessions.changed.notify_all();
             drop(list);
-            if let Some(wake) = lock(&sessions.on_ended).clone() {
+            if let Some(wake) = locks::lock(&sessions.on_ended).clone() {
                 wake();
             }
         });
-        if let Some(created) = lock(&self.on_created).clone() {
+        if let Some(created) = locks::lock(&self.on_created).clone() {
             created(info.clone());
         }
         Ok(info)
@@ -1400,22 +1557,18 @@ impl Sessions {
     /// Closes this engine to new sessions, hangs up its own sessions and
     /// forces the remaining ones at the caller's single shutdown deadline.
     pub fn end_all_until(&self, deadline: Instant) {
-        *lock(&self.closed) = true;
-        let sessions: Vec<Arc<Session>> = lock(&self.list).clone();
+        *locks::lock(&self.closed) = true;
+        let sessions: Vec<Arc<Session>> = locks::lock(&self.list).clone();
         for session in &sessions {
             session.hang_up();
         }
-        let mut list = lock(&self.list);
+        let mut list = locks::lock(&self.list);
         while !list.is_empty() {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
             }
-            list = self
-                .changed
-                .wait_timeout(list, left)
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .0;
+            list = locks::wait_timeout(&self.changed, list, left).0;
         }
         let left: Vec<Arc<Session>> = list.clone();
         drop(list);
@@ -1440,7 +1593,13 @@ fn a_client_can_set_the_pixel_extent_without_changing_the_grid() {
         .create(root.path(), 80, 24, &profile, None)
         .unwrap();
     let session = sessions.get(&info.id).unwrap();
-    let size = || lock(&session.master).as_ref().unwrap().get_size().unwrap();
+    let size = || {
+        locks::lock(&session.master)
+            .as_ref()
+            .unwrap()
+            .get_size()
+            .unwrap()
+    };
     let pixels = TerminalPixels {
         width: 640,
         height: 384,
@@ -1488,14 +1647,17 @@ fn launches_keep_their_count_and_their_gap() {
     assert!(admit_launch(1, 0, 2, Some(start), later(3)).is_ok());
     // The count of this engine and the earlier engines together.
     let full = admit_launch(1, 1, 2, Some(start), later(9)).unwrap_err();
-    assert_eq!(full.code, ErrorCode::FailedPrecondition);
+    assert_eq!(full.code, vvorkflow_protocol::ErrorCode::FailedPrecondition);
     assert!(full.message.contains("2 launched"), "{}", full.message);
     // A policy above the hard cap counts as the cap.
     assert!(admit_launch(3, 0, 8, Some(start), later(9)).is_ok());
     assert!(admit_launch(4, 0, 8, Some(start), later(9)).is_err());
     // Three seconds between two accepted launches.
     let soon = admit_launch(0, 0, 4, Some(start), start + Duration::from_millis(2999));
-    assert_eq!(soon.unwrap_err().code, ErrorCode::FailedPrecondition);
+    assert_eq!(
+        soon.unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::FailedPrecondition
+    );
 }
 
 #[cfg(unix)]
@@ -1796,6 +1958,8 @@ mod port {
     }
 }
 
+// A test thread is a caller of the engine, as a thread of the engine process is.
+#[allow(clippy::disallowed_methods)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1807,6 +1971,7 @@ mod tests {
         let state = State {
             terminal: Terminal::new(80, 24),
             titles: 0,
+            turns: 0,
             clients: vec![Queue::new(
                 Subscription::Output,
                 false,
@@ -2077,7 +2242,147 @@ mod tests {
         }
     }
 
+    /// Among the clients that can answer, an old terminal that always
+    /// answers comes first, and then the most recently active client: an
+    /// attach, an input, a size or a clear makes a client active.
+    #[test]
+    fn the_most_recently_active_client_answers_the_queries() {
+        let (mut state, _) = attached();
+        state.take(1, Instant::now());
+        for client in [2, 3] {
+            state.attach(client, Arc::new(|| {}), true);
+            state.take(client, Instant::now());
+        }
+        // The cursor position query of a program: only one client answers.
+        let answers = |state: &mut State| {
+            state.read(b"\x1b[6n", false);
+            [1, 2, 3].map(|client| {
+                state.take(client, Instant::now()).iter().any(|item| {
+                    matches!(item, Delivery::Output { passive: false, bytes } if bytes.ends_with(b"\x1b[6n"))
+                })
+            })
+        };
+        // Client 1 always answers: it reads no passive output.
+        assert_eq!(answers(&mut state), [true, false, false]);
+        state.clients.retain(|queue| queue.client != 1);
+        // Client 3 attached last.
+        assert_eq!(answers(&mut state), [false, false, true]);
+        state.note_active(2);
+        assert_eq!(answers(&mut state), [false, true, false]);
+        state.note_active(3);
+        assert_eq!(answers(&mut state), [false, false, true]);
+    }
+
+    /// A client takes at most one turn of output in each take, in the order
+    /// of the output, and the rest, with the end, in its next takes.
+    #[test]
+    fn a_take_gives_one_turn_of_output_and_keeps_the_rest_in_order() {
+        let (mut state, _) = attached();
+        state.take(1, Instant::now());
+        let text: Vec<u8> = (0..40 * 1024).map(|n| b'a' + (n % 26) as u8).collect();
+        for part in text.chunks(1000) {
+            state.read(part, false);
+        }
+        state.ended = true;
+        state.clients[0].items.push_back(Delivery::Ended(Exit {
+            code: Some(0),
+            signal: None,
+        }));
+        let output = |taken: &[Delivery]| -> Vec<u8> {
+            taken
+                .iter()
+                .filter_map(|item| match item {
+                    Delivery::Output { bytes, .. } => Some(bytes.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect()
+        };
+        let mut all = Vec::new();
+        let (first, more) = state.take_turn(1, Instant::now(), 16 * 1024);
+        assert!(more);
+        assert_eq!(output(&first).len(), 16 * 1024);
+        assert!(!first.iter().any(|item| matches!(item, Delivery::Ended(_))));
+        all.extend(output(&first));
+        let (second, more) = state.take_turn(1, Instant::now(), 16 * 1024);
+        assert!(more);
+        all.extend(output(&second));
+        let (last, more) = state.take_turn(1, Instant::now(), 16 * 1024);
+        assert!(!more);
+        assert!(matches!(last.last(), Some(Delivery::Ended(_))));
+        all.extend(output(&last));
+        assert_eq!(all, text);
+    }
+
     /// A state whose only client hid its terminal after 30 numbered lines.
+    #[cfg(unix)]
+    #[test]
+    fn reattach_restores_the_requested_history_and_rejects_invalid_limits() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(Sessions::default());
+        let profile = TerminalProfile {
+            name: "cat".into(),
+            program: "/bin/cat".into(),
+            arguments: vec![],
+            default: false,
+        };
+        let info = sessions
+            .create(root.path(), 80, 24, &profile, None)
+            .unwrap();
+        let session = sessions.get(&info.id).unwrap();
+        let attach = |lines| session.attach_with_history(1, Arc::new(|| {}), true, lines);
+        for limit in [499, 50_001] {
+            assert_eq!(
+                attach(Some(limit)).unwrap_err().code,
+                vvorkflow_protocol::ErrorCode::InvalidArgument
+            );
+            assert!(session.take(1).is_empty());
+        }
+        attach(Some(50_000)).unwrap();
+        session.detach(1);
+        session.output(b"first\r\n");
+        session.output(&b"row\r\n".repeat(6000));
+        let restored = |limit| {
+            attach(limit).unwrap();
+            let deliveries = session.take(1);
+            let Delivery::Screen { bytes, .. } = &deliveries[0] else {
+                panic!("no screen")
+            };
+            bytes.windows(5).any(|s| s == b"first")
+        };
+        assert!(restored(None));
+        assert!(!restored(Some(500)));
+        assert!(!restored(Some(50_000)));
+        sessions.end_all();
+    }
+
+    #[test]
+    fn the_oldest_history_goes_first_across_sessions_above_the_floor() {
+        let budget = Arc::new(history::Budget::default());
+        let lease = budget.lease();
+        let session = || {
+            let (mut state, _) = attached();
+            state.terminal = Terminal::new(20, 1);
+            Arc::new(Turns::new(state))
+        };
+        let first = session();
+        let second = session();
+        let fill = |state: &Arc<Turns<State>>| {
+            state.lock().terminal.write(b"a\r\nb\r\n");
+            lease.update(state);
+        };
+        fill(&first);
+        fill(&second);
+        fill(&first);
+        let line = second.lock().terminal.history().first_bytes;
+        lease.balance(&first, 3 * line, line);
+        assert_eq!(first.lock().terminal.history().lines, 2);
+        assert_eq!(second.lock().terminal.history().lines, 1);
+        drop(second);
+        lease.balance(&first, 2 * line, line);
+        assert_eq!(first.lock().terminal.history().lines, 2);
+    }
+
     fn hidden() -> State {
         let (mut state, _) = attached();
         let lines: String = (1..=30).map(|n| format!("\r\nline {n:03}")).collect();
@@ -2140,6 +2445,20 @@ mod tests {
         assert_eq!(taken.len(), 2, "{taken:?}");
         assert!(!screen_of(&taken[0]).contains("line 001"));
         assert_eq!(taken[1], output(b"\x1b]11;?\x07"));
+    }
+
+    #[test]
+    fn hidden_cursor_reports_use_the_position_of_each_query_without_screens() {
+        let mut state = hidden();
+        let (_, replies) = state.read(b"\x1b[3;7H\x1b[6n\x1b[5;1H\x1b[?6n", false);
+        assert_eq!(replies, b"\x1b[3;7R\x1b[?5;1R");
+        assert!(state.take(1, Instant::now()).is_empty());
+        let mixed = b"\x1b[6n\x1b]11;?\x07";
+        let (_, replies) = state.read(mixed, false);
+        assert!(replies.is_empty());
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 2);
+        assert_eq!(taken[1], output(mixed));
     }
 
     /// Each title that the program sets goes to a hidden terminal, as the

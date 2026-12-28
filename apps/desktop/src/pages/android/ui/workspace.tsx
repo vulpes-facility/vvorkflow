@@ -11,21 +11,21 @@ import {
   TextSearch as SearchText,
 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import {
-  listDirectory,
-  openLink,
-  type DirectoryEntry,
-  type SessionInfo,
-} from '@/shared/api'
+import type { DirectoryEntry, SessionInfo } from '@/shared/api'
 import { pathStatus } from '@/shared/git'
-import { displayPath } from '@/shared/lib'
+import { displayPath, relativeName, useActiveEngine } from '@/shared/lib'
 import { Button } from '@/shared/ui'
 import { FileCopySheet } from './file-copy-sheet'
-import type { Connection, CopyTarget } from '../api/computers'
-import { readChanges, statusKey } from '../api/git'
-import type { Checkout, Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
 import { sameFile, type FileRef } from '../model/drafts'
+import {
+  usePorts,
+  type Checkout,
+  type Connection,
+  type CopyTarget,
+  type Opened,
+} from '../model/ports'
+import { folderQuery, pcKeys, statusQuery } from '../model/queries'
 import { Failure, IconAction, Note, Row, Section, TopBar } from './controls'
 import { Changes } from './changes'
 import { DiffView } from './diff-view'
@@ -82,31 +82,26 @@ export function Workspace({
     setFolder(undefined)
   }
   const root = folder?.tree.worktree
-  const sessions = ['pc', 'sessions', workspace.key]
+  const ports = usePorts()
+  const pc = useActiveEngine()
   const path = folder?.path ?? ''
   const directory = useQuery({
-    queryKey: ['pc', 'files', root, 'folder', path],
-    queryFn: async () => {
-      if (!root) throw new Error('Select a project folder.')
-      await watch.watch(root)
-      return (await listDirectory(root, path)).sort(byName)
-    },
+    ...folderQuery(ports, pc, watch, root, path, byName),
     enabled: !!root && !terminal && !file && !offline,
   })
   // The status of the folder gives the files the marks of the Explorer.
   const status = useQuery({
-    queryKey: statusKey(root ?? ''),
-    queryFn: () => readChanges(watch, root!),
+    ...statusQuery(ports, pc, watch, root ?? ''),
     enabled: !!root && !terminal && !file && !offline,
   })
   useEffect(
     () =>
       watch.subscribe((change) => {
         void cache.invalidateQueries({
-          queryKey: ['pc', 'files', change.worktree],
+          queryKey: pcKeys.files(pc, change.worktree),
         })
       }),
-    [watch, cache],
+    [watch, cache, pc],
   )
   // The changes watch each worktree; a diff watches the worktree of its file,
   // and the files watch the one of the folder. A new set keeps the watches
@@ -139,10 +134,10 @@ export function Workspace({
       hub.onEnd((id) => {
         setSession((current) => (current?.id === id ? undefined : current))
         void cache.invalidateQueries({
-          queryKey: ['pc', 'sessions', workspace.key],
+          queryKey: pcKeys.sessions(pc, workspace.key),
         })
       }),
-    [hub, cache, workspace.key],
+    [hub, cache, pc, workspace.key],
   )
   async function back() {
     if (copy) {
@@ -225,7 +220,7 @@ export function Workspace({
       {link && (
         <ExternalLinkSheet
           url={link}
-          onOpen={openLink}
+          onOpen={ports.system.openLink}
           onClose={() => setLink(undefined)}
         />
       )}
@@ -253,6 +248,7 @@ export function Workspace({
         session ? (
           <Shell
             session={hub.session(session)}
+            kill={() => hub.kill(session.id)}
             info={session}
             back={() => void back()}
             offline={offline}
@@ -260,8 +256,8 @@ export function Workspace({
           />
         ) : (
           <Terminals
+            list={connection.sessions}
             workspace={workspace}
-            queryKey={sessions}
             trees={trees}
             selected={folder?.tree}
             open={setSession}
@@ -328,9 +324,7 @@ export function Workspace({
       ) : searching ? null : (
         <>
           <TopBar
-            title={
-              path.split('/').at(-1) || folder?.tree.name || workspace.name
-            }
+            title={relativeName(path) || folder?.tree.name || workspace.name}
             detail={path || folder?.tree.branch || connection.computer.name}
             back={() => void back()}
           >
@@ -400,7 +394,7 @@ export function Workspace({
                 {edits.map((draft) => (
                   <Row
                     key={JSON.stringify([draft.worktree, draft.path])}
-                    icon={{ file: draft.path.split('/').at(-1)! }}
+                    icon={{ file: relativeName(draft.path) }}
                     title={draft.path}
                     detail={displayPath(draft.worktree)}
                     action={() => {

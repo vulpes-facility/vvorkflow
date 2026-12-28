@@ -117,7 +117,9 @@ fn parse(group: &str, args: &[&str]) -> Result<Command, String> {
         ("devices", ["list"]) => Command::List,
         ("devices", ["address", id, address]) => Command::Change(Action::Route {
             id: id.to_string(),
-            address: direct_address(address)?.to_string(),
+            address: direct_address(address)
+                .map_err(|error| error.message)?
+                .to_string(),
         }),
         ("devices", ["grant", id, list]) => Command::Change(Action::Update {
             id: id.to_string(),
@@ -131,7 +133,8 @@ fn parse(group: &str, args: &[&str]) -> Result<Command, String> {
                     if (1..=64).contains(&name.trim().chars().count()) =>
                 {
                     let address =
-                        direct_address(url.strip_prefix("wss://").ok_or("Use wss://HOST:PORT.")?)?;
+                        direct_address(url.strip_prefix("wss://").ok_or("Use wss://HOST:PORT.")?)
+                            .map_err(|error| error.message)?;
                     (Some((name.trim().to_owned(), address.to_string())), options)
                 }
                 _ => {
@@ -299,6 +302,7 @@ async fn pair(
                 access::receive(endpoint, review).await
             }
         }
+        .map_err(|error| error.message)
     };
     tokio::pin!(exchange);
     let prompt = tokio::select! {
@@ -431,13 +435,13 @@ pub(super) async fn run(group: &str, args: impl Iterator<Item = OsString>) -> Re
                     show_workspaces(state);
                     Ok(())
                 }
-                Err(message) => {
+                Err(error) => {
                     // A handover may have completed since discovery. Identify
                     // the current owner but never replay a change on it.
                     let owner = access::managed(&local, &root, &settings)
                         .await
                         .map(|(e, _, _)| e);
-                    Err(sharing_failure(message, owner))
+                    Err(sharing_failure(error.message, owner))
                 }
             };
         }
@@ -490,7 +494,9 @@ pub(super) async fn run(group: &str, args: impl Iterator<Item = OsString>) -> Re
         Command::Bind(address) => Action::Bind { address },
         Command::Change(action) => action,
     };
-    let result = access::settings(&endpoint, action).await?;
+    let result = access::settings(&endpoint, action)
+        .await
+        .map_err(|error| error.message)?;
     describe(&result);
     Ok(())
 }

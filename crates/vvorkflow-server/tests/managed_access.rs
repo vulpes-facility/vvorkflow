@@ -381,17 +381,20 @@ async fn upgrade(pc: &mut Machine, release: &str) -> (Endpoint, Server) {
     let home = pc._home.path();
     let program = release_program(home, release);
     std::fs::create_dir(program.parent().unwrap()).unwrap();
-    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
-    let server = Server(support::start_copy(
-        Command::new(&program)
-            .args(["--exact", "release_fixture"])
-            .env_clear()
-            .env("VVORKFLOW_TEST_RELEASE", release)
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", home)
-            .env("XDG_RUNTIME_DIR", home)
-            .env("VVORKFLOW_ROOT", home.join("projects")),
-    ));
+    support::programs::copy_program(&std::env::current_exe().unwrap(), &program);
+    let server = Server(
+        support::start(
+            Command::new(&program)
+                .args(["--exact", "release_fixture"])
+                .env_clear()
+                .env("VVORKFLOW_TEST_RELEASE", release)
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", home)
+                .env("XDG_RUNTIME_DIR", home)
+                .env("VVORKFLOW_ROOT", home.join("projects")),
+        )
+        .expect("the copy of the test binary starts"),
+    );
     let next = pc.ep.of_version(release);
     let old = std::mem::replace(&mut pc.ep, next);
     let previous = pc.server.replace(server).unwrap();
@@ -403,6 +406,25 @@ async fn upgrade(pc: &mut Machine, release: &str) -> (Endpoint, Server) {
     .await
     .expect("the new release answers");
     (old, previous)
+}
+
+/// The answer of `request` from a client of another device across a final
+/// handover: the earlier engine ends the connection, and the client connects
+/// again, to the new primary. A request that the end of the connection meets
+/// is not answered (`unavailable`), so the next try goes to the new primary.
+async fn across_handover(
+    client: &EngineClient,
+    request: Request,
+) -> Result<serde_json::Value, vvorkflow_protocol::EngineError> {
+    for _ in 0..50 {
+        match client.request(request.clone()).await {
+            Err(error) if error.code == ErrorCode::Unavailable => {
+                sleep(Duration::from_millis(50)).await;
+            }
+            answer => return answer,
+        }
+    }
+    client.request(request).await
 }
 
 fn create_terminal() -> Request {
@@ -710,8 +732,12 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
         assert!(access::configured(
             &pc._home.path().join("config/settings.json")
         ));
-        assert_eq!(first.request(list()).await.unwrap()[0]["id"], old.session);
-        assert!(first.request(create_terminal()).await.is_err());
+        // The client of the other device connects again, to the new primary,
+        // which lists the session of the earlier engine first.
+        assert_eq!(
+            across_handover(&first, list()).await.unwrap()[0]["id"],
+            old.session
+        );
         assert!(
             access::settings(&old_ep, Action::Bind { address: None })
                 .await
@@ -740,6 +766,22 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
                 old.session.as_str(),
                 middle.session.as_str(),
                 newest.session.as_str()
+            ]
+        );
+        // The primary names the release of each earlier engine, and none
+        // for its own session.
+        let releases: Vec<_> = live
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.get("engineVersion").and_then(|release| release.as_str()))
+            .collect();
+        assert_eq!(
+            releases,
+            [
+                old_ep.name().strip_prefix("engine-"),
+                Some("1.9.0-d12"),
+                None
             ]
         );
         latest.request(Request::KillSession(middle)).await.unwrap();
@@ -789,9 +831,12 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
             .request(Request::DetachSession(old.clone()))
             .await
             .unwrap();
-        // The first connection survived both handovers. Turning access off
-        // on the third release must also revoke this old connection.
-        assert_eq!(first.request(list()).await.unwrap()[0]["id"], old.session);
+        // The first client connected again after each handover. Turning
+        // access off on the third release must also end its connection.
+        assert_eq!(
+            across_handover(&first, list()).await.unwrap()[0]["id"],
+            old.session
+        );
         pc.toggle(false).await;
         timeout(Duration::from_secs(3), async {
             while first.request(list()).await.is_ok() {
@@ -1140,6 +1185,7 @@ async fn workspace_watches_share_definitions_and_keep_access_checks() {
                 approve: None,
                 path: path.clone(),
                 watch,
+                picked_folder_version: None,
             })
         };
         let save = |expected_version| {
@@ -1172,6 +1218,7 @@ async fn workspace_watches_share_definitions_and_keep_access_checks() {
                     approve: None,
                     path: outside.to_string_lossy().into_owned(),
                     watch: Some(true),
+                    picked_folder_version: None,
                 }))
                 .await
                 .unwrap_err()
@@ -1292,6 +1339,7 @@ async fn android_pc_fixture() {
             approve: None,
             watch: None,
             path: path(&project),
+            picked_folder_version: None,
         }))
         .await
         .unwrap();
@@ -1341,6 +1389,7 @@ async fn android_pc_fixture() {
             approve: None,
             watch: None,
             path: path(&private),
+            picked_folder_version: None,
         }))
         .await
         .unwrap();
@@ -1410,4 +1459,160 @@ async fn android_pc_fixture() {
         }
         io::stdout().flush().unwrap();
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn even_an_administrator_cannot_use_the_display_store_of_a_paired_engine() {
+    use vvorkflow_protocol::{
+        DisplayScope, DisplaySlice, DisplayVersion, InvalidateDisplay, PublishDisplay, ReadDisplay,
+    };
+    let pc = Machine::start().await;
+    let peer = Machine::start().await;
+    exchange(&pc, &peer, true).await;
+    pc.update(
+        &peer,
+        Permissions(
+            [
+                Permission::Read,
+                Permission::Write,
+                Permission::Terminal,
+                Permission::Admin,
+                Permission::Mail,
+            ]
+            .into(),
+        ),
+    )
+    .await;
+    let client = peer.to(&pc);
+    let local = vvorkflow_server::EngineRouter::new(pc.ep.clone(), || panic!("engine is running"));
+    let read = Request::ReadDisplay(ReadDisplay {
+        sources: vec!["saved".into()],
+        view: None,
+    });
+    let empty = local.request(read.clone()).await.unwrap();
+    let at: DisplayVersion = serde_json::from_value(
+        local
+            .request(Request::PublishDisplay(PublishDisplay {
+                at: serde_json::from_value(empty["version"].clone()).unwrap(),
+                engine: Some("saved".into()),
+                value: DisplaySlice::Workspaces(vec![vvorkflow_protocol::DisplayWorkspace {
+                    key: "private".into(),
+                    name: "Private workspace".into(),
+                    file: None,
+                    drafts: None,
+                    terminals: None,
+                }]),
+            }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let before = local.request(read.clone()).await.unwrap();
+    for request in [
+        read.clone(),
+        Request::PublishDisplay(PublishDisplay {
+            at: at.clone(),
+            engine: Some("saved".into()),
+            value: DisplaySlice::Workspaces(vec![]),
+        }),
+        Request::InvalidateDisplay(InvalidateDisplay {
+            at,
+            scope: DisplayScope::Peers,
+        }),
+    ] {
+        assert_eq!(
+            client.request(request).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+    assert_eq!(local.request(read).await.unwrap(), before);
+    client
+        .request(Request::ListProjects(ListProjects {}))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_primary_starts_with_an_empty_display_store() {
+    use vvorkflow_protocol::{DisplaySlice, PublishDisplay, ReadDisplay};
+    let mut pc = Machine::start().await;
+    let workbench = |pc: &Machine| {
+        vvorkflow_server::EngineRouter::new(pc.ep.clone(), || panic!("engine is running"))
+    };
+    let old = workbench(&pc);
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    old.stream(move |bytes: Vec<u8>| {
+        if let Ok(vvorkflow_protocol::Event::EngineRetired(_)) = serde_json::from_slice(&bytes) {
+            let _ = events.send(());
+        }
+    });
+    let read = Request::ReadDisplay(ReadDisplay::default());
+    let before = old.request(read.clone()).await.unwrap();
+    let publish = Request::PublishDisplay(PublishDisplay {
+        at: serde_json::from_value(before["version"].clone()).unwrap(),
+        engine: None,
+        value: DisplaySlice::Workspaces(vec![]),
+    });
+    old.request(publish.clone()).await.unwrap();
+    // Keep the earlier engine alive while its workbench loses access.
+    old.request(create_terminal()).await.unwrap();
+    let (_, _previous) = upgrade(&mut pc, "1.9.0-d12").await;
+    assert_eq!(
+        old.request(read.clone()).await.unwrap_err().code,
+        ErrorCode::FailedPrecondition
+    );
+    timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let new = workbench(&pc);
+    let after = new.request(read).await.unwrap();
+    assert_ne!(before["version"]["epoch"], after["version"]["epoch"]);
+    assert_eq!(after["entries"], serde_json::json!([]));
+    assert_eq!(
+        new.request(publish).await.unwrap_err().code,
+        ErrorCode::Conflict
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_filters_the_workspace_before_reading_repositories_and_sessions() {
+    use serde_json::{Value, json};
+    let host = Machine::start().await;
+    let guest = Machine::start().await;
+    exchange(&host, &guest, true).await;
+    host.update(&guest, Permissions([Permission::Read].into()))
+        .await;
+    let root = host._home.path().join("projects").canonicalize().unwrap();
+    let file = root.join("shared.vvorkflow-workspace");
+    std::fs::create_dir(root.join("shown")).unwrap();
+    std::fs::create_dir(root.parent().unwrap().join("outside")).unwrap();
+    std::fs::write(
+        &file,
+        r#"{"projects":[{"path":"../outside"},{"path":"shown"}]}"#,
+    )
+    .unwrap();
+    let request = |target: Value| {
+        serde_json::from_value(json!({"method":"workspace.resume", "params":{"target":target}}))
+            .unwrap()
+    };
+    let remote = guest.to(&host);
+    let answer = remote
+        .request(request(json!({"kind":"path","path":file})))
+        .await
+        .unwrap();
+    let opened = &answer["opened"];
+    assert_eq!(opened["workspace"]["projects"], json!([root.join("shown")]));
+    assert!(opened["workspace"]["version"].is_null());
+    assert!(opened["workspace"]["state"].is_null());
+    assert_eq!(opened["projects"]["entries"].as_array().unwrap().len(), 1);
+    assert!(!answer.to_string().contains("outside"));
+    assert_eq!(answer["sessions"]["error"]["code"], "permissionDenied");
+    let denied = remote
+        .request(request(
+            json!({"kind":"path","path":root.parent().unwrap().join("outside"),"approve":true}),
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(denied.code, ErrorCode::PermissionDenied);
 }

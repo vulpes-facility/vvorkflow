@@ -23,6 +23,7 @@
     "src/shared/ui/shortcut.tsx",
     "src/shared/ui/tooltip.tsx",
     "src/shared/api/engine.ts",
+    "src/shared/api/display.ts",
     "src/shared/api/ide.ts",
     "src/shared/api/index.ts",
     "src/shared/api/protocol.gen.ts",
@@ -34,10 +35,13 @@
     "src/pages/workbench/ui/editor-area/focus-tab.ts",
     "src/pages/workbench/ui/editor-area/panels.tsx",
     "src/pages/workbench/ui/editor-area/tabs.ts",
-    "src/pages/workbench/ui/page-props.ts",
+    "src/pages/workbench/ui/editor-area/use-editor-dock.ts",
+    "src/pages/workbench/ui/ports.ts",
     "src/pages/workbench/ui/side-bar/**",
     "src/pages/workbench/ui/status-bar/**",
+    "src/pages/workbench/ui/workbench-layout.tsx",
     "src/pages/workbench/ui/workbench-page.tsx",
+    "src/pages/workbench/ui/workbench-providers.tsx",
     "src/pages/workbench/model/chords.ts",
     "src/pages/workbench/model/command-input.ts",
     "src/pages/workbench/model/display-path.ts",
@@ -47,9 +51,12 @@
     "src/pages/workbench/model/notices.ts",
     "src/pages/workbench/model/settings.ts",
     "src/pages/workbench/model/shortcuts.ts",
+    "src/pages/workbench/model/status-items.ts",
     "src/pages/workbench/model/use-focus-rescue.ts",
+    "src/pages/workbench/model/use-font-tokens.ts",
     "src/pages/workbench/model/use-narrow-window.ts",
     "src/pages/workbench/model/use-region-shortcuts.ts",
+    "src/pages/workbench/model/use-window-settings.ts",
     "src/pages/workbench/model/use-workbench-commands.ts",
     "src/pages/workbench/model/views.ts",
     "stories/foundations/**",
@@ -57,6 +64,7 @@
     "fixtures/mac-traffic-lights.tsx",
     "fixtures/repositories.ts",
     "fixtures/sample-workbench.tsx",
+    "fixtures/workbench-ports.ts",
     "fixtures/workbench.ts",
     "e2e/editor-helpers.ts",
     "e2e/keyboard.ts",
@@ -111,6 +119,7 @@
       "sources": [
         "src/pages/workbench/ui/terminal/**",
         "src/pages/workbench/ui/file/outside-file-dialog.tsx",
+        "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/terminal-*.ts",
         "src/pages/workbench/api/engine-terminals.ts",
         "src/pages/workbench/api/external-terminals.ts",
@@ -129,6 +138,8 @@
         "src/pages/workbench/ui/edit-menu.tsx",
         "src/pages/workbench/ui/title-bar/**",
         "src/pages/workbench/model/menus.ts",
+        "src/pages/workbench/model/command-table.ts",
+        "src/pages/workbench/model/use-command-table.ts",
         "src/pages/workbench/model/recent-menu.ts",
         "src/pages/workbench/api/menu-bar.ts",
         "src/shared/api/menu.ts"
@@ -198,6 +209,7 @@
         "e2e/editor-groups.spec.ts",
         "e2e/editor-lifecycle.spec.ts",
         "e2e/preview-tabs.spec.ts",
+        "e2e/pager.spec.ts",
         "e2e/untitled.spec.ts",
         "e2e/workbench.spec.ts"
       ]
@@ -229,6 +241,7 @@
     {
       "sources": [
         "src/pages/workbench/ui/explorer/**",
+        "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/explorer.ts",
         "src/pages/workbench/model/explorer-selection.ts",
         "src/pages/workbench/model/explorer-transfer.ts",
@@ -297,6 +310,7 @@
     {
       "sources": [
         "src/pages/workbench/model/row-open.ts",
+        "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/side-group.ts",
         "src/pages/workbench/ui/path-menu-items.tsx"
       ],
@@ -337,6 +351,7 @@
       ],
       "specs": [
         "e2e/settings.spec.ts",
+        "e2e/pager.spec.ts",
         "e2e/agent-launches.spec.ts",
         "e2e/editor-settings.spec.ts"
       ]
@@ -354,6 +369,7 @@
     {
       "sources": [
         "src/pages/workbench/ui/agents/**",
+        "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/agent-*.ts",
         "src/pages/workbench/model/harness*.ts",
         "src/pages/workbench/model/ide-actions.ts",
@@ -401,7 +417,11 @@
     {
       "sources": [
         "src/pages/workbench/ui/command-palette/**",
-        "src/pages/workbench/model/commands.ts"
+        "src/pages/workbench/ui/editor-area/tab-opener.ts",
+        "src/pages/workbench/model/commands.ts",
+        "src/pages/workbench/model/palette-source.ts",
+        "src/pages/workbench/model/command-table.ts",
+        "src/pages/workbench/model/use-command-table.ts"
       ],
       "specs": [
         "e2e/command-palette.spec.ts",
@@ -415,6 +435,7 @@
       "sources": [
         "src/pages/workbench/ui/keyboard-shortcuts/**",
         "src/pages/workbench/model/shortcut-groups.ts",
+        "src/pages/workbench/model/use-command-table.ts",
         "src/pages/workbench/model/pointer-gestures.ts"
       ],
       "specs": [
@@ -427,6 +448,9 @@
       "sources": [
         "src/pages/workbench/ui/engines/**",
         "src/pages/workbench/model/engines.ts",
+        "src/pages/workbench/model/server-update.ts",
+        "src/pages/workbench/model/use-engine-status.ts",
+        "src/pages/workbench/model/sharing.ts",
         "src/pages/workbench/api/engine-connections.ts",
         "src/shared/api/access.ts",
         "src/shared/api/recovery.ts",
@@ -436,9 +460,69 @@
       "specs": ["e2e/engines.spec.ts", "e2e/engine-windows.spec.ts"]
     },
     {
+      "sources": ["src/pages/workbench/ui/page-actions.ts"],
+      "specs": [
+        "e2e/welcome.spec.ts",
+        "e2e/workspaces.spec.ts",
+        "e2e/new-project.spec.ts",
+        "e2e/workbench.spec.ts",
+        "e2e/settings.spec.ts",
+        "e2e/pager.spec.ts",
+        "e2e/agent-launches.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/explorer/remove-project-dialog.tsx",
+        "src/pages/workbench/ui/explorer/use-project-removal.ts"
+      ],
+      "specs": ["e2e/workspaces.spec.ts", "e2e/explorer-menu.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/model/tab-content.ts",
+        "src/pages/workbench/ui/editor-area/active-tab-commands.ts"
+      ],
+      "specs": [
+        "e2e/command-palette.spec.ts",
+        "e2e/edit-menu.spec.ts",
+        "e2e/editor*.spec.ts",
+        "e2e/keyboard-shortcuts.spec.ts",
+        "e2e/line-blame.spec.ts",
+        "e2e/markdown-preview.spec.ts",
+        "e2e/preview-tabs.spec.ts",
+        "e2e/source-control.spec.ts",
+        "e2e/agents.spec.ts",
+        "e2e/tab-*.spec.ts",
+        "e2e/terminal-clear.spec.ts",
+        "e2e/terminal-find.spec.ts"
+      ]
+    },
+    {
+      "sources": ["src/pages/workbench/model/use-engine-status.ts"],
+      "specs": ["e2e/workspaces.spec.ts", "e2e/terminal-links.spec.ts"]
+    },
+    {
+      "sources": ["src/pages/workbench/model/use-workbench-notices.ts"],
+      "specs": [
+        "e2e/agent-actions.spec.ts",
+        "e2e/engine-windows.spec.ts",
+        "e2e/engines.spec.ts",
+        "e2e/files.spec.ts",
+        "e2e/menu-bar.spec.ts",
+        "e2e/os-drop.spec.ts",
+        "e2e/settings.spec.ts",
+        "e2e/source-control.spec.ts",
+        "e2e/terminal-links.spec.ts",
+        "e2e/terminal.spec.ts",
+        "e2e/workspaces.spec.ts"
+      ]
+    },
+    {
       "sources": [
         "src/pages/workbench/ui/workbench.tsx",
         "src/pages/workbench/api/**",
+        "src/pages/workbench/model/workspace-display.ts",
         "fixtures/fake-engine.ts",
         "stories/screens/engine-windows.stories.tsx"
       ],
@@ -450,9 +534,12 @@
         "src/pages/workbench/ui/workspaces/**",
         "src/pages/workbench/ui/name-dialog/**",
         "src/pages/workbench/model/workspace-journal.ts",
+        "src/pages/workbench/model/sharing.ts",
+        "src/pages/workbench/model/workspace-display.ts",
         "src/pages/workbench/model/workspace-list.ts",
         "src/pages/workbench/model/workspace-switch.ts",
         "src/pages/workbench/api/engine-projects.ts",
+        "src/pages/workbench/api/engine-resume.ts",
         "src/pages/workbench/api/engine-workspace.ts",
         "src/pages/workbench/api/engine-workspaces.ts",
         "src/pages/workbench/api/workspace-edit.ts",
@@ -481,6 +568,7 @@
     {
       "sources": [
         "src/pages/workbench/model/updates.ts",
+        "src/pages/workbench/model/use-app-update.ts",
         "src/pages/workbench/api/app-updates.ts",
         "fixtures/updates.ts"
       ],

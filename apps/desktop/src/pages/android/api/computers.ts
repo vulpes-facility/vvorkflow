@@ -1,7 +1,11 @@
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { Channel } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import {
+  command,
   hello,
+  EngineRequestError,
+  listSessions,
+  SessionList,
   openStream,
   Recovery,
   routeStream,
@@ -13,17 +17,24 @@ import {
   type RecoveryPart,
   type Welcome,
 } from '@/shared/api'
+import { createEmitter } from '@/shared/lib'
+import type {
+  Computer,
+  Connection,
+  CopyTarget,
+  Link as LinkPort,
+  LinkState,
+} from '../model/ports'
 
 const pc = z.object({
   name: z.string(),
   address: z.string(),
   id: z.string(),
-})
+}) satisfies z.ZodType<Computer>
 const code = z.object({ code: z.string().regex(/^\d{4} \d{4}$/) })
-export type Computer = z.infer<typeof pc>
 
-export async function computers() {
-  return pc.array().parse(await invoke('pc_list'))
+export function computers() {
+  return command('pc_list', {}, pc.array())
 }
 export async function pair(
   attempt: string,
@@ -33,36 +44,30 @@ export async function pair(
 ) {
   const channel = new Channel<unknown>()
   channel.onmessage = (value) => show(code.parse(value).code)
-  return pc.parse(await invoke('pc_pair', { attempt, name, address, channel }))
+  return command('pc_pair', { attempt, name, address, channel }, pc)
 }
-export function decide(attempt: string, approve: boolean) {
-  return invoke<void>('pc_decide', { attempt, approve })
+export async function decide(attempt: string, approve: boolean) {
+  await command('pc_decide', { attempt, approve }, z.null())
 }
 /** Forgets a PC with its local workspace backups. */
-export function forget(id: string) {
-  return invoke<void>('pc_forget', { id })
+export async function forget(id: string) {
+  await command('pc_forget', { id }, z.unknown())
 }
 /** The unsaved drafts that forgetting a PC deletes. Deletes nothing. */
 export function draftCount(id: string) {
-  return invoke<number>('pc_drafts', { id })
+  return command('pc_drafts', { id }, z.number().int().nonnegative())
 }
-export interface CopyTarget {
-  id: string
-  workspace: string
-  worktree: string
-  path: string
+export async function checkCopy(target: CopyTarget) {
+  await command('pc_check_copy', { target }, z.unknown())
 }
-export function checkCopy(target: CopyTarget) {
-  return invoke<void>('pc_check_copy', { target })
+export async function openCopy(target: CopyTarget, attempt: string) {
+  await command('pc_open_copy', { target, attempt }, z.unknown())
 }
-export function openCopy(target: CopyTarget, attempt: string) {
-  return invoke<void>('pc_open_copy', { target, attempt })
+export async function cancelCopy(attempt: string) {
+  await command('pc_cancel_copy', { attempt }, z.unknown())
 }
-export function cancelCopy(attempt: string) {
-  return invoke<void>('pc_cancel_copy', { attempt })
-}
-export function disconnect() {
-  return invoke<void>('pc_disconnect')
+export async function disconnect() {
+  await command('pc_disconnect', {}, z.unknown())
 }
 /**
  * Opens the connection to the PC again, which ends the earlier one with
@@ -70,14 +75,7 @@ export function disconnect() {
  * the answer of the app core here is not read.
  */
 export function resume() {
-  invoke('pc_resume').catch(() => {})
-}
-
-/** What the last probe found: the answer of the PC, or its refusal. */
-export interface LinkState {
-  readonly welcome: Welcome
-  /** The refusal of the last probe, such as for a revoked trust. */
-  readonly refused?: unknown
+  command('pc_resume', {}, z.unknown()).catch(() => {})
 }
 
 /**
@@ -85,22 +83,17 @@ export interface LinkState {
  * check of the connection of the app, and the link keeps its answer, so that
  * the page reads the permissions and a refusal of the PC in one place.
  */
-class Link implements RecoveryPart {
+class Link implements RecoveryPart, LinkPort {
   private state: LinkState
-  private readonly listeners = new Set<() => void>()
-  private readonly restorers = new Set<() => void>()
+  private readonly changed = createEmitter()
+  private readonly restorers = createEmitter()
 
   constructor(welcome: Welcome) {
     this.state = { welcome }
   }
 
   /** For `useSyncExternalStore`: tells each change of the state. */
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
+  subscribe = this.changed.subscribe
 
   snapshot = () => this.state
 
@@ -109,12 +102,7 @@ class Link implements RecoveryPart {
    *
    * @returns The end of the subscription.
    */
-  onRestored = (restore: () => void) => {
-    this.restorers.add(restore)
-    return () => {
-      this.restorers.delete(restore)
-    }
-  }
+  onRestored = this.restorers.subscribe
 
   /** The probe of the recovery. A probe that cannot reach the PC clears a refusal. */
   probe = async () => {
@@ -129,19 +117,31 @@ class Link implements RecoveryPart {
     }
   }
 
-  restored = () => {
-    for (const restore of this.restorers) restore()
-  }
+  restored = () => this.restorers.emit()
 
   private set(state: LinkState) {
     this.state = state
-    for (const listener of this.listeners) listener()
+    this.changed.emit()
   }
 }
 
-export async function connect(computer: Computer) {
-  const reply = await invoke('pc_connect', { id: computer.id })
+export async function connect(computer: Computer): Promise<Connection> {
+  const reply = await command('pc_connect', { id: computer.id }, z.unknown())
   const hub = new SessionHub()
+  // The connection owns the list even when the terminal screen is closed.
+  const sessions = new SessionList(async () => {
+    try {
+      return await listSessions()
+    } catch (error) {
+      if (
+        error instanceof EngineRequestError &&
+        error.code === 'permissionDenied'
+      )
+        return []
+      throw error
+    }
+  })
+  hub.onEnd((id) => sessions.change(id, null))
   const watch = new WorktreeWatch()
   const workspaceWatch = new WorkspaceWatch()
   try {
@@ -149,7 +149,13 @@ export async function connect(computer: Computer) {
     const recovery = new Recovery(link.probe, [
       watch,
       hub,
-      { restored: workspaceWatch.changed },
+      {
+        // Invalidate any in-flight open before the first hello probe.
+        closed: () => {
+          sessions.capture().commit([])
+        },
+        restored: workspaceWatch.changed,
+      },
       link,
     ])
     await openStream(
@@ -160,10 +166,9 @@ export async function connect(computer: Computer) {
         workspaceChanged: workspaceWatch.changed,
       }),
     )
-    return { computer, hub, watch, workspaceWatch, recovery, link }
+    return { computer, hub, sessions, watch, workspaceWatch, recovery, link }
   } catch (e) {
     await disconnect()
     throw e
   }
 }
-export type Connection = Awaited<ReturnType<typeof connect>>

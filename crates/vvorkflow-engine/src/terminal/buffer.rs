@@ -164,10 +164,99 @@ struct Cell {
 /// combining characters.
 pub(super) const CELL_TEXT_LIMIT: usize = 32;
 
+// The viewport permits random writes. Once a row scrolls off, its
+// logical width no longer determines its allocation. Preserve the exact
+// widths and flags of non-ASCII cells, including a wide cell's second half.
+#[derive(Clone, Debug)]
+enum Cells {
+    Grid(Vec<Cell>),
+    Plain(Box<[u8]>),
+    Styled {
+        content: Box<[u32]>,
+        runs: Box<[Run]>,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct Run {
+    start: u16,
+    fg: u32,
+    bg: u32,
+}
+
+const BLANK: Cell = Cell {
+    content: 1 << WIDTH_SHIFT,
+    fg: 0,
+    bg: 0,
+};
+
+impl Cells {
+    fn at(&self, index: usize) -> Cell {
+        match self {
+            Self::Grid(cells) => cells[index],
+            Self::Plain(text) => Cell {
+                content: BLANK.content | u32::from(text.get(index).copied().unwrap_or(0)),
+                ..BLANK
+            },
+            Self::Styled { content, runs } => {
+                let Some(&content) = content.get(index) else {
+                    return BLANK;
+                };
+                let at = runs.partition_point(|run| usize::from(run.start) <= index);
+                let style = at.checked_sub(1).map(|i| &runs[i]);
+                Cell {
+                    content,
+                    fg: style.map_or(0, |v| v.fg),
+                    bg: style.map_or(0, |v| v.bg),
+                }
+            }
+        }
+    }
+
+    fn compact(&mut self) {
+        let Self::Grid(cells) = self else { return };
+        let end = cells.iter().rposition(|c| *c != BLANK).map_or(0, |i| i + 1);
+        let used = &cells[..end];
+        if used
+            .iter()
+            .all(|c| c.fg == 0 && c.bg == 0 && c.content & !0x7f == BLANK.content)
+        {
+            *self = Self::Plain(used.iter().map(|c| c.content as u8).collect());
+        } else {
+            let mut last = (0, 0);
+            let mut runs = Vec::new();
+            for (i, c) in used.iter().enumerate() {
+                if (c.fg, c.bg) != last {
+                    runs.push(Run {
+                        start: i as u16,
+                        fg: c.fg,
+                        bg: c.bg,
+                    });
+                    last = (c.fg, c.bg);
+                }
+            }
+            *self = Self::Styled {
+                content: used.iter().map(|c| c.content).collect(),
+                runs: runs.into_boxed_slice(),
+            };
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Grid(rows) => rows.capacity() * size_of::<Cell>(),
+            Self::Plain(text) => text.len(),
+            Self::Styled { content, runs } => size_of_val(&**content) + size_of_val(&**runs),
+        }
+    }
+}
+
 /// One line of a buffer.
 #[derive(Clone, Debug)]
 pub(super) struct Line {
-    cells: Vec<Cell>,
+    cells: Cells,
+    columns: usize,
+    pub(super) age: u64,
     combined: BTreeMap<usize, Box<str>>,
     extended: BTreeMap<usize, u32>,
     /// True when the line continues the line above it: the text wrapped.
@@ -177,41 +266,69 @@ pub(super) struct Line {
 impl Line {
     pub fn new(columns: usize, fill: &CellData, wrapped: bool) -> Self {
         let mut line = Line {
-            cells: vec![Cell::default(); columns],
+            cells: Cells::Grid(vec![BLANK; columns]),
+            columns,
+            age: 0,
             combined: BTreeMap::new(),
             extended: BTreeMap::new(),
             wrapped,
         };
-        for index in 0..columns {
-            line.set_cell(index, fill);
+        if fill.content != BLANK.content || fill.fg != 0 || fill.bg != 0 {
+            for index in 0..columns {
+                line.set_cell(index, fill);
+            }
         }
         line
     }
 
     pub fn len(&self) -> usize {
-        self.cells.len()
+        self.columns
+    }
+
+    fn grid(&mut self) -> &mut Vec<Cell> {
+        if !matches!(self.cells, Cells::Grid(_)) {
+            self.cells = Cells::Grid((0..self.columns).map(|i| self.cells.at(i)).collect());
+        }
+        let Cells::Grid(cells) = &mut self.cells else {
+            unreachable!()
+        };
+        cells
+    }
+
+    pub(super) fn pack(&mut self) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        if self.age == 0 {
+            self.age = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.cells.compact();
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        // Charge the row and spare deque capacity, plus the cells and
+        // conservative node space for sparse combining and underline data.
+        2 * size_of::<Self>()
+            + self.cells.bytes()
+            + self.combined.len() * (CELL_TEXT_LIMIT + 256)
+            + self.extended.len() * 128
     }
 
     pub fn width(&self, index: usize) -> u32 {
-        self.cells
-            .get(index)
-            .map_or(0, |cell| cell.content >> WIDTH_SHIFT)
+        if index >= self.columns {
+            return 0;
+        }
+        self.cells.at(index).content >> WIDTH_SHIFT
     }
 
     pub fn has_content(&self, index: usize) -> bool {
-        self.cells
-            .get(index)
-            .is_some_and(|cell| cell.content & HAS_CONTENT != 0)
+        index < self.columns && self.cells.at(index).content & HAS_CONTENT != 0
     }
 
     pub fn is_protected(&self, index: usize) -> bool {
-        self.cells
-            .get(index)
-            .is_some_and(|cell| cell.bg & BG_PROTECTED != 0)
+        index < self.columns && self.cells.at(index).bg & BG_PROTECTED != 0
     }
 
     pub fn cell(&self, index: usize) -> CellData {
-        let cell = self.cells[index];
+        let cell = self.cells.at(index);
         CellData {
             content: cell.content,
             fg: cell.fg,
@@ -231,7 +348,7 @@ impl Line {
 
     /// The text of one cell, as `getString` of xterm.js gives it.
     pub fn text(&self, index: usize) -> String {
-        if index >= self.cells.len() {
+        if index >= self.columns {
             return String::new();
         }
         self.cell(index).text()
@@ -239,7 +356,7 @@ impl Line {
 
     /// Sets a cell. An index after the end does nothing, as in xterm.js.
     pub fn set_cell(&mut self, index: usize, data: &CellData) {
-        let Some(cell) = self.cells.get_mut(index) else {
+        let Some(cell) = self.grid().get_mut(index) else {
             return;
         };
         *cell = Cell {
@@ -278,7 +395,7 @@ impl Line {
     /// Adds a combining character to a cell. The cell keeps at most
     /// [`CELL_TEXT_LIMIT`] bytes of text, and drops the characters after them.
     pub fn add_codepoint_to_cell(&mut self, index: usize, code: u32, width: u32) {
-        let Some(cell) = self.cells.get(index).copied() else {
+        let Some(cell) = self.grid().get(index).copied() else {
             return;
         };
         let Some(c) = char::from_u32(code) else {
@@ -309,7 +426,7 @@ impl Line {
             content &= !(3 << WIDTH_SHIFT);
             content |= width << WIDTH_SHIFT;
         }
-        self.cells[index].content = content;
+        self.grid()[index].content = content;
     }
 
     pub fn insert_cells(&mut self, pos: usize, n: usize, fill: &CellData) {
@@ -415,12 +532,29 @@ impl Line {
     pub fn resize(&mut self, columns: usize, fill: &CellData) {
         let length = self.len();
         if columns > length {
-            self.cells.resize(columns, Cell::default());
+            if fill.content == BLANK.content && fill.fg == 0 && fill.bg == 0 {
+                if let Cells::Grid(cells) = &mut self.cells {
+                    cells.resize(columns, BLANK);
+                }
+                self.columns = columns;
+                return;
+            }
+            self.grid().resize(columns, Cell::default());
+            self.columns = columns;
             for index in length..columns {
                 self.set_cell(index, fill);
             }
         } else {
-            self.cells.truncate(columns);
+            match &mut self.cells {
+                Cells::Grid(cells) => cells.truncate(columns),
+                Cells::Plain(bytes) if bytes.len() <= columns => {}
+                Cells::Styled { content, .. } if content.len() <= columns => {}
+                _ => {
+                    self.grid().truncate(columns);
+                    self.cells.compact();
+                }
+            }
+            self.columns = columns;
             self.combined.retain(|&index, _| index < columns);
             self.extended.retain(|&index, _| index < columns);
         }
@@ -429,8 +563,13 @@ impl Line {
     /// The number of cells up to the last cell with content, wide cells
     /// counted in full.
     pub fn trimmed_length(&self) -> usize {
-        for index in (0..self.len()).rev() {
-            let content = self.cells[index].content;
+        let used = match &self.cells {
+            Cells::Grid(cells) => cells.len(),
+            Cells::Plain(bytes) => bytes.len(),
+            Cells::Styled { content, .. } => content.len(),
+        };
+        for index in (0..used).rev() {
+            let content = self.cells.at(index).content;
             if content & HAS_CONTENT != 0 {
                 return index + (content >> WIDTH_SHIFT) as usize;
             }
@@ -455,6 +594,7 @@ pub(super) struct Buffer {
     pub lines: VecDeque<Line>,
     /// The most lines: the rows and the scrollback.
     pub max_length: usize,
+    pub history_bytes: usize,
     /// The index of the first line of the screen.
     pub ybase: usize,
     pub x: usize,
@@ -478,6 +618,7 @@ impl Buffer {
         let mut buffer = Buffer {
             lines: VecDeque::new(),
             max_length: rows + scrollback,
+            history_bytes: 0,
             ybase: 0,
             x: 0,
             y: 0,
@@ -492,6 +633,56 @@ impl Buffer {
         };
         buffer.setup_tab_stops(columns);
         buffer
+    }
+
+    // Charge only rows above the viewport. At capacity the oldest row
+    // will be removed by the same scroll.
+    pub fn remember(&mut self, trim: bool) {
+        if !self.has_scrollback {
+            return;
+        }
+        if trim {
+            self.history_bytes = self.history_bytes.saturating_sub(self.lines[0].bytes());
+        }
+        let line = &mut self.lines[self.ybase];
+        line.pack();
+        self.history_bytes += line.bytes();
+    }
+
+    fn shrink(&mut self) {
+        if self.lines.capacity() > self.lines.len() * 2 {
+            self.lines.shrink_to_fit();
+        }
+    }
+
+    pub fn repack(&mut self) {
+        self.shrink();
+        self.history_bytes = 0;
+        for line in self.lines.iter_mut().take(self.ybase) {
+            line.pack();
+            self.history_bytes += line.bytes();
+        }
+        for line in self.lines.iter_mut().skip(self.ybase) {
+            line.age = 0;
+        }
+    }
+
+    pub fn forget(&mut self, count: usize) {
+        let n = count.min(self.ybase);
+        for line in self.lines.drain(..n) {
+            self.history_bytes = self.history_bytes.saturating_sub(line.bytes());
+        }
+        self.ybase -= n;
+        self.saved_y = self.saved_y.saturating_sub(n);
+        self.shrink();
+    }
+
+    pub fn first_bytes(&self) -> usize {
+        if self.ybase == 0 {
+            0
+        } else {
+            self.lines[0].bytes()
+        }
     }
 
     pub fn has_scrollback(&self) -> bool {
@@ -514,6 +705,7 @@ impl Buffer {
         self.y = 0;
         self.x = 0;
         self.lines.clear();
+        self.history_bytes = 0;
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
         self.setup_tab_stops(columns);

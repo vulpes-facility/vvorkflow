@@ -60,14 +60,13 @@ test('no text of the Pager view says mail while it loads', async ({ page }) => {
 
 test('no text of the Pager view says mail', async ({ page }) => {
   await pager(page, 'pager', (page) =>
-    page.getByText('Select a room or an agent to see its messages'),
+    page.getByRole('textbox', { name: 'Filter agents by name' }),
   )
   await page
     .getByRole('region', { name: 'Agents' })
     .getByRole('button', { name: /^Codex/ })
     .click()
-  await page.getByRole('button', { name: /All 18 checks/ }).click()
-  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.getByText(/All 18 checks/)).toBeVisible()
   expect(await mailLines(page)).toEqual([])
 })
 

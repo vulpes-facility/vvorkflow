@@ -37,8 +37,10 @@ impl Permissions {
         use Request::*;
         let required = match request {
             Hello(_) => return self.app(),
+            ReadDisplay(_) | PublishDisplay(_) | InvalidateDisplay(_) => return false,
             Shutdown(_) | ReadMail(_) | ReadMailHistory(_) | ClearMailHistory(_)
-            | ReadLaunchPolicy(_) | SetLaunchPolicy(_) | ReadAgentCatalog(_) => Permission::Admin,
+            | ReadLaunchPolicy(_) | SetLaunchPolicy(_) | SetAgentCommands(_)
+            | ReadAgentCatalog(_) => Permission::Admin,
             CreateSession(_) | ListSessions(_) | ListProfiles(_) | ListAgents(_)
             | ReadAgentUsage(_) | AttachSession(_) | DetachSession(_) | HideSession(_)
             | WriteSession(_) | ResizeSession(_) | ClearSession(_) | KillSession(_) => {
@@ -57,8 +59,11 @@ impl Permissions {
             | WriteWorkspace(_)
             | SaveWorkspaceState(_)
             | ForgetWorkspace(_) => Permission::Write,
+            // A device with terminal reaches more folders with a browse
+            // (`vvorkflow_engine::Grant`), but each one needs Read files.
             ListProjects(_)
             | OpenFolder(_)
+            | BrowseFolder(_)
             | ListDirectory(_)
             | ResolveEntry(_)
             | ResolveLoose(_)
@@ -84,6 +89,7 @@ impl Permissions {
             | CancelSearch(_)
             | SearchFiles(_)
             | OpenWorkspace(_)
+            | ResumeWorkspace(_)
             | ListRecentWorkspaces(_)
             | WatchIde(_) => Permission::Read,
         };
@@ -98,6 +104,22 @@ mod tests {
         AgentLaunchPolicy, ClearMailHistory, MailAgent, ReadAgentCatalog, ReadAgentUsage,
         ReadLaunchPolicy, ReadMailHistory, WatchIde,
     };
+
+    /// A browse of the folder picker needs Read files, also for a device that
+    /// may run terminals.
+    #[test]
+    fn a_browse_requires_the_read_grant() {
+        let request = Request::BrowseFolder(vvorkflow_protocol::BrowseFolder::default());
+        for permission in [
+            Permission::Write,
+            Permission::Terminal,
+            Permission::Mail,
+            Permission::Admin,
+        ] {
+            assert!(!Permissions([permission].into()).allows(&request));
+        }
+        assert!(Permissions([Permission::Read].into()).allows(&request));
+    }
 
     /// A device locates a path of its terminal only with `files.read`.
     #[test]

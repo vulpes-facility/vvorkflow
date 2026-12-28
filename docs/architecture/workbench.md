@@ -76,6 +76,7 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
 2. The tray reads the lock and the status file of each engine every 2 seconds, and again when the system asks the app to exit.\
    It never keeps a connection to an engine or polls it, and it never starts an engine.
 3. When the last window closes while the tray shows, the app stays, with the tray and no window.\
+   The last window releases the [base connection](engine.md#desktop-base-engine).\
    The engines keep their sessions, and stop by the idle rule ([Engine process](engine.md#engine-process), rule 8).\
    Only a window that opens ends this stay, by any path, such as the tray or a later start of the app: a window that fails to open keeps the stay.\
    When no local engine runs and no window is open, the app hides the tray and ends.
@@ -108,23 +109,108 @@ Status: done on Windows, macOS and Linux, with the unit tests of the model in `a
 On Linux with no tray host, it checks that the app exits after its last window and that its engine keeps running.\
 `apps/desktop/e2e-app/macos.test.ts` checks that the app leaves the Dock after its last window and comes back when a second start opens a window.
 
+## First render of a desktop window
+
+Before React mounts the page, the window calls `bootstrap` once.\
+The app core gives the app settings, the engine catalog with the active engine of the window, and the last side bar view and open state of that window.\
+The app keeps the side bar state in memory across a change of engine and discards it when the window closes.\
+The page applies the theme, puts the settings and the catalog in the query cache, and keeps the display values in a store before the first render ([Query keys](#query-keys)).
+
+The app core allows up to 500 ms for the local display read and the counts of drafts in local backups.\
+It asks no remote engine and reads no credentials for this step.\
+It adds the current window claims to the answer for this page.\
+The [first answer](limits.md#desktop-display-values) contains only the lists for the open engines and the base, and facts and terminal profiles for the current engine.\
+An open Workspaces view can also request the saved sections and sharing.
+An open local Agents view can request local inventory.\
+Opening Workspaces or Engine settings later requests the display values for that view from the local engine.
+The app checks the catalog again before it gives the window these values.\
+When the base fails, Settings still opens and the status bar reports the problem.\
+The same call subscribes to changes of the base connection, including recovery and retirement.
+
+The page keeps the [display values](protocol.md#desktop-display-values) separate from the answers to live requests.\
+The status bar can show the last engine version and the terminal menu can show the last profile names before the active engine answers.\
+The page MUST check a profile from this list with the active engine before it starts a terminal with that profile.\
+A refresh or a failed read MUST keep the last successful values visible when the user reopens a view on the same page.\
+An engine that the user removed or can no longer access supplies no display values.
+
+## Query keys
+
+The web UI keeps the answers of the app core and of the engines in the query cache of the page (TanStack Query).\
+Each piece of data has one key.
+
+1. Each key starts with its scope.\
+   `['base']` is the scope of the data of the app core and the base engine, such as the settings, the engine catalog, the access of the local engine, the sharing list, and the inventory of the local agents and plugins.\
+   `['engine', id]` is the scope of the data of one engine, such as the files, the folders, the git state, the sessions, the search, and the Pager.\
+   The id is the id of the engine in the catalog, or `local` for the local engine.\
+   On Android, the id is the id of the PC of the connection.
+2. The active engine of a window supplies the content of its workspace.\
+   The page reads the id of the active engine from the catalog and gives it to its views with `ActiveEngine` in `apps/desktop/src/shared/lib/state/query-scope.ts`.\
+   The data of two engines MUST NOT share a key, also as the start of a key, so that an invalidation for one engine never reads the data of another engine again.\
+   `apps/desktop/tests/query-keys.test.ts` checks this rule.
+3. A factory of each domain gives the key and the options of each query with `queryOptions`, such as `directoryQuery` in `apps/desktop/src/pages/workbench/model/explorer.ts`.\
+   Each `useQuery`, `setQueryData`, and invalidation MUST take its key from a factory.\
+   The keys of the workbench are in `apps/desktop/src/pages/workbench/model/query-keys.ts`, the keys of the Android app are in `apps/desktop/src/pages/android/model/queries.ts`, and the keys that more than one page uses are in `apps/desktop/src/shared/api/queries.ts`.\
+   Code MUST NOT write a key as an array literal outside these files.
+4. The query cache keeps only the answers of the app core and the engines.\
+   A value that the page keeps for itself, such as the state of the base connection, the display values, or the count of the changes of the workspace, MUST be in a store of `createStore` in `apps/desktop/src/shared/lib/state/emitter.ts`.\
+   A set of listeners MUST be an emitter of `createEmitter` in the same file.
+
+## Ports of the page
+
+The workbench page reads the engine, the app core and the system only through its ports (`apps/desktop/src/pages/workbench/ui/ports.ts`).
+
+1. The ports are in groups: the app and its window, the connection, the engines, the workspaces, the files, the terminals, the agents, and the settings.\
+   A component MUST take only the group that it uses.\
+   A port that is missing, as in a browser, turns its feature off.
+2. `apps/desktop/src/pages/workbench/ui/workbench.tsx` builds each group once, from the hooks of the engine and from `nativePorts` in `apps/desktop/src/pages/workbench/api/ports.ts`.\
+   `nativePorts` gives the ports of the app core and the system, and none in a browser, such as the stories, so `workbench.tsx` has no check of its own for the app core.
+3. Each group has its own context, so that a panel of the editor area renders again only when a group that it reads changes.\
+   The state of the page that the panels read, such as the appearance and the zoom of the terminals, is in `PanelState`.
+4. The stories keep one argument for each port, and `apps/desktop/fixtures/workbench-ports.ts` puts the arguments in the groups.\
+   `apps/desktop/tests/workbench-ports.test.ts` checks that each argument reaches one group.
+5. The page puts each concern of its state in a hook of `apps/desktop/src/pages/workbench/model/`, such as the notices, the settings of the window, the font tokens, the status of the engine, and the update of the app.\
+   A hook takes only the ports and the values of its concern.\
+   The editor dock is `useEditorDock` in `apps/desktop/src/pages/workbench/ui/editor-area/use-editor-dock.ts`, because it drives dockview.\
+   It keeps the active tab, the groups, and the tabs of the workspace and of its terminals, and it opens each tab that a command asks for.
+6. `commandTable` in `apps/desktop/src/pages/workbench/model/command-table.ts` makes the commands of the window from the facts of the page and its actions, with no state of its own.\
+   An action that the ports do not give is absent.\
+   The table decides from the facts, such as the kind of the active tab, which of the other commands can run now.\
+   `apps/desktop/tests/command-table.test.ts` checks these rules with no window.\
+   `tabContent` in `apps/desktop/src/pages/workbench/model/tab-content.ts` finds what the active tab shows, and `activeTabCommands` in `apps/desktop/src/pages/workbench/ui/editor-area/active-tab-commands.ts` gives the facts and the actions of the active tab and the groups to the table.\
+   `useCommandTable` in `apps/desktop/src/pages/workbench/model/use-command-table.ts` makes the table, its keys, the menus of the window and of the system, and the notice of a chord.
+7. Each view of the side bar is a section component next to the view, such as `apps/desktop/src/pages/workbench/ui/explorer/explorer-section.tsx`.\
+   A section takes only the values and the actions of its view, and opens tabs through `TabOpener` in `apps/desktop/src/pages/workbench/ui/editor-area/tab-opener.ts`, with no access to dockview.
+8. `paletteSource` and `statusItems` in `apps/desktop/src/pages/workbench/model/` make the lists of the command palette and the items of the status bar from the facts of the page.\
+   The status bar draws the icon that each item names.\
+   `apps/desktop/tests/palette-source.test.ts` and `apps/desktop/tests/status-items.test.ts` check them with no window.
+9. `WorkbenchLayout` in `apps/desktop/src/pages/workbench/ui/workbench-layout.tsx` is the window shell, which places the activity bar, the side bar or its drawer, the title bar, the editor area, and the status bar.\
+   `WorkbenchProviders` in `apps/desktop/src/pages/workbench/ui/workbench-providers.tsx` gives the contexts of rule 3 and the other contexts of the panels.
+10. A flow of the page that changes state in more than one part is a hook next to the part that starts it, and it takes only the ports and the values of the flow:
+    - `useTerminalFiles` in `apps/desktop/src/pages/workbench/ui/terminal/use-terminal-files.ts` gives the file links of the terminals and the question for a file outside the worktrees, and opens their tabs through `TabOpener`.
+    - `useProjectRemoval` in `apps/desktop/src/pages/workbench/ui/explorer/use-project-removal.ts` is Remove from workspace.\
+      `apps/desktop/tests/project-removal.test.ts` checks which tabs and terminals go, and that a refusal of the engine changes nothing.
+    - `usePageActions` in `apps/desktop/src/pages/workbench/ui/page-actions.ts` gives the actions of the Welcome and Settings tabs, with the availability of their commands.\
+      `apps/desktop/tests/page-actions.test.ts` checks it with no window.
+
 ## Workspaces view
 
 1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
    The view shows one section per engine, with the local engine first.\
    In the view, the local engine always has a section, so the sections do not move when a window leaves it.\
-   When no window uses the local engine, the view asks the app core about it when the view opens, at **Retry**, and after **Start**, and at no other time.\
-   The app core then reads the lock of the engine, and asks it only when it runs, through one connection that never starts an engine and ends with the read, so the engine keeps its idle stop.\
-   Until the answer, the section shows **Checking…**.\
-   A local engine that does not run, also one that stops while it answers, shows **Not running** and **Start** (rule 9).\
-   The view reads what the other devices see of the workspaces of the local engine only while that engine answers, and that read never starts the engine.\
-   When the view opens or becomes visible, the app core asks the engines of open windows and, when remote connections are on, each saved remote engine at the same time.\
-   The app reuses the connection of an open window and makes one temporary connection for each other remote engine.\
-   The remote engine checks the **Read files** permission of this device before it lists its recent workspaces.\
-   If it refuses access, its section shows the reason.\
-   The app MUST NOT poll the engines or connect to additional engines while the view is hidden.\
-   An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.\
-   A section with an error has no count and no actions in its header, and shows **Retry**, or **Engine settings** when the fix is in Settings > Engine: a credential that the app cannot read, also for the engine of a window, or an access that the engine turned off.
+   The app core asks the base engine for its local rows, including when all windows use remote engines.\
+   The base keeps each successful list and its terminal counts in [display memory](protocol.md#desktop-display-values).\
+   The app core adds the claims of the windows and counts of drafts in local backups for each caller.\
+   Only a successful read with no rows means **No recent workspaces**.\
+   A section with no answer yet has one fixed row that says **Reading workspaces…**.\
+   When the page opens, the view uses the last answers from the [first render](#first-render-of-a-desktop-window).\
+   The same page keeps the rows, counts, selection and scroll position when the view closes.\
+   During a refresh, a section with an answer MUST keep its rows and count without a spinner, loading message or busy state.\
+   Each engine has its own read with a 3-second deadline.\
+   A slow peer MUST NOT delay the other sections.\
+   On a connection failure, keep the last successful rows and count, show **Offline** in the header and offer **Retry** in the status bar.\
+   A first failure shows its reason and **Retry**.\
+   A read refusal or missing credential clears the rows and offers **Engine settings**.\
+   A removed engine or disabled remote connection MUST NOT contribute saved rows.
 2. A row shows the name and the path of a workspace.\
    Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\
    A workspace that another window shows or continues ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)) is in another window.\
@@ -135,7 +221,9 @@ On Linux with no tray host, it checks that the app exits after its last window a
    When another window shows the workspace, that window gets the focus, and this window stays as it is, with no backup before.\
    Else this window writes its backup and opens the workspace; the workspace before keeps its running terminals, and its backup keeps its tabs and its edits.\
    For a workspace of another engine, the app core releases the claims of this window, moves the window to that engine, and loads the window again, which then opens the workspace.\
-   When the app core cannot reach that engine, the window stays on its engine with its workspace.
+   When the app core cannot reach that engine, the window stays on its engine with its workspace.\
+   A row of a section that shows its last answer waits for the new answer first (rule 4), in the progress of the switch ([Workspace switches](workspaces.md#workspace-switches)).\
+   The wait, the backup, and the open are one switch: a newer switch replaces it, and an answer that comes after that starts nothing.
 4. The menu of a row opens with a right click, the Menu key, or Shift+F10.\
    It has **Switch to workspace**, **Open in new window**, and **Remove from recent**.\
    For a workspace of the local engine, it also has the action that changes what the other devices see of it: **Hide from other devices** for a shared workspace, **Show to other devices** for a hidden one, and **Share with other devices** for one that is not shared ([Shared workspaces](peers.md#shared-workspaces), rule 13).\
@@ -144,20 +232,27 @@ On Linux with no tray host, it checks that the app exits after its last window a
    **Remove from recent** takes the workspace out of the recent workspaces of its engine, and the engine keeps its state ([Workspace](workspaces.md#workspace), rule 11).\
    When this action uses a temporary connection, the app waits up to 3 seconds for the answer.\
    While a window shows the workspace, while a terminal of it runs, or while it has unsaved edits, that item is disabled and tells the reason.\
-   The error of an action shows as a notice in the status bar.
+   The error of an action shows as a notice in the status bar.\
+   An action on a row of a section that shows its last answer (rule 1) waits for the new answer of that section, with no other request, and then acts on the row of the same workspace, with the windows of now.\
+   A menu that stays open while a new answer comes acts on the row of the same workspace in the new answer, and shows its items and their reasons for that row.\
+   When the workspace left the list, or the engine gives an error, the action does nothing and tells it in the status bar.\
+   An action that finds no read of the view for its section, as after the view closed, also does nothing and tells it in the status bar.\
+   A view that closes starts no other request, and an action that already waits for a read of the view can still act on its answer.
 5. The rows of a section follow the listbox pattern of the WAI-ARIA Authoring Practices, with one tab stop in each section.\
    The arrow keys, Home, and End move between the rows, as in the Explorer.\
-   A section folds only as a whole ([Side bar views](../conventions/design.md#side-bar-views)).
+   A section folds only as a whole ([Side bar views](../conventions/design.md#side-bar-views)).\
+   When a new answer takes away the row with the focus, the focus goes to the first row of its section, or to the header of the section when no row stays.
 6. **Switch workspace…** (`Ctrl+R`, also on macOS, the key of **Open Recent** of VS Code) in the command palette and **File → Open Recent → More…** open the same list in the palette.\
    Each choice tells its engine when the app uses more than one engine, and its window.\
-   The workspace item of the status bar shows the name of the workspace of the window, or **No workspace**, and opens the same list.\
    A terminal gives Ctrl+R to its program, such as the history search of a shell.
 7. The view, the list, **Open Recent**, and the **Recent** section of the Welcome tab read one list of the app core.\
    The window reads it again when the view or the list opens, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
-   When the window gets the focus, it reads the list again only if the Workspaces view is closed, so a change of focus cannot start temporary connections.\
-   With the view closed, the list has only the engines of the windows, so the Welcome tab, the menus, the focus, and the terminals make no connection of their own.\
-   After **Remove from recent** on a local engine that no window uses, the view takes the row out of the answer of that engine and does not ask it again.\
-   The list does not change by itself while the window has no focus: a terminal that starts on another engine shows at the next read.\
+   When a visible window gets the focus, it refreshes the local section and engines of open windows.\
+   An open Workspaces view or list can also refresh saved engines in parallel.\
+   A window reuses an open connection when possible and otherwise opens a temporary one for a saved engine.\
+   The app MUST NOT poll or discover additional peers in the background.\
+   Selecting a saved row in Welcome or the system menu can request that source when the view has no live read.\
+   On removal, loss of access or a change of identity, the app invalidates the affected display values and rejects older answers.\
    On Windows and Linux, the window also reads the list when the File menu opens.\
    On macOS, the window with the focus updates the system menu when the list changes.\
    The Android app does not have this view.
@@ -168,27 +263,67 @@ On Linux with no tray host, it checks that the app exits after its last window a
    The workspace of this window is disabled. Each other entry has the same action as in **Switch workspace…**.\
    An empty list shows **No recent workspaces** disabled. A separator and **More…** always end the submenu.\
    The window maps the command IDs `open-recent:0` to `open-recent:9` to the current entries. The native menu returns only the ID.\
-   A local engine that no window uses has entries only while the view shows them (rule 1), so **Open Recent** never asks it and never starts it.
-9. **Start** starts the local engine, and this window stays on its engine.\
-   Then the section shows the workspaces of the engine, or **No recent workspaces**.\
-   When **Start** had the focus, the focus goes to the first row of the section, or to its header when it has no rows.\
-   A failure of **Start** shows as a notice in the status bar, and the section keeps **Start**.\
-   With no window on it, the engine stops at the end of its idle time ([Memory limits](limits.md#memory-limits)), and the section shows **Start** again at the next read.
+   Open Recent includes the local rows even when the active engine is remote.
+9. The [base connection](engine.md#desktop-base-engine) keeps the local engine available while windows are open.\
+   The user can retry a failed read without changing the engine of the window.
 10. The header of the section of an engine that answers has **New workspace** and **Open folder**, whose names name the engine, such as **New workspace on Build box**.\
     **New workspace** asks for a name, makes a project of that name in the projects root of that engine, and shows it, as a click on a row does.\
     A refusal of the engine, such as a name that the root has already, stays in the dialog with the name.\
     **Open folder** of the local engine picks a folder of this computer.\
-    **Open folder** of a remote engine lists the folders of the projects root of that engine in the palette, in 3 seconds, and never opens a dialog of this computer; a root with no folders offers **New workspace on** that engine.\
+    **Open folder** of a remote engine opens the [folder picker](#open-folder) for that engine.\
     The folder then shows, as a click on a row does: the window that shows it gets the focus with no question and no backup, or this window writes its backup and moves to that engine.\
     **Open folder** of the Welcome tab follows the availability of **Open folder…**.\
-    **Open folder…** (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS) of a window on a remote engine opens the same list for that engine, and such a window has no **Open workspace…**, because a workspace file is a file of this computer.\
+    **Open folder…** (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS) of a window on a remote engine opens the same dialog for that engine, and such a window has no **Open workspace…**, because a workspace file is a file of this computer.\
     The buttons are 24 by 24 pixels, and keep their names when the drawer of a window 320 pixels wide truncates the name of the engine.
+11. The workspace item and the engine item of the status bar show the view in each window, with the focus on their target.\
+    They open the side bar when it is hidden and never close it, open the folded section of their target, and move the focus into the view, also with Enter or Space.\
+    The workspace item shows the name of the workspace of the window, or **No workspace**, and its tooltip names its action, **Reveal workspace in Workspaces**.\
+    It gives the focus to the row of the workspace of the window, in the section of the engine of the window.\
+    With no workspace, or when the list has no row of it, the focus goes to the header of that section.\
+    When the last answer lacks that row while the section waits for its new answer (rule 1), the header has the focus, and the row takes the focus when the new answer brings it; a blur of the header ends that wait.\
+    The engine item, **Reveal engine in Workspaces**, shows the name of the engine of the window and gives the focus to the header of its section.\
+    Its tooltip and accessible name give the release of that engine, such as `Engine v0.20.0`.\
+    While the active tab is a terminal of an earlier engine ([Engine versions](engine.md#engine-versions), rule 7), the item also shows the release of that earlier engine, such as `Local engine · v0.19.0`, and its tooltip gives that release, such as `Engine v0.19.0`.\
+    Then the item changes its width, as the language item does when the active tab changes; this is not a notice.\
+    When the remote engine of the window is older than the app, an up arrow replaces the engine icon without moving the label.\
+    The tooltip and accessible name then give the engine release first, then **Server update available** and the Linux user service commands.
+12. When the remote engine of the window is older than the app, the header of its section has **Server update available**, the button of [Settings > Engine](peers.md#connection-manager) (rule 7), which opens the same Linux update commands.
 
 Status: done.\
-The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, the switch to a workspace, the new window, **Start**, **New workspace**, and **Open folder** of an engine in `apps/desktop/src-tauri/src/desktop.rs`, and the owners of the workspaces in `apps/desktop/src-tauri/src/workbenches.rs`.\
-Only a workspace or a folder of another engine moves a window there, from the Workspaces view, **Switch workspace…**, or **Open Recent**: Settings > Engine and the engine item of the status bar, which opens it, have no such action ([Connection manager](peers.md#connection-manager), rule 4).\
-The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts`, `apps/desktop/src/pages/workbench/model/workspace-list.ts`, and `apps/desktop/src/pages/workbench/ui/workspaces/workspaces-view.tsx`.\
-`apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, the menu, **Start**, and **New workspace** and **Open folder** of an engine.
+The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, the switch to a workspace, the new window, **New workspace**, and **Open folder** of an engine in `apps/desktop/src-tauri/src/desktop.rs`, and the owners of the workspaces in `apps/desktop/src-tauri/src/workbenches.rs`.\
+Only a workspace or a folder of another engine moves a window there, from the Workspaces view, **Switch workspace…**, or **Open Recent**: Settings > Engine has no such action ([Connection manager](peers.md#connection-manager), rule 4).\
+The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts`, `apps/desktop/src/pages/workbench/model/workspace-list.ts`, `apps/desktop/src/pages/workbench/model/workspace-display.ts`, and `apps/desktop/src/pages/workbench/ui/workspaces/workspaces-view.tsx`.\
+`apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, the menu, **New workspace** and **Open folder** of an engine, the items of the status bar, and **Server update available** in a section.
+
+## Open folder
+
+1. The Workspaces view, the Welcome tab, the menu and the command use the same folder picker for a remote engine.\
+   Start at the current folder workspace of that engine in this window.\
+   Start at the projects root for another engine, a workspace file or a window with no folder, or if the current folder is missing or outside the reach.\
+   A local engine keeps the system dialog.
+2. Type or paste an absolute path in **Path** and press Enter to go there.\
+   On Windows, type a drive path such as `D:\` to change drives.\
+   **Up** goes to the parent when the engine supplies one.\
+   **Projects root** returns to the root.\
+   **New workspace** asks for a name on the same engine, also when the folder is empty.
+3. A click, the arrow keys, Home, End or typing in **Subfolders** selects a row and puts its path in **Path**.\
+   Typing includes characters from AltGr and from Option on macOS.\
+   Enter or a double-click goes into that folder.\
+   **OK** opens the folder in **Path** after the engine has checked it.\
+   When a selected link leads to another path or the selection would start a share without a warning, show the checked path and ask for **OK** again.\
+   Before a share, show “Each paired device with Read files can see this folder and its files.”\
+   **Cancel** or Escape closes the picker and returns the focus.\
+   The [keyboard rule](#keyboard) applies to the keys of the dialog, including Escape during an IME composition.
+4. The picker reads through a folder source bound to the selected engine.\
+   Each [folder read](protocol.md#folder-picker) has a three-second limit, including the connection.\
+   Ignore late answers after a path change or close.\
+   Tell the user when the list is incomplete.\
+   A failed request keeps the path for correction or **Retry** and gives a notice in the status bar.
+5. The picker shows the path and uses the workspace key from the engine for the focus check and the open.\
+   After the focus and backup checks of rule 10, the picker sends the folder identity with the open.\
+   Only a [share](peers.md#shared-workspaces) sends approval with that identity.\
+   For another engine, the app core MUST open the folder on that engine before the window moves.\
+   The window starts with the path from that open, without the identity or another request to share it.
 
 ## Commands and input
 
@@ -398,14 +533,14 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     A new tab, a moved tab and a dropped tab stay on their side of the pinned tabs, and a drop in another group keeps the pin.\
     The middle button leaves a pinned tab open, and **Close** and the close key close it.\
     The name of a pinned tab ends with `, pinned` for assistive technology, and its tooltip says **Pinned**.\
-    The state of the workspace keeps the pin of each tab, and a state of another writer gets its pinned tabs first; the Welcome tab and the Settings tab keep their pin only while the window shows them.
+    The state of the workspace keeps the pin of each tab, and a state of another writer gets its pinned tabs first; Welcome, Settings and Pager keep their pins only while the window shows them.
 14. **Close others**, **Close to the right**, **Close saved** and **Close all** in the menu of a tab, and **Close other tabs**, **Close tabs to the right**, **Close saved tabs** and **Close all tabs** in the command palette, close tabs of the group of the tab, with one question for their edits and terminals.\
     None of them closes a pinned tab.\
     **Close saved** closes only the tabs with no unsaved edits, and no terminal tab.\
     The menu shows a batch close only when it closes another tab than the tab of the menu.\
     **Close all tabs** has the chord of VS Code, `mod+K mod+W`; the other commands have no default key, because Ctrl+Shift+K and Command+Shift+K delete a line in the editor, and the user can give them keys in Hotkeys.
 15. **Reopen closed tab** (`mod+Shift+T`, in the File menu) opens again the last tab that the user closed in the workspace of the window, in its group and at its place on its side of the pinned tabs, or in the active group when its group is gone.\
-    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, an [untitled tab](#untitled-files), Welcome and Settings do not come back.\
+    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, an [untitled tab](#untitled-files), Welcome, Settings and Pager do not come back.\
     A closed tab keeps its place in the file, its scroll, its language, its viewer and its pin; it does not keep unsaved text, which the user saved or dropped at the close, and a preview tab comes back as a normal tab.\
     A browser tab comes back with its address in a new page.\
     A tab of a worktree that the window no longer shows does not come back, and a tab that is open shows.\
@@ -420,7 +555,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     A copy that the clipboard refuses shows its error in the status bar.
 17. **Split editor right** (`mod+\`), **Split editor down**, **Split editor left** and **Split editor up**, in the View menu, the command palette and Hotkeys, and **Split right** in the menu of a tab, open the file, the diff, the preview or the review of the tab in a new pane, in a new group on that side of its group, also for the only tab of a group.\
     The new pane starts at the cursor, the scroll and the word wrap of the tab, is not pinned and no preview tab, and gets the keyboard focus.\
-    A terminal, a browser page, Welcome and Settings have one tab each: Split moves the tab to the new group when its group has other tabs, and does nothing for the only tab of a group.\
+    A terminal, a browser page, Welcome, Settings and Pager have one tab each: Split moves the tab to the new group when its group has other tabs, and does nothing for the only tab of a group.\
     A terminal on Windows and Linux gives `Ctrl+\` to its program, which reads it as SIGQUIT.
 18. The panes of a file and its diff show one text: each edit of a pane and **Use disk version** go to the other panes.\
     The panes share one undo history, as in VS Code: an undo or a redo in a pane undoes or redoes the last edit of the file, whichever pane made it, and the cursor of the pane goes to that edit.\
@@ -674,6 +809,10 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
 ## Agents
 
 The Agents view and Settings share the result of `agent.list` for the connected engine.\
+Only a local window gets the last inventory from the base engine at the [first render](#first-render-of-a-desktop-window).\
+Concurrent local reads share one scan.\
+The page MUST wait for current answers before it opens a user file, starts an agent or changes a plugin.\
+The inventory cannot confirm hook approval or tell which sessions need a restart.\
 **Refresh** in the header of the Agents view requests the programs, the user files and the usage reports again.\
 The engine checks absolute folders from PATH and common installation folders for `claude`, `codex` and `agy`.\
 It does not start a shell or run an agent to detect it.\
@@ -681,6 +820,8 @@ The Agents view shows the allowance of each agent and the instruction files that
 The user configures and starts agents in **Settings > Agents**.\
 The app stores the program and its arguments by engine and agent.\
 The app stores the argument line as entered and can read older lists of separate arguments.\
+The protocol owns the form of a command (`AgentCommand` in `vvorkflow-protocol`).\
+The app core sends the commands of the local engine to that engine with `agent.setCommands` at each connection of the base engine and after each change ([IDE actions of agents](#ide-actions-of-agents), rule 6).\
 Saving or resetting a command updates the Agents view and Settings without starting a terminal.\
 A project file cannot change these commands.
 
@@ -843,7 +984,10 @@ A peer engine and a remote client never reach them.
    For an agent the selected shell runs the private CLI as its only command.\
    On macOS the login shell uses `-l -c` and on Linux the shell uses `-c`.\
    On Windows `cmd /d /v:off /s /c` expands one variable for the helper command without outer quotes, and PowerShell uses `-NoLogo -Command`.\
-   The engine takes the program and arguments of the local engine in **Settings > Agents**, or the program it finds.\
+   The engine takes the program and arguments that it keeps (`agent.setCommands`), or the program it finds.\
+   It keeps them in the private file `agent-commands.json` beside `listener.json` ([Limits](limits.md#agent-launches)), so a launch takes them also with no app open, and it MUST NOT read the settings file of an app.\
+   On a computer with no desktop app, such as a headless Linux engine, the owner MAY write that file: a JSON object with `claude`, `codex` or `agy`, each with `program` and `args`, mode 0600.\
+   A file that the engine cannot use, such as one that does not decode or that other users can read, loads as no file: the engine writes the reason to its error output and starts the programs that it finds.\
    It splits an argument line into words with quotes for a value with spaces and keeps a list of words from old settings.\
    It MUST NOT evaluate shell commands in the line.\
    The launch MUST fail if the arguments already give a positional prompt or an option that sets a prompt or selects print mode.\
@@ -884,16 +1028,28 @@ A peer engine and a remote client never reach them.
    Thus the owner can read the history of an agent or a room after it ends.\
    The **Rooms** section stays visible when there are no rooms.\
    The details button of a room row opens its full description and its members in a popover.\
-   Selecting a room shows its room log in **Messages** and filters the agents by its members, without changing membership.\
-   Selecting an agent shows its ledger. With a selected room, the view filters the room log by the agent.\
-   When the selected ledger or room log has changes that the engine could not save, **Messages** starts with their count, such as "2 records were not saved".\
-   Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
-   The row of an agent in a terminal that an agent launched names that agent, and the profile, the model and the effort of the launch (`MailRun.launch`).\
-   In the ledger of the agent that launched it, the `launch` record opens the profile, the model, the effort, the folder, the terminal and the new agent in a popover.\
-   If the record has a first prompt, **First prompt** shows it as selectable, read-only text with line breaks, wrapping and vertical scrolling.\
-   **Show older** reads the next page, only on an action of the user.\
-   A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
+   **Group agents by** sets the app setting `pagerAgentGrouping` to `workspace`, `machine` or `none`.\
+   Each window reads the saved setting again after a change ([Settings](#settings), rule 2).\
+   Workspace groups use the engine and the workspace label of the run.\
+   The label is the last part of the workspace key, up to 128 characters, so workspaces with the same label on one engine share a group.\
+   The group of the current workspace comes first.\
+   Machine groups use the engine ID even when two machines have the same name.\
+   The name filter applies to live and ended agents.\
+   The last group, **Ended**, keeps agents that have only a ledger, also with **No groups**.\
+   Selecting a room or an agent opens its log or ledger in the **Pager** tab of the editor area.\
+   Each window has at most one such tab and keeps its own selection for the side bar and the tab.\
+   Selecting another row reuses the tab in its group.\
+   **Room member** filters the log by sender or recipient without changing the list of agents or the room membership.\
+   **Clear selection**, the loss of the selected item, a change of engine or workspace and closing the tab clear the selection.\
+   Without a selection, the tab shows a hint.\
+   When the engine could not save changes of the selected ledger or log, the tab shows their count above the records.\
+   The row of an agent in a terminal that an agent launched names that agent, the profile, the model and the effort of the launch (`MailRun.launch`).\
+   The launch record in the ledger of the agent that launched it shows these details, the folder, the terminal and the new agent.\
+   **First prompt** shows the prompt, when present, as selectable, read-only text with line breaks, wrapping and vertical scrolling.\
+   Each message shows its full body, the delivery and the acknowledgment of each recipient.\
+   **Show older** reads the next page only on an action of the user.\
    **Clear history** asks for a confirmation in a modal dialog, which names the scope and the engine, and then calls `mail.clear` for the room, the agent or the whole history that it named.\
+   A member filter does not limit a clear of a room log.\
    When the selection or the engine changes, the dialog closes and clears nothing.\
    The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
 2. The workbench reads the live state with `mail.read` on the app connection, and the messages with `mail.history`.\
@@ -903,7 +1059,7 @@ A peer engine and a remote client never reach them.
    A registration, membership, description or peer roster change invalidates the snapshot, and so does each change of a history shard: a delivery, a failed delivery, an acknowledgment, a room record, a clear or an expiry.\
    A read that changes no shard sends no event, so a read after the event does not start a loop.\
    The event contains no mail data.\
-   The open view reads the next snapshot after a change or reconnection without polling.
+   When the Pager side bar or the Pager tab is visible, the window reads the next snapshot after a change or reconnection without polling.
 4. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
    Without a target, it answers the index: each agent ledger and each room log, with no message body, and the count of its changes that the engine could not save in the last day ([History](mail.md#history), rule 5).\
    With a target, an agent or a room, it answers one page of records, newest first, and the `nextCursor` of the next page.\
@@ -923,14 +1079,19 @@ A peer engine and a remote client never reach them.
 1. The settings come from three layers: the app, the workspace, and the project ([Decisions](../core-values.md#decisions)).\
    A setting of a lower layer takes the place of the same setting of a layer above it: the project over the workspace, and the workspace over the app.
 2. The app core keeps the app settings in `settings.json` in the config folder of the app, on each computer, and the web UI reads and changes them through it.\
-   A file that is missing or that the app cannot read gives the defaults.
+   A file that is missing or that the app cannot read gives the defaults.\
+   A window sends only the settings that it changes, as a JSON Merge Patch (RFC 7396): a map, such as `agentCommands`, has only its changed entries, and `null` gives a setting its default or takes an entry away.\
+   `approvedWorktrees` has the approvals of all engines, so a window sends each approval to add or to take away (`add` and `remove`), and never the whole list.\
+   The app core applies each change to the settings of now under one lock, which the removal of an engine or a device also uses, so a window with an older copy never writes back a setting or an entry that it did not change.\
+   It refuses a setting that it does not know, and a value out of its range.\
+   After each change, the app core sends `settings-changed`, with no settings in it, to each workbench window but the one that made the change, and to each window after a change of its own, such as the removal of an engine; the window then reads the settings again.
 3. The workspace file keeps the workspace settings in its `settings` ([Workspace](workspaces.md#workspace)).
 4. A project keeps its settings in `.vvorkflow/settings.json` in the folder of each worktree, which goes into its repository, as `.vscode/settings.json` of VS Code does.\
    The file is there only when the project has a setting.\
    The web UI reads and writes it with `file.read` and `file.write`.
 5. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
    The tab groups settings by category and lets the user [search across categories](../conventions/design.md#settings).\
-   The engine button in the status bar and **Engine settings** open the same tab at [Engine](peers.md#connection-manager).\
+   **Engine settings** opens the same tab at [Engine](peers.md#connection-manager).\
    The tab clears the search and reveals the connection controls.\
    Leaving the connection controls cancels a pending pairing and discards temporary credentials.\
    Each setting has a name, a description, and controls for the layers that it supports.
@@ -940,6 +1101,7 @@ A peer engine and a remote client never reach them.
    | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
    | Color theme: System, Light, or Dark | App                     | System                                                                            |
    | Preview tabs ([Tabs](#tabs))        | App                     | On                                                                                |
+   | [Pager](#pager-view) agent groups   | App                     | Workspace, set in the **Agents** header of Pager                                  |
    | Editor and terminal font families   | App                     | The monospace font of the app                                                     |
    | Editor and terminal font sizes      | App                     | 13 pixels each                                                                    |
    | Editor and terminal line heights    | App                     | 1.5385 and 1.2 times the font size, respectively                                  |
@@ -948,6 +1110,7 @@ A peer engine and a remote client never reach them.
    | Show whitespace                     | App, workspace, project | None                                                                              |
    | Terminal scrollback                 | App                     | 5000 lines                                                                        |
    | Terminal cursor style               | App                     | A steady block                                                                    |
+   | Open terminal links in default app  | App                     | `html`, `htm` ([Links](terminals.md#links), rule 11)                              |
    | File associations                   | App                     | Built-in language detection                                                       |
    | Stop the local engine when idle     | App                     | Off                                                                               |
    | Screen reader mode of the terminals | App                     | Off                                                                               |
@@ -963,6 +1126,9 @@ A peer engine and a remote client never reach them.
    A tab width of 1 to 8 columns keeps the choice of tabs or spaces of the file.
    A running terminal keeps its session when its appearance changes.
    A smaller scrollback limit can discard older lines.
+   **Open terminal links in default app** keeps a list of extensions in `terminalDefaultAppExtensions`.
+   Separate them with commas in Settings > Terminal.
+   An empty list turns this action off. **Reset** restores the default list.
 
 7. Unless the user selects a profile when opening a terminal, the app checks the project of the folder, the current workspace, and the app in that order.\
    The terminal uses the first profile that the engine has, or the default profile of the engine if none is available.

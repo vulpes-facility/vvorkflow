@@ -1,5 +1,5 @@
 import type { SystemItem } from '@/shared/api'
-import type { Platform } from '@/shared/lib'
+import { imeKey, type Platform } from '@/shared/lib'
 
 /**
  * Focus editor group `number`, with the key of VS Code first. A terminal on
@@ -167,6 +167,8 @@ export const assignable = {
     keys: ['ctrl+shift+g'],
   },
   'show-workspaces': { name: 'Show Workspaces' },
+  'reveal-workspace': { name: 'Reveal workspace in Workspaces' },
+  'reveal-engine': { name: 'Reveal engine in Workspaces' },
   'show-agents': { name: 'Show Agents' },
   'show-mail': { name: 'Show Pager' },
   'quick-open': { name: 'Quick Open', keys: ['mod+p'] },
@@ -373,6 +375,21 @@ export type KeyPress = Pick<
 export const isAltGraph = (event: KeyPress) =>
   event.getModifierState?.('AltGraph') === true
 
+/** The text typed in a list, including characters from AltGr and Option. */
+export function typeAheadKey(
+  event: KeyPress,
+  platform: Platform,
+): string | undefined {
+  if (imeKey(event) || event.metaKey || [...event.key].length !== 1) return
+  if (
+    isAltGraph(event) ||
+    (platform === 'windows' && event.ctrlKey && event.altKey)
+  )
+    return event.key
+  if (!event.ctrlKey && (!event.altKey || platform === 'macos'))
+    return event.key
+}
+
 /** The character of each writing key of a US layout, by its `code`. */
 const usCharacters: Record<string, string> = {
   ...Object.fromEntries(
@@ -403,7 +420,7 @@ export function shortcutKey(
   event: KeyPress,
   platform: Platform,
 ): string | undefined {
-  if (event.isComposing || event.keyCode === 229 || isAltGraph(event)) return
+  if (imeKey(event) || isAltGraph(event)) return
   // Windows can give AltGr as Ctrl+Alt: there the character decides.
   const altGraph = platform === 'windows' && event.ctrlKey && event.altKey
   const code = event.code ?? ''

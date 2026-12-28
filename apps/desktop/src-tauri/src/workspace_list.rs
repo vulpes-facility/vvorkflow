@@ -1,28 +1,22 @@
-//! Workspaces of open windows and saved remote engines for the Workspaces view
-//! and the Switch workspace list (`docs/architecture/workbench.md`,
-//! "Workspaces view"): the recent workspaces of the engine, the count of
-//! their running terminals and of their unsaved drafts, and the window of
-//! this app that shows each one. The shown Workspaces view also reads the
-//! local engine that no window uses, only when it runs: nothing here starts
-//! it.
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+//! Live per-engine workspace reads. The base keeps only display rows.
+//! Compute ownership separately for every caller after the read.
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Window};
 use vvorkflow_protocol::{
-    EngineError, ErrorCode, ForgetWorkspace, ListRecentWorkspaces, ListSessions, RecentWorkspace,
-    Request, SessionInfo,
+    DisplayScope, DisplaySlice, DisplayWorkspace, EngineError, ErrorCode, ForgetWorkspace,
+    ListRecentWorkspaces, ListSessions, Reachability, RecentWorkspace, Request, SessionInfo,
 };
 
-use vvorkflow_server::{Endpoint, EngineClient};
-
 use super::{
-    EngineState, Engines, RemoteEngine, browser_error,
+    EngineState, Engines, RemoteEngine,
     drafts::Drafts,
     drafts_of, engine_client,
     engines::Prompt,
+    unanswered,
     workbenches::{Owner, Workbenches},
 };
 
@@ -35,7 +29,7 @@ async fn within_deadline<T>(
 ) -> Result<T, EngineError> {
     tokio::time::timeout(ANSWER_TIME, request)
         .await
-        .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into())))
+        .unwrap_or_else(|_| Err(unanswered()))
 }
 
 /// The workspaces of one engine.
@@ -47,14 +41,25 @@ pub struct WorkspaceSection {
     engine: Option<String>,
     /// Whether the window that asks uses this engine.
     current: bool,
-    /// Whether the local engine does not run, which the list never starts.
-    stopped: bool,
     /// Why the engine gave no list.
     error: Option<String>,
     /// Whether the fix of the error is in Settings > Engine: a credential
     /// that the app cannot read, or an access that the engine turned off.
     settings: bool,
     workspaces: Vec<WorkspaceRow>,
+}
+
+impl WorkspaceSection {
+    /// The section of an engine with no rows, no error and no state yet.
+    fn new(engine: Option<String>, current: bool) -> Self {
+        Self {
+            engine,
+            current,
+            error: None,
+            settings: false,
+            workspaces: Vec::new(),
+        }
+    }
 }
 
 /// One recent workspace of an engine.
@@ -84,7 +89,7 @@ enum Source {
 }
 
 /// Why an engine gave no list, and whether its fix is in Settings > Engine.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Unlisted {
     message: String,
     settings: bool,
@@ -112,39 +117,207 @@ async fn saved_router(app: AppHandle, engine: RemoteEngine) -> EngineState {
     // A timeout cannot stop a blocking read that has started. Prompt::Never
     // keeps it from waiting for a dialog, and the read holds no catalog lock.
     // A late router drops without a request, so it never connects.
-    tokio::task::spawn_blocking(move || {
+    crate::blocking::run(move || {
         let settings = &app.state::<Workbenches>().settings;
         let engines = app.state::<Engines>();
         let target = engines.target(&engine, Prompt::Never)?;
         if !vvorkflow_server::access::configured(settings) || engines.find(&engine.id)? != engine {
-            return Err(browser_error("The remote connection changed.".into()));
+            return Err(EngineError::failed("The remote connection changed."));
         }
         engine_client(Some(target), settings.clone())
     })
-    .await
-    .map_err(|error| browser_error(error.to_string()))?
+    .await?
 }
 
-/// Only the visible Workspaces view asks for saved connections. The
-/// Welcome tab and menus can still read the engines of open windows.
+// Only simultaneous reads share a result. It has no window claims, and
+// nothing in this map keeps an answer or a connection alive.
+type Flight = tokio::sync::OnceCell<Listing>;
+
+#[derive(Default)]
+pub struct Reads(Mutex<HashMap<Option<String>, Weak<Flight>>>);
+
+impl Reads {
+    fn begin(&self, id: &Option<String>) -> Arc<Flight> {
+        let mut reads = self.0.lock().unwrap();
+        reads.retain(|_, read| read.strong_count() != 0);
+        if let Some(read) = reads.get(id).and_then(Weak::upgrade) {
+            return read;
+        }
+        let read = Arc::new(Flight::new());
+        reads.insert(id.clone(), Arc::downgrade(&read));
+        read
+    }
+
+    fn current(&self, id: &Option<String>, read: &Arc<Flight>) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|entry| entry.ptr_eq(&Arc::downgrade(read)))
+    }
+
+    pub async fn invalidate(&self, base: &super::base::BaseEngine, scope: DisplayScope) {
+        self.0.lock().unwrap().retain(|id, _| match &scope {
+            DisplayScope::Peers => id.is_none(),
+            DisplayScope::Workspace { engine, .. } | DisplayScope::Engine { engine } => {
+                id != engine
+            }
+            DisplayScope::Sharing => true,
+        });
+        base.invalidate(scope).await;
+    }
+}
+
+fn projection(recent: &[RecentWorkspace], sessions: &[SessionInfo], local: bool) -> DisplaySlice {
+    DisplaySlice::Workspaces(
+        recent
+            .iter()
+            .map(|row| DisplayWorkspace {
+                key: row.key.clone(),
+                name: row.name.clone(),
+                file: row.file.clone(),
+                drafts: if local { row.drafts } else { None },
+                terminals: u32::try_from(count(sessions, &row.key)).ok(),
+            })
+            .collect(),
+    )
+}
+
+fn count(sessions: &[SessionInfo], key: &str) -> usize {
+    sessions
+        .iter()
+        .filter(|session| session.workspace.as_deref() == Some(key))
+        .count()
+}
+
+fn changed() -> Unlisted {
+    Unlisted {
+        message: "The workspace list changed. Retry.".into(),
+        settings: true,
+    }
+}
+
+// A paired engine lookup reads the trust file. Read it and the listener
+// settings off the runtime worker, both before and after the request.
+async fn saved(app: &AppHandle, id: &str) -> Result<RemoteEngine, EngineError> {
+    let (app, id) = (app.clone(), id.to_owned());
+    crate::blocking::run(move || {
+        if !vvorkflow_server::access::configured(&app.state::<Workbenches>().settings) {
+            return Err(EngineError::failed("Remote connections are off."));
+        }
+        app.state::<Engines>().find(&id)
+    })
+    .await?
+}
+
+async fn read_source(
+    app: &AppHandle,
+    views: &Workbenches,
+    id: &Option<String>,
+    flight: &Arc<Flight>,
+) -> Listing {
+    let binding = match id {
+        Some(key) => Some(saved(app, key).await.map_err(unusable)?),
+        None => None,
+    };
+    if !views.lists.current(id, flight) {
+        return Err(changed());
+    }
+    let source = match &binding {
+        None => Source::Window(views.base.router()),
+        Some(remote) => views
+            .engines()
+            .into_iter()
+            .find(|(key, _)| key == id)
+            .map_or_else(
+                || Source::Saved(remote.clone()),
+                |(_, router)| Source::Window(router),
+            ),
+    };
+    let drafts = id.clone().map(|key| drafts_of(views, key));
+    let answer = listing(source, drafts, |engine| saved_router(app.clone(), engine)).await;
+    if let Some(remote) = binding
+        && saved(app, &remote.id).await.as_ref().ok() != Some(&remote)
+    {
+        return Err(changed());
+    }
+    answer
+}
+
+// All sections start independently. A slow or offline peer cannot delay
+// a row action or publication for a different engine.
+async fn refresh(
+    app: &AppHandle,
+    views: &Workbenches,
+    id: &Option<String>,
+    flight: &Arc<Flight>,
+) -> Listing {
+    let deadline = tokio::time::Instant::now() + ANSWER_TIME;
+    for attempt in 0..2 {
+        let at = views.base.version().await;
+        let answer = tokio::time::timeout_at(deadline, read_source(app, views, id, flight))
+            .await
+            .unwrap_or_else(|_| Err(unanswered().into()));
+        if !views.lists.current(id, flight) {
+            return Err(changed());
+        }
+        if answer.as_ref().is_err_and(|error| error.settings) {
+            views
+                .base
+                .invalidate(DisplayScope::Engine { engine: id.clone() })
+                .await;
+            return answer;
+        }
+        if let Some(at) = at {
+            let status = if let Ok((recent, sessions)) = &answer {
+                let conflict = views
+                    .base
+                    .publish(&at, id.clone(), projection(recent, sessions, id.is_none()))
+                    .await;
+                if conflict && attempt == 0 {
+                    continue;
+                }
+                Reachability::Online
+            } else {
+                Reachability::Offline
+            };
+            views
+                .base
+                .publish(&at, id.clone(), DisplaySlice::Reachability(status))
+                .await;
+        }
+        return answer;
+    }
+    Err(changed())
+}
+
 #[tauri::command]
 pub async fn list_workspaces(
     app: AppHandle,
     window: Window,
     views: State<'_, Workbenches>,
-    engines: State<'_, Engines>,
-    include_saved: bool,
-) -> Result<Vec<WorkspaceSection>, EngineError> {
-    let saved = if include_saved && vvorkflow_server::access::configured(&views.settings) {
-        engines.catalog().engines
-    } else {
-        Vec::new()
-    };
-    sections(&views, window.label(), saved, |source, drafts| {
-        let app = app.clone();
-        listing(source, drafts, move |engine| saved_router(app, engine))
-    })
-    .await
+    engine: Option<String>,
+) -> Result<WorkspaceSection, EngineError> {
+    let flight = views.lists.begin(&engine);
+    let answer = flight
+        .get_or_init(|| refresh(&app, &views, &engine, &flight))
+        .await;
+    if !views.lists.current(&engine, &flight) {
+        return Err(EngineError::failed(changed().message));
+    }
+    let owners = views.owners(engine.as_deref());
+    let current = views.current(window.label()) == engine;
+    let mut section = WorkspaceSection::new(engine, current);
+    match answer {
+        Ok((recent, sessions)) => {
+            section.workspaces = rows(recent.clone(), sessions, &owners, window.label())
+        }
+        Err(error) => {
+            section.error = Some(error.message.clone());
+            section.settings = error.settings;
+        }
+    }
+    Ok(section)
 }
 
 /// The list of one engine, through the connection of a window or a
@@ -155,6 +328,7 @@ async fn listing<C: Future<Output = EngineState>>(
     connect: impl FnOnce(RemoteEngine) -> C,
 ) -> Listing {
     let router = match source {
+        Source::Window(router) if drafts.is_none() => router?,
         Source::Window(router) => router.map_err(unusable)?,
         Source::Saved(engine) => connect(engine).await.map_err(unusable)?,
     };
@@ -174,153 +348,7 @@ fn unusable(error: EngineError) -> Unlisted {
     }
 }
 
-/// The recent workspaces and the terminals of an engine, or none for a local
-/// engine that does not run.
-type Listing = Result<Option<(Vec<RecentWorkspace>, Vec<SessionInfo>)>, Unlisted>;
-
-/// The section of the local engine for the shown Workspaces view, when no
-/// window uses that engine; none when a window uses it, as the list then has
-/// its section. Only the opening of the view, Retry and Start ask for it, so
-/// that a change of focus or a terminal opens no connection to the engine
-/// and it keeps its idle stop.
-#[tauri::command]
-pub async fn probe_local_workspaces(
-    window: Window,
-    views: State<'_, Workbenches>,
-) -> Result<Option<WorkspaceSection>, EngineError> {
-    if views.engines().iter().any(|(engine, _)| engine.is_none()) {
-        return Ok(None);
-    }
-    let answer = tokio::time::timeout(ANSWER_TIME, local_listing())
-        .await
-        .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into()).into()));
-    Ok(Some(section(
-        None,
-        false,
-        answer,
-        &views.owners(None),
-        window.label(),
-    )))
-}
-
-/// A client of the local engine that never starts it.
-fn local_client() -> Result<EngineClient, EngineError> {
-    Endpoint::of_user()
-        .map(EngineClient::of_user)
-        .map_err(browser_error)
-}
-
-/// The list of the local engine when no window uses it: none when it does
-/// not run. It reads the lock of the engine first, and then asks it through
-/// one connection that never starts an engine and ends with the read, so
-/// that the engine keeps its idle stop.
-async fn local_listing() -> Listing {
-    let endpoint = Endpoint::of_user().map_err(|message| Unlisted {
-        message,
-        settings: false,
-    })?;
-    let client = Arc::new(EngineClient::of_user(endpoint.clone()));
-    // The lock is a file: read it off the threads of the runtime.
-    let running = move || {
-        let endpoint = endpoint.clone();
-        async move {
-            tokio::task::spawn_blocking(move || endpoint.is_running().unwrap_or(false))
-                .await
-                .unwrap_or(false)
-        }
-    };
-    probe(running, |request| {
-        let client = Arc::clone(&client);
-        async move { client.request(request).await }
-    })
-    .await
-}
-
-/// The list of an engine that runs, or none when it does not: also when it
-/// stops while it answers, as at the end of its idle time.
-async fn probe<R, F>(running: impl Fn() -> R, ask: impl Fn(Request) -> F) -> Listing
-where
-    R: Future<Output = bool>,
-    F: Future<Output = Result<serde_json::Value, EngineError>>,
-{
-    if !running().await {
-        return Ok(None);
-    }
-    match read(None, ask).await {
-        Err(_) if !running().await => Ok(None),
-        listing => listing,
-    }
-}
-
-async fn sections<F: Future<Output = Listing> + Send + 'static>(
-    views: &Workbenches,
-    asking: &str,
-    saved: Vec<RemoteEngine>,
-    list: impl Fn(Source, Option<Drafts>) -> F,
-) -> Result<Vec<WorkspaceSection>, EngineError> {
-    let used = views.current(asking);
-    let mut engines: BTreeMap<_, _> = views
-        .engines()
-        .into_iter()
-        .map(|(id, router)| (id, Source::Window(router)))
-        .collect();
-    for engine in saved {
-        engines
-            .entry(Some(engine.id.clone()))
-            .or_insert(Source::Saved(engine));
-    }
-    let mut reads = tokio::task::JoinSet::new();
-    for (index, (engine, source)) in engines.into_iter().enumerate() {
-        let owners = views.owners(engine.as_deref());
-        let drafts = engine.clone().map(|id| drafts_of(views, id));
-        let current = engine == used;
-        let asking = asking.to_owned();
-        let answer = list(source, drafts);
-        reads.spawn(async move {
-            let answer = tokio::time::timeout(ANSWER_TIME, answer)
-                .await
-                .unwrap_or_else(
-                    |_| Err(browser_error("The engine does not answer.".into()).into()),
-                );
-            (index, section(engine, current, answer, &owners, &asking))
-        });
-    }
-    let mut sections: Vec<(usize, WorkspaceSection)> = Vec::new();
-    while let Some(done) = reads.join_next().await {
-        sections.push(done.map_err(|error| browser_error(error.to_string()))?);
-    }
-    sections.sort_by_key(|(index, _)| *index);
-    Ok(sections.into_iter().map(|(_, section)| section).collect())
-}
-
-/// The section of an engine from its answer.
-fn section(
-    engine: Option<String>,
-    current: bool,
-    answer: Listing,
-    owners: &HashMap<String, Owner>,
-    asking: &str,
-) -> WorkspaceSection {
-    let mut section = WorkspaceSection {
-        engine,
-        current,
-        stopped: false,
-        error: None,
-        settings: false,
-        workspaces: Vec::new(),
-    };
-    match answer {
-        Ok(Some((recent, sessions))) => {
-            section.workspaces = rows(recent, &sessions, owners, asking);
-        }
-        Ok(None) => section.stopped = true,
-        Err(unlisted) => {
-            section.error = Some(unlisted.message);
-            section.settings = unlisted.settings;
-        }
-    }
-    section
-}
+type Listing = Result<(Vec<RecentWorkspace>, Vec<SessionInfo>), Unlisted>;
 
 /// The remote engine checks the grant it gave us on ListRecentWorkspaces.
 /// Our own grant to that peer applies in the opposite direction. Only
@@ -339,7 +367,7 @@ async fn read<F: Future<Output = Result<serde_json::Value, EngineError>>>(
         .ok()
         .and_then(|sessions| parse(sessions).ok())
         .unwrap_or_default();
-    Ok(Some((parse(recent)?, sessions)))
+    Ok((parse(recent)?, sessions))
 }
 
 /// Takes the workspace `key` out of the recent workspaces of the engine
@@ -358,19 +386,18 @@ pub async fn forget_workspace(
     let via = forget_via(
         views.engines(),
         engine.as_deref(),
-        vvorkflow_server::access::configured(&views.settings),
+        super::remote_enabled(&app).await?,
     )?;
     let temporary = !matches!(via, Via::Window(_));
+    let forgotten = (engine.clone(), key.clone());
     let operation = async {
         let asker = match via {
-            Via::Window(router) => Asker::Router(router?),
+            Via::Window(router) => router?,
             Via::Saved(id) => {
-                let saved = app.state::<Engines>().find(&id)?;
-                Asker::Router(saved_router(app, saved).await?)
+                let saved = saved(&app, &id).await?;
+                saved_router(app, saved).await?
             }
-            // A running local engine that no window uses: a client that
-            // never starts it.
-            Via::Local => Asker::Client(Arc::new(local_client()?)),
+            Via::Local => views.base.router()?,
         };
         let ask = |request: Request| {
             let asker = asker.clone();
@@ -387,7 +414,19 @@ pub async fn forget_workspace(
         within_deadline(operation).await
     } else {
         operation.await
-    }
+    }?;
+    // Fence any earlier read, even if the base had no row yet.
+    views
+        .lists
+        .invalidate(
+            &views.base,
+            DisplayScope::Workspace {
+                engine: forgotten.0,
+                key: forgotten.1,
+            },
+        )
+        .await;
+    Ok(())
 }
 
 /// How Remove from recent reaches the engine of a workspace.
@@ -398,8 +437,7 @@ enum Via {
 }
 
 /// The connection of a window to the engine `engine`, the local engine for
-/// none; else a saved remote engine while remote connections are on, or a
-/// client of the local engine that never starts it.
+/// none; else a saved remote engine while remote connections are on, or the base.
 fn forget_via(
     windows: Vec<(Option<String>, EngineState)>,
     engine: Option<&str>,
@@ -411,30 +449,15 @@ fn forget_via(
     match engine {
         None => Ok(Via::Local),
         Some(id) if remote => Ok(Via::Saved(id.to_owned())),
-        Some(_) => Err(browser_error("No window uses this engine.".into())),
-    }
-}
-
-/// A router of a window or a saved engine, or a client of the local engine.
-#[derive(Clone)]
-enum Asker {
-    Router(Arc<vvorkflow_server::EngineRouter>),
-    Client(Arc<EngineClient>),
-}
-
-impl Asker {
-    async fn request(&self, request: Request) -> Result<serde_json::Value, EngineError> {
-        match self {
-            Asker::Router(router) => router.request(request).await,
-            Asker::Client(client) => client.request(request).await,
-        }
+        Some(_) => Err(EngineError::failed("No window uses this engine.")),
     }
 }
 
 fn parse<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, EngineError> {
-    serde_json::from_value(value).map_err(|error| EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message: format!("The engine gave a list that the app cannot read: {error}."),
+    serde_json::from_value(value).map_err(|error| {
+        EngineError::failed(format!(
+            "The engine gave a list that the app cannot read: {error}."
+        ))
     })
 }
 
@@ -449,10 +472,7 @@ fn rows(
     recent
         .into_iter()
         .map(|workspace| WorkspaceRow {
-            terminals: sessions
-                .iter()
-                .filter(|session| session.workspace.as_deref() == Some(workspace.key.as_str()))
-                .count(),
+            terminals: count(sessions, &workspace.key),
             window: owners.get(&workspace.key).and_then(|owner| {
                 if owner.label != asking {
                     Some("other")
@@ -491,6 +511,7 @@ mod tests {
             workspace: workspace.map(str::to_owned),
             launched: None,
             shell: None,
+            engine_version: None,
         }
     }
 
@@ -543,109 +564,80 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn saved_engines_answer_together_and_only_a_read_grant_gives_rows() {
-        let folder = tempfile::tempdir().unwrap();
-        let views = Workbenches::new(folder.path().join("settings.json"));
-        let saved =
-            ["offline", "read", "denied", "protocol", "read", "slow"].map(|id| RemoteEngine {
-                id: id.into(),
-                name: id.into(),
-                address: "127.0.0.1:7878".into(),
-            });
-        // No request can answer until each distinct engine has a request.
-        let ready = Arc::new(tokio::sync::Barrier::new(5));
-        let sections = sections(&views, "main", saved.into(), |source, drafts| {
-            let ready = ready.clone();
-            async move {
-                let Source::Saved(engine) = source else {
-                    panic!("No window is open");
-                };
-                assert!(drafts.is_some());
-                ready.wait().await;
-                if engine.id == "slow" {
-                    return std::future::pending().await;
-                }
-                read(drafts, |request| {
-                    let denied = EngineError {
-                        code: ErrorCode::PermissionDenied,
-                        message: "No permission.".into(),
-                    };
-                    std::future::ready(match (engine.id.as_str(), request) {
-                        ("read", Request::ListRecentWorkspaces(_)) => {
-                            Ok(serde_json::json!([recent("/runner", None)]))
-                        }
-                        ("read", Request::ListSessions(_)) => Err(denied),
-                        ("denied", Request::ListRecentWorkspaces(_)) => Err(denied),
-                        ("offline", Request::ListRecentWorkspaces(_)) => {
-                            Err(browser_error("Offline.".into()))
-                        }
-                        ("protocol", Request::ListRecentWorkspaces(_)) => {
-                            Err(browser_error("Different protocol.".into()))
-                        }
-                        _ => panic!("No terminal requests after a refused list"),
-                    })
-                })
-                .await
-            }
+    async fn simultaneous_reads_share_one_source_and_invalidation_fences_a_late_answer() {
+        let views = Workbenches::new(std::path::PathBuf::new());
+        let id = Some("peer".to_owned());
+        let first = views.lists.begin(&id);
+        let joined = views.lists.begin(&id);
+        assert!(Arc::ptr_eq(&first, &joined));
+        let local = views.lists.begin(&None);
+        views
+            .lists
+            .invalidate(&views.base, DisplayScope::Peers)
+            .await;
+        assert!(!views.lists.current(&id, &first));
+        assert!(views.lists.current(&None, &local));
+        let next = views.lists.begin(&id);
+        assert!(!Arc::ptr_eq(&first, &next));
+        views
+            .lists
+            .invalidate(
+                &views.base,
+                DisplayScope::Workspace {
+                    engine: id.clone(),
+                    key: "/app".into(),
+                },
+            )
+            .await;
+        assert!(!views.lists.current(&id, &next));
+    }
+
+    #[test]
+    fn the_projection_keeps_only_counts_and_local_drafts() {
+        let recent = [recent("/app", Some(7))];
+        for (local, drafts) in [(false, None), (true, Some(7))] {
+            let DisplaySlice::Workspaces(rows) =
+                projection(&recent, &[session("private", Some("/app"))], local)
+            else {
+                unreachable!()
+            };
+            assert_eq!(rows[0].drafts, drafts);
+            assert_eq!(rows[0].terminals, Some(1));
+            assert!(!serde_json::to_string(&rows).unwrap().contains("private"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_denial_stops_before_sessions_but_a_session_denial_keeps_rows() {
+        let denied = || EngineError::denied("No permission.");
+        let refusal = read(None, |request| {
+            assert!(matches!(request, Request::ListRecentWorkspaces(_)));
+            std::future::ready(Err(denied()))
+        })
+        .await
+        .unwrap_err();
+        assert!(refusal.settings);
+        let (rows, sessions) = read(None, |request| {
+            std::future::ready(match request {
+                Request::ListRecentWorkspaces(_) => Ok(serde_json::json!([recent("/app", None)])),
+                Request::ListSessions(_) => Err(denied()),
+                _ => unreachable!(),
+            })
         })
         .await
         .unwrap();
-        let facts: Vec<_> = sections
-            .iter()
-            .map(|s| {
-                assert!(!s.current);
-                (
-                    s.engine.as_deref(),
-                    s.stopped,
-                    s.workspaces.len(),
-                    s.error.as_deref(),
-                    s.settings,
-                )
-            })
-            .collect();
-        assert_eq!(
-            facts,
-            [
-                (
-                    Some("denied"),
-                    false,
-                    0,
-                    Some("Workspace access is off for this device."),
-                    true
-                ),
-                (Some("offline"), false, 0, Some("Offline."), false),
-                (
-                    Some("protocol"),
-                    false,
-                    0,
-                    Some("Different protocol."),
-                    false
-                ),
-                (Some("read"), false, 1, None, false),
-                (
-                    Some("slow"),
-                    false,
-                    0,
-                    Some("The engine does not answer."),
-                    false
-                ),
-            ]
-        );
-        let row = &sections[3].workspaces[0];
-        assert_eq!(row.key, "/runner");
-        assert_eq!(row.terminals, 0);
-        assert_eq!(row.window, None);
+        assert_eq!(rows[0].key, "/app");
+        assert!(sessions.is_empty());
     }
 
-    // A window that has no connection, as for a credential that the app
-    // could not read at start, or a saved engine with no credential, gets
-    // Engine settings, not Retry; the engine itself gets no request.
     #[tokio::test]
     async fn an_engine_with_no_connection_points_to_engine_settings() {
-        let failed = || browser_error("Cannot read the credential for Build box.".into());
-        let window = listing(Source::Window(Err(failed())), None, |_| async {
-            panic!("A window has its connection")
-        })
+        let failed = || EngineError::failed("Cannot read the credential for Build box.");
+        let window = listing(
+            Source::Window(Err(failed())),
+            Some(Drafts::new(Default::default(), "remote".into())),
+            |_| async { panic!("A window has its connection") },
+        )
         .await
         .unwrap_err();
         assert_eq!(window.message, failed().message);
@@ -661,17 +653,9 @@ mod tests {
         assert!(saved.settings);
     }
 
-    // Remove from recent reaches a running local engine that no window uses
-    // through a client that never starts it, and a saved engine only while
-    // remote connections are on.
     #[test]
     fn remove_from_recent_reaches_the_engine_of_the_workspace() {
-        let window = || {
-            vec![(
-                Some("build".to_owned()),
-                Err(browser_error("closed".into())),
-            )]
-        };
+        let window = || vec![(Some("build".to_owned()), Err(EngineError::failed("closed")))];
         assert!(matches!(
             forget_via(Vec::new(), None, false),
             Ok(Via::Local)
@@ -685,51 +669,5 @@ mod tests {
             matches!(forget_via(window(), Some("lab"), true), Ok(Via::Saved(id)) if id == "lab")
         );
         assert!(forget_via(window(), Some("lab"), false).is_err());
-    }
-
-    /// The answers of a local engine: its recent workspaces and no terminals.
-    fn local_answer(
-        request: Request,
-    ) -> std::future::Ready<Result<serde_json::Value, EngineError>> {
-        std::future::ready(match request {
-            Request::ListRecentWorkspaces(_) => Ok(serde_json::json!([recent("/app", None)])),
-            Request::ListSessions(_) => Ok(serde_json::json!([])),
-            other => panic!("The list asks no {other:?}"),
-        })
-    }
-
-    // The list never starts the local engine: an engine that does not run
-    // gets no request, and an engine that stops while it answers, as at the
-    // end of its idle time, is stopped, not an error.
-    #[tokio::test]
-    async fn the_local_engine_lists_only_while_it_runs() {
-        let running = |answers: Vec<bool>| {
-            let answers = std::sync::Mutex::new(answers);
-            move || std::future::ready(answers.lock().unwrap().remove(0))
-        };
-        let never =
-            |request: Request| -> std::future::Ready<Result<serde_json::Value, EngineError>> {
-                panic!("A stopped engine gets no {request:?}")
-            };
-        let stopped = probe(running(vec![false]), never).await.unwrap();
-        assert!(stopped.is_none());
-
-        let (listed, sessions) = probe(running(vec![true]), local_answer)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(listed, [recent("/app", None)]);
-        assert!(sessions.is_empty());
-
-        let gone =
-            |_: Request| std::future::ready(Err(browser_error("The engine stopped.".into())));
-        assert!(
-            probe(running(vec![true, false]), gone)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        let failed = probe(running(vec![true, true]), gone).await.unwrap_err();
-        assert_eq!(failed.message, "The engine stopped.");
     }
 }

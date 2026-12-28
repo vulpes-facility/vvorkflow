@@ -5,6 +5,9 @@
 //! reaches only the workspaces in the projects root, and a session keeps the
 //! key of its workspace.
 
+// A test thread is a caller of the engine, as a thread of the engine process is.
+#![allow(clippy::disallowed_methods)]
+
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
@@ -62,6 +65,7 @@ fn open(place: &Place, path: &Path) -> vvorkflow_protocol::Workspace {
             approve: None,
             watch: None,
             path: text(path),
+            picked_folder_version: None,
         })
         .unwrap()
 }
@@ -307,6 +311,7 @@ fn a_remote_client_keeps_a_gone_project_in_the_projects_root() {
         approve: None,
         watch: None,
         path: text(&file),
+        picked_folder_version: None,
     };
     let Response::Workspace(remote) = place
         .engine
@@ -360,6 +365,116 @@ fn the_state_of_a_workspace_comes_back_with_it_and_only_with_it() {
         .map(|project| project.name.as_str())
         .collect();
     assert_eq!(names, ["api", "web"]);
+}
+
+/// Each save of a state with a long draft adds only its changes to the
+/// journal of the state, the file of the state stays until a compaction, and
+/// a later engine reads the last save, also when a stop cut the record of a
+/// save that never returned.
+#[test]
+fn a_save_writes_only_the_changes_of_the_state_and_a_later_engine_reads_them() {
+    let place = place();
+    let api = place.root.join("api");
+    let key = open(&place, &api).key;
+    let mut draft = "fn main() {}\n".repeat(20_000);
+    let state = |draft: &str, at: usize| {
+        json!({"groups": [{"tabs": [{
+            "kind": "file",
+            "worktree": text(&api),
+            "path": "src/main.rs",
+            "editor": {"anchor": at, "head": at, "top": 0, "left": 0,
+                "draft": {"text": draft, "expected": "v1"}},
+        }]}]})
+    };
+    let save = |state: serde_json::Value| {
+        place
+            .engine
+            .save_workspace_state(SaveWorkspaceState {
+                key: key.clone(),
+                state,
+                drafts: Some(1),
+            })
+            .unwrap();
+    };
+    save(state(&draft, 0));
+    let folder = place.root.join(".vvorkflow/state");
+    let file = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+                && path.file_name().is_some_and(|name| name != "recent.json")
+        })
+        .unwrap();
+    let journal = PathBuf::from(format!("{}.journal", file.display()));
+    let whole = std::fs::read(&file).unwrap();
+    assert!(whole.len() > 200_000);
+    let mut at = 0;
+    for _ in 0..20 {
+        draft.insert(at, 'x');
+        at += 1;
+        save(state(&draft, at));
+    }
+    assert_eq!(std::fs::read(&file).unwrap(), whole);
+    let records = std::fs::read(&journal).unwrap();
+    assert!(records.len() < 20 * 400, "{} bytes", records.len());
+    assert_eq!(open(&place, &api).state, Some(state(&draft, at)));
+
+    // A stop during the next save leaves a part of its record.
+    let mut cut = records.clone();
+    cut.extend_from_slice(br#"[{"splice":{"path":["state""#);
+    std::fs::write(&journal, cut).unwrap();
+    let later = Engine::new(&place.root).unwrap();
+    let opened = later
+        .open_workspace(OpenWorkspace {
+            approve: None,
+            watch: None,
+            path: text(&api),
+            picked_folder_version: None,
+        })
+        .unwrap();
+    assert_eq!(opened.state, Some(state(&draft, at)));
+}
+
+/// An engine that stops leaves whole state files, so that an engine of an
+/// earlier version, which reads only the file, reads the last state.
+#[test]
+fn a_stop_leaves_the_last_state_in_the_file_alone() {
+    let place = place();
+    let api = place.root.join("api");
+    let key = open(&place, &api).key;
+    let save = |text: &str| {
+        place
+            .engine
+            .save_workspace_state(SaveWorkspaceState {
+                key: key.clone(),
+                // A long state with a small change, which goes to the journal.
+                state: json!({"groups": [{"tabs": [], "note": format!("{}{text}", "x".repeat(2000))}]}),
+                drafts: None,
+            })
+            .unwrap();
+    };
+    save("first");
+    save("second");
+    let file_alone = || {
+        let file = std::fs::read_dir(place.root.join(".vvorkflow/state"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+                    && path.file_name().is_some_and(|name| name != "recent.json")
+            })
+            .unwrap();
+        let kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        kept["state"]["groups"][0]["note"].clone()
+    };
+    let note = |text: &str| json!(format!("{}{text}", "x".repeat(2000)));
+    assert_eq!(file_alone(), note("first"));
+    place.engine.compact_states();
+    assert_eq!(file_alone(), note("second"));
 }
 
 /// A temporary file that a stopped engine with the same process id left in
@@ -430,6 +545,7 @@ fn a_path_that_is_not_a_workspace_is_refused() {
                 approve: None,
                 watch: None,
                 path,
+                picked_folder_version: None,
             })
             .unwrap_err();
         assert_eq!(refused.code, code, "{}", refused.message);
@@ -459,6 +575,7 @@ fn a_remote_client_reaches_only_the_workspaces_in_the_projects_root() {
             approve: None,
             watch: None,
             path: text(path),
+            picked_folder_version: None,
         })
     };
     let write = |path: &Path| {
@@ -631,6 +748,7 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
             approve: None,
             watch: None,
             path: key.clone(),
+            picked_folder_version: None,
         });
         let Response::Workspace(workspace) = engine.handle_remote(request, peer).unwrap() else {
             panic!("expected workspace")

@@ -241,6 +241,8 @@ export interface CheckedFileLink {
 
 /** What a terminal does with the files that its program names. */
 export interface FileLinkActions {
+  /** A change here invalidates the menus cached for the current line. */
+  menuKey?: readonly string[]
   /** The link of a path in the output, or none when it names nothing. */
   check: (
     target: FileTarget,
@@ -603,7 +605,9 @@ export function linkFiles(
         return callback(undefined)
       }
       const place = current
-      const keys = found.map(({ target }) => JSON.stringify([place, target]))
+      const keys = found.map(({ target }) =>
+        JSON.stringify([place, target, act.menuKey]),
+      )
       const answer = (checked: readonly (CheckedFileLink | undefined)[]) => {
         const links = found.flatMap((link, index) => {
           const accepted = checked[index]
@@ -613,7 +617,7 @@ export function linkFiles(
               cells,
               link,
               activates,
-              () => act.open(link.target, place),
+              () => actions()?.open(link.target, place),
               (on) => pointAt(terminal, on ? accepted.menu : undefined),
             ),
           ]

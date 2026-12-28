@@ -5,7 +5,19 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use vvorkflow_protocol::{EditorWhitespace, EngineError, ErrorCode};
+// The protocol owns the schema of an agent command, which the local engine
+// also keeps (`agent.setCommands`).
+use vvorkflow_protocol::{AgentCommand, AgentCommands, EditorWhitespace, EngineError};
+
+/// How Pager groups the live agents in the side bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PagerAgentGrouping {
+    #[default]
+    Workspace,
+    Machine,
+    None,
+}
 
 /// The color theme of the app.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,21 +36,6 @@ pub struct WorktreeApproval {
     pub engine: Option<String>,
     pub project: String,
     pub path: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentCommand {
-    pub program: String,
-    pub args: AgentArguments,
-}
-
-// Keep old per-argument settings intact until the user edits them. Only the
-// connected engine knows which shell will interpret the combined line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum AgentArguments {
-    Line(String),
-    List(Vec<String>),
 }
 
 /// The shape of a terminal cursor. It does not blink.
@@ -71,6 +68,7 @@ pub struct Settings {
     /// Whether a file that a single click, a match of the search or Quick
     /// Open opens shows in the preview tab of its group.
     pub preview_tabs: bool,
+    pub pager_agent_grouping: PagerAgentGrouping,
     /// Whether the terminals keep a text for screen readers.
     pub terminal_screen_reader: bool,
     pub editor_font_family: Option<String>,
@@ -84,6 +82,8 @@ pub struct Settings {
     pub terminal_line_height: Option<f64>,
     pub terminal_scrollback: Option<u32>,
     pub terminal_cursor_style: CursorStyle,
+    /// Last extensions that open in the default app from a terminal link.
+    pub terminal_default_app_extensions: Vec<String>,
     /// The name of the profile of a new terminal, or none for the default
     /// profile of the engine.
     pub terminal_profile: Option<String>,
@@ -106,6 +106,7 @@ impl Default for Settings {
             color_theme: ColorTheme::default(),
             stop_engine_when_idle: false,
             preview_tabs: true,
+            pager_agent_grouping: PagerAgentGrouping::default(),
             terminal_screen_reader: false,
             editor_font_family: None,
             editor_font_size: None,
@@ -118,6 +119,7 @@ impl Default for Settings {
             terminal_line_height: None,
             terminal_scrollback: None,
             terminal_cursor_style: CursorStyle::default(),
+            terminal_default_app_extensions: vec!["html".into(), "htm".into()],
             terminal_profile: None,
             external_terminal: None,
             window_zoom: None,
@@ -139,16 +141,14 @@ impl Settings {
     }
 
     fn validate(&self) -> Result<(), EngineError> {
-        let invalid = |message: &str| EngineError {
-            code: ErrorCode::InvalidArgument,
-            message: message.to_owned(),
-        };
         for font in [&self.editor_font_family, &self.terminal_font_family]
             .into_iter()
             .flatten()
         {
             if font.chars().count() > 256 {
-                return Err(invalid("Use at most 256 characters for a font family."));
+                return Err(EngineError::invalid(
+                    "Use at most 256 characters for a font family.",
+                ));
             }
         }
         for size in [self.editor_font_size, self.terminal_font_size]
@@ -156,35 +156,43 @@ impl Settings {
             .flatten()
         {
             if !(10..=32).contains(&size) {
-                return Err(invalid("Use a font size from 10 to 32 pixels."));
+                return Err(EngineError::invalid(
+                    "Use a font size from 10 to 32 pixels.",
+                ));
             }
         }
         if self
             .editor_line_height
             .is_some_and(|h| !(1.0..=2.5).contains(&h))
         {
-            return Err(invalid("Use an editor line height from 1 to 2.5."));
+            return Err(EngineError::invalid(
+                "Use an editor line height from 1 to 2.5.",
+            ));
         }
         if self
             .terminal_line_height
             .is_some_and(|h| !(1.0..=2.0).contains(&h))
         {
-            return Err(invalid("Use a terminal line height from 1 to 2."));
+            return Err(EngineError::invalid(
+                "Use a terminal line height from 1 to 2.",
+            ));
         }
         if self
             .window_zoom
             .is_some_and(|level| !WINDOW_ZOOM.contains(&level))
         {
-            return Err(invalid("Use a window zoom level from -4 to 5."));
+            return Err(EngineError::invalid(
+                "Use a window zoom level from -4 to 5.",
+            ));
         }
         if self.editor_tab_size.is_some_and(|n| !(1..=8).contains(&n)) {
-            return Err(invalid("Use a tab size from 1 to 8 columns."));
+            return Err(EngineError::invalid("Use a tab size from 1 to 8 columns."));
         }
         if self
             .terminal_scrollback
             .is_some_and(|n| !(500..=50_000).contains(&n))
         {
-            return Err(invalid(
+            return Err(EngineError::invalid(
                 "Keep from 500 to 50000 lines in terminal scrollback.",
             ));
         }
@@ -194,6 +202,40 @@ impl Settings {
     /// The zoom factor of the workbench windows.
     pub fn zoom_factor(&self) -> f64 {
         1.2_f64.powi(self.window_zoom.unwrap_or(0).into())
+    }
+
+    /// The commands of the agent programs of the local engine (the entries
+    /// `local:<agent>`), which that engine keeps for its launches
+    /// (`agent.setCommands`).
+    pub fn local_agent_commands(&self) -> AgentCommands {
+        AgentCommands::of_entries(&self.agent_commands, "local:")
+    }
+
+    /// Replace all hints from the WebView. The server intersects these
+    /// approvals with the projects that the active engine actually opens.
+    pub fn scope_resume(
+        &self,
+        resume: &mut vvorkflow_protocol::ResumeWorkspace,
+        engine: Option<&str>,
+    ) {
+        let mut projects = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for entry in &self.approved_worktrees {
+            if entry.engine.as_deref() == engine {
+                projects
+                    .entry(entry.project.clone())
+                    .or_default()
+                    .push(entry.path.clone());
+            }
+        }
+        resume.worktree_root = if engine.is_none() {
+            self.worktree_root.clone()
+        } else {
+            None
+        };
+        resume.approvals = projects
+            .into_iter()
+            .map(|(project, paths)| vvorkflow_protocol::ProjectApprovals { project, paths })
+            .collect();
     }
 
     /// Only app settings can grant access. A repository or workspace file cannot.
@@ -212,10 +254,125 @@ impl Settings {
     }
 }
 
+/// Who changed the settings: the window with this label, which has the new
+/// settings already, or the app core itself (`None`).
+pub type Writer<'a> = Option<&'a str>;
+
+/// Tells the windows that the settings changed. The app sets it, so that
+/// this module knows no windows.
+type Notice = Box<dyn Fn(Writer<'_>) + Send + Sync>;
+
 /// The settings, and the file that keeps them.
 pub struct SettingsFile {
     file: PathBuf,
     current: Mutex<Settings>,
+    notice: Option<Notice>,
+}
+
+/// A change of the approved worktrees: each entry to take away, then each
+/// entry to add. The array has the entries of all engines, so a window
+/// changes only its entries and keeps the others as they are now.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ApprovalChange {
+    add: Vec<WorktreeApproval>,
+    remove: Vec<WorktreeApproval>,
+}
+
+/// The first member of `sent` that `kept` does not have, with its path,
+/// where `kept` is the same value after a read into its type and back. A
+/// read drops a member that its type does not have, such as `engin` in
+/// place of `engine`, so this finds the members that a patch would lose.
+fn unknown_member(sent: &serde_json::Value, kept: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    match (sent, kept) {
+        (Value::Object(sent), Value::Object(kept)) => {
+            sent.iter().find_map(|(key, value)| match kept.get(key) {
+                None => Some(key.clone()),
+                Some(known) => unknown_member(value, known).map(|inner| format!("{key}.{inner}")),
+            })
+        }
+        (Value::Array(sent), Value::Array(kept)) => sent
+            .iter()
+            .zip(kept)
+            .find_map(|(value, known)| unknown_member(value, known)),
+        _ => None,
+    }
+}
+
+/// The first member that `patch` names and the settings do not have, with
+/// its path. `kept` is the settings after the patch, read into their type
+/// and back. The check reads the patch itself, so it also finds a member
+/// with `null`, which the merge takes away. The entries of a map, such as
+/// `agentCommands`, have names of their own, and `null` takes an entry away,
+/// also one that is not there; only the members of each entry count.
+fn unknown_in_patch(patch: &serde_json::Value, kept: &serde_json::Value) -> Option<String> {
+    let serde_json::Value::Object(members) = patch else {
+        return None;
+    };
+    // A map takes an empty object as its default, and a setting of another
+    // kind never does.
+    let defaults = serde_json::to_value(Settings::default()).ok()?;
+    members.iter().find_map(|(key, value)| {
+        let Some(known) = kept.get(key) else {
+            return Some(key.clone());
+        };
+        let map = defaults
+            .get(key)
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(serde_json::Map::is_empty);
+        if !map {
+            return unknown_member(value, known).map(|inner| format!("{key}.{inner}"));
+        }
+        let serde_json::Value::Object(entries) = value else {
+            return None;
+        };
+        entries.iter().find_map(|(name, entry)| {
+            let inner = unknown_member(entry, known.get(name)?)?;
+            Some(format!("{key}.{name}.{inner}"))
+        })
+    })
+}
+
+/// Reads `value` into `T`, and refuses a member that `T` does not have,
+/// also one with `null` or one inside an approval. A settings file keeps
+/// its own read, which drops such members (`Settings::from_file`).
+fn exact<T: Serialize + serde::de::DeserializeOwned>(
+    value: serde_json::Value,
+    prefix: &str,
+) -> Result<T, EngineError> {
+    let read: T =
+        serde_json::from_value(value.clone()).map_err(|e| EngineError::invalid(e.to_string()))?;
+    let kept = serde_json::to_value(&read).map_err(|e| EngineError::invalid(e.to_string()))?;
+    match unknown_member(&value, &kept) {
+        Some(path) => Err(EngineError::invalid(format!(
+            "The settings have no {prefix}{path}."
+        ))),
+        None => Ok(read),
+    }
+}
+
+/// Merges `patch` into `target` by JSON Merge Patch (RFC 7396): an object
+/// merges each of its members, `null` takes the member away, and each other
+/// value takes the place of the one before.
+fn merge(target: &mut serde_json::Value, patch: serde_json::Value) {
+    let serde_json::Value::Object(members) = patch else {
+        *target = patch;
+        return;
+    };
+    if !target.is_object() {
+        *target = serde_json::Value::Object(Default::default());
+    }
+    let serde_json::Value::Object(fields) = target else {
+        return;
+    };
+    for (key, value) in members {
+        if value.is_null() {
+            fields.remove(&key);
+        } else {
+            merge(fields.entry(key).or_insert(serde_json::Value::Null), value);
+        }
+    }
 }
 
 impl SettingsFile {
@@ -229,7 +386,14 @@ impl SettingsFile {
         SettingsFile {
             file,
             current: Mutex::new(current),
+            notice: None,
         }
+    }
+
+    /// Calls `notice` after each change of the settings, with no lock held.
+    pub fn with_notice(mut self, notice: impl Fn(Writer<'_>) + Send + Sync + 'static) -> Self {
+        self.notice = Some(Box::new(notice));
+        self
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Settings> {
@@ -247,63 +411,155 @@ impl SettingsFile {
         self.lock().zoom_factor()
     }
 
-    /// Keeps new settings: it writes a new file, and then puts it in the
-    /// place of the file, so that a stop of the app leaves the old settings
-    /// or the new ones. Fails when the app cannot write it
-    /// (`failedPrecondition`), and then keeps the old settings.
-    pub fn write(&self, mut settings: Settings) -> Result<Settings, EngineError> {
-        settings.validate()?;
-        let mut current = self.lock();
-        let failed = |message: std::io::Error| EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: format!(
-                "The app cannot keep the settings in {}: {message}.",
-                self.file.display()
-            ),
+    /// Applies the patch of a window to the settings of now, so that a
+    /// window with an older copy changes only the settings that it changed
+    /// (`docs/architecture/workbench.md`, "Settings", rule 2). The patch is
+    /// a JSON Merge Patch of the settings, except `approvedWorktrees`, which
+    /// takes an [`ApprovalChange`]. Refuses a member that the settings do
+    /// not have (`invalidArgument`).
+    pub fn update(
+        &self,
+        patch: serde_json::Value,
+        writer: Writer<'_>,
+    ) -> Result<Settings, EngineError> {
+        let serde_json::Value::Object(mut members) = patch else {
+            return Err(EngineError::invalid(
+                "Send the changes of the settings as an object.",
+            ));
         };
-        if current.worktree_root != settings.worktree_root
-            && let Some(base) = &mut settings.worktree_root
-        {
-            // The engine reads this text back as a real path, with no
-            // call to the file system.
-            let path = vvorkflow_engine::RealPath::resolve(&*base).map_err(failed)?;
-            if !path.as_path().is_dir() {
-                return Err(EngineError {
-                    code: ErrorCode::InvalidArgument,
-                    message: "Select a folder for linked worktrees.".into(),
-                });
+        // An array, also an empty one, would replace the approvals of all
+        // engines, so only an object of changes passes.
+        let approvals = members
+            .remove("approvedWorktrees")
+            .map(|value| {
+                if !value.is_object() {
+                    return Err(EngineError::invalid(
+                        "Add or remove approved worktrees one by one.",
+                    ));
+                }
+                exact::<ApprovalChange>(value, "approvedWorktrees.")
+            })
+            .transpose()?;
+        self.change(writer, |settings| {
+            let mut value = serde_json::to_value(&*settings)
+                .map_err(|e| EngineError::invalid(e.to_string()))?;
+            let patch = serde_json::Value::Object(members);
+            merge(&mut value, patch.clone());
+            let next: Settings =
+                serde_json::from_value(value).map_err(|e| EngineError::invalid(e.to_string()))?;
+            let kept =
+                serde_json::to_value(&next).map_err(|e| EngineError::invalid(e.to_string()))?;
+            if let Some(path) = unknown_in_patch(&patch, &kept) {
+                return Err(EngineError::invalid(format!(
+                    "The settings have no {path}."
+                )));
             }
-            *base = path.as_str().to_owned();
-        }
-        if let Some(folder) = self.file.parent() {
-            std::fs::create_dir_all(folder).map_err(failed)?;
-        }
-        let next = self.file.with_extension("json.new");
-        let bytes = serde_json::to_vec_pretty(&settings)
-            .map_err(std::io::Error::other)
-            .map_err(failed)?;
-        std::fs::write(&next, bytes).map_err(failed)?;
-        std::fs::rename(&next, &self.file).map_err(failed)?;
-        *current = settings.clone();
-        Ok(settings)
+            *settings = next;
+            if let Some(change) = approvals {
+                let approved = &mut settings.approved_worktrees;
+                approved.retain(|entry| !change.remove.contains(entry));
+                for entry in change.add {
+                    if !approved.contains(&entry) {
+                        approved.push(entry);
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Forgets the settings that only a removed engine uses: the worktrees
     /// that the user approved on it and its agent commands.
     pub fn forget_engine(&self, id: &str) -> Result<(), EngineError> {
-        let current = self.read();
-        let mut settings = current.clone();
-        settings
-            .approved_worktrees
-            .retain(|entry| entry.engine.as_deref() != Some(id));
         let prefix = format!("{id}:");
-        settings
-            .agent_commands
-            .retain(|key, _| !key.starts_with(&prefix));
-        if settings == current {
-            return Ok(());
+        self.change(None, |settings| {
+            settings
+                .approved_worktrees
+                .retain(|entry| entry.engine.as_deref() != Some(id));
+            settings
+                .agent_commands
+                .retain(|key, _| !key.starts_with(&prefix));
+            Ok(())
+        })
+        .map(drop)
+    }
+
+    /// Puts `settings` in the place of the settings, as a whole.
+    #[cfg(test)]
+    pub fn write(&self, settings: Settings) -> Result<Settings, EngineError> {
+        self.change(None, |current| {
+            *current = settings;
+            Ok(())
+        })
+    }
+
+    /// The one way to change the settings: `edit` changes a copy of the
+    /// settings of now under the lock, and the file keeps the result. A
+    /// change tells the windows after the lock ends; an edit that changes
+    /// nothing writes nothing and tells nobody.
+    fn change(
+        &self,
+        writer: Writer<'_>,
+        edit: impl FnOnce(&mut Settings) -> Result<(), EngineError>,
+    ) -> Result<Settings, EngineError> {
+        let kept = {
+            let mut current = self.lock();
+            let mut next = current.clone();
+            edit(&mut next)?;
+            next.validate()?;
+            self.resolve_root(&current, &mut next)?;
+            // Compare the settings as the file would keep them, so that the
+            // same folder in another form writes nothing and tells nobody.
+            if next == *current {
+                return Ok(next);
+            }
+            self.keep(&mut current, next)?
+        };
+        if let Some(notice) = &self.notice {
+            notice(writer);
         }
-        self.write(settings).map(drop)
+        Ok(kept)
+    }
+
+    fn failed(&self, message: std::io::Error) -> EngineError {
+        EngineError::failed(format!(
+            "The app cannot keep the settings in {}: {message}.",
+            self.file.display()
+        ))
+    }
+
+    /// Gives a new folder of the linked worktrees as the real path that the
+    /// engine reads back with no call to the file system.
+    fn resolve_root(&self, current: &Settings, settings: &mut Settings) -> Result<(), EngineError> {
+        if current.worktree_root != settings.worktree_root
+            && let Some(base) = &mut settings.worktree_root
+        {
+            let path = vvorkflow_engine::RealPath::resolve(&*base).map_err(|e| self.failed(e))?;
+            if !path.as_path().is_dir() {
+                return Err(EngineError::invalid(
+                    "Select a folder for linked worktrees.",
+                ));
+            }
+            *base = path.as_str().to_owned();
+        }
+        Ok(())
+    }
+
+    /// Keeps new settings: a new file takes the place of the file at once
+    /// ([`vvorkflow_server::atomic_file`]), so that a stop of the app leaves
+    /// the old settings or the new ones. Fails when the app cannot write it
+    /// (`failedPrecondition`), and then keeps the old settings.
+    fn keep(&self, current: &mut Settings, settings: Settings) -> Result<Settings, EngineError> {
+        let failed = |message| self.failed(message);
+        if let Some(folder) = self.file.parent() {
+            std::fs::create_dir_all(folder).map_err(failed)?;
+        }
+        let bytes = serde_json::to_vec_pretty(&settings)
+            .map_err(std::io::Error::other)
+            .map_err(failed)?;
+        vvorkflow_server::atomic_file::write(&self.file, &bytes).map_err(failed)?;
+        *current = settings.clone();
+        Ok(settings)
     }
 }
 
@@ -311,9 +567,343 @@ impl SettingsFile {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{
-        AgentArguments, AgentCommand, ColorTheme, Settings, SettingsFile, WorktreeApproval,
-    };
+    use super::{AgentCommand, ColorTheme, Settings, SettingsFile, WorktreeApproval};
+    use serde_json::json;
+    use vvorkflow_protocol::{AgentArguments, ErrorCode};
+
+    fn approval(engine: &str, path: &str) -> WorktreeApproval {
+        WorktreeApproval {
+            engine: Some(engine.into()),
+            project: "/code/app".into(),
+            path: path.into(),
+        }
+    }
+
+    #[test]
+    fn the_local_engine_gets_only_its_own_agent_commands() {
+        let settings: Settings = serde_json::from_value(json!({"agentCommands": {
+            "local:codex": {"program": "/opt/codex", "args": "-m gpt"},
+            "remote-1:claude": {"program": "claude", "args": []},
+        }}))
+        .unwrap();
+        let commands = settings.local_agent_commands();
+        assert_eq!(commands.get("codex").unwrap().program, "/opt/codex");
+        assert_eq!(commands.get("claude"), None);
+    }
+
+    fn command(program: &str) -> AgentCommand {
+        AgentCommand {
+            program: program.into(),
+            args: AgentArguments::List(vec![]),
+        }
+    }
+
+    // A window keeps an older copy of the settings while the app core
+    // forgets an engine. Each later change of that window leaves the engine
+    // forgotten (docs/architecture/workbench.md, "Settings", rule 2).
+    #[test]
+    fn a_window_with_an_older_copy_cannot_write_back_a_forgotten_engine() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        let file = SettingsFile::load(path.clone());
+        file.write(Settings {
+            approved_worktrees: vec![approval("a", "/code/app-a"), approval("b", "/code/app-b")],
+            agent_commands: [
+                ("a:codex".to_owned(), command("codex")),
+                ("b:codex".to_owned(), command("codex")),
+            ]
+            .into(),
+            ..Settings::default()
+        })
+        .unwrap();
+        let old = serde_json::to_value(file.read()).unwrap();
+        file.forget_engine("a").unwrap();
+
+        file.update(
+            json!({"pagerAgentGrouping": "machine"}),
+            Some("workbench-2"),
+        )
+        .unwrap();
+        file.update(
+            json!({"agentCommands": {"b:codex": {"program": "/usr/bin/codex", "args": []}}}),
+            Some("workbench-2"),
+        )
+        .unwrap();
+        file.update(
+            json!({"approvedWorktrees": {"add": [approval("b", "/code/app-fix")]}}),
+            Some("workbench-2"),
+        )
+        .unwrap();
+        // The whole list of the older copy is no change that a window can send.
+        let whole = file.update(
+            json!({"approvedWorktrees": old["approvedWorktrees"]}),
+            Some("workbench-2"),
+        );
+        assert_eq!(whole.unwrap_err().code, ErrorCode::InvalidArgument);
+
+        for settings in [file.read(), SettingsFile::load(path.clone()).read()] {
+            assert_eq!(
+                settings.approved_worktrees,
+                [approval("b", "/code/app-b"), approval("b", "/code/app-fix")]
+            );
+            assert_eq!(
+                settings.agent_commands,
+                [("b:codex".to_owned(), command("/usr/bin/codex"))].into()
+            );
+            assert_eq!(
+                settings.pager_agent_grouping,
+                super::PagerAgentGrouping::Machine
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_links_keep_an_empty_list_until_reset() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        let file = SettingsFile::load(path.clone());
+        file.update(json!({"terminalDefaultAppExtensions": []}), None)
+            .unwrap();
+        let reopened = SettingsFile::load(path);
+        assert!(reopened.read().terminal_default_app_extensions.is_empty());
+        let reset = reopened
+            .update(json!({"terminalDefaultAppExtensions": null}), None)
+            .unwrap();
+        assert_eq!(reset.terminal_default_app_extensions, ["html", "htm"]);
+    }
+
+    #[test]
+    fn a_patch_changes_only_its_members_and_refuses_what_the_settings_do_not_have() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = SettingsFile::load(folder.path().join("settings.json"));
+        file.write(Settings {
+            terminal_profile: Some("bash".into()),
+            preview_tabs: false,
+            hotkeys: [("a".into(), "x".into()), ("b".into(), "y".into())].into(),
+            approved_worktrees: vec![approval("a", "/code/app-a")],
+            ..Settings::default()
+        })
+        .unwrap();
+        // `null` gives a setting its default and takes a map entry away.
+        let kept = file
+            .update(
+                json!({"terminalProfile": null, "previewTabs": null, "hotkeys": {"a": null, "c": "z"}}),
+                None,
+            )
+            .unwrap();
+        assert_eq!(kept.terminal_profile, None);
+        assert!(kept.preview_tabs);
+        assert_eq!(
+            kept.hotkeys,
+            [("b".into(), "y".into()), ("c".into(), "z".into())].into()
+        );
+        // An approval goes away or comes once.
+        let added = approval("b", "/code/app-b");
+        let kept = file
+            .update(
+                json!({"approvedWorktrees": {"remove": [approval("a", "/code/app-a")], "add": [added, added]}}),
+                None,
+            )
+            .unwrap();
+        assert_eq!(kept.approved_worktrees, std::slice::from_ref(&added));
+
+        for refused in [
+            json!({"previewTab": true}),
+            json!({"approvedWorktrees": []}),
+            json!({"approvedWorktrees": {"replace": []}}),
+            json!({"windowZoom": 9}),
+            json!({"colorTheme": "sepia"}),
+            json!(["previewTabs"]),
+        ] {
+            assert_eq!(
+                file.update(refused, None).unwrap_err().code,
+                ErrorCode::InvalidArgument
+            );
+            assert_eq!(file.read(), kept);
+        }
+    }
+
+    // A read into the type of an entry drops a member that the type does
+    // not have, such as `engin`, so the patch refuses it before the merge.
+    // The read of a settings file still drops such members of an old file.
+    #[test]
+    fn a_patch_refuses_a_member_that_an_entry_does_not_have_and_an_old_file_still_loads() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"colorTheme":"dark","unknownSetting":1,"agentCommands":{"b:codex":{"program":"codex","args":[],"extra":true}},"approvedWorktrees":[{"engine":"b","project":"/code/app","path":"/code/app-b","note":"x"}]}"#,
+        )
+        .unwrap();
+        let file = SettingsFile::load(path);
+        let loaded = file.read();
+        assert_eq!(loaded.color_theme, ColorTheme::Dark);
+        assert_eq!(
+            loaded.agent_commands,
+            [("b:codex".to_owned(), command("codex"))].into()
+        );
+        assert_eq!(loaded.approved_worktrees, [approval("b", "/code/app-b")]);
+
+        for (refused, member) in [
+            (
+                json!({"approvedWorktrees": {"add": [{"engin": "remote", "project": "p", "path": "t"}]}}),
+                "approvedWorktrees.add.engin",
+            ),
+            (
+                json!({"approvedWorktrees": {"remove": [{"engine": "b", "project": "/code/app", "path": "/code/app-b", "note": "x"}]}}),
+                "approvedWorktrees.remove.note",
+            ),
+            (
+                json!({"agentCommands": {"b:codex": {"program": "x", "args": [], "argz": []}}}),
+                "agentCommands.b:codex.argz",
+            ),
+            (json!({"previewTab": false}), "previewTab"),
+        ] {
+            let error = file.update(refused, None).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+            assert_eq!(error.message, format!("The settings have no {member}."));
+            assert_eq!(file.read(), loaded);
+        }
+        let kept = file.update(json!({"previewTabs": false}), None).unwrap();
+        assert!(!kept.preview_tabs);
+        assert_eq!(kept.approved_worktrees, loaded.approved_worktrees);
+    }
+
+    // A member with `null` is gone after the merge, so the check reads the
+    // patch itself: a patch with such a member changes nothing, also its
+    // other members. `null` for an entry of a map stays a deletion.
+    #[test]
+    fn a_patch_with_an_unknown_member_set_to_null_changes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        let heard = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let file = SettingsFile::load(path.clone()).with_notice({
+            let heard = heard.clone();
+            move |_| {
+                heard.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let start = file
+            .update(
+                json!({"agentCommands": {"b:codex": {"program": "codex", "args": []}}}),
+                Some("workbench-1"),
+            )
+            .unwrap();
+        let disk = std::fs::read(&path).unwrap();
+        let count = || heard.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(count(), 1);
+
+        for (refused, member) in [
+            (json!({"previewTab": null}), "previewTab"),
+            (
+                json!({"previewTab": null, "previewTabs": false}),
+                "previewTab",
+            ),
+            (
+                json!({"agentCommands": {"b:codex": {"argz": null, "program": "changed"}}}),
+                "agentCommands.b:codex.argz",
+            ),
+            (
+                json!({"approvedWorktrees": {"add": [{"engine": "b", "project": "/code/app", "path": "/code/app-b", "note": null}]}}),
+                "approvedWorktrees.add.note",
+            ),
+        ] {
+            let error = file.update(refused, Some("workbench-1")).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+            assert_eq!(error.message, format!("The settings have no {member}."));
+            assert_eq!(file.read(), start);
+            assert_eq!(std::fs::read(&path).unwrap(), disk);
+            assert_eq!(count(), 1);
+        }
+
+        // An entry that is not there any more is no change, and one that is
+        // there goes away.
+        file.update(
+            json!({"agentCommands": {"gone:codex": null}}),
+            Some("workbench-1"),
+        )
+        .unwrap();
+        assert_eq!(count(), 1);
+        let kept = file
+            .update(
+                json!({"agentCommands": {"b:codex": null}}),
+                Some("workbench-1"),
+            )
+            .unwrap();
+        assert!(kept.agent_commands.is_empty());
+        assert_eq!(count(), 2);
+    }
+
+    // The settings compare as the file keeps them: the same folder of the
+    // linked worktrees in another form changes nothing.
+    #[test]
+    fn the_same_worktree_folder_in_another_form_writes_nothing_and_tells_nobody() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("worktrees");
+        std::fs::create_dir(&root).unwrap();
+        let path = folder.path().join("config").join("settings.json");
+        let heard = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let file = SettingsFile::load(path.clone()).with_notice({
+            let heard = heard.clone();
+            move |_| {
+                heard.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let kept = file
+            .update(
+                json!({"worktreeRoot": root.to_str().unwrap()}),
+                Some("workbench-1"),
+            )
+            .unwrap();
+        let resolved = kept.worktree_root.clone().unwrap();
+        let written = std::fs::read(&path).unwrap();
+        std::fs::write(&path, "the file that a second write would replace").unwrap();
+        let same = std::path::Path::new(&resolved).join(".");
+        let again = file
+            .update(
+                json!({"worktreeRoot": same.to_str().unwrap()}),
+                Some("workbench-1"),
+            )
+            .unwrap();
+        assert_eq!(again, kept);
+        assert_eq!(heard.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "the file that a second write would replace"
+        );
+        assert!(!written.is_empty());
+    }
+
+    #[test]
+    fn each_change_tells_the_windows_once_and_no_change_tells_nobody() {
+        let folder = tempfile::tempdir().unwrap();
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let file = SettingsFile::load(folder.path().join("settings.json")).with_notice({
+            let heard = heard.clone();
+            move |writer| heard.lock().unwrap().push(writer.map(str::to_owned))
+        });
+        file.update(json!({"previewTabs": false}), Some("workbench-1"))
+            .unwrap();
+        file.update(json!({"previewTabs": false}), Some("workbench-1"))
+            .unwrap();
+        file.update(json!({"windowZoom": 9}), Some("workbench-1"))
+            .unwrap_err();
+        file.forget_engine("a").unwrap();
+        file.update(
+            json!({"agentCommands": {"a:codex": {"program": "codex", "args": []}}}),
+            Some("workbench-2"),
+        )
+        .unwrap();
+        file.forget_engine("a").unwrap();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                Some("workbench-1".to_owned()),
+                Some("workbench-2".to_owned()),
+                None
+            ]
+        );
+    }
 
     #[test]
     fn a_removed_engine_takes_its_approved_worktrees_and_agent_commands_with_it() {
@@ -425,7 +1015,7 @@ mod tests {
         assert_eq!(settings.color_theme, ColorTheme::Dark);
         assert_eq!(
             settings.agent_commands["local:codex"].args,
-            super::AgentArguments::List(vec!["--profile".into(), "my profile".into()])
+            AgentArguments::List(vec!["--profile".into(), "my profile".into()])
         );
     }
 
@@ -454,7 +1044,7 @@ mod tests {
                 "local:codex".into(),
                 super::AgentCommand {
                     program: "/usr/bin/codex".into(),
-                    args: super::AgentArguments::Line("--profile review".into()),
+                    args: AgentArguments::Line("--profile review".into()),
                 },
             )]
             .into(),
@@ -462,11 +1052,13 @@ mod tests {
             color_theme: ColorTheme::Light,
             stop_engine_when_idle: true,
             preview_tabs: false,
+            pager_agent_grouping: super::PagerAgentGrouping::Machine,
             terminal_screen_reader: true,
             terminal_profile: Some("bash".to_owned()),
             external_terminal: Some("com.googlecode.iterm2".to_owned()),
             editor_line_height: Some(1.7),
             terminal_scrollback: Some(50_000),
+            terminal_default_app_extensions: vec!["pdf".into()],
             window_zoom: Some(5),
             ..Settings::default()
         };
@@ -480,6 +1072,16 @@ mod tests {
         changed.scope_folder(&mut open, Some("remote"));
         assert!(open.approved.is_empty());
         assert!(open.worktree_root.is_none());
+        let mut resume = vvorkflow_protocol::ResumeWorkspace {
+            target: vvorkflow_protocol::ResumeTarget::Last,
+            worktree_root: Some("/untrusted".into()),
+            approvals: Vec::new(),
+        };
+        changed.scope_resume(&mut resume, None);
+        assert_eq!(resume.worktree_root, changed.worktree_root);
+        assert_eq!(resume.approvals[0].paths, ["/code/other"]);
+        changed.scope_resume(&mut resume, Some("remote"));
+        assert!(resume.worktree_root.is_none() && resume.approvals.is_empty());
         open.path = "/code/another".into();
         changed.scope_folder(&mut open, None);
         assert!(open.approved.is_empty());
@@ -491,7 +1093,12 @@ mod tests {
         assert_eq!(partial.color_theme, ColorTheme::Dark);
         assert!(!partial.stop_engine_when_idle);
         assert!(partial.preview_tabs);
+        assert_eq!(
+            partial.pager_agent_grouping,
+            super::PagerAgentGrouping::Workspace
+        );
         assert!(!partial.terminal_screen_reader);
+        assert_eq!(partial.terminal_default_app_extensions, ["html", "htm"]);
         assert_eq!(partial.terminal_profile, None);
         std::fs::write(&file, "not json").unwrap();
         assert_eq!(SettingsFile::load(file).read(), Settings::default());

@@ -1,5 +1,5 @@
-import type { Platform } from '@/shared/lib'
 import { chord, type KeyPress } from './shortcuts'
+import { imeKey, type Platform } from '@/shared/lib'
 
 /** The keys that only modify another key, which a chord waits through. */
 const modifierKeys = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'])
@@ -46,8 +46,7 @@ export function chordStep(
   if (waiting !== undefined) {
     if (modifierKeys.has(event.key)) return { kind: 'hold', take: false }
     if (event.repeat) return { kind: 'hold', take: true }
-    if (event.isComposing || event.keyCode === 229)
-      return { kind: 'cancel', take: false }
+    if (imeKey(event)) return { kind: 'cancel', take: false }
     const second =
       event.key === 'Escape' ? undefined : chord(event, platform, true)
     return second

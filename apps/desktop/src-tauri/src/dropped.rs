@@ -14,13 +14,9 @@ use cap_std::fs::Dir;
 use serde::Serialize;
 use tauri::State;
 use vvorkflow_engine::RealPath;
-use vvorkflow_protocol::{EngineError, EntryKind, ErrorCode, Request, ResolveEntry, ResolvedEntry};
+use vvorkflow_protocol::{EngineError, EntryKind, Request, ResolveEntry, ResolvedEntry};
 
 use super::Workbenches;
-
-fn error(code: ErrorCode, message: String) -> EngineError {
-    EngineError { code, message }
-}
 
 /// A dropped path, as the system gave it, with its real path and its kind.
 #[derive(Debug, Serialize)]
@@ -41,10 +37,9 @@ pub(crate) async fn inspect_dropped_paths(
     for_copy: bool,
 ) -> Result<Vec<DroppedPath>, EngineError> {
     let selection = views.inspect_drop(window.label(), &paths)?;
-    let result =
-        tauri::async_runtime::spawn_blocking(move || paths.into_iter().map(inspect).collect())
-            .await
-            .unwrap_or_else(|err| Err(error(ErrorCode::FailedPrecondition, err.to_string())));
+    let result = crate::blocking::run(move || paths.into_iter().map(inspect).collect())
+        .await
+        .and_then(|inspected| inspected);
     if !for_copy || result.is_err() {
         views.end_drop(window.label(), selection);
     }
@@ -53,10 +48,7 @@ pub(crate) async fn inspect_dropped_paths(
 
 fn inspect(path: String) -> Result<DroppedPath, EngineError> {
     let real = RealPath::resolve(&path).map_err(|err| {
-        error(
-            ErrorCode::NotFound,
-            format!("Cannot read the dropped path {path}: {err}."),
-        )
+        EngineError::not_found(format!("Cannot read the dropped path {path}: {err}."))
     })?;
     let kind = if real.as_path().is_dir() {
         EntryKind::Folder
@@ -89,25 +81,16 @@ pub(crate) async fn import_dropped_entries(
         .request(Request::ResolveEntry(destination))
         .await?;
     let target: ResolvedEntry = serde_json::from_value(value).map_err(|err| {
-        error(
-            ErrorCode::FailedPrecondition,
-            format!("The engine did not return a folder: {err}."),
-        )
+        EngineError::failed(format!("The engine did not return a folder: {err}."))
     })?;
     if target.kind != EntryKind::Folder {
-        return Err(error(
-            ErrorCode::InvalidArgument,
-            format!(
-                "{} is not a folder.",
-                vvorkflow_engine::paths::shown(&target.path)
-            ),
-        ));
+        return Err(EngineError::invalid(format!(
+            "{} is not a folder.",
+            vvorkflow_engine::paths::shown(&target.path)
+        )));
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        copy_into(&sources, Path::new(&target.path), Limits::DROP)
-    })
-    .await
-    .map_err(|err| error(ErrorCode::FailedPrecondition, err.to_string()))??;
+    crate::blocking::run(move || copy_into(&sources, Path::new(&target.path), Limits::DROP))
+        .await??;
     views.end_drop(window.label(), selection);
     Ok(())
 }
@@ -148,7 +131,8 @@ fn same_name(a: &OsStr, b: &OsStr) -> bool {
 
 /// Adds `source` and, for a folder, each entry in it to `plan`. It takes only
 /// files and folders, never a link or a special file such as a FIFO, never
-/// an entry named `.git` in any letter case, and stops at the bounds.
+/// an entry named `.git` ([`vvorkflow_engine::names::is_git`]), and stops at
+/// the bounds.
 fn preflight(
     source: &Path,
     target: PathBuf,
@@ -157,10 +141,10 @@ fn preflight(
     plan: &mut Vec<Planned>,
 ) -> Result<(), EngineError> {
     let shown = source.display();
-    let refuse = |message: String| Err(error(ErrorCode::InvalidArgument, message));
+    let refuse = |message: String| Err(EngineError::invalid(message));
     if source
         .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
+        .is_some_and(vvorkflow_engine::names::is_git)
     {
         return refuse(format!(
             "Cannot copy {shown}: the IDE never makes a .git entry."
@@ -173,7 +157,7 @@ fn preflight(
         ));
     }
     let meta = fs::symlink_metadata(source)
-        .map_err(|err| error(ErrorCode::NotFound, format!("Cannot read {shown}: {err}.")))?;
+        .map_err(|err| EngineError::not_found(format!("Cannot read {shown}: {err}.")))?;
     if meta.is_file() {
         plan.push(Planned {
             source: source.to_owned(),
@@ -193,10 +177,10 @@ fn preflight(
         folder: true,
     });
     let entries = fs::read_dir(source)
-        .map_err(|err| error(ErrorCode::NotFound, format!("Cannot read {shown}: {err}.")))?;
+        .map_err(|err| EngineError::not_found(format!("Cannot read {shown}: {err}.")))?;
     for entry in entries {
-        let entry = entry
-            .map_err(|err| error(ErrorCode::NotFound, format!("Cannot read {shown}: {err}.")))?;
+        let entry =
+            entry.map_err(|err| EngineError::not_found(format!("Cannot read {shown}: {err}.")))?;
         preflight(
             &entry.path(),
             target.join(entry.file_name()),
@@ -215,58 +199,45 @@ fn preflight(
 /// check and the copy, and nothing replaces an entry that is there.
 fn copy_into(sources: &[String], folder: &Path, limits: Limits) -> Result<(), EngineError> {
     let real = RealPath::resolve(folder).map_err(|err| {
-        error(
-            ErrorCode::NotFound,
-            format!(
-                "Cannot read {}: {err}.",
-                vvorkflow_engine::paths::external(folder).display()
-            ),
-        )
+        EngineError::not_found(format!(
+            "Cannot read {}: {err}.",
+            vvorkflow_engine::paths::external(folder).display()
+        ))
     })?;
     let into = Dir::open_ambient_dir(real.as_path(), ambient_authority()).map_err(|err| {
-        error(
-            ErrorCode::NotFound,
-            format!("Cannot read {}: {err}.", real.for_external().display()),
-        )
+        EngineError::not_found(format!(
+            "Cannot read {}: {err}.",
+            real.for_external().display()
+        ))
     })?;
     let mut plan: Vec<Planned> = Vec::new();
     let mut names: Vec<&OsStr> = Vec::new();
     for source in sources {
         let dropped = Path::new(source);
         let name = dropped.file_name().ok_or_else(|| {
-            error(
-                ErrorCode::InvalidArgument,
-                format!("Cannot copy {source}, which has no name."),
-            )
+            EngineError::invalid(format!("Cannot copy {source}, which has no name."))
         })?;
         let shown = name.to_string_lossy();
         if dropped.is_dir()
             && RealPath::resolve(dropped)
                 .is_ok_and(|source| real.as_path().starts_with(source.as_path()))
         {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                format!("Cannot copy the folder {shown} into itself."),
-            ));
+            return Err(EngineError::invalid(format!(
+                "Cannot copy the folder {shown} into itself."
+            )));
         }
         if into.symlink_metadata(name).is_ok() || names.iter().any(|kept| same_name(kept, name)) {
-            return Err(error(
-                ErrorCode::Conflict,
-                format!(
-                    "{shown} already exists in {}. Nothing was copied.",
-                    real.for_external().display()
-                ),
-            ));
+            return Err(EngineError::conflict(format!(
+                "{shown} already exists in {}. Nothing was copied.",
+                real.for_external().display()
+            )));
         }
         names.push(name);
         preflight(dropped, PathBuf::from(name), 0, limits, &mut plan)?;
     }
     for entry in plan {
         copy_entry(&into, &entry).map_err(|err| {
-            error(
-                ErrorCode::FailedPrecondition,
-                format!("Cannot copy {}: {err}.", entry.source.display()),
-            )
+            EngineError::failed(format!("Cannot copy {}: {err}.", entry.source.display()))
         })?;
     }
     Ok(())
@@ -321,6 +292,7 @@ fn open_source(path: &Path) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vvorkflow_protocol::ErrorCode;
 
     fn text(path: &Path) -> String {
         fs::read_to_string(path).unwrap()
@@ -401,14 +373,23 @@ mod tests {
 
     #[test]
     fn copies_nothing_with_a_git_entry_at_any_depth() {
-        let from = tempfile::tempdir().unwrap();
-        let into = tempfile::tempdir().unwrap();
-        fs::create_dir_all(from.path().join("app/src/.GIT")).unwrap();
-        fs::write(from.path().join("app/readme.md"), "r").unwrap();
-        let refused =
-            copy_into(&paths(from.path(), &["app"]), into.path(), Limits::DROP).unwrap_err();
-        assert_eq!(refused.code, ErrorCode::InvalidArgument);
-        assert_eq!(fs::read_dir(into.path()).unwrap().count(), 0);
+        // Windows drops a dot or a space at the end of a name, so only a
+        // system that keeps them can make `.git.` and `.git ` beside `.GIT`.
+        let names: &[&str] = if cfg!(windows) {
+            &[".GIT"]
+        } else {
+            &[".GIT", ".git.", ".git "]
+        };
+        for name in names {
+            let from = tempfile::tempdir().unwrap();
+            let into = tempfile::tempdir().unwrap();
+            fs::create_dir_all(from.path().join("app/src").join(name)).unwrap();
+            fs::write(from.path().join("app/readme.md"), "r").unwrap();
+            let refused =
+                copy_into(&paths(from.path(), &["app"]), into.path(), Limits::DROP).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::InvalidArgument, "{name}");
+            assert_eq!(fs::read_dir(into.path()).unwrap().count(), 0, "{name}");
+        }
     }
 
     #[test]

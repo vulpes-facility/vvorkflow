@@ -1,5 +1,12 @@
 import { useEffect, useEffectEvent, useId, useState } from 'react'
-import { cn, counted, displayPath, errorText } from '@/shared/lib'
+import {
+  absoluteName,
+  absoluteParent,
+  cn,
+  counted,
+  displayPath,
+  errorText,
+} from '@/shared/lib'
 import {
   Button,
   Dialog,
@@ -15,7 +22,6 @@ import { hasModal } from '../../model/command-input'
 import { shellOf } from '../../model/paste-paths'
 import {
   dropHint,
-  parentFolder,
   pastePathsEvent,
   planDrop,
   remoteDropMessage,
@@ -88,7 +94,7 @@ function zoneAt(
 }
 
 /** The name of the last part of a path of this computer. */
-const nameOf = (path: string) => displayPath(path).split(/[/\\]/).at(-1) ?? path
+const nameOf = (path: string) => absoluteName(displayPath(path))
 
 /**
  * The drops of files and folders from the system on the window
@@ -150,7 +156,7 @@ export function FileDrop({
         if (plan.files.length) onOpenFiles(plan.files, found.target)
         const [outside] = plan.outside
         if (outside === undefined) return
-        const folder = parentFolder(outside)
+        const folder = absoluteParent(outside)
         notify(
           plan.outside.length === 1
             ? `${nameOf(outside)} is not in a folder of this workspace.`

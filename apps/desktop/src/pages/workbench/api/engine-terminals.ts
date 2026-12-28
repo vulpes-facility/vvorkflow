@@ -1,16 +1,11 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import type { TerminalStart } from '../model/harnesses'
 import { showsIn } from '../model/terminal-owner'
 import { parseTabs, terminalsOf } from '../model/workspace-tabs'
 import {
   createSession,
+  engineDisplay,
   isTauri,
   killSession,
   listProfiles,
@@ -21,6 +16,7 @@ import {
   type TerminalSession,
 } from '@/shared/api'
 import { sessionHub as hub, sessionList } from './engine-stream'
+import { baseKeys, engineKeys } from '../model/query-keys'
 import { errorText } from '@/shared/lib'
 
 /**
@@ -77,9 +73,6 @@ async function profileOf(
  */
 export function useSessionList() {
   const sessions = useSyncExternalStore(sessionList.subscribe, sessionList.get)
-  useEffect(() => {
-    if (isTauri()) void sessionList.refresh().catch(() => {})
-  }, [])
   return { sessions, change: sessionList.change, refresh: sessionList.refresh }
 }
 
@@ -97,7 +90,16 @@ export function useSessionList() {
  *   engine; and the name of the profile that the operating system names as
  *   the default.
  */
+/** The terminal profiles of the engine `engine`. */
+export const profilesQuery = (engine: string) =>
+  queryOptions({
+    queryKey: engineKeys.terminalProfiles(engine),
+    queryFn: listProfiles,
+    gcTime: Infinity,
+  })
+
 export function useEngineTerminals(
+  engine: string,
   folder: TerminalFolder,
   workspace: TerminalWorkspace | undefined,
   layerProfiles: LayerProfiles,
@@ -114,11 +116,12 @@ export function useEngineTerminals(
   }>({ ids: new Set() })
   const available = isTauri()
   const key = workspace?.key
-  const profiles = useQuery({
-    queryKey: ['terminal-profiles'],
-    queryFn: listProfiles,
+  const cache = useQueryClient()
+  const profileRead = useQuery({
+    ...profilesQuery(engine),
     enabled: available,
-  }).data
+  })
+  const profiles = profileRead.data ?? engineDisplay(cache).profiles
   const { terminals, otherTerminals } = useMemo(() => {
     const detached = new Set(parseTabs(workspace?.state)?.detached)
     const owner = {
@@ -147,7 +150,6 @@ export function useEngineTerminals(
       })),
     [key],
   )
-  const cache = useQueryClient()
   const newTerminalWith = useCallback(
     async (start?: TerminalStart, viewed?: string) => {
       // A terminal starts in the workspace that the window shows when the
@@ -159,6 +161,15 @@ export function useEngineTerminals(
         const run = typeof start === 'object' ? start : undefined
         const install = run && !run.inWorkspace
         const cwd = install ? undefined : await folder(viewed)
+        const profiles = profilesQuery(engine)
+        if (
+          typeof start === 'string' &&
+          !cache.getQueryData(profiles.queryKey)
+        ) {
+          const current = await cache.fetchQuery(profiles)
+          if (!current.some((profile) => profile.name === start))
+            throw new Error('The terminal profile is no longer available.')
+        }
         const profile =
           typeof start === 'object'
             ? undefined
@@ -179,14 +190,14 @@ export function useEngineTerminals(
           const stop = hub.onEnd((id) => {
             if (id !== info.id) return
             stop()
-            void cache.invalidateQueries({ queryKey: ['agent-home'] })
+            void cache.invalidateQueries({ queryKey: baseKeys.agentHome })
           })
         }
         if (run) await writeSession(info.id, run.command + '\r')
       }
       await work().catch((error: unknown) => setProblem(errorText(error)))
     },
-    [folder, key, adopt, layerProfiles, change, cache, hold],
+    [folder, key, adopt, layerProfiles, change, cache, hold, engine],
   )
   const newTerminal = useCallback(
     (viewed?: string) => newTerminalWith(undefined, viewed),
@@ -194,8 +205,7 @@ export function useEngineTerminals(
   )
   const killTerminal = useCallback(
     async (session: string) => {
-      await killSession(session)
-      hub.keepUntilEnd(session)
+      await hub.kill(session)
       change(session, null)
     },
     [change],
@@ -215,7 +225,9 @@ export function useEngineTerminals(
         showTerminal,
         requestedTerminal,
         profiles: profiles?.map((profile) => profile.name),
-        defaultProfile: profiles?.find((profile) => profile.default)?.name,
+        // Only a live default can determine how to quote a launch command.
+        defaultProfile: profileRead.data?.find((profile) => profile.default)
+          ?.name,
         newTerminal,
         newTerminalWith,
         killTerminal,

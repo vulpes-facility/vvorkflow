@@ -26,6 +26,7 @@ jobs:
     outputs:
       mode: ${{ steps.select.outputs.mode }}
       specs: ${{ steps.select.outputs.specs }}
+      shards: ${{ steps.select.outputs.shards }}
       android: ${{ steps.select.outputs.android }}
       engine: ${{ steps.select.outputs.engine }}
     runs-on: ubuntu-24.04
@@ -81,6 +82,14 @@ jobs:
       - name: Exercise the release label without a release or signing key
         run: echo "VVORKFLOW_RELEASE_TAG=v$(jq -er .version apps/desktop/src-tauri/tauri.conf.json)" >> "$GITHUB_ENV"
       - uses: ./.github/actions/engine
+      - name: Check the user timer and the offline service updater
+        run: |
+          home=$(mktemp -d)
+          mkdir -p "$home/.local/bin"
+          ln -s "$PWD/target/$ENGINE_TARGET/release/vvorkflow-server" "$home/.local/bin/vvorkflow-server"
+          HOME="$home" XDG_RUNTIME_DIR="$home" systemd-analyze --user --man=no verify \
+            crates/vvorkflow-server/vvorkflow-engine-update.{timer,service}
+          cargo test --locked -p vvorkflow-server --bin vvorkflow-server service::
       - run: python3 -B -m unittest discover -s .github/scripts -p 'test_engine_packages.py'
 
   checks:
@@ -372,38 +381,82 @@ jobs:
   # only the specs that the change reaches run: the changed specs and the
   # specs of apps/desktop/e2e/spec-map.json for the changed sources, or every
   # spec for a change that the map does not place (docs/conventions/git.md).
-  screens:
+  screen-tests:
     needs: plan
-    if: needs.plan.outputs.mode == 'full' || (needs.plan.outputs.mode == 'changed' && needs.plan.outputs.specs != '')
+    if: needs.plan.outputs.specs != ''
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    # Matrix jobs combine distinct output names. Each runner sets only its own.
+    outputs:
+      shard1: ${{ steps.passed.outputs.shard1 }}
+      shard2: ${{ steps.passed.outputs.shard2 }}
+      shard3: ${{ steps.passed.outputs.shard3 }}
+      shard4: ${{ steps.passed.outputs.shard4 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
       - run: pnpm install --frozen-lockfile
 
+      - id: playwright
+        working-directory: apps/desktop
+        run: |
+          version=$(node -p 'require("@playwright/test/package.json").version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: browsers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-ubuntu-24.04-${{ runner.arch }}-chromium-webkit-${{ steps.playwright.outputs.version }}
+      # Linux packages are outside the cache. Playwright also installs any missing browser.
       - name: Install the browsers of Playwright
         run: pnpm --filter @vvorkflow/desktop exec playwright install --with-deps chromium webkit
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.shard == 1 && steps.browsers.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browsers.outputs.cache-primary-key }}
 
       - name: Run the Playwright tests
         env:
           SPECS: ${{ needs.plan.outputs.specs }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           if [ "$SPECS" = full ]; then
-            pnpm --filter @vvorkflow/desktop screens
+            pnpm --filter @vvorkflow/desktop screens --shard="$SHARD"
           else
             # The specs are paths without spaces, one argument each.
             # shellcheck disable=SC2086
             pnpm --filter @vvorkflow/desktop screens $SPECS
           fi
 
+      - id: passed
+        run: echo "shard${{ matrix.shard }}=success" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: apps/desktop/playwright-report/
           retention-days: 7
+
+  # Keep one check for branch protection and for full-run evidence in ci_plan.py.
+  screens:
+    needs: [plan, screen-tests]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.specs != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require every selected shard
+        env:
+          SPECS: ${{ needs.plan.outputs.specs }}
+          RESULT: ${{ needs.screen-tests.result }}
+          SHARDS: ${{ toJSON(needs.screen-tests.outputs) }}
+        run: python3 -B .github/scripts/ci_plan.py --check-screens
 
   # The Android app: clippy on its app core and the debug APK for ARM64
   # devices, then the check of the debug WebView with a disposable loopback

@@ -5,6 +5,7 @@ use crate::endpoint::HeldLock;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use vvorkflow_protocol::locks;
 
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
@@ -12,17 +13,30 @@ use vvorkflow_engine::Engine;
 
 /// The limits of an engine process, so that it does not keep memory for
 /// nobody, and no client can take all of it.
+/// The default of [`Limits::silent`], which the mail links of other engines
+/// also use.
+pub(crate) const SILENT: Duration = Duration::from_secs(45);
+
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// The time without a client after which the process stops.
     pub idle: Duration,
-    /// The time that a client has for the WebSocket handshake and `hello`.
+    /// The time that a client has from its accept to `hello`.
     pub hello: Duration,
+    /// The time with no byte from a network client, remote or direct, after
+    /// which the engine ends its connection; after half of it, the engine
+    /// sends a ping, which a live client answers.
+    pub silent: Duration,
     /// The clients other than mail that the engine serves at the same time.
     /// The handshake of a client after them gets the status 503 with the
-    /// reason. At most as many connections wait for their handshake, and
-    /// the engine closes a connection after them at once.
+    /// reason. At most as many local connections wait for their handshake,
+    /// and the engine closes a local connection after them at once.
     pub clients: usize,
+    /// The network connections, remote and direct, that wait for their
+    /// handshake at the same time, apart from the local ones, so that peers
+    /// that prove nothing never keep out the local app and the hooks of the
+    /// agents. The engine closes a network connection after them at once.
+    pub peers: usize,
     /// The mail connections that the engine serves at the same time: the
     /// hooks and commands of agents, each of which keeps two while it runs,
     /// and the mail links of other engines. The handshake of a mail
@@ -40,7 +54,9 @@ impl Default for Limits {
         Limits {
             idle: Duration::from_secs(5 * 60),
             hello: Duration::from_secs(10),
+            silent: SILENT,
             clients: 32,
+            peers: 8,
             mail: 128,
             workers: 8,
         }
@@ -158,6 +174,8 @@ async fn run_host(
     settings: Option<PathBuf>,
     keep_running: bool,
 ) -> Result<(), String> {
+    // Each way out, also a drop of this future, leaves whole state files.
+    let _states = WholeStates(Arc::clone(&engine));
     // The status file goes before the lock, when this function returns. A
     // status that a crashed engine left goes at once.
     let mut status = crate::local_engines::StatusFile::new(endpoint).map_err(|error| {
@@ -269,9 +287,14 @@ async fn run_host(
     // The private files of the agent tools are beside `listener.json`, so an
     // isolated endpoint keeps its own copy.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
+    let owner_commands = Arc::new(crate::agent_tools::owner_commands::OwnerCommands::load(
+        beside(crate::agent_tools::owner_commands::FILE),
+    ));
     let shared = Arc::new(connection::Shared {
+        retired: watch::channel(false).0,
         endpoint: endpoint.clone(),
         profile: manager.profile.clone(),
+        display: Arc::default(),
         access,
         greeted: Default::default(),
         usage: Arc::default(),
@@ -281,11 +304,11 @@ async fn run_host(
         catalog: Arc::new(crate::agent_tools::catalog::Catalog::load(
             beside(crate::agent_tools::catalog::FILE),
             Some(Box::new(crate::agent_tools::discovery::Discovery::new(
-                settings.clone(),
+                Arc::clone(&owner_commands),
             ))),
         )),
         ide,
-        settings: settings.clone(),
+        commands: owner_commands,
         mail: Arc::new(
             mailbox::Mail::new(direct.as_ref().map(|d| d.device.clone()))
                 .with_profile(manager.profile.clone())
@@ -296,7 +319,7 @@ async fn run_host(
         remotes: Arc::default(),
         workers: Arc::new(Semaphore::new(limits.workers)),
         places: connection::Places::new(&limits),
-        hello: limits.hello,
+        silent: limits.silent,
         stop: Arc::clone(&stop),
     });
     if let Some(snapshot) = manager.snapshot.take() {
@@ -306,7 +329,9 @@ async fn run_host(
     let (clients, mut count) = watch::channel(0_usize);
     let clients = Clients {
         count: Arc::new(clients),
-        handshakes: Arc::new(Semaphore::new(limits.clients)),
+        local: Arc::new(Semaphore::new(limits.clients)),
+        network: Arc::new(Semaphore::new(limits.peers)),
+        hello: limits.hello,
     };
     let mut starting_session = false;
     let mut retire_at = None;
@@ -321,6 +346,14 @@ async fn run_host(
         });
         let alone = *count.borrow_and_update() == 0;
         let draining = manager.secondary() && !manager.pending();
+        // A release can still roll back until the new owner confirms.
+        if draining && !*shared.retired.borrow() {
+            *locks::lock(&shared.display) = Default::default();
+            shared.retired.send_replace(true);
+            // The newer engine keeps the workspaces now.
+            let engine = Arc::clone(&shared.engine);
+            tokio::task::spawn_blocking(move || engine.compact_states());
+        }
         let idle = (draining || (alone && !keep_running))
             && remote.is_none()
             && direct.is_none()
@@ -357,7 +390,7 @@ async fn run_host(
             // wait for the work of the manager.
             accepted = DirectListener::accept(&direct) => match accepted {
                 Ok(incoming) => {
-                    if let Some(client) = clients.join() {
+                    if let Some(client) = clients.join(Network::Peer) {
                         tokio::spawn(incoming.serve(Arc::clone(&shared), client));
                     }
                 }
@@ -385,6 +418,18 @@ async fn run_host(
                 retire_at = None;
             }
         }
+    }
+}
+
+/// Writes the whole state of each workspace when the host stops, so that an
+/// engine that reads only the state files, as an earlier version does after
+/// a downgrade, reads the last state (`docs/architecture/workspaces.md`,
+/// "Workspace backups").
+struct WholeStates(Arc<Engine>);
+
+impl Drop for WholeStates {
+    fn drop(&mut self) {
+        self.0.compact_states();
     }
 }
 
@@ -504,8 +549,12 @@ async fn welcome(
         // taking a whole core.
         return tokio::time::sleep(Duration::from_millis(100)).await;
     };
+    let network = match accepted {
+        Accepted::Local(_) => Network::Local,
+        Accepted::Remote(..) => Network::Peer,
+    };
     // With no place, the stream closes when it drops.
-    let Some(client) = clients.join() else {
+    let Some(client) = clients.join(network) else {
         return;
     };
     let shared = Arc::clone(shared);
@@ -543,23 +592,41 @@ async fn accepting<T>(
 }
 
 /// The connections of the engine, which it counts from their accept until
-/// they leave. At most as many connections as the limit of the clients wait
-/// for their handshake, and the engine closes a connection after them at
-/// once. After its handshake, a connection has a place in the pool of its
-/// path ([`connection::Places`]).
+/// they leave. The local connections and the network connections each have
+/// their places for the handshake ([`Limits::clients`], [`Limits::peers`]),
+/// and the engine closes a connection after them at once. After its
+/// handshake, which proves the identity of a network peer, a connection has
+/// a place in the pool of its path ([`connection::Places`]).
 struct Clients {
     count: Arc<watch::Sender<usize>>,
-    handshakes: Arc<Semaphore>,
+    local: Arc<Semaphore>,
+    network: Arc<Semaphore>,
+    hello: Duration,
+}
+
+/// Where a new connection comes from.
+#[derive(Clone, Copy)]
+enum Network {
+    /// The local endpoint: the app, the vv CLI and the hooks of the agents.
+    Local,
+    /// The remote or the direct listener.
+    Peer,
 }
 
 impl Clients {
-    /// A new connection, or none when the places for handshakes are taken.
-    fn join(&self) -> Option<Client> {
-        let handshake = Arc::clone(&self.handshakes).try_acquire_owned().ok()?;
+    /// A new connection, with its deadline for `hello` from now, or none when
+    /// the places for the handshakes of its kind are taken.
+    fn join(&self, network: Network) -> Option<Client> {
+        let places = match network {
+            Network::Local => &self.local,
+            Network::Peer => &self.network,
+        };
+        let handshake = Arc::clone(places).try_acquire_owned().ok()?;
         self.count.send_modify(|count| *count += 1);
         Some(Client {
             count: Arc::clone(&self.count),
             handshake: Some(handshake),
+            deadline: tokio::time::Instant::now() + self.hello,
         })
     }
 }
@@ -569,6 +636,10 @@ impl Clients {
 pub(crate) struct Client {
     count: Arc<watch::Sender<usize>>,
     handshake: Option<OwnedSemaphorePermit>,
+    /// The end of the time for `hello`, from the accept: the TLS handshake of
+    /// a direct peer, the WebSocket handshake and `hello` all fit in it
+    /// (`docs/architecture/engine.md`, "Engine process", rule 7).
+    pub(crate) deadline: tokio::time::Instant,
 }
 
 impl Client {
@@ -618,13 +689,9 @@ fn mail_cli_folder() -> Option<PathBuf> {
 /// it names, so no other user can change the folder. On Windows the folder
 /// is in the profile of the user.
 fn publish_mail_cli(folder: &Path, program: &str) -> std::io::Result<()> {
-    use std::io::Write;
     #[cfg(unix)]
     let folder = &crate::endpoint::owned_folder(folder)?;
-    let mut file = tempfile::NamedTempFile::new_in(folder)?;
-    writeln!(file, "{program}")?;
-    file.persist(folder.join("mail-cli"))?;
-    Ok(())
+    crate::atomic_file::write(&folder.join("mail-cli"), format!("{program}\n").as_bytes())
 }
 
 // Keep the engine's exact version on the shell PATH, without exposing the

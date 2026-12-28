@@ -25,19 +25,29 @@
 5. On Windows, the folder is in the profile of the user, which other users cannot open.\
    The engine makes a named pipe with a random name, and writes the name and its process id to `engine-<version>.pipe` in the folder.\
    The pipe lets only its owner and the system open it, and it refuses remote clients.\
-   A client reads that file, and refuses a pipe whose server is not that process, or does not run as this user.
+   A client reads that file, and refuses a pipe whose server is not that process, or does not run as this user.\
+   The engine keeps 4 free instances of the pipe, so that a client connects at once, also while the engine is busy and does not accept.\
+   The engine replaces each instance that a client takes.\
+   When other clients took each free instance, a client waits for the next one for at most 10 seconds, as long as an engine has to answer `hello`.\
+   So a client on a busy computer, such as a loaded CI runner, does not fail while the engine runs late.
 6. Only one engine of each version listens on an endpoint.\
    The engine locks `engine-<version>.lock`, then removes a socket that an old engine of its version left, and then listens.
 7. The engine serves at most 32 clients, and apart from them at most 128 mail connections: the hooks and commands of agents, two for each agent that runs, and the mail links of other engines ([Mail](mail.md)).\
    So the lasting mail connections of many agents never take the place of a workbench or of the vv CLI.\
    The handshake of a connection after the limit of its path gets the HTTP status 503 with the reason, `Too many clients.` or `Too many mail connections.`\
-   At most 32 connections wait for their handshake, and the engine closes a connection after them at once.\
-   A client has 10 seconds for the WebSocket handshake and `hello`.\
+   At most 32 local connections wait for their handshake, and apart from them at most 8 network connections, of the remote and the direct listeners ([Remote access](peers.md#remote-access)); the engine closes a connection after the places of its kind at once.\
+   So network peers that prove nothing never keep out the local app, the vv CLI or the hooks of the agents.\
+   A network connection takes a place of a client only after its handshake proves its identity: the token of a remote client, or the certificate of a paired device.\
+   A mail link of another engine takes a mail place only after it proves the mail key, in the same deadline ([Mail](mail.md)).\
+   A client has 10 seconds from its accept to `hello`, one deadline for the TLS handshake of a direct peer, the WebSocket handshake and `hello`.\
    The engine reads a message of at most 1 MiB, and from M5 of at most 32 MiB.\
    It runs each request on a blocking thread, at most 8 requests of all clients at a time, and reads the next message also while a request waits.\
    It keeps 8 more blocking threads for its own work, such as a mail registration, so that the requests of the clients never take all of them.\
    The requests of a terminal session that keep their order are the exception: the engine does them on the connection, and they never wait.\
    A client that takes no byte for 30 seconds loses its connection; a large frame that moves is not a reason.\
+   A network client that sends no byte for 22.5 seconds gets a WebSocket ping, which a live client answers, and after 45 seconds with no byte it loses its connection.\
+   A laptop that sleeps or a phone that changes its network leaves no error on the socket, so without this the connection would keep its place, its watches and the answers to the queries of the terminals.\
+   A mail link of another engine that takes pings has the same rule, after the WebSocket ping, measured in frames ([Mail](mail.md)).\
    When a connection ends, its queued requests end too, and a request on a blocking thread keeps its place until it finishes.
 8. The engine stops when a client sends `shutdown`, or, outside the [service primary](#linux-user-service), when no client is connected for a time ([Memory limits](limits.md#memory-limits)).
 9. The desktop app finds `vvorkflow-server` next to its own executable: the engine of its own version.\
@@ -48,14 +58,32 @@
    Only one app at a time starts an engine: the app locks `engine.turn`, and says `hello` again before it does so.\
    Thus an app does not start a second engine of its version a moment after another app.\
    An engine has 10 seconds to answer `hello`; after them the app shows an error, and the next request tries again.\
-   The app keeps one connection while it runs, and sends each request of the web UI on it with a new `id`.\
-   It keeps at most 16 requests open; a further request waits.\
+   Each window has its own connection to its active engine and sends each request of the web UI on it with a new `id`.\
+   It keeps at most 16 requests open, and apart from them 16 ordered requests of the terminal sessions; a further request waits.\
    When the engine sends a text that is not an answer and not an event, the app ends the connection, and each open request gets an error.\
    When the engine stops, the next request opens a new connection, and starts an engine when none listens.
 10. The engine keeps the same projects root until it stops.\
     To use another root, set `VVORKFLOW_ROOT` and start the app after the engine stops ([Engine stop with sessions](terminals.md#engine-stop-with-sessions)).
 
 Status: done (M3), and the names with the version (M9).
+
+### Desktop base engine
+
+The desktop app starts a local workbench connection to the engine of its version while it prepares the first window.\
+This base connection takes one client place, even when every window uses a remote engine.\
+Each window keeps its own stream, acknowledgments and workspace claims.\
+Switching the active engine or reloading a page MUST leave the base connection open.\
+Closing the last window releases it, including when the app stays in the tray.\
+A running session keeps the engine and its [display values](protocol.md#desktop-display-values) alive.
+
+The app retries an unexpected loss after 500 ms and doubles the delay after each failure up to 10 seconds.\
+A stop from the tray suspends recovery until a window asks for local work again.\
+On confirmed transfer of the primary role, the earlier engine drops its display values and sends `engine.retired` to local workbenches.\
+It ends each connection of another device, remote or direct, with the close code 1012 (service restart), so that its app core connects again to the new primary, which serves its files and forwards the sessions of the earlier engine ([Engine versions](#engine-versions), rule 3).\
+A transfer that is not confirmed keeps these connections.\
+The earlier app MUST stop launching its engine and show a request to relaunch.\
+Settings remain available and the rules for sessions of earlier engines still apply.\
+A transfer that rolls back keeps the earlier display values.
 
 ### Engine versions
 
@@ -73,7 +101,7 @@ local workbench ─────► primary engine ◄───── paired work
    Only the current primary releases, so an earlier engine that does not answer cannot use up that time.\
    The previous owner stops accepting new connections and cancels pairing.\
    It removes each unconfirmed pairing grant before it releases the lock ([Desktop access and pairing](peers.md#desktop-access-and-pairing)).\
-   It keeps its sessions and the permission checks on existing connections.\
+   It keeps its sessions and the permission checks on existing connections until the transfer is confirmed ([Desktop base engine](#desktop-base-engine)).\
    The new owner takes the lock and opens the saved address before it confirms the handover.\
    If the address does not open, the new owner keeps the lock and its local work, and confirms the handover.\
    The connection manager shows the problem, and the new owner retries a busy or unavailable address as [Desktop access and pairing](peers.md#desktop-access-and-pairing) describes, also while the previous owner still frees the port as it drains.\
@@ -89,7 +117,12 @@ local workbench ─────► primary engine ◄───── paired work
    The new engine publishes the profile pointer and restores the mailboxes before it serves the waiting clients.\
    See [Workspace messages](mail.md#workspace-messages) for the state that moves and how each registration owner reconnects.\
    A handover MUST NOT write the connection preference.\
-   A standalone engine or an explicit listener under operator control does not participate.
+   A standalone engine or an explicit listener under operator control does not participate.\
+   Each desktop engine starts with an empty [display store](protocol.md#desktop-display-values) and a new epoch.\
+   A workbench that disconnects leaves the store in that process.\
+   A handover transfers no display values.\
+   The previous engine stops serving the store when it releases the primary lock.\
+   If it takes the lock back on rollback, it can serve its own values again.
 2. The version in the names of an engine is the version of its release, which release-please writes to the configuration of Tauri; the build script of `vvorkflow-server` reads it, so the engine and the app core of one release have the same version.\
    The build checks this release against SemVer.\
    `vvorkflow-server --version` prints it and `hello` returns it in the optional `engineVersion` field.\
@@ -121,19 +154,26 @@ local workbench ─────► primary engine ◄───── paired work
    A later protocol MAY add a request or an optional field, and MUST NOT change or remove one, so that an app can use the sessions of an engine of an earlier version.
 7. Each workbench sees one engine.
    - `session.list` answers the sessions of all engines: those of the engines of earlier versions first, and then those of its own engine, each in the order of its start.
+   - In that list, the primary gives each session of an earlier engine the optional `engineVersion`: the version in the names of that engine (rule 2), in place of a value that the engine sent.\
+     A session of the primary has no `engineVersion`, and neither has a session of an engine from before the names with a version.\
+     An earlier engine does not change for this, so the sessions of a release from before this rule also get it.\
+     The workbench shows this version while the tab of the session is active ([Workspaces view](workbench.md#workspaces-view), rule 11).
    - A request that names a session goes to the engine of that session.\
      The primary checks its own sessions first and refreshes the list for an unknown session.\
-     `session.hide` (protocol 14) is the one exception: the primary does not send it to an earlier engine, which does not know it, and answers `notFound`, so that the session of an earlier engine sends its output to the terminal as before.
+     There are two exceptions, for the methods that an earlier engine of an earlier protocol does not know.\
+     The primary does not send `session.hide` (protocol 14) to an earlier engine, and answers `notFound`, so that the session of an earlier engine sends its output to the terminal as before.\
+     The primary does not send `session.clear` (protocol 18) to an earlier engine that took an earlier protocol at `hello`, and answers `failedPrecondition`, so that the web UI clears only its view ([Clear terminal](terminals.md#clear-terminal)).
    - The requests of a workbench for the earlier engines, and the part of `session.list` that asks them, go through one queue in the order that the workbench sent them.\
      The primary MUST NOT wait for an earlier engine before it reads the next request of the workbench.\
      So a slow earlier engine holds only the requests for its own sessions, and the input, the other requests and the events of the workbench go on.\
-     The queue holds at most 16 requests, the limit of open requests of a connection ([Limits](limits.md)), and the primary closes a connection that sends more.
+     The queue holds at most 32 requests, the limit of open requests of a connection and the places of the ordered requests of the sessions ([Protocol](protocol.md#protocol), rule 8), and the primary closes a connection that sends more.
    - `session.create` and each request that names no session go to its own engine.
    - The frames and the events of all its connections go to the one channel of the web UI, each in the order of its connection.\
      The limit of 1 MiB of the channel ([Protocol](protocol.md#protocol), rule 12) applies to the bytes of all its connections together, because the web UI tells the bytes that it took and not their connection.
-   - When one of its connections ends, the app core sends `connection.closed`, and the web UI attaches each terminal again ([Protocol](protocol.md#protocol), rules 13 and 14).\
+   - When its connection to an earlier engine ends, the primary sends `session.detached` with the sessions of that engine, and not `connection.closed`, because the connection of the workbench stays; the web UI attaches only those terminals again ([Protocol](protocol.md#protocol), rule 13).\
+     The next request for one of those sessions opens a new connection to that engine.\
      The connection to an engine with no session closes with no such event, because no terminal of the web UI is on it.\
-     An earlier engine that does not answer a request in 10 seconds loses its connection with `connection.closed`, so that the web UI attaches its terminals again.
+     An earlier engine that does not answer a request in 10 seconds loses its connection in the same way, so that the web UI attaches its terminals again.
    - When two engines have a session with the same id, the primary shows only its own session.
 8. A workbench connects to one engine on a remote computer.\
    The app does not start, stop, or replace that remote engine ([Connection manager](peers.md#connection-manager), rule 5).
@@ -146,6 +186,7 @@ local workbench ─────► primary engine ◄───── paired work
    The uninstaller also deletes each file that it can.
 
 The handover and routing tests in `crates/vvorkflow-server/tests/managed_access.rs` use three release endpoints, a paired device and real shells.\
+`crates/vvorkflow-server/tests/router.rs` checks the router with the engines of two versions in the test process, also on Windows, and the `engineVersion` of their sessions.\
 CI checks the router with the engine of the last release whose endpoint differs from that of the commit as a real process, from its Linux package (`crates/vvorkflow-server/tests/earlier_release.rs`); on this Mac, the engine of v0.3.0 passed the same test.\
 The `app` job of CI checks it in the real apps on Linux: a terminal of the app of that release keeps its session, its tab, and its screen after the update to the app of the commit (`apps/desktop/e2e-app/app.test.ts`).
 
@@ -175,7 +216,8 @@ Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_serv
    Later installs MUST preserve an existing file and report a different value.\
    The shared template in `%E/systemd/user` runs the binary in `%h/.local/lib/vvorkflow/%i`.
    A package uses an override for its instance that selects `/usr/lib/vvorkflow/%i`.\
-   The unit clears the explicit listener variables and starts the engine with `--service --app-settings` and the desktop settings path.
+   The unit clears the explicit listener variables and starts the engine with `--service --app-settings` and the desktop settings path.\
+   The engine keeps its own files in the folder of that path, such as `listener.json`, `agent-launch.json` and `agent-commands.json` ([Limits](limits.md#agent-launches)), and reads no settings of the app in it.
    Exit 73 means another process holds the endpoint.
    Exit 78 means the launch settings need correction.
    Neither exit starts a restart loop.
@@ -237,11 +279,36 @@ Its supported range MUST include the protocol of every host, including those wit
    The candidate acquires the service lock again and verifies the pending record, its own release, protocols, file and the running hosts.
    It runs the same [service switch](#linux-user-service) under this lock and clears the pending record only after success.
 
+### Automatic Linux engine updates
+
+1. The [automatic update commands](../../README.md#automatic-updates-of-the-linux-user-service) MUST default to off.\
+   Only the selected user archive with a managed, enabled engine instance and the same private projects root configuration can enable the timer.\
+   The CLI MUST refuse root, a preview profile, an unmanaged command or unit, and a Debian installation.\
+   For Debian, the status MUST explain the manual update.
+2. The CLI installs the shared [timer](../../crates/vvorkflow-server/vvorkflow-engine-update.timer) and [service](../../crates/vvorkflow-server/vvorkflow-engine-update.service) in `%E/systemd/user`.\
+   The systemd adapter checks their paths and overrides.\
+   The persistent timer runs daily with a random delay of up to four hours.\
+   The service reads the same `engine.env` and calls `~/.local/bin/vvorkflow-server update auto run` without a shell.\
+   The link follows the selected release after both readiness checks.\
+   Removing the selected service or switching to Debian disables the timer.\
+   Removing a retired instance MUST leave the timer of the selected service alone.
+3. Each run MUST try the same installation lock as a manual update and skip a busy installation.\
+   The [signed installer](#linux-engine-updates) repeats the checks before the switch.\
+   An incompatible protocol MUST prevent publication.\
+   The next scheduled run can resume the same verified pending release.\
+   There is no immediate retry or automatic removal of old releases.\
+   The earlier engine keeps its sessions until they end.
+4. The CLI writes the start and end times, versions and result of the last automatic attempt to `%E/vvorkflow/engine-auto-update.json` by atomic replacement with mode 0600.\
+   An unfinished record indicates an interruption when the service is no longer running.\
+   The status reads the record and the timer state without a release request.\
+   Detailed errors go to the user journal.
+
 ## Child processes
 
 1. The app and the engine start each program through one module, `vvorkflow_engine::process` (`crates/vvorkflow-engine/src/process.rs`).\
    A test of that module fails when other code starts a process in another way: `Command::new`, `pre_exec`, creation flags, a process group, `CreateProcess`, `ShellExecute`, or a pseudo console.\
-   The terminal sessions are the exception: each one starts its shell in a pseudo console, which has no window ([Terminals](terminals.md)).
+   The terminal sessions are the exception: each one starts its shell in a pseudo console, which has no window ([Terminals](terminals.md)).\
+   On Windows, the console host and the shell of each session are in a job that ends them with the session ([Attach, output, and input](terminals.md#attach-output-and-input), rule 10).
 2. A helper program MUST NOT show a window on Windows.\
    Helpers are git, the agent CLIs of the Agents view and of Settings, such as the usage and the Pager check, the version checks, the converter of documents for a preview, and the owner of a mail registration.\
    A console program gets a console window of its own when its parent has no console, and the app and the engine have none.\

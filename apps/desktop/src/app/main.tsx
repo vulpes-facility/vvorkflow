@@ -7,7 +7,15 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/index.css'
 import { applyColorScheme, systemColorScheme } from '@/shared/lib'
+import {
+  baseStatus,
+  isTauri,
+  readBootstrap,
+  rememberLayout,
+} from '@/shared/api'
+import { useLayout } from '@/pages/workbench'
 import { App } from './App'
+import { seedDesktop } from './bootstrap'
 import { windowFocusListener } from './window-focus'
 
 const root = document.getElementById('root')
@@ -24,10 +32,27 @@ const queryClient = new QueryClient({
 })
 focusManager.setEventListener(windowFocusListener(window))
 
-createRoot(root).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <App />
-    </QueryClientProvider>
-  </StrictMode>,
-)
+async function mount(element: HTMLElement) {
+  if (isTauri()) {
+    await seedDesktop(
+      queryClient,
+      document.documentElement,
+      readBootstrap,
+      baseStatus,
+      useLayout,
+    )
+    useLayout.subscribe(({ view, sideBarOpen }, previous) => {
+      if (previous.view !== view || previous.sideBarOpen !== sideBarOpen)
+        void rememberLayout({ view, sideBarOpen }).catch(() => undefined)
+    })
+  }
+  createRoot(element).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <App />
+      </QueryClientProvider>
+    </StrictMode>,
+  )
+}
+
+void mount(root)

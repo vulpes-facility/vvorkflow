@@ -20,30 +20,22 @@ import {
   WorkspaceWatch,
   watchWorkspace,
 } from '@/shared/api'
+import { createEmitter, createStore } from '@/shared/lib'
 import type { UsageAgent, UsageSource } from '../model/agent-usage'
 import type { MailSource } from '../model/mail'
 import type { LaunchSource } from '../model/agent-launches'
 
-const usageListeners = new Set<(agent: UsageAgent) => void>()
-function usageChanged(agent: UsageAgent) {
-  for (const notify of usageListeners) notify(agent)
-}
+const usageChanges = createEmitter<[agent: UsageAgent]>()
 
 export const engineUsage: UsageSource = {
   async read(agent, options) {
     await openEngineStream()
     return readAgentUsage(agent, options?.refresh)
   },
-  subscribe(notify) {
-    usageListeners.add(notify)
-    return () => usageListeners.delete(notify)
-  },
+  subscribe: usageChanges.subscribe,
 }
 
-const mailListeners = new Set<() => void>()
-function mailChanged() {
-  for (const notify of mailListeners) notify()
-}
+const mailChanges = createEmitter()
 
 export const engineMail: MailSource = {
   async read() {
@@ -55,16 +47,10 @@ export const engineMail: MailSource = {
     return readMailHistory(query)
   },
   clear: clearMailHistory,
-  subscribe(notify) {
-    mailListeners.add(notify)
-    return () => mailListeners.delete(notify)
-  },
+  subscribe: mailChanges.subscribe,
 }
 
-const launchListeners = new Set<() => void>()
-function launchChanged() {
-  for (const notify of launchListeners) notify()
-}
+const launchChanges = createEmitter()
 
 /** The launch policy and the catalog of the engine of the window. */
 export const engineLaunches: LaunchSource = {
@@ -77,10 +63,7 @@ export const engineLaunches: LaunchSource = {
     await openEngineStream()
     return readAgentCatalog(refresh)
   },
-  subscribe(notify) {
-    launchListeners.add(notify)
-    return () => launchListeners.delete(notify)
-  },
+  subscribe: launchChanges.subscribe,
 }
 
 /** The terminal sessions of the engine, on the stream of the app core. */
@@ -124,6 +107,14 @@ ideWatch.subscribe((event) => {
     sessionList.change(event.params.id, event.params)
 })
 
+// Even a reconnect that succeeds on the first probe can reach a new release.
+const generation = createStore(0)
+export const greeting = {
+  current: generation.get,
+  subscribe: generation.subscribe,
+  restored: () => generation.set((last) => last + 1),
+}
+
 /**
  * The restore after the end of the connection
  * (`docs/architecture/protocol.md`, rule 14): the session list is the probe,
@@ -131,14 +122,15 @@ ideWatch.subscribe((event) => {
  * attachments of the shown terminals, the mail and the workspace come back.
  */
 export const recovery = new Recovery(sessionList.refresh, [
+  greeting,
   worktreeWatch,
   ideWatch,
   {
     closed: () => sessionHub.closed(),
     restored: () => sessionHub.restored(sessionList.get()),
   },
-  { restored: mailChanged },
-  { restored: launchChanged },
+  { restored: mailChanges.emit },
+  { restored: launchChanges.emit },
   { restored: workspaceWatch.changed },
 ])
 
@@ -156,9 +148,9 @@ export function openEngineStream(): Promise<void> {
       watch: worktreeWatch,
       recovery,
       ide: ideWatch,
-      mailChanged,
-      launchChanged,
-      usageChanged,
+      mailChanged: mailChanges.emit,
+      launchChanged: launchChanges.emit,
+      usageChanged: usageChanges.emit,
       workspaceChanged: workspaceWatch.changed,
     }),
   ).catch((error: unknown) => {

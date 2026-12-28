@@ -1,6 +1,6 @@
 import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { ImageDown } from 'lucide-react'
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
 import { cn } from '@/shared/lib'
 import { IconButton } from '@/shared/ui'
@@ -8,6 +8,7 @@ import type { MarkdownDocument } from '../markdown-document'
 import { countRemoteImages } from '../markdown-urls'
 import { scaledType, useReadingPlace } from './preview-scale'
 import { markdownComponents } from './markdown-components'
+import { Nearness } from './nearness'
 import { PreviewContext, type PreviewState } from './preview-context'
 
 /** The props of the Markdown preview. */
@@ -61,6 +62,8 @@ export interface MarkdownPreviewProps {
  * - A remote image makes no request while `remoteImages` is false. Its place
  *   shows the host name. With `onAllowRemoteImages` and at least one remote
  *   image in the document, a button at the top allows them.
+ * - An image keeps its element and its decoded pixels only near the visible
+ *   part of the preview ({@link Nearness}).
  * - It is a scroll region that takes the focus, and its text can be selected.
  */
 export function MarkdownPreview({
@@ -77,6 +80,9 @@ export function MarkdownPreview({
   const region = useRef<HTMLDivElement>(null)
   const start = useRef(initialTop)
   const remember = useReadingPlace(region, scale)
+  const [nearness] = useState(() => new Nearness())
+  // Before the effects of the images, which watch the scroll area.
+  useLayoutEffect(() => nearness.attach(region.current), [nearness])
   // A scaled preview keeps its place itself, the same way in each browser.
   const type = useMemo(
     () =>
@@ -115,8 +121,16 @@ export function MarkdownPreview({
     [markdown.tree],
   )
   const context = useMemo<PreviewState>(
-    () => ({ region, touch, prefix, remoteImages, resolveImage, onOpenLink }),
-    [touch, prefix, remoteImages, resolveImage, onOpenLink],
+    () => ({
+      region,
+      touch,
+      prefix,
+      remoteImages,
+      resolveImage,
+      onOpenLink,
+      nearness,
+    }),
+    [touch, prefix, remoteImages, resolveImage, onOpenLink, nearness],
   )
 
   return (

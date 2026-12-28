@@ -107,6 +107,85 @@ export const protocol = z.object({
         .optional(),
     })
     .describe('The models and the efforts of one agent program.'),
+  agent_commands: z
+    .object({
+      agy: z
+        .union([
+          z
+            .object({
+              args: z
+                .union([z.string(), z.array(z.string())])
+                .describe(
+                  'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                ),
+              program: z.string(),
+            })
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+          z
+            .null()
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+        ])
+        .describe(
+          'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+        )
+        .optional(),
+      claude: z
+        .union([
+          z
+            .object({
+              args: z
+                .union([z.string(), z.array(z.string())])
+                .describe(
+                  'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                ),
+              program: z.string(),
+            })
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+          z
+            .null()
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+        ])
+        .describe(
+          'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+        )
+        .optional(),
+      codex: z
+        .union([
+          z
+            .object({
+              args: z
+                .union([z.string(), z.array(z.string())])
+                .describe(
+                  'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                ),
+              program: z.string(),
+            })
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+          z
+            .null()
+            .describe(
+              'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+            ),
+        ])
+        .describe(
+          'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+        )
+        .optional(),
+    })
+    .strict()
+    .describe(
+      'The [`AgentCommand`] of each agent program of an engine, or none for the\nprogram that the engine finds with no arguments.',
+    ),
   agent_launch_policy: z
     .object({
       enabled: z.boolean().default(false),
@@ -241,6 +320,25 @@ export const protocol = z.object({
           'Accept output frames of kind 2. Older engines ignore this field.',
         )
         .optional(),
+      scrollback: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(0)
+            .describe(
+              'Requested lines of normal screen history. Omit to keep the current limit.',
+            ),
+          z
+            .null()
+            .describe(
+              'Requested lines of normal screen history. Omit to keep the current limit.',
+            ),
+        ])
+        .describe(
+          'Requested lines of normal screen history. Omit to keep the current limit.',
+        )
+        .optional(),
       session: z.string(),
     })
     .describe(
@@ -256,6 +354,46 @@ export const protocol = z.object({
     summary: z.string(),
     time: z.number().int(),
   }),
+  browse_folder: z
+    .object({
+      child: z
+        .union([
+          z
+            .string()
+            .describe(
+              'One name of a folder in `path`, which the engine joins to it.',
+            ),
+          z
+            .null()
+            .describe(
+              'One name of a folder in `path`, which the engine joins to it.',
+            ),
+        ])
+        .describe(
+          'One name of a folder in `path`, which the engine joins to it.',
+        )
+        .optional(),
+      path: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+            ),
+          z
+            .null()
+            .describe(
+              'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+            ),
+        ])
+        .describe(
+          'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+        )
+        .optional(),
+    })
+    .describe(
+      'Reads one folder of the computer of the engine for the folder picker of\na window on another computer (`docs/architecture/peers.md`, "Remote\nengine", rule 5): its folders, and never its files. The client never\nsplits or joins a path of the engine computer.',
+    ),
   changed_path: z
     .object({
       path: z.string(),
@@ -439,6 +577,181 @@ export const protocol = z.object({
   directory_entry: z
     .object({ kind: z.enum(['file', 'folder']), name: z.string() })
     .describe('An entry of a folder.'),
+  display_snapshot: z.object({
+    entries: z.array(
+      z.object({
+        engine: z.union([z.string(), z.null()]).optional(),
+        revision: z.number().int().gte(0),
+        value: z.any().superRefine((x, ctx) => {
+          const schemas = [
+            z
+              .object({
+                data: z.array(
+                  z
+                    .object({
+                      drafts: z
+                        .union([
+                          z
+                            .number()
+                            .int()
+                            .gte(0)
+                            .describe(
+                              'Only for a local workspace. Remote draft counts belong to the app.',
+                            ),
+                          z
+                            .null()
+                            .describe(
+                              'Only for a local workspace. Remote draft counts belong to the app.',
+                            ),
+                        ])
+                        .describe(
+                          'Only for a local workspace. Remote draft counts belong to the app.',
+                        )
+                        .optional(),
+                      file: z.union([z.string(), z.null()]).optional(),
+                      key: z.string(),
+                      name: z.string(),
+                      terminals: z
+                        .union([z.number().int().gte(0), z.null()])
+                        .optional(),
+                    })
+                    .strict(),
+                ),
+                kind: z.literal('workspaces'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z.enum(['online', 'offline']),
+                kind: z.literal('reachability'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z
+                  .object({
+                    buildLabel: z.union([z.string(), z.null()]).optional(),
+                    engineVersion: z.union([z.string(), z.null()]).optional(),
+                    protocol: z.number().int().gte(0),
+                  })
+                  .strict(),
+                kind: z.literal('facts'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z.array(
+                  z.object({ default: z.boolean(), name: z.string() }).strict(),
+                ),
+                kind: z.literal('profiles'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z
+                  .object({
+                    enabled: z.boolean(),
+                    managed: z.boolean(),
+                    peers: z.boolean(),
+                  })
+                  .strict()
+                  .describe(
+                    'Local display only. No address, device identifier, grant or error.',
+                  ),
+                kind: z.literal('access'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z.array(
+                  z
+                    .object({
+                      file: z.union([z.string(), z.null()]).optional(),
+                      key: z.string(),
+                      name: z.string(),
+                      status: z.enum(['shared', 'hidden', 'notShared']),
+                    })
+                    .strict(),
+                ),
+                kind: z.literal('sharing'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z
+                  .object({
+                    files: z.array(z.string()),
+                    plugins: z.array(
+                      z
+                        .object({
+                          bundled: z.boolean(),
+                          command: z.string(),
+                          conflict: z.boolean(),
+                          installed: z.boolean(),
+                          legacy: z.boolean(),
+                          reference: z.string(),
+                          version: z.union([z.string(), z.null()]).optional(),
+                        })
+                        .strict(),
+                    ),
+                    programs: z.array(
+                      z.object({
+                        command: z.string(),
+                        path: z.union([z.string(), z.null()]).optional(),
+                      }),
+                    ),
+                  })
+                  .strict(),
+                kind: z.literal('inventory'),
+              })
+              .strict(),
+          ]
+          const { errors, failed } = schemas.reduce<{
+            errors: z.core.$ZodIssue[]
+            failed: number
+          }>(
+            ({ errors, failed }, schema) =>
+              ((result) =>
+                result.error
+                  ? {
+                      errors: [...errors, ...result.error.issues],
+                      failed: failed + 1,
+                    }
+                  : { errors, failed })(schema.safeParse(x)),
+            { errors: [], failed: 0 },
+          )
+          const passed = schemas.length - failed
+          if (passed !== 1) {
+            ctx.addIssue(
+              errors.length
+                ? {
+                    path: [],
+                    code: 'invalid_union',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  }
+                : {
+                    path: [],
+                    code: 'custom',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  },
+            )
+          }
+        }),
+      }),
+    ),
+    version: z
+      .object({ epoch: z.string(), revision: z.number().int().gte(0) })
+      .strict(),
+  }),
+  display_version: z
+    .object({ epoch: z.string(), revision: z.number().int().gte(0) })
+    .strict(),
   done: z
     .record(z.string(), z.any())
     .describe('The answer of a request that has no value.'),
@@ -453,9 +766,11 @@ export const protocol = z.object({
           'conflict',
           'notText',
           'tooLarge',
+          'unavailable',
+          'connectionRefused',
         ])
         .describe(
-          'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest. The variants have no doc comments of their own, so that the\nschema keeps them as one plain enum.',
+          'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `unavailable`, the client cannot reach the engine, for example\nwhen the network is down or no engine listens, and the same request can\nsucceed later. An engine that answers, also with a refusal such as the\nrefusal of another protocol version, never gives `unavailable`;\n`connectionRefused`, the client of the engine could not open the\nconnection because one side refuses it, for example an engine of another\nprotocol version, a refused token or certificate, or an engine that does\nnot start, and the same request fails again until one side changes. Only\nthe client of the engine gives `unavailable` and `connectionRefused`, and\nan engine passes them on only to a client after `hello`, which has the\nprotocol of the engine (from 21). The variants have no doc comments of\ntheir own, so that the schema keeps them as one plain enum.',
         ),
       message: z.string().describe('A sentence for the user.'),
     })
@@ -464,6 +779,16 @@ export const protocol = z.object({
     .any()
     .superRefine((x, ctx) => {
       const schemas = [
+        z
+          .object({
+            event: z.literal('engine.retired'),
+            params: z
+              .record(z.string(), z.any())
+              .describe('The answer of a request that has no value.'),
+          })
+          .describe(
+            'A newer primary took over this profile. Local workbenches only.',
+          ),
         z
           .object({
             event: z.literal('session.resized'),
@@ -634,6 +959,23 @@ export const protocol = z.object({
             params: z
               .object({
                 columns: z.number().int().gte(0).lte(65535),
+                engineVersion: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+                      ),
+                  ])
+                  .describe(
+                    'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+                  )
+                  .optional(),
                 folder: z
                   .string()
                   .describe(
@@ -793,6 +1135,18 @@ export const protocol = z.object({
             params: z.record(z.string(), z.any()),
           })
           .describe('The connection of the app core to the engine ended.'),
+        z
+          .object({
+            event: z.literal('session.detached'),
+            params: z.object({
+              sessions: z
+                .array(z.string())
+                .describe('The ids of the sessions of that earlier engine.'),
+            }),
+          })
+          .describe(
+            'The connection of the primary engine to the earlier engine of these\nsessions ended, and the attachments of the client with it, while the\nconnection of the client stays. The client attaches again each of\nthem that a terminal shows. Since protocol 21.',
+          ),
       ]
       const { errors, failed } = schemas.reduce<{
         errors: z.core.$ZodIssue[]
@@ -898,6 +1252,108 @@ export const protocol = z.object({
         ),
     })
     .describe('The version of a file after a write.'),
+  folder_listing: z
+    .object({
+      canOpen: z
+        .boolean()
+        .describe('The device can open the folder as a workspace.'),
+      folderVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The identity of the folder that this read read, when it can open, so\nthat an open of the picker opens this folder and no other one at the\nsame path. It grants nothing.',
+            ),
+          z
+            .null()
+            .describe(
+              'The identity of the folder that this read read, when it can open, so\nthat an open of the picker opens this folder and no other one at the\nsame path. It grants nothing.',
+            ),
+        ])
+        .describe(
+          'The identity of the folder that this read read, when it can open, so\nthat an open of the picker opens this folder and no other one at the\nsame path. It grants nothing.',
+        )
+        .optional(),
+      folders: z
+        .array(
+          z
+            .object({
+              link: z
+                .boolean()
+                .describe(
+                  'The entry is a link to a folder, which a browse follows.',
+                ),
+              name: z.string(),
+              path: z
+                .string()
+                .describe(
+                  'The path of the listing with the name after it, which the engine\njoins with no lookup, in the form of [`FolderListing::path`].',
+                ),
+            })
+            .describe('A folder in a [`FolderListing`].'),
+        )
+        .describe('Its folders that the device reaches, by name.'),
+      key: z
+        .string()
+        .describe(
+          'The canonical workspace key for focus and open, unchanged on each client.',
+        ),
+      parent: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The path of the folder that holds it, in the same form, when the\ndevice reaches that folder too.',
+            ),
+          z
+            .null()
+            .describe(
+              'The path of the folder that holds it, in the same form, when the\ndevice reaches that folder too.',
+            ),
+        ])
+        .describe(
+          'The path of the folder that holds it, in the same form, when the\ndevice reaches that folder too.',
+        )
+        .optional(),
+      path: z
+        .string()
+        .describe(
+          'The real path of the folder, in the form for a person: on Windows the\nplain form, without `\\\\?\\`, when it names the same folder.',
+        ),
+      reason: z
+        .union([
+          z.string().describe('Why the folder cannot open.'),
+          z.null().describe('Why the folder cannot open.'),
+        ])
+        .describe('Why the folder cannot open.')
+        .optional(),
+      sharesOnOpen: z
+        .boolean()
+        .describe(
+          'An open of the folder from the picker shares it with each device that\nreads the files of this engine.',
+        ),
+      truncated: z
+        .boolean()
+        .describe(
+          'The folder has more folders than `folders` has: the user can still\ntype the path of one.',
+        ),
+    })
+    .describe(
+      'One folder for the folder picker, as the device of the request reaches\nit (`docs/architecture/peers.md`, "Remote engine", rule 5).',
+    ),
+  folder_row: z
+    .object({
+      link: z
+        .boolean()
+        .describe('The entry is a link to a folder, which a browse follows.'),
+      name: z.string(),
+      path: z
+        .string()
+        .describe(
+          'The path of the listing with the name after it, which the engine\njoins with no lookup, in the form of [`FolderListing::path`].',
+        ),
+    })
+    .describe('A folder in a [`FolderListing`].'),
   forget_workspace: z
     .object({ key: z.string().describe('The key of the workspace.') })
     .describe(
@@ -1009,6 +1465,68 @@ export const protocol = z.object({
   hello: z
     .object({ protocol: z.number().int().gte(0) })
     .describe('Starts a connection with the protocol version of the client.'),
+  invalidate_display: z
+    .object({
+      at: z
+        .object({ epoch: z.string(), revision: z.number().int().gte(0) })
+        .strict(),
+      scope: z.any().superRefine((x, ctx) => {
+        const schemas = [
+          z.object({ kind: z.literal('sharing') }).strict(),
+          z.object({ kind: z.literal('peers') }).strict(),
+          z
+            .object({
+              engine: z.union([z.string(), z.null()]).optional(),
+              kind: z.literal('engine'),
+            })
+            .strict(),
+          z
+            .object({
+              engine: z.union([z.string(), z.null()]).optional(),
+              key: z.string(),
+              kind: z.literal('workspace'),
+            })
+            .strict(),
+        ]
+        const { errors, failed } = schemas.reduce<{
+          errors: z.core.$ZodIssue[]
+          failed: number
+        }>(
+          ({ errors, failed }, schema) =>
+            ((result) =>
+              result.error
+                ? {
+                    errors: [...errors, ...result.error.issues],
+                    failed: failed + 1,
+                  }
+                : { errors, failed })(schema.safeParse(x)),
+          { errors: [], failed: 0 },
+        )
+        const passed = schemas.length - failed
+        if (passed !== 1) {
+          ctx.addIssue(
+            errors.length
+              ? {
+                  path: [],
+                  code: 'invalid_union',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                }
+              : {
+                  path: [],
+                  code: 'custom',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                },
+          )
+        }
+      }),
+    })
+    .strict(),
   launch_policy_saved: z
     .object({
       policy: z
@@ -1614,16 +2132,16 @@ export const protocol = z.object({
           z
             .boolean()
             .describe(
-              'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+              'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
             ),
           z
             .null()
             .describe(
-              'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+              'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
             ),
         ])
         .describe(
-          'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+          'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
         )
         .optional(),
       path: z
@@ -1631,6 +2149,23 @@ export const protocol = z.object({
         .describe(
           'The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.',
         ),
+      pickedFolderVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+            ),
+          z
+            .null()
+            .describe(
+              'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+            ),
+        ])
+        .describe(
+          'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+        )
+        .optional(),
       watch: z
         .union([
           z
@@ -1660,6 +2195,178 @@ export const protocol = z.object({
         .describe('The absolute path, which `folder.open` takes.'),
     })
     .describe('A folder directly in the projects root.'),
+  publish_display: z
+    .object({
+      at: z
+        .object({ epoch: z.string(), revision: z.number().int().gte(0) })
+        .strict(),
+      engine: z.union([z.string(), z.null()]).optional(),
+      value: z.any().superRefine((x, ctx) => {
+        const schemas = [
+          z
+            .object({
+              data: z.array(
+                z
+                  .object({
+                    drafts: z
+                      .union([
+                        z
+                          .number()
+                          .int()
+                          .gte(0)
+                          .describe(
+                            'Only for a local workspace. Remote draft counts belong to the app.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'Only for a local workspace. Remote draft counts belong to the app.',
+                          ),
+                      ])
+                      .describe(
+                        'Only for a local workspace. Remote draft counts belong to the app.',
+                      )
+                      .optional(),
+                    file: z.union([z.string(), z.null()]).optional(),
+                    key: z.string(),
+                    name: z.string(),
+                    terminals: z
+                      .union([z.number().int().gte(0), z.null()])
+                      .optional(),
+                  })
+                  .strict(),
+              ),
+              kind: z.literal('workspaces'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z.enum(['online', 'offline']),
+              kind: z.literal('reachability'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z
+                .object({
+                  buildLabel: z.union([z.string(), z.null()]).optional(),
+                  engineVersion: z.union([z.string(), z.null()]).optional(),
+                  protocol: z.number().int().gte(0),
+                })
+                .strict(),
+              kind: z.literal('facts'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z.array(
+                z.object({ default: z.boolean(), name: z.string() }).strict(),
+              ),
+              kind: z.literal('profiles'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z
+                .object({
+                  enabled: z.boolean(),
+                  managed: z.boolean(),
+                  peers: z.boolean(),
+                })
+                .strict()
+                .describe(
+                  'Local display only. No address, device identifier, grant or error.',
+                ),
+              kind: z.literal('access'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z.array(
+                z
+                  .object({
+                    file: z.union([z.string(), z.null()]).optional(),
+                    key: z.string(),
+                    name: z.string(),
+                    status: z.enum(['shared', 'hidden', 'notShared']),
+                  })
+                  .strict(),
+              ),
+              kind: z.literal('sharing'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z
+                .object({
+                  files: z.array(z.string()),
+                  plugins: z.array(
+                    z
+                      .object({
+                        bundled: z.boolean(),
+                        command: z.string(),
+                        conflict: z.boolean(),
+                        installed: z.boolean(),
+                        legacy: z.boolean(),
+                        reference: z.string(),
+                        version: z.union([z.string(), z.null()]).optional(),
+                      })
+                      .strict(),
+                  ),
+                  programs: z.array(
+                    z.object({
+                      command: z.string(),
+                      path: z.union([z.string(), z.null()]).optional(),
+                    }),
+                  ),
+                })
+                .strict(),
+              kind: z.literal('inventory'),
+            })
+            .strict(),
+        ]
+        const { errors, failed } = schemas.reduce<{
+          errors: z.core.$ZodIssue[]
+          failed: number
+        }>(
+          ({ errors, failed }, schema) =>
+            ((result) =>
+              result.error
+                ? {
+                    errors: [...errors, ...result.error.issues],
+                    failed: failed + 1,
+                  }
+                : { errors, failed })(schema.safeParse(x)),
+          { errors: [], failed: 0 },
+        )
+        const passed = schemas.length - failed
+        if (passed !== 1) {
+          ctx.addIssue(
+            errors.length
+              ? {
+                  path: [],
+                  code: 'invalid_union',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                }
+              : {
+                  path: [],
+                  code: 'custom',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                },
+          )
+        }
+      }),
+    })
+    .strict()
+    .describe(
+      'The version at the start of the read, before the engine answered.',
+    ),
   read_agent_catalog: z
     .object({
       refresh: z
@@ -1781,6 +2488,76 @@ export const protocol = z.object({
     })
     .describe(
       'Reads a part of a file for a copy on the computer of the client, with\nwhat the client needs to check the copy, and never the path of the file.',
+    ),
+  read_display: z
+    .object({
+      sources: z.array(z.string()),
+      view: z
+        .union([
+          z
+            .any()
+            .superRefine((x, ctx) => {
+              const schemas = [
+                z.object({ kind: z.literal('version') }).strict(),
+                z
+                  .object({
+                    current: z.union([z.string(), z.null()]).optional(),
+                    inventory: z.boolean(),
+                    kind: z.literal('window'),
+                    sharing: z.boolean(),
+                  })
+                  .strict(),
+                z.object({ kind: z.literal('engines') }).strict(),
+                z.object({ kind: z.literal('workspaces') }).strict(),
+              ]
+              const { errors, failed } = schemas.reduce<{
+                errors: z.core.$ZodIssue[]
+                failed: number
+              }>(
+                ({ errors, failed }, schema) =>
+                  ((result) =>
+                    result.error
+                      ? {
+                          errors: [...errors, ...result.error.issues],
+                          failed: failed + 1,
+                        }
+                      : { errors, failed })(schema.safeParse(x)),
+                { errors: [], failed: 0 },
+              )
+              const passed = schemas.length - failed
+              if (passed !== 1) {
+                ctx.addIssue(
+                  errors.length
+                    ? {
+                        path: [],
+                        code: 'invalid_union',
+                        errors: [errors],
+                        message:
+                          'Invalid input: Should pass single schema. Passed ' +
+                          passed,
+                      }
+                    : {
+                        path: [],
+                        code: 'custom',
+                        errors: [errors],
+                        message:
+                          'Invalid input: Should pass single schema. Passed ' +
+                          passed,
+                      },
+                )
+              }
+            })
+            .describe(
+              'A local desktop can ask for a bounded subset before decoding the values.',
+            ),
+          z.null(),
+        ])
+        .describe('Without a view, return all values of the requested sources.')
+        .optional(),
+    })
+    .strict()
+    .describe(
+      'The saved engines whose rows the desktop can show, in addition to the base.',
     ),
   read_file: z
     .object({
@@ -2076,6 +2853,349 @@ export const protocol = z.object({
           .describe('The first request of a connection. Answers [`Welcome`].'),
         z
           .object({
+            method: z.literal('display.snapshot'),
+            params: z
+              .object({
+                sources: z.array(z.string()),
+                view: z
+                  .union([
+                    z
+                      .any()
+                      .superRefine((x, ctx) => {
+                        const schemas = [
+                          z.object({ kind: z.literal('version') }).strict(),
+                          z
+                            .object({
+                              current: z
+                                .union([z.string(), z.null()])
+                                .optional(),
+                              inventory: z.boolean(),
+                              kind: z.literal('window'),
+                              sharing: z.boolean(),
+                            })
+                            .strict(),
+                          z.object({ kind: z.literal('engines') }).strict(),
+                          z.object({ kind: z.literal('workspaces') }).strict(),
+                        ]
+                        const { errors, failed } = schemas.reduce<{
+                          errors: z.core.$ZodIssue[]
+                          failed: number
+                        }>(
+                          ({ errors, failed }, schema) =>
+                            ((result) =>
+                              result.error
+                                ? {
+                                    errors: [...errors, ...result.error.issues],
+                                    failed: failed + 1,
+                                  }
+                                : { errors, failed })(schema.safeParse(x)),
+                          { errors: [], failed: 0 },
+                        )
+                        const passed = schemas.length - failed
+                        if (passed !== 1) {
+                          ctx.addIssue(
+                            errors.length
+                              ? {
+                                  path: [],
+                                  code: 'invalid_union',
+                                  errors: [errors],
+                                  message:
+                                    'Invalid input: Should pass single schema. Passed ' +
+                                    passed,
+                                }
+                              : {
+                                  path: [],
+                                  code: 'custom',
+                                  errors: [errors],
+                                  message:
+                                    'Invalid input: Should pass single schema. Passed ' +
+                                    passed,
+                                },
+                          )
+                        }
+                      })
+                      .describe(
+                        'A local desktop can ask for a bounded subset before decoding the values.',
+                      ),
+                    z.null(),
+                  ])
+                  .describe(
+                    'Without a view, return all values of the requested sources.',
+                  )
+                  .optional(),
+              })
+              .strict()
+              .describe(
+                'The saved engines whose rows the desktop can show, in addition to the base.',
+              ),
+          })
+          .describe(
+            'The display values for a local desktop. Answers [`DisplaySnapshot`].',
+          ),
+        z
+          .object({
+            method: z.literal('display.publish'),
+            params: z
+              .object({
+                at: z
+                  .object({
+                    epoch: z.string(),
+                    revision: z.number().int().gte(0),
+                  })
+                  .strict(),
+                engine: z.union([z.string(), z.null()]).optional(),
+                value: z.any().superRefine((x, ctx) => {
+                  const schemas = [
+                    z
+                      .object({
+                        data: z.array(
+                          z
+                            .object({
+                              drafts: z
+                                .union([
+                                  z
+                                    .number()
+                                    .int()
+                                    .gte(0)
+                                    .describe(
+                                      'Only for a local workspace. Remote draft counts belong to the app.',
+                                    ),
+                                  z
+                                    .null()
+                                    .describe(
+                                      'Only for a local workspace. Remote draft counts belong to the app.',
+                                    ),
+                                ])
+                                .describe(
+                                  'Only for a local workspace. Remote draft counts belong to the app.',
+                                )
+                                .optional(),
+                              file: z.union([z.string(), z.null()]).optional(),
+                              key: z.string(),
+                              name: z.string(),
+                              terminals: z
+                                .union([z.number().int().gte(0), z.null()])
+                                .optional(),
+                            })
+                            .strict(),
+                        ),
+                        kind: z.literal('workspaces'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z.enum(['online', 'offline']),
+                        kind: z.literal('reachability'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z
+                          .object({
+                            buildLabel: z
+                              .union([z.string(), z.null()])
+                              .optional(),
+                            engineVersion: z
+                              .union([z.string(), z.null()])
+                              .optional(),
+                            protocol: z.number().int().gte(0),
+                          })
+                          .strict(),
+                        kind: z.literal('facts'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z.array(
+                          z
+                            .object({ default: z.boolean(), name: z.string() })
+                            .strict(),
+                        ),
+                        kind: z.literal('profiles'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z
+                          .object({
+                            enabled: z.boolean(),
+                            managed: z.boolean(),
+                            peers: z.boolean(),
+                          })
+                          .strict()
+                          .describe(
+                            'Local display only. No address, device identifier, grant or error.',
+                          ),
+                        kind: z.literal('access'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z.array(
+                          z
+                            .object({
+                              file: z.union([z.string(), z.null()]).optional(),
+                              key: z.string(),
+                              name: z.string(),
+                              status: z.enum(['shared', 'hidden', 'notShared']),
+                            })
+                            .strict(),
+                        ),
+                        kind: z.literal('sharing'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z
+                          .object({
+                            files: z.array(z.string()),
+                            plugins: z.array(
+                              z
+                                .object({
+                                  bundled: z.boolean(),
+                                  command: z.string(),
+                                  conflict: z.boolean(),
+                                  installed: z.boolean(),
+                                  legacy: z.boolean(),
+                                  reference: z.string(),
+                                  version: z
+                                    .union([z.string(), z.null()])
+                                    .optional(),
+                                })
+                                .strict(),
+                            ),
+                            programs: z.array(
+                              z.object({
+                                command: z.string(),
+                                path: z
+                                  .union([z.string(), z.null()])
+                                  .optional(),
+                              }),
+                            ),
+                          })
+                          .strict(),
+                        kind: z.literal('inventory'),
+                      })
+                      .strict(),
+                  ]
+                  const { errors, failed } = schemas.reduce<{
+                    errors: z.core.$ZodIssue[]
+                    failed: number
+                  }>(
+                    ({ errors, failed }, schema) =>
+                      ((result) =>
+                        result.error
+                          ? {
+                              errors: [...errors, ...result.error.issues],
+                              failed: failed + 1,
+                            }
+                          : { errors, failed })(schema.safeParse(x)),
+                    { errors: [], failed: 0 },
+                  )
+                  const passed = schemas.length - failed
+                  if (passed !== 1) {
+                    ctx.addIssue(
+                      errors.length
+                        ? {
+                            path: [],
+                            code: 'invalid_union',
+                            errors: [errors],
+                            message:
+                              'Invalid input: Should pass single schema. Passed ' +
+                              passed,
+                          }
+                        : {
+                            path: [],
+                            code: 'custom',
+                            errors: [errors],
+                            message:
+                              'Invalid input: Should pass single schema. Passed ' +
+                              passed,
+                          },
+                    )
+                  }
+                }),
+              })
+              .strict()
+              .describe(
+                'The version at the start of the read, before the engine answered.',
+              ),
+          })
+          .describe('Replaces one display value. Answers [`DisplayVersion`].'),
+        z
+          .object({
+            method: z.literal('display.invalidate'),
+            params: z
+              .object({
+                at: z
+                  .object({
+                    epoch: z.string(),
+                    revision: z.number().int().gte(0),
+                  })
+                  .strict(),
+                scope: z.any().superRefine((x, ctx) => {
+                  const schemas = [
+                    z.object({ kind: z.literal('sharing') }).strict(),
+                    z.object({ kind: z.literal('peers') }).strict(),
+                    z
+                      .object({
+                        engine: z.union([z.string(), z.null()]).optional(),
+                        kind: z.literal('engine'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        engine: z.union([z.string(), z.null()]).optional(),
+                        key: z.string(),
+                        kind: z.literal('workspace'),
+                      })
+                      .strict(),
+                  ]
+                  const { errors, failed } = schemas.reduce<{
+                    errors: z.core.$ZodIssue[]
+                    failed: number
+                  }>(
+                    ({ errors, failed }, schema) =>
+                      ((result) =>
+                        result.error
+                          ? {
+                              errors: [...errors, ...result.error.issues],
+                              failed: failed + 1,
+                            }
+                          : { errors, failed })(schema.safeParse(x)),
+                    { errors: [], failed: 0 },
+                  )
+                  const passed = schemas.length - failed
+                  if (passed !== 1) {
+                    ctx.addIssue(
+                      errors.length
+                        ? {
+                            path: [],
+                            code: 'invalid_union',
+                            errors: [errors],
+                            message:
+                              'Invalid input: Should pass single schema. Passed ' +
+                              passed,
+                          }
+                        : {
+                            path: [],
+                            code: 'custom',
+                            errors: [errors],
+                            message:
+                              'Invalid input: Should pass single schema. Passed ' +
+                              passed,
+                          },
+                    )
+                  }
+                }),
+              })
+              .strict(),
+          })
+          .describe(
+            'Drops obsolete display values. Answers [`DisplayVersion`].',
+          ),
+        z
+          .object({
             method: z.literal('project.list'),
             params: z
               .record(z.string(), z.any())
@@ -2139,6 +3259,53 @@ export const protocol = z.object({
               ),
           })
           .describe('Answers a [`Repository`].'),
+        z
+          .object({
+            method: z.literal('folder.browse'),
+            params: z
+              .object({
+                child: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'One name of a folder in `path`, which the engine joins to it.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'One name of a folder in `path`, which the engine joins to it.',
+                      ),
+                  ])
+                  .describe(
+                    'One name of a folder in `path`, which the engine joins to it.',
+                  )
+                  .optional(),
+                path: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+                      ),
+                  ])
+                  .describe(
+                    'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+                  )
+                  .optional(),
+              })
+              .describe(
+                'Reads one folder of the computer of the engine for the folder picker of\na window on another computer (`docs/architecture/peers.md`, "Remote\nengine", rule 5): its folders, and never its files. The client never\nsplits or joins a path of the engine computer.',
+              ),
+          })
+          .describe(
+            'Reads the folders of one folder for the folder picker of a window on\nanother computer. Answers a [`FolderListing`]. Since protocol 21.',
+          ),
         z
           .object({
             method: z.literal('directory.list'),
@@ -2597,6 +3764,25 @@ export const protocol = z.object({
                   ])
                   .describe(
                     'Accept output frames of kind 2. Older engines ignore this field.',
+                  )
+                  .optional(),
+                scrollback: z
+                  .union([
+                    z
+                      .number()
+                      .int()
+                      .gte(0)
+                      .describe(
+                        'Requested lines of normal screen history. Omit to keep the current limit.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Requested lines of normal screen history. Omit to keep the current limit.',
+                      ),
+                  ])
+                  .describe(
+                    'Requested lines of normal screen history. Omit to keep the current limit.',
                   )
                   .optional(),
                 session: z.string(),
@@ -3276,16 +4462,16 @@ export const protocol = z.object({
                     z
                       .boolean()
                       .describe(
-                        'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+                        'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
                       ),
                     z
                       .null()
                       .describe(
-                        'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+                        'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
                       ),
                   ])
                   .describe(
-                    'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+                    'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
                   )
                   .optional(),
                 path: z
@@ -3293,6 +4479,23 @@ export const protocol = z.object({
                   .describe(
                     'The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.',
                   ),
+                pickedFolderVersion: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+                      ),
+                  ])
+                  .describe(
+                    'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+                  )
+                  .optional(),
                 watch: z
                   .union([
                     z
@@ -3317,6 +4520,89 @@ export const protocol = z.object({
           })
           .describe(
             'Opens a workspace: a workspace file or a folder. Answers its\n[`Workspace`], and makes it the first of the recent workspaces.',
+          ),
+        z
+          .object({
+            method: z.literal('workspace.resume'),
+            params: z
+              .object({
+                approvals: z
+                  .array(
+                    z
+                      .object({
+                        paths: z.array(z.string()),
+                        project: z.string(),
+                      })
+                      .describe(
+                        'Exact linked worktree approvals for one project of this engine.',
+                      ),
+                  )
+                  .optional(),
+                target: z
+                  .any()
+                  .superRefine((x, ctx) => {
+                    const schemas = [
+                      z.object({ kind: z.literal('last') }).strict(),
+                      z
+                        .object({
+                          approve: z.union([z.boolean(), z.null()]).optional(),
+                          kind: z.literal('path'),
+                          path: z.string(),
+                          pickedFolderVersion: z
+                            .union([z.string(), z.null()])
+                            .optional(),
+                        })
+                        .strict(),
+                    ]
+                    const { errors, failed } = schemas.reduce<{
+                      errors: z.core.$ZodIssue[]
+                      failed: number
+                    }>(
+                      ({ errors, failed }, schema) =>
+                        ((result) =>
+                          result.error
+                            ? {
+                                errors: [...errors, ...result.error.issues],
+                                failed: failed + 1,
+                              }
+                            : { errors, failed })(schema.safeParse(x)),
+                      { errors: [], failed: 0 },
+                    )
+                    const passed = schemas.length - failed
+                    if (passed !== 1) {
+                      ctx.addIssue(
+                        errors.length
+                          ? {
+                              path: [],
+                              code: 'invalid_union',
+                              errors: [errors],
+                              message:
+                                'Invalid input: Should pass single schema. Passed ' +
+                                passed,
+                            }
+                          : {
+                              path: [],
+                              code: 'custom',
+                              errors: [errors],
+                              message:
+                                'Invalid input: Should pass single schema. Passed ' +
+                                passed,
+                            },
+                      )
+                    }
+                  })
+                  .describe(
+                    'The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].',
+                  ),
+                worktreeRoot: z.union([z.string(), z.null()]).optional(),
+              })
+              .strict()
+              .describe(
+                'Resumes one workspace on the current connection, without changing its watch.',
+              ),
+          })
+          .describe(
+            'Opens a workspace and reads repositories and live sessions. Answers [`Resumed`].',
           ),
         z
           .object({
@@ -3581,6 +4867,92 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('agent.setCommands'),
+            params: z
+              .object({
+                agy: z
+                  .union([
+                    z
+                      .object({
+                        args: z
+                          .union([z.string(), z.array(z.string())])
+                          .describe(
+                            'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                          ),
+                        program: z.string(),
+                      })
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                  ])
+                  .describe(
+                    'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                  )
+                  .optional(),
+                claude: z
+                  .union([
+                    z
+                      .object({
+                        args: z
+                          .union([z.string(), z.array(z.string())])
+                          .describe(
+                            'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                          ),
+                        program: z.string(),
+                      })
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                  ])
+                  .describe(
+                    'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                  )
+                  .optional(),
+                codex: z
+                  .union([
+                    z
+                      .object({
+                        args: z
+                          .union([z.string(), z.array(z.string())])
+                          .describe(
+                            'The arguments of an [`AgentCommand`]: the line as the owner entered it,\nor the list of separate arguments of older settings, which stays as it is\nuntil the owner edits it. Only the engine knows the shell that reads the\nline.',
+                          ),
+                        program: z.string(),
+                      })
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                      ),
+                  ])
+                  .describe(
+                    'The program and the arguments that the owner sets for an agent program\nin **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").\nAn empty program is the program that the engine finds.',
+                  )
+                  .optional(),
+              })
+              .strict()
+              .describe(
+                'The [`AgentCommand`] of each agent program of an engine, or none for the\nprogram that the engine finds with no arguments.',
+              ),
+          })
+          .describe(
+            'Replaces the [`AgentCommands`] that the engine runs for `vv ide\nlaunch` and for the catalog. Answers [`Done`]. Since protocol 21.',
+          ),
+        z
+          .object({
             method: z.literal('agent.catalog'),
             params: z
               .object({
@@ -3705,6 +5077,520 @@ export const protocol = z.object({
     .object({ kind: z.enum(['file', 'folder']), path: z.string() })
     .describe(
       'The absolute path and kind of the entry after the engine checked it.',
+    ),
+  resume_workspace: z
+    .object({
+      approvals: z
+        .array(
+          z
+            .object({ paths: z.array(z.string()), project: z.string() })
+            .describe(
+              'Exact linked worktree approvals for one project of this engine.',
+            ),
+        )
+        .optional(),
+      target: z
+        .any()
+        .superRefine((x, ctx) => {
+          const schemas = [
+            z.object({ kind: z.literal('last') }).strict(),
+            z
+              .object({
+                approve: z.union([z.boolean(), z.null()]).optional(),
+                kind: z.literal('path'),
+                path: z.string(),
+                pickedFolderVersion: z.union([z.string(), z.null()]).optional(),
+              })
+              .strict(),
+          ]
+          const { errors, failed } = schemas.reduce<{
+            errors: z.core.$ZodIssue[]
+            failed: number
+          }>(
+            ({ errors, failed }, schema) =>
+              ((result) =>
+                result.error
+                  ? {
+                      errors: [...errors, ...result.error.issues],
+                      failed: failed + 1,
+                    }
+                  : { errors, failed })(schema.safeParse(x)),
+            { errors: [], failed: 0 },
+          )
+          const passed = schemas.length - failed
+          if (passed !== 1) {
+            ctx.addIssue(
+              errors.length
+                ? {
+                    path: [],
+                    code: 'invalid_union',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  }
+                : {
+                    path: [],
+                    code: 'custom',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  },
+            )
+          }
+        })
+        .describe(
+          'The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].',
+        ),
+      worktreeRoot: z.union([z.string(), z.null()]).optional(),
+    })
+    .strict()
+    .describe(
+      'Resumes one workspace on the current connection, without changing its watch.',
+    ),
+  resumed: z
+    .object({
+      opened: z
+        .union([
+          z.object({
+            projects: z
+              .union([
+                z.object({
+                  entries: z.array(
+                    z.union([
+                      z.object({
+                        value: z
+                          .object({
+                            git: z
+                              .boolean()
+                              .describe(
+                                'False for a plain folder, which has no git status.',
+                              ),
+                            name: z
+                              .string()
+                              .describe(
+                                'The name of the folder of the main worktree.',
+                              ),
+                            pending: z
+                              .array(z.string())
+                              .describe(
+                                'Git lists these paths, but the engine has not opened them.',
+                              )
+                              .optional(),
+                            repositoryId: z
+                              .union([
+                                z
+                                  .string()
+                                  .describe(
+                                    'Stable group key even if the main checkout is not open.',
+                                  ),
+                                z
+                                  .null()
+                                  .describe(
+                                    'Stable group key even if the main checkout is not open.',
+                                  ),
+                              ])
+                              .describe(
+                                'Stable group key even if the main checkout is not open.',
+                              )
+                              .optional(),
+                            worktrees: z.array(
+                              z
+                                .object({
+                                  branch: z
+                                    .union([
+                                      z
+                                        .string()
+                                        .describe(
+                                          'The checked-out branch, without `refs/heads/`. None when the HEAD is\ndetached, or for a plain folder.',
+                                        ),
+                                      z
+                                        .null()
+                                        .describe(
+                                          'The checked-out branch, without `refs/heads/`. None when the HEAD is\ndetached, or for a plain folder.',
+                                        ),
+                                    ])
+                                    .describe(
+                                      'The checked-out branch, without `refs/heads/`. None when the HEAD is\ndetached, or for a plain folder.',
+                                    )
+                                    .optional(),
+                                  current: z
+                                    .boolean()
+                                    .describe(
+                                      'True for the worktree of the opened folder.',
+                                    ),
+                                  path: z
+                                    .string()
+                                    .describe(
+                                      'The absolute path of the worktree.',
+                                    ),
+                                })
+                                .describe('One worktree of a repository.'),
+                            ),
+                          })
+                          .describe(
+                            'A repository and its worktrees, or a plain folder as one worktree.',
+                          ),
+                      }),
+                      z.object({
+                        error: z
+                          .object({
+                            code: z
+                              .enum([
+                                'notFound',
+                                'permissionDenied',
+                                'invalidArgument',
+                                'failedPrecondition',
+                                'conflict',
+                                'notText',
+                                'tooLarge',
+                                'unavailable',
+                                'connectionRefused',
+                              ])
+                              .describe(
+                                'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `unavailable`, the client cannot reach the engine, for example\nwhen the network is down or no engine listens, and the same request can\nsucceed later. An engine that answers, also with a refusal such as the\nrefusal of another protocol version, never gives `unavailable`;\n`connectionRefused`, the client of the engine could not open the\nconnection because one side refuses it, for example an engine of another\nprotocol version, a refused token or certificate, or an engine that does\nnot start, and the same request fails again until one side changes. Only\nthe client of the engine gives `unavailable` and `connectionRefused`, and\nan engine passes them on only to a client after `hello`, which has the\nprotocol of the engine (from 21). The variants have no doc comments of\ntheir own, so that the schema keeps them as one plain enum.',
+                              ),
+                            message: z
+                              .string()
+                              .describe('A sentence for the user.'),
+                          })
+                          .describe('A refused or failed request.'),
+                      }),
+                      z.object({ deferred: z.boolean() }),
+                    ]),
+                  ),
+                }),
+                z.object({ deferred: z.boolean() }),
+              ])
+              .describe(
+                'One slot per visible project, or a single marker when the list cannot fit.',
+              ),
+            workspace: z
+              .object({
+                file: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The absolute path of the workspace file, or none for a workspace of\none project.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The absolute path of the workspace file, or none for a workspace of\none project.',
+                      ),
+                  ])
+                  .describe(
+                    'The absolute path of the workspace file, or none for a workspace of\none project.',
+                  )
+                  .optional(),
+                key: z
+                  .string()
+                  .describe(
+                    'The canonical path of the workspace file, or of the folder of its one\nproject: the key of its state and of its sessions.',
+                  ),
+                name: z
+                  .string()
+                  .describe(
+                    'The name of the file without its extension, or the name of the folder.',
+                  ),
+                projects: z
+                  .array(z.string())
+                  .describe(
+                    'The absolute paths of its projects, in the order of the file.',
+                  ),
+                settings: z
+                  .object({
+                    editorTabSize: z
+                      .union([
+                        z
+                          .number()
+                          .int()
+                          .gte(1)
+                          .lte(8)
+                          .describe(
+                            'The width of a tab in columns. None inherits the app setting.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'The width of a tab in columns. None inherits the app setting.',
+                          ),
+                      ])
+                      .describe(
+                        'The width of a tab in columns. None inherits the app setting.',
+                      )
+                      .optional(),
+                    editorWhitespace: z
+                      .union([
+                        z.literal('none'),
+                        z.literal('selection'),
+                        z.literal('trailing'),
+                        z.literal('all'),
+                        z.literal(null),
+                      ])
+                      .describe(
+                        'The whitespace to show in the editor. None inherits the app setting.',
+                      )
+                      .optional(),
+                    editorWordWrap: z
+                      .union([
+                        z
+                          .boolean()
+                          .describe(
+                            'Wrap long lines in the editor. None inherits the app setting.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'Wrap long lines in the editor. None inherits the app setting.',
+                          ),
+                      ])
+                      .describe(
+                        'Wrap long lines in the editor. None inherits the app setting.',
+                      )
+                      .optional(),
+                    terminalProfile: z
+                      .union([
+                        z
+                          .string()
+                          .describe(
+                            'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+                          ),
+                      ])
+                      .describe(
+                        'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+                      )
+                      .optional(),
+                  })
+                  .describe(
+                    'The settings of a workspace (`docs/architecture.md`, "Settings").',
+                  ),
+                state: z
+                  .any()
+                  .describe(
+                    'The state of its tabs that the web UI kept, or none.',
+                  )
+                  .optional(),
+                version: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'SHA-256 of the file bytes. Null for folders or a filtered list.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'SHA-256 of the file bytes. Null for folders or a filtered list.',
+                      ),
+                  ])
+                  .describe(
+                    'SHA-256 of the file bytes. Null for folders or a filtered list.',
+                  )
+                  .optional(),
+              })
+              .describe('A workspace that the engine opened.'),
+          }),
+          z.null(),
+        ])
+        .optional(),
+      sessions: z
+        .union([
+          z.object({
+            value: z.array(
+              z
+                .object({
+                  columns: z.number().int().gte(0).lte(65535),
+                  engineVersion: z
+                    .union([
+                      z
+                        .string()
+                        .describe(
+                          'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+                        ),
+                      z
+                        .null()
+                        .describe(
+                          'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+                        ),
+                    ])
+                    .describe(
+                      'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+                    )
+                    .optional(),
+                  folder: z
+                    .string()
+                    .describe(
+                      'The absolute path of the folder where the shell started.',
+                    ),
+                  id: z.string(),
+                  launched: z
+                    .union([
+                      z
+                        .object({
+                          depth: z
+                            .number()
+                            .int()
+                            .gte(0)
+                            .lte(255)
+                            .describe(
+                              '1: a launched session never launches another one.',
+                            ),
+                          effort: z.union([z.string(), z.null()]).optional(),
+                          id: z.string().describe('The ID of the launch.'),
+                          launchedMs: z
+                            .number()
+                            .int()
+                            .gte(0)
+                            .describe('UTC milliseconds.'),
+                          model: z.union([z.string(), z.null()]).optional(),
+                          parentAgent: z
+                            .union([
+                              z
+                                .string()
+                                .describe(
+                                  'The public mail ID of the agent that launched it, if it had one.',
+                                ),
+                              z
+                                .null()
+                                .describe(
+                                  'The public mail ID of the agent that launched it, if it had one.',
+                                ),
+                            ])
+                            .describe(
+                              'The public mail ID of the agent that launched it, if it had one.',
+                            )
+                            .optional(),
+                          parentId: z
+                            .string()
+                            .describe(
+                              'The terminal session of the agent that launched it.',
+                            ),
+                          parentProgram: z
+                            .union([
+                              z.literal('claude'),
+                              z.literal('codex'),
+                              z.literal('agy'),
+                              z.literal(null),
+                            ])
+                            .describe(
+                              'The program of the agent that launched it.',
+                            )
+                            .optional(),
+                          profile: z
+                            .string()
+                            .describe(
+                              'The launch profile: `claude`, `codex`, `agy` or `shell`.',
+                            ),
+                          promptBytes: z
+                            .union([
+                              z
+                                .number()
+                                .int()
+                                .gte(0)
+                                .describe(
+                                  'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                                ),
+                              z
+                                .null()
+                                .describe(
+                                  'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                                ),
+                            ])
+                            .describe(
+                              'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                            )
+                            .optional(),
+                        })
+                        .describe(
+                          'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+                        ),
+                      z
+                        .null()
+                        .describe(
+                          'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+                        ),
+                    ])
+                    .describe(
+                      'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+                    )
+                    .optional(),
+                  rows: z.number().int().gte(0).lte(65535),
+                  shell: z
+                    .union([
+                      z.literal('posix'),
+                      z.literal('fish'),
+                      z.literal('powershell'),
+                      z.literal('cmd'),
+                      z.literal('msys'),
+                      z.literal('agent'),
+                      z.literal('other'),
+                      z.literal(null),
+                    ])
+                    .describe(
+                      'The command language of the program that started the session, which\nnever changes, for a paste of paths. Earlier engines leave it out, and\na client then pastes no paths (`docs/architecture/terminals.md`,\n"Dropped paths").',
+                    )
+                    .optional(),
+                  title: z
+                    .string()
+                    .describe(
+                      'The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.',
+                    ),
+                  workspace: z
+                    .union([
+                      z
+                        .string()
+                        .describe(
+                          'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+                        ),
+                      z
+                        .null()
+                        .describe(
+                          'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+                        ),
+                    ])
+                    .describe(
+                      'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+                    )
+                    .optional(),
+                })
+                .describe('A terminal session.'),
+            ),
+          }),
+          z.object({
+            error: z
+              .object({
+                code: z
+                  .enum([
+                    'notFound',
+                    'permissionDenied',
+                    'invalidArgument',
+                    'failedPrecondition',
+                    'conflict',
+                    'notText',
+                    'tooLarge',
+                    'unavailable',
+                    'connectionRefused',
+                  ])
+                  .describe(
+                    'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `unavailable`, the client cannot reach the engine, for example\nwhen the network is down or no engine listens, and the same request can\nsucceed later. An engine that answers, also with a refusal such as the\nrefusal of another protocol version, never gives `unavailable`;\n`connectionRefused`, the client of the engine could not open the\nconnection because one side refuses it, for example an engine of another\nprotocol version, a refused token or certificate, or an engine that does\nnot start, and the same request fails again until one side changes. Only\nthe client of the engine gives `unavailable` and `connectionRefused`, and\nan engine passes them on only to a client after `hello`, which has the\nprotocol of the engine (from 21). The variants have no doc comments of\ntheir own, so that the schema keeps them as one plain enum.',
+                  ),
+                message: z.string().describe('A sentence for the user.'),
+              })
+              .describe('A refused or failed request.'),
+          }),
+        ])
+        .describe('The list is authoritative only on success.'),
+    })
+    .describe(
+      'The workspace is absent only when there was no accessible recent workspace.',
     ),
   save_workspace_state: z
     .object({
@@ -3831,6 +5717,23 @@ export const protocol = z.object({
   session_info: z
     .object({
       columns: z.number().int().gte(0).lte(65535),
+      engineVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+            ),
+          z
+            .null()
+            .describe(
+              'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+            ),
+        ])
+        .describe(
+          'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+        )
+        .optional(),
       folder: z
         .string()
         .describe('The absolute path of the folder where the shell started.'),

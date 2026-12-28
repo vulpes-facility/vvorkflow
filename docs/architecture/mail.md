@@ -72,6 +72,9 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The engine derives the public agent UUID from a profile key, the harness and the native conversation ID.\
    It uses HMAC-SHA256 with a versioned domain and encodes the first 16 bytes as a UUIDv8.\
    Versions share one private `agent-identity.key` in the local data directory on Unix or the local profile folder on Windows.\
+   On Unix, the engine creates the mail folder and its missing parents with mode 0700.\
+   It keeps the permissions of existing folders.\
+   If a parent that you own has no sticky bit and lets the group or other users write, the error gives the `chmod go-w` command for that parent.\
    An isolated endpoint stores its key in its private directory.\
    The engine MUST create the key atomically and MUST NOT overwrite a corrupt key.\
    Each new registration gets a separate random run ID and credential.\
@@ -129,6 +132,12 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    It MAY repeat a short command once when the previous engine explicitly refused it before execution.\
    A lost reply alone MUST NOT cause the CLI to repeat a send.\
    A session start retries an unavailable engine for up to four seconds and reports the failure in a workspace terminal.\
+   An engine that listens has up to 20 seconds from the start to answer the registration, because a busy computer can delay the answer.\
+   This stays under the 30 seconds that Antigravity gives a `SessionStart` hook by default; Claude Code and Codex give it 10 minutes.\
+   When an engine that listens does not answer in time, the hook exits with success and tells the agent that its mail is not registered yet.\
+   The next prompt hook registers the conversation again: `UserPromptSubmit` of Claude Code and Codex, and `PreToolUse` of Antigravity, which has no prompt hook.\
+   This retry has the same 20 seconds, which stay under the 30 seconds that Claude Code gives `UserPromptSubmit` and Antigravity gives `PreToolUse` by default.\
+   The hook keeps the routing data of that start in a file beside the credentials, which a cold start removes with them, and the other hooks stay silent until the registration succeeds.\
    A listener, a Claude Code monitor and a Codex owner carry the last batch ID through the redirect.\
    A pending Codex hook MAY resume only the same active turn. It MUST NOT replace a later turn.\
    The owner keeps its queue entry so it can withdraw the same notice if the agent acknowledged the batch during the move.\
@@ -143,7 +152,9 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    It MUST do the same when the history dropped an unacknowledged letter of the address.\
    This can occur after a limit or the end of the day, when the queue of the history was full, when the history cannot be read, or while another live engine holds the file.\
    Another live engine can still hold the lock. That file already records pending mail, so the engine accepts new mail without the lock.\
-   Only the owner MAY clear the file, after acknowledgment of all letters and the warning.
+   Only the owner MAY clear the file, after acknowledgment of all letters and the warning.\
+   When a run ends, its saved mailbox keeps the file on the disk but closes it, so that the engine holds the file open only for a live run.\
+   The run that takes the saved mailbox opens and locks the file again while its letters wait, and a run after `/clear` that takes the letters to its new address removes the file of the old one.
 4. The engine accepts at most 64 pending messages per recipient and 1,024 distinct sends per sender run.
    A message has a body of up to 4,096 UTF-8 bytes and a retry key of 1 to 128 bytes.
    Reusing the key with the same destination and body MUST return the original receipt, even after acknowledgment.
@@ -465,6 +476,10 @@ The history survives a restart, a handover, an update and a reboot within a day.
    The remote listener accepts only the mail protocol at `/mailbox/peers/v1`.\
    The engines use `Noise_NNpsk0_25519_ChaChaPoly_SHA256` with the mail key and the protocol path as the prologue.\
    Both engines MUST authenticate before they exchange run IDs.\
+   The accepting engine gives an incoming link no place in the pool of the mail connections until the link proved the mail key and said `hello`.\
+   Until then, the link keeps its place for the handshakes of network peers, and it MUST prove the key by the deadline of its handshake, 10 seconds from its accept ([Engine process](engine.md#engine-process), rule 7).\
+   So a peer that proves nothing never keeps out the mail of the agents.\
+   When the pool is full after the proof, the engine closes the link with no reason, and the other engine retries with its normal delay.\
    The connection carries mail in both directions and cannot issue app or terminal commands.
 4. Registration, exit and room events update the roster.\
    The receiver MUST wait for all parts of a large roster before it replaces the previous roster.\
@@ -480,7 +495,10 @@ The history survives a restart, a handover, an update and a reboot within a day.
    A local run that ends or a run that leaves a live roster gives its notice immediately.\
    A managed handover keeps the run IDs and the presence of the peers.\
    A new registration, a listener, a list request or a change to the saved engines can retry a failed connection.\
-   The engine MUST NOT send periodic traffic on an idle connection.\
+   Each engine says in its `hello` that it takes WebSocket pings on the link.\
+   When both engines say so, each one sends one ping after 22.5 seconds with no frame of the other engine, and closes the link after 45 seconds with no frame, as for a network client ([Engine process](engine.md#engine-process), rule 7).\
+   So a peer that sleeps or loses its network with no reset leaves the agent list within a minute.\
+   An earlier engine does not say so, and ends a link that gets a ping: its link gets no ping, and no traffic on an idle connection.\
    Each live connection checks local interface addresses and wall time every five seconds without contacting its peer.\
    An address change or a gap above eight seconds closes a potentially stale connection.\
    If a saved destination has no route and a local run is active, retry after 250 milliseconds.\

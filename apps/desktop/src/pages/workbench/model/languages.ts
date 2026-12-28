@@ -1,5 +1,6 @@
 import { LanguageDescription } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
+import { absoluteName } from '@/shared/lib'
 
 export const plain = 'Plain Text'
 export const modes = [
@@ -25,7 +26,7 @@ export function languageOf(
   associations: Record<string, string> = {},
   override?: string,
 ) {
-  const name = path.split('/').at(-1) ?? path
+  const name = absoluteName(path)
   if (override && modes.includes(override)) return override
   const suffix = Object.keys(associations)
     .filter((ext) => name.toLowerCase().endsWith('.' + ext))

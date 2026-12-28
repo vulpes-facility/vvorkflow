@@ -26,6 +26,7 @@ function recorder() {
     hide: async (session: string) => void sent.push(`hide ${session}`),
     write: async (session: string, data: string, binary: boolean) =>
       void sent.push(`write ${session} ${JSON.stringify(data)} ${binary}`),
+    kill: async (session: string) => void sent.push(`kill ${session}`),
     clear: async (session: string) => void sent.push(`clear ${session}`),
     resize: async (session: string, columns: number, rows: number) =>
       void sent.push(`resize ${session} ${columns}x${rows}`),
@@ -75,6 +76,24 @@ function pendingRequest() {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('the session hub', () => {
+  it('uses the requested history on attach and updates the running terminal', async () => {
+    const { requests } = recorder()
+    const attach = vi.spyOn(requests, 'attach')
+    const session = new SessionHub(requests).session(info)
+    session.setScrollback?.(50000)
+    const sink = terminal().sink
+    session.subscribe(sink)
+    await flush()
+    expect(attach).toHaveBeenLastCalledWith(info.id, 50000)
+    session.setScrollback?.(500)
+    await flush()
+    expect(attach).toHaveBeenLastCalledWith(info.id, 500)
+    session.setShown?.(sink, false)
+    session.setShown?.(sink, true)
+    await flush()
+    expect(attach).toHaveBeenCalledTimes(3)
+    expect(attach).toHaveBeenLastCalledWith(info.id, 500)
+  })
   it('attaches while a terminal shows the session, and detaches after the last one', async () => {
     const { requests, sent } = recorder()
     const hub = new SessionHub(requests)
@@ -344,6 +363,27 @@ describe('the session hub', () => {
     expect(sent).toHaveLength(2)
   })
 
+  it('takes the release of the engine of a session from each new list, and keeps its object and attachment', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    const shown = terminal()
+    session.subscribe(shown.sink)
+    expect(session.engineVersion).toBeUndefined()
+    // After a handover of the primary engine, an earlier engine runs it.
+    hub.closed()
+    const relisted = { ...info, engineVersion: '0.20.0' }
+    hub.restored([relisted])
+    expect(hub.session(relisted)).toBe(session)
+    expect(session.engineVersion).toBe('0.20.0')
+    // A list with no release clears it.
+    expect(hub.session(info)).toBe(session)
+    expect(session.engineVersion).toBeUndefined()
+    await flush()
+    // The terminal stays attached: the restore attached it once more.
+    expect(sent).toEqual([`attach ${info.id}`, `attach ${info.id}`])
+  })
+
   it('hides the session while none of its terminals shows, and attaches again when one shows', async () => {
     const { requests, sent } = recorder()
     const hub = new SessionHub(requests)
@@ -382,6 +422,36 @@ describe('the session hub', () => {
     ])
   })
 
+  it('attaches again only the shown sessions of an earlier engine whose connection ended', async () => {
+    const { requests, sent, acknowledged } = recorder()
+    const hub = new SessionHub(requests)
+    const other = { ...info, id: '9a3e5c71d20b84f6' }
+    const shown = hub.session(info)
+    const hidden = hub.session(other)
+    const kept = hub.session({ ...info, id: '1b2c3d4e5f607182' })
+    shown.subscribe(terminal().sink)
+    const background = terminal()
+    hidden.subscribe(background.sink)
+    hidden.setShown?.(background.sink, false)
+    kept.subscribe(terminal().sink)
+    await flush()
+    sent.length = 0
+    hub.receive({
+      event: {
+        event: 'session.detached',
+        params: { sessions: [info.id, other.id, 'a0a0a0a0a0a0a0a0'] },
+      },
+      size: 90,
+    })
+    await flush()
+    expect(sent).toEqual([
+      `attach ${info.id}`,
+      `attach ${other.id}`,
+      `hide ${other.id}`,
+    ])
+    expect(acknowledged).toEqual([90])
+  })
+
   it('hides a hidden session again when the engine answers after the connection ends', async () => {
     const { requests, sent } = recorder()
     const hub = new SessionHub(requests)
@@ -401,15 +471,99 @@ describe('the session hub', () => {
     ])
   })
 
+  const finalScreen = {
+    frame: {
+      kind: 'screen' as const,
+      session: info.id,
+      columns: 80,
+      rows: 24,
+      bytes: new Uint8Array(5),
+    },
+    size: 26,
+  }
+  const exit = {
+    event: {
+      event: 'session.ended' as const,
+      params: { session: info.id, exitCode: 0, signal: null },
+    },
+    size: 80,
+  }
+
+  it.each([true, false])(
+    'skips the final screen only on the client that closes the tab (shown %s)',
+    async (shown) => {
+      const request = pendingRequest()
+      const closing = recorder()
+      const hub = new SessionHub({
+        ...closing.requests,
+        kill: () => request.promise,
+      })
+      const other = new SessionHub(recorder().requests)
+      const one = terminal()
+      const two = terminal()
+      for (const [client, sink] of [
+        [hub, one.sink],
+        [other, two.sink],
+      ] as const) {
+        const session = client.session(info)
+        session.subscribe(sink)
+        session.setShown?.(sink, shown)
+      }
+      await flush()
+      const killed = hub.kill(info.id)
+      for (const client of [hub, other]) {
+        client.receive(finalScreen)
+        client.receive(exit)
+      }
+      expect(one.got).toEqual(['end 0 null'])
+      expect(closing.acknowledged).toEqual([26, 80])
+      expect(two.got).toEqual(['screen 80x24 5', 'end 0 null'])
+      request.resolve()
+      await killed
+    },
+  )
+
+  it('restores a hidden terminal after a refused close and accepts a retry', async () => {
+    const { requests, sent } = recorder()
+    const request = pendingRequest()
+    const kill = vi
+      .fn()
+      .mockReturnValueOnce(request.promise)
+      .mockResolvedValue(undefined)
+    const hub = new SessionHub({ ...requests, kill })
+    const session = hub.session(info)
+    const one = terminal()
+    const stop = session.subscribe(one.sink)
+    session.setShown?.(one.sink, false)
+    await flush()
+    const killed = hub.kill(info.id)
+    expect(hub.kill(info.id)).toBe(killed)
+    hub.receive(finalScreen)
+    request.reject(new Error('refused'))
+    await expect(killed).rejects.toThrow('refused')
+    await flush()
+    const hide = [`attach ${info.id}`, `hide ${info.id}`]
+    expect(sent).toEqual([...hide, ...hide])
+    hub.receive(finalScreen)
+    expect(one.got).toEqual(['screen 80x24 5'])
+    await hub.kill(info.id)
+    hub.receive(finalScreen)
+    expect(one.got).toEqual(['screen 80x24 5'])
+    expect(kill).toHaveBeenCalledTimes(2)
+    stop()
+    await flush()
+    expect(sent).toEqual([...hide, ...hide])
+  })
+
   it('keeps a closing terminal attached until the earlier engine sends its end', async () => {
     const { requests, sent } = recorder()
     const hub = new SessionHub(requests)
     const unsubscribe = hub.session(info).subscribe(terminal().sink)
     await flush()
-    hub.keepUntilEnd(info.id)
+    await hub.kill(info.id)
     unsubscribe()
     await flush()
-    expect(sent).toEqual([`attach ${info.id}`])
+    expect(sent).toEqual([`attach ${info.id}`, `kill ${info.id}`])
     const ended: string[] = []
     hub.onEnd((id) => ended.push(id))
     hub.receive({
@@ -529,7 +683,7 @@ describe('clearing a session', () => {
     await flush()
     expect(sent).toHaveLength(4)
   })
-  it('only clears locally when the earlier engine does not know session.clear', async () => {
+  it('only clears locally on the fixed answer for an earlier engine that does not know session.clear', async () => {
     const { requests } = recorder()
     const clear = vi.fn()
     const send = vi
@@ -541,8 +695,8 @@ describe('clearing a session', () => {
       .mockRejectedValueOnce(new Error('closed'))
       .mockRejectedValueOnce(
         new EngineRequestError(
-          'invalidArgument',
-          'The request is not valid: unknown variant `session.clear`.',
+          'failedPrecondition',
+          'The engine of this terminal is of an earlier version.',
         ),
       )
     const session = new SessionHub({ ...requests, clear: send }).session(info)

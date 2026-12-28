@@ -1,7 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
+import type { Terminal } from '@xterm/xterm'
 
 declare global {
   interface Window {
+    onTerminalOpen?: (terminal: Terminal) => void
+    openedTerminals?: WeakRef<Terminal>[]
+    disposedTerminal?: Terminal
+    closedRows?: WeakRef<object>[]
     terminalInput?: string[]
     openedLinks?: string[]
     sizeRequests?: [number, number, { width: number; height: number }?][]
@@ -13,6 +18,7 @@ declare global {
     ) => Promise<void>
     webglContexts?: () => { live: number; evicted: number }
     terminalShown?: string[]
+    terminalResized?: (columns: number, rows: number) => void
   }
 }
 
@@ -479,6 +485,43 @@ test('a terminal keeps its output while another tab is open', async ({
   )
 })
 
+test('the status bar shows the release of the earlier engine of the active terminal', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-earlier-engine&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page
+    .locator('.xterm-screen')
+    .filter({ visible: true })
+    .first()
+    .waitFor()
+  const status = page.getByRole('contentinfo', { name: 'Status' })
+  const engine = status.getByRole('button', { name: /^Local engine/ })
+  const literal = (text: string) => text.replaceAll('.', '\\.')
+  const shows = async (label: string, release: string) => {
+    await expect(engine.getByText(label, { exact: true })).toBeVisible()
+    await expect(engine).toHaveAttribute('title', `Engine v${release}`)
+    // The visible label starts the name, and the description follows it.
+    await expect(engine).toHaveAccessibleName(
+      new RegExp(`^${literal(label)}\\W+Engine v${literal(release)}$`),
+    )
+  }
+
+  // The engine of an earlier release runs the terminal of the active tab.
+  await shows('Local engine · v0.19.0', '0.19.0')
+  const before = await status.boundingBox()
+
+  // A terminal of the engine of the window shows that engine as before.
+  await page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ }).click()
+  await shows('Local engine', '0.20.0')
+  // The label is not a notice: the status bar keeps its place and height.
+  expect(await status.boundingBox()).toEqual(before)
+
+  await page.getByRole('tab', { name: /^zsh feat\/explorer/ }).click()
+  await shows('Local engine · v0.19.0', '0.19.0')
+})
+
 test('a terminal tells its session when it stops and starts to show', async ({
   page,
 }) => {
@@ -551,6 +594,99 @@ for (const [platform, modifier] of [
       .poll(() => page.evaluate(() => window.openedLinks ?? []))
       .toEqual(['https://vitest.dev/'])
   })
+
+test('typing reclaims a changed grid without a focus change or a second request', async ({
+  page,
+}) => {
+  const input = await interactiveTerminal(page, 'macos')
+  const requests = () => page.evaluate(() => window.sizeRequests!)
+  const initial = await requests()
+  const [columns, rows] = initial.at(-1)!
+  const lines = page.locator('.xterm-accessibility-tree > div')
+  await page.evaluate(
+    ([cols, count]) => window.terminalResized!(cols, count + 5),
+    [columns, rows] as const,
+  )
+  await expect(lines).toHaveCount(rows + 5)
+  await expect(input).toBeFocused()
+  await page.keyboard.type('abc')
+  await expect(lines).toHaveCount(rows)
+  expect((await requests()).slice(initial.length)).toEqual([initial.at(-1)])
+  await expect.poll(async () => (await inputOf(page)).join('')).toBe('abc')
+})
+
+test('the active terminal fits again after a larger client resizes the session and leaves', async ({
+  page,
+  context,
+}) => {
+  const clients = new Set<Page>()
+  // The session gives each attached terminal the same ordered size events.
+  async function attach(
+    client: Page,
+    height: number,
+    platform: 'macos' | 'windows',
+  ) {
+    await client.setViewportSize({ width: 1200, height })
+    await client.exposeFunction(
+      'shareTerminalSize',
+      async (columns: number, rows: number) => {
+        clients.add(client)
+        await Promise.all(
+          [...clients].map((other) =>
+            other.evaluate(
+              ([cols, lines]) => window.terminalResized!(cols, lines),
+              [columns, rows] as const,
+            ),
+          ),
+        )
+      },
+    )
+    await client.goto(
+      terminalStory(platform).replace('--terminal&', '--terminal-sizes&'),
+    )
+    const input = client.getByRole('textbox', { name: 'Terminal input' })
+    await input.focus()
+    await expect.poll(() => fits(client)).toBe(true)
+    return input
+  }
+
+  function fits(client: Page) {
+    return client.locator('.xterm-screen').evaluate((screen) => {
+      const host = screen.closest('.xterm')!.parentElement!
+      const height = screen.getBoundingClientRect().height
+      const rows = window.sizeRequests?.at(-1)?.[1]
+      return (
+        !!rows &&
+        height > 0 &&
+        height <= host.clientHeight &&
+        host.clientHeight - height < height / rows
+      )
+    })
+  }
+
+  const input = await attach(page, 605, 'macos')
+  const larger = await context.newPage()
+  await attach(larger, 950, 'windows')
+  await expect.poll(() => fits(page)).toBe(false)
+  await page.bringToFront()
+  await input.evaluate((field) => {
+    field.blur()
+    field.focus()
+  })
+  await expect.poll(() => fits(page)).toBe(true)
+  await expect.poll(() => fits(larger)).toBe(false)
+  await larger.bringToFront()
+  await larger.keyboard.type('x')
+  await expect.poll(() => fits(larger)).toBe(true)
+  await expect.poll(() => fits(page)).toBe(false)
+  clients.delete(larger)
+  await larger.close()
+  await page.bringToFront()
+  // Headless browsers can keep both pages focused.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect.poll(() => fits(page)).toBe(true)
+  expect(await page.evaluate(() => window.sizeRequests?.length)).toBe(3)
+})
 
 for (const fontLoads of [false, true])
   test(`the terminal draws the output before a size change of its session at the size before it${fontLoads ? ', also when its font still loads' : ''}`, async ({
@@ -857,6 +993,52 @@ test('the terminal draws split SIXEL, Kitty and iTerm2 images and answers capabi
   await expect(page.locator('.xterm-accessibility-tree')).toContainText(
     'text after images',
   )
+})
+
+test('a disposed terminal releases every row of its history', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Force collection in Chromium.')
+  await page.addInitScript(() => {
+    window.openedTerminals = []
+    window.onTerminalOpen = (terminal) =>
+      window.openedTerminals!.push(new WeakRef(terminal))
+  })
+  await openTerminal(page, 'macos')
+  const count = await page.evaluate(async () => {
+    const terminal = window
+      .openedTerminals!.map((ref) => ref.deref())
+      .find((term) => term?.textarea === document.activeElement)!
+    await new Promise<void>((done) =>
+      terminal.write('history\r\n'.repeat(2000) + '\x1b[?1049halternate', done),
+    )
+    // Hold the disposed wrapper as a delayed callback could. The rows
+    // must be collectible even before the wrapper itself is collected.
+    window.disposedTerminal = terminal
+    const { normal, alternate } = terminal.buffer
+    window.closedRows = [normal, alternate].flatMap((buffer) =>
+      Array.from(
+        { length: buffer.length },
+        (_, row) => new WeakRef(buffer.getLine(row)!),
+      ),
+    )
+    return window.closedRows.length
+  })
+  expect(count).toBeGreaterThan(1900)
+  const live = async () => {
+    await page.requestGC()
+    return page.evaluate(
+      () => window.closedRows!.filter((ref) => ref.deref()).length,
+    )
+  }
+  expect(await live()).toBe(count)
+  await page.keyboard.type('exit')
+  await page.keyboard.press('Enter')
+  await expect(
+    page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ }),
+  ).toHaveCount(0)
+  await expect.poll(live).toBe(0)
 })
 
 test('the tab of a terminal closes when its shell ends', async ({ page }) => {

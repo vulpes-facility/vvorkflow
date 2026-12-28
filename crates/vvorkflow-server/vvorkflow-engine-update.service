@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply a signed vvorkflow engine update
+
+[Service]
+Type=oneshot
+EnvironmentFile=%E/vvorkflow/engine.env
+UnsetEnvironment=VVORKFLOW_DIRECT_ADDR VVORKFLOW_REMOTE_PORT VVORKFLOW_TOKEN VVORKFLOW_PENDING_MANIFEST
+ExecStart="%h/.local/bin/vvorkflow-server" update auto run
+StandardOutput=journal
+StandardError=journal

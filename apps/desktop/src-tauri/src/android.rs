@@ -18,7 +18,7 @@ impl Network {
     // A public address or VPN route can work without granting LAN access.
     // The check gets the addresses of the one lookup that the connection
     // then dials, so the two never disagree.
-    async fn permit(&self, addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, String> {
+    async fn permit(&self, addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, EngineError> {
         let local = addresses.iter().any(|a| match a.ip().to_canonical() {
             std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
             std::net::IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local(),
@@ -27,14 +27,14 @@ impl Network {
             self.0
                 .run_mobile_plugin_async::<()>("connect", serde_json::json!({}))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| EngineError::failed(e.to_string()))?;
         }
         Ok(addresses)
     }
 }
 
 #[tauri::command]
-async fn open_link(network: State<'_, Network>, url: String) -> Result<(), String> {
+async fn open_link(network: State<'_, Network>, url: String) -> Result<(), EngineError> {
     let url = crate::links::checked_web(&url)?;
     let args = serde_json::json!({
         "url": url.as_str(),
@@ -45,25 +45,28 @@ async fn open_link(network: State<'_, Network>, url: String) -> Result<(), Strin
         .0
         .run_mobile_plugin_async::<()>("openLink", args)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| EngineError::failed(e.to_string()))
 }
 
 #[tauri::command]
-async fn open_release_page(network: State<'_, Network>, tag: Option<String>) -> Result<(), String> {
-    let tag = crate::release_page::checked_tag(tag.as_deref())?;
+async fn open_release_page(
+    network: State<'_, Network>,
+    tag: Option<String>,
+) -> Result<(), EngineError> {
+    let tag = crate::release_page::checked_tag(tag.as_deref()).map_err(EngineError::invalid)?;
     network
         .0
         .run_mobile_plugin_async::<()>("openReleasePage", serde_json::json!({ "tag": tag }))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| EngineError::failed(e.to_string()))
 }
 
 /// The tag of a release that is newer than this app, or none.
 #[tauri::command]
-async fn check_release(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn check_release(app: tauri::AppHandle) -> Result<Option<String>, EngineError> {
     crate::release_check::check(&app.package_info().version)
         .await
-        .map_err(String::from)
+        .map_err(EngineError::failed)
 }
 
 #[tauri::command]
@@ -79,7 +82,7 @@ async fn pc_pair(
     name: String,
     address: String,
     channel: Channel<Prompt>,
-) -> Result<Computer, String> {
+) -> Result<Computer, EngineError> {
     let address = address.trim();
     let address = direct_address(address.strip_prefix("wss://").unwrap_or(address))?;
     let network = network.inner();
@@ -88,13 +91,17 @@ async fn pc_pair(
         name,
         address,
         |addresses| network.permit(addresses),
-        |prompt| channel.send(prompt).map_err(|e| e.to_string()),
+        |prompt| {
+            channel
+                .send(prompt)
+                .map_err(|e| EngineError::failed(e.to_string()))
+        },
     )
     .await
 }
 
 #[tauri::command]
-fn pc_decide(pcs: State<'_, Computers>, attempt: String, approve: bool) -> Result<(), String> {
+fn pc_decide(pcs: State<'_, Computers>, attempt: String, approve: bool) -> Result<(), EngineError> {
     pcs.decide(&attempt, approve)
 }
 
@@ -103,7 +110,7 @@ async fn pc_connect(
     pcs: State<'_, Computers>,
     network: State<'_, Network>,
     id: String,
-) -> Result<Value, String> {
+) -> Result<Value, EngineError> {
     let network = network.inner();
     pcs.connect(&id, |addresses| network.permit(addresses))
         .await
@@ -113,13 +120,13 @@ async fn pc_connect(
 async fn pc_resume(
     pcs: State<'_, Computers>,
     network: State<'_, Network>,
-) -> Result<Value, String> {
+) -> Result<Value, EngineError> {
     let network = network.inner();
     pcs.resume(|addresses| network.permit(addresses)).await
 }
 
 #[tauri::command]
-async fn pc_disconnect(pcs: State<'_, Computers>) -> Result<(), String> {
+async fn pc_disconnect(pcs: State<'_, Computers>) -> Result<(), EngineError> {
     pcs.disconnect().await;
     Ok(())
 }
@@ -129,13 +136,13 @@ async fn pc_forget(
     pcs: State<'_, Computers>,
     copies: State<'_, RemoteCopies>,
     id: String,
-) -> Result<(), String> {
+) -> Result<(), EngineError> {
     copies.forget(&id);
     pcs.forget(&id).await
 }
 
 #[tauri::command]
-async fn pc_drafts(pcs: State<'_, Computers>, id: String) -> Result<usize, String> {
+async fn pc_drafts(pcs: State<'_, Computers>, id: String) -> Result<usize, EngineError> {
     pcs.draft_count(&id).await
 }
 

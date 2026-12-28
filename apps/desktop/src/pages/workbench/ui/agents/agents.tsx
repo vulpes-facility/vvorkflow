@@ -1,14 +1,22 @@
 import {
-  skipToken,
+  partialMatchKey,
   useIsFetching,
   useQuery,
   useQueryClient,
+  type Query,
 } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { IconButton } from '@/shared/ui'
-import type { agentHome, listAgents } from '@/shared/api'
-import { harnessKey, harnessNames as names } from '../../model/harnesses'
+import { errorText } from '@/shared/lib'
+import { localInventory, type agentHome, type listAgents } from '@/shared/api'
+import {
+  agentProgramsQuery,
+  harnessKey,
+  harnessNames as names,
+} from '../../model/harnesses'
 import { usageReader, type UsageSource } from '../../model/agent-usage'
+import { agentHomeQuery } from '../../model/plugin-notices'
+import { baseKeys, engineKeys } from '../../model/query-keys'
 import type { Settings } from '../../model/settings'
 import { SideBarSection } from '../side-bar/side-bar-section'
 import { AgentAllowance } from './agent-allowance'
@@ -28,8 +36,17 @@ interface Props {
   workspace?: AgentFilesProps
 }
 
-/** The queries of the Agents view on an engine, which its Refresh reads again. */
-const refreshed = ['agent-programs', 'agent-home', 'agent-usage']
+/**
+ * The queries of the Agents view on the engine `engine`, which its Refresh
+ * reads again: with the inventory of the base on the local engine.
+ */
+function refreshed(engine: string, local: boolean) {
+  return [
+    engineKeys.agentPrograms(engine),
+    engineKeys.agentUsage(engine),
+    ...(local ? [baseKeys.agentHome] : []),
+  ]
+}
 
 /**
  * The Agents view (docs/architecture/workbench.md, "Agents"): the allowance
@@ -46,16 +63,11 @@ export function Agents({
   openInstruction,
   workspace,
 }: Props) {
-  const programs = useQuery({
-    queryKey: ['agent-programs', engine],
-    queryFn: list,
-    retry: false,
-  })
-  const inventory = useQuery({
-    queryKey: ['agent-home', engine],
-    queryFn: home?.list ?? skipToken,
-    retry: false,
-  })
+  const cached = localInventory(useQueryClient(), home ? engine : undefined)
+  const programs = useQuery(agentProgramsQuery(engine, list))
+  const inventory = useQuery(agentHomeQuery(home?.list))
+  const files = inventory.data?.files ?? cached.home?.files
+  const shown = programs.data ?? cached.programs
   return (
     <div className="min-w-0 text-ui">
       <SideBarSection title="Allowance">
@@ -65,7 +77,7 @@ export function Agents({
           </p>
         )}
         <ul aria-label="Agents">
-          {programs.data?.map(({ command, path }) => {
+          {shown?.map(({ command, path }) => {
             const launch = settings.agentCommands?.[harnessKey(engine, command)]
             const found = !!(launch || path)
             return (
@@ -79,7 +91,11 @@ export function Agents({
                 // The engine reads a report only for the default command,
                 // and the Claude Code status line for any command.
                 usage={
-                  found && (!launch || command === 'claude') ? usage : undefined
+                  programs.isSuccess &&
+                  found &&
+                  (!launch || command === 'claude')
+                    ? usage
+                    : undefined
                 }
               />
             )
@@ -99,15 +115,30 @@ export function Agents({
           <p className="px-3 text-muted-foreground">
             Only the local engine shows user instructions
           </p>
-        ) : inventory.error ? (
-          <p role="alert" className="px-3 wrap-anywhere text-destructive">
-            {String(inventory.error)}
-          </p>
         ) : (
-          <UserInstructions
-            files={inventory.data?.files ?? []}
-            open={openInstruction}
-          />
+          <>
+            {files ? (
+              <UserInstructions
+                files={files}
+                open={
+                  inventory.isSuccess && !inventory.isFetching
+                    ? openInstruction
+                    : undefined
+                }
+              />
+            ) : (
+              inventory.isPending && (
+                <p role="status" className="px-3 text-muted-foreground">
+                  Reading user instructions…
+                </p>
+              )
+            )}
+            {inventory.error && (
+              <p role="alert" className="px-3 wrap-anywhere text-destructive">
+                {errorText(inventory.error)}
+              </p>
+            )}
+          </>
         )}
       </SideBarSection>
     </div>
@@ -117,22 +148,27 @@ export function Agents({
 /** The Refresh of the Agents view, in the header of the side bar. */
 export function AgentsRefresh({
   engine,
+  local,
   usage,
 }: {
   engine: string
+  /** Whether the engine is the local engine, whose view shows the inventory of the base. */
+  local: boolean
   usage?: UsageSource
 }) {
   const client = useQueryClient()
-  const matches = ({ queryKey }: { queryKey: readonly unknown[] }) =>
-    queryKey[1] === engine && refreshed.includes(String(queryKey[0]))
+  const keys = refreshed(engine, local)
+  const matches = ({ queryKey }: Pick<Query, 'queryKey'>) =>
+    keys.some((key) => partialMatchKey(queryKey, key))
   const fetching = useIsFetching({ predicate: matches })
   const refresh = () => {
     // The engine reads only installed, default providers. Their rows
     // have active queries. A folded section waits until it opens.
     const pull = (['codex', 'agy'] as const).flatMap((agent) => {
-      const query = client
-        .getQueryCache()
-        .find({ queryKey: ['agent-usage', engine, agent], type: 'active' })
+      const query = client.getQueryCache().find({
+        queryKey: engineKeys.agentUsageOf(engine, agent),
+        type: 'active',
+      })
       return query && usage ? [{ query, agent, usage }] : []
     })
     void client.invalidateQueries({
@@ -154,7 +190,6 @@ export function AgentsRefresh({
   return (
     <IconButton
       icon={RefreshCw}
-      className="motion-safe:disabled:[&_svg]:animate-spin"
       label="Refresh Agents"
       disabled={fetching > 0}
       onClick={refresh}

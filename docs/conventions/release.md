@@ -81,7 +81,7 @@ The packages of the Linux engine put `LICENSE` before the notices ([Linux engine
    A crate or a package with a different license, or with no license, stops the build, which gives its name.\
    Only the owner adds a license to the list, with a reason of one line.
 5. Each product has one plain-text file, `third-party-notices.txt`, in the places of this table.\
-   The desktop app shows it from **Help > About vvorkflow** ([Menus](../architecture/workbench.md#menus), rule 6), and Android from the [screen of the PCs](../architecture/android.md#version-and-licenses).
+   The desktop app shows it from **Help > About vvorkflow** ([Menus](../architecture/workbench.md#menus), rule 6), and Android from the [Settings](../architecture/android.md#settings).
 
 | Product                                | Packages                | Places of the notices                                                                                                      |
 | -------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -164,6 +164,11 @@ The release MUST use a stable semantic version.
 Each URL MUST identify the corresponding file under the exact release tag.
 The signed checksums MUST list all six packages in manifest order.
 The client verifies the size, signature, signed name and version, and digest of each selected download.
+
+The optional [automatic updater](../architecture/engine.md#automatic-linux-engine-updates) MUST use this same verification path for the user archive.\
+The binary contains the timer and its service.\
+They add no files to the archive or the Debian packages.\
+CI checks the units and the offline update tests on both Linux architectures.
 
 For a manual check, set `file` to the package name and download its matching `.sig` file.
 Use the public key from a trusted checkout.

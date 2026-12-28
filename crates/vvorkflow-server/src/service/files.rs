@@ -5,10 +5,9 @@ use super::{ENGINE_VERSION, Unit, error, instance};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use tempfile::NamedTempFile;
 
 const TEMPLATE: &str = include_str!("../../vvorkflow-engine@.service");
 const NAME: &str = "vvorkflow-engine@.service";
@@ -59,10 +58,9 @@ fn install(path: &Path, contents: &str) -> Result<(), String> {
     }
     let parent = path.parent().ok_or("Missing parent folder.")?;
     fs::create_dir_all(parent).map_err(error)?;
-    let mut temp = NamedTempFile::new_in(parent).map_err(error)?;
-    temp.write_all(contents.as_bytes()).map_err(error)?;
-    temp.persist_noclobber(path).map_err(error)?;
-    Ok(())
+    vvorkflow_server::atomic_file::Staged::new(path, contents.as_bytes())
+        .and_then(|staged| staged.create(path))
+        .map_err(error)
 }
 
 fn environment(root: &Path) -> Result<String, String> {
@@ -112,6 +110,12 @@ impl Layout {
     }
 
     pub fn lock(&self) -> Result<File, String> {
+        self.try_lock()?.ok_or_else(|| {
+            "Cannot lock the service installation. Another operation is in progress.".into()
+        })
+    }
+
+    pub fn try_lock(&self) -> Result<Option<File>, String> {
         fs::create_dir_all(&self.data).map_err(error)?;
         let file = OpenOptions::new()
             .write(true)
@@ -121,9 +125,11 @@ impl Layout {
             .custom_flags(libc::O_NOFOLLOW)
             .open(self.data.join("update.lock"))
             .map_err(error)?;
-        file.try_lock()
-            .map_err(|e| format!("Cannot lock the service installation: {e}"))?;
-        Ok(file)
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(e) => Err(format!("Cannot lock the service installation: {e}")),
+        }
     }
 
     fn override_path(&self, version: &str) -> PathBuf {
@@ -250,6 +256,71 @@ impl Layout {
         Ok(())
     }
 
+    pub fn archive_only(&self) -> Result<(), String> {
+        if self.candidate()? || read(&self.override_path(ENGINE_VERSION))?.is_some() {
+            return Err(super::auto::DEBIAN.into());
+        }
+        if !self.selected_archive()? {
+            return Err("Run service install to select the user archive first.".into());
+        }
+        Ok(())
+    }
+
+    pub fn schedule_files(&self, create: bool) -> Result<bool, String> {
+        use super::systemd::{TIMER, UPDATER};
+        let units = [
+            (
+                UPDATER,
+                include_str!("../../vvorkflow-engine-update.service"),
+            ),
+            (TIMER, include_str!("../../vvorkflow-engine-update.timer")),
+        ];
+        let mut present = 0;
+        for (name, contents) in units {
+            let path = self.units.join(name);
+            match read(&path)? {
+                Some(text) if text == contents => present += 1,
+                Some(_) => return Err(format!("Preserved changed unit {}.", path.display())),
+                None => {}
+            }
+        }
+        if create {
+            for (name, contents) in units {
+                install(&self.units.join(name), contents)?;
+            }
+            return Ok(true);
+        }
+        if present == 1 {
+            return Err("Incomplete update units. Run update auto on to repair them.".into());
+        }
+        Ok(present == units.len())
+    }
+
+    fn timer_wants(&self) -> PathBuf {
+        self.units
+            .join("timers.target.wants")
+            .join(super::systemd::TIMER)
+    }
+
+    pub fn timer_link(&self) -> Result<bool, String> {
+        match fs::read_link(self.timer_wants()) {
+            Ok(target) if target == self.unit_path(super::systemd::TIMER) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            _ => Err("Preserved an unknown link in timers.target.wants.".into()),
+        }
+    }
+
+    pub fn remove_timer_link(&self) -> Result<(), String> {
+        if self.timer_link()? {
+            fs::remove_file(self.timer_wants()).map_err(error)?;
+        }
+        Ok(())
+    }
+
+    pub fn unit_path(&self, name: &str) -> PathBuf {
+        self.units.join(name)
+    }
+
     pub fn remove_override(&self) -> Result<(), String> {
         let path = self.override_path(ENGINE_VERSION);
         if read(&path)?.as_deref() == Some(OVERRIDE) {
@@ -292,10 +363,8 @@ impl Layout {
     }
 
     pub(super) fn persist(&self, path: &Path, step: &impl Serialize) -> Result<(), String> {
-        let mut file = NamedTempFile::new_in(&self.data).map_err(error)?;
-        serde_json::to_writer(&mut file, step).map_err(error)?;
-        file.as_file().sync_all().map_err(error)?;
-        file.persist(path).map_err(error)?;
+        let bytes = serde_json::to_vec(step).map_err(error)?;
+        vvorkflow_server::atomic_file::write(path, &bytes).map_err(error)?;
         self.sync_data()
     }
 

@@ -1,11 +1,10 @@
-import type { MailParty, MailRun } from '../../model/mail'
-
-const names = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }
-const platforms: Record<string, string> = {
-  windows: 'Windows',
-  macos: 'macOS',
-  linux: 'Linux',
-}
+import {
+  nameOf,
+  machineOf,
+  type MailParty,
+  type MailRun,
+} from '../../model/mail'
+import { absoluteName } from '@/shared/lib'
 
 export const clock = new Intl.DateTimeFormat(undefined, {
   hour: 'numeric',
@@ -14,12 +13,7 @@ export const clock = new Intl.DateTimeFormat(undefined, {
 
 /** A row of a list of the view: a button of at least 24 px, with the focus ring inside. */
 export const row =
-  'hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground'
-
-/** The name of a harness. A ledger of an earlier engine can lack it. */
-export function nameOf(agent: MailRun['agent'] | null | undefined) {
-  return agent ? names[agent] : 'Agent'
-}
+  'hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=true]:bg-accent aria-[current=true]:font-medium aria-[current=true]:text-accent-foreground'
 
 /** The harness and the start of the public ID of an agent. */
 export function identity(
@@ -68,7 +62,7 @@ export function launchLine(
 
 /** The machine and the workspace of an agent, as one line. */
 export function place(machine: string | undefined, workspace?: string | null) {
-  const name = workspace?.split(/[\\/]/).at(-1)
+  const name = workspace && absoluteName(workspace)
   return [machine, name?.replace(/\.vvorkflow-workspace$/, '')]
     .filter(Boolean)
     .join(' / ')
@@ -76,12 +70,7 @@ export function place(machine: string | undefined, workspace?: string | null) {
 
 export function runPlace(run: MailRun, current: string, workspace: string) {
   const remote = run.remote
-  const machine = remote
-    ? remote.machine ||
-      (platforms[remote.platform] ?? remote.platform) +
-        ' ' +
-        remote.engine.slice(0, 4)
-    : current
+  const machine = machineOf(run, current)
   return place(machine, remote?.workspace ?? run.workspace ?? workspace)
 }
 

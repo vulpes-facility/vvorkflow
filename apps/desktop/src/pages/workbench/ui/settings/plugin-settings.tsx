@@ -1,3 +1,4 @@
+import { localInventory } from '@/shared/api'
 import { useRefreshPager } from './use-plugin-notices'
 import { useState } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
@@ -11,13 +12,20 @@ import {
   TooltipContent,
 } from '@/shared/ui'
 import {
+  agentProgramsQuery,
   harnessKey,
   harnessNames as names,
   type HarnessSource,
   type TerminalStart,
 } from '../../model/harnesses'
 import type { Settings } from '../../model/settings'
-import type { Home, Plugin, PluginNotices } from '../../model/plugin-notices'
+import {
+  agentHomeQuery,
+  type Home,
+  type Plugin,
+  type PluginNotices,
+} from '../../model/plugin-notices'
+import { baseKeys, engineKeys } from '../../model/query-keys'
 import { errorText } from '@/shared/lib'
 
 function pluginCommand({ command, installed }: Plugin) {
@@ -40,11 +48,7 @@ export function PluginSettings({
   useRefreshPager(true)
   const client = useQueryClient()
   const { engine, list } = harnesses
-  const programs = useQuery({
-    queryKey: ['agent-programs', engine],
-    queryFn: list,
-    retry: false,
-  })
+  const programs = useQuery(agentProgramsQuery(engine, list))
   // The shell stays open after the CLI exits. Recheck only until the
   // registration changes or the command needs more time or user input.
   const [checks, setChecks] = useState<
@@ -56,9 +60,7 @@ export function PluginSettings({
     networkMode: 'always',
   })
   const inventory = useQuery({
-    queryKey: ['agent-home', engine],
-    queryFn: home.list,
-    retry: false,
+    ...agentHomeQuery(home.list),
     refetchInterval: ({ state }) =>
       !state.error &&
       state.data?.plugins.some(({ command, installed, bundled }) => {
@@ -72,6 +74,7 @@ export function PluginSettings({
         ? 2000
         : false,
   })
+  const shown = inventory.data ?? localInventory(client, engine).home
   const incompatible =
     compatibility.isError &&
     inventory.data?.plugins.find(
@@ -84,15 +87,15 @@ export function PluginSettings({
     <div className="min-w-0 text-ui">
       {inventory.error && (
         <p role="alert" className="wrap-anywhere text-destructive">
-          {String(inventory.error)}
+          {errorText(inventory.error)}
         </p>
       )}
       {programs.error && (
         <p role="alert" className="wrap-anywhere text-destructive">
-          {String(programs.error)}
+          {errorText(programs.error)}
         </p>
       )}
-      {inventory.data ? (
+      {shown ? (
         <div className="pb-4">
           <div className="flex min-h-7 items-center gap-1">
             <span className="font-medium">Pager</span>
@@ -111,18 +114,20 @@ export function PluginSettings({
                 void inventory.refetch()
                 void programs.refetch()
                 void client.invalidateQueries({
-                  queryKey: ['claude-status-line'],
+                  queryKey: baseKeys.statusLine,
                 })
-                void client.invalidateQueries({ queryKey: ['pager-hooks'] })
-                void client.invalidateQueries({ queryKey: ['plugin-sessions'] })
+                void client.invalidateQueries({ queryKey: baseKeys.pagerHooks })
                 void client.invalidateQueries({
-                  queryKey: ['agent-usage', 'local', 'claude'],
+                  queryKey: engineKeys.pluginSessions(engine),
+                })
+                void client.invalidateQueries({
+                  queryKey: engineKeys.agentUsageOf(engine, 'claude'),
                 })
               }}
             />
           </div>
           <ul className="grid gap-2 pt-2">
-            {inventory.data.plugins.map((plugin) => {
+            {shown.plugins.map((plugin) => {
               const { command, installed, version, conflict } = plugin
               const program = programs.data?.find(
                 (agent) => agent.command === command,
@@ -136,8 +141,8 @@ export function PluginSettings({
                 !program?.path ||
                 !!configured(program) ||
                 conflict ||
-                programs.isError ||
-                inventory.isError ||
+                !programs.isSuccess ||
+                !inventory.isSuccess ||
                 programs.isFetching ||
                 inventory.isFetching
               const run = (commandLine: string) => {

@@ -1,9 +1,14 @@
+import { queryOptions, skipToken } from '@tanstack/react-query'
+import type { PagerAgentGrouping } from './settings'
+import { workspaceName } from './switch-progress'
+import { engineKeys } from './query-keys'
 import type {
   clearMailHistory,
   MailHistoryTarget,
   readMail,
   readMailHistory,
 } from '@/shared/api'
+import { absoluteName, errorText } from '@/shared/lib'
 
 export type MailSnapshot = Awaited<ReturnType<typeof readMail>>
 export type MailRun = MailSnapshot['runs'][number]
@@ -22,6 +27,68 @@ export interface MailSource {
   history: typeof readMailHistory
   clear: typeof clearMailHistory
   subscribe: (changed: () => void) => () => void
+}
+
+export interface PagerRead {
+  snapshot: MailSnapshot
+  index?: MailHistory
+  /** Why the engine could not give a history index. */
+  unavailable: string
+}
+
+/** Reads the live state of the Pager and its history index. */
+async function readPager(source: MailSource): Promise<PagerRead> {
+  const [snapshot, index] = await Promise.all([
+    source.read(),
+    source.history({}).then(
+      (index) => ({ index, unavailable: '' }),
+      (error: unknown) => ({ index: undefined, unavailable: errorText(error) }),
+    ),
+  ])
+  return { snapshot, ...index }
+}
+
+/**
+ * The live state of the Pager of the engine `engine` in `workspace`, with
+ * its history index; without `source`, nothing is read. A change reads it
+ * again, and stops a read that started before the change, so that two
+ * answers never race. It leaves the cache with the scope that it shows.
+ */
+export const pagerQuery = (
+  engine: string,
+  workspace: string | undefined,
+  source: MailSource | undefined,
+) =>
+  queryOptions({
+    queryKey: engineKeys.pager(engine, workspace),
+    queryFn: source ? () => readPager(source) : skipToken,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+
+/** The navigation and the editor panel share one state in each window. */
+export interface PagerState {
+  scope: string
+  source?: MailSource
+  engineName: string
+  workspace?: string
+  current: string
+  read?: PagerRead
+  problem: string
+  retry: () => void
+  revision: number
+  rooms: PagerRoom[]
+  agents: PagerAgent[]
+  target?: MailHistoryTarget
+  room?: PagerRoom
+  agent?: PagerAgent
+  select: (target?: MailHistoryTarget) => void
+  filter: string
+  setFilter: (name: string) => void
+  visible: boolean
+  setVisible: (visible: boolean) => void
 }
 
 /** An agent of the Pager: a live run, a ledger in the history, or both. */
@@ -100,6 +167,99 @@ export function pagerRooms(
         unsaved: log.unsaved,
       })),
   ]
+}
+
+const names = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }
+const platforms: Record<string, string> = {
+  windows: 'Windows',
+  macos: 'macOS',
+  linux: 'Linux',
+}
+
+/** The name of a harness. A ledger of an earlier engine can lack it. */
+export function nameOf(agent: MailRun['agent'] | null | undefined) {
+  return agent ? names[agent] : 'Agent'
+}
+
+export function machineOf(run: MailRun, current: string) {
+  const peer = run.remote
+  return peer
+    ? peer.machine ||
+        (platforms[peer.platform] ?? peer.platform) +
+          ' ' +
+          peer.engine.slice(0, 4)
+    : current
+}
+
+interface AgentGroup {
+  key: string
+  title: string
+  agents: PagerAgent[]
+}
+
+/** The engine sends only a workspace label, up to 128 characters (mailbox/activity.rs). */
+export function agentGroups(
+  agents: PagerAgent[],
+  grouping: PagerAgentGrouping,
+  filter: string,
+  workspace: string,
+  machine: string,
+): AgentGroup[] {
+  const label = Array.from(absoluteName(workspace)).slice(0, 128).join('')
+  const query = filter.trim().toLowerCase()
+  const groups = new Map<string, AgentGroup>()
+  const ended: PagerAgent[] = []
+  let first: string | undefined
+  for (const agent of agents) {
+    if (!nameOf(agent.agent).toLowerCase().includes(query)) continue
+    const run = agent.run
+    if (!run) {
+      ended.push(agent)
+      continue
+    }
+    const engine = run.remote?.engine ?? null
+    const name = run.remote?.workspace ?? run.workspace ?? label
+    const host = machineOf(run, machine)
+    const key =
+      grouping === 'none'
+        ? 'live'
+        : JSON.stringify([engine, grouping === 'workspace' ? name : null])
+    if (grouping === 'workspace' && !run.remote && name === label) first = key
+    let group = groups.get(key)
+    if (!group) {
+      const title =
+        grouping === 'none'
+          ? ''
+          : grouping === 'machine'
+            ? host
+            : workspaceName(name) || 'Workspace'
+      group = { key, title, agents: [] }
+      groups.set(key, group)
+    }
+    group.agents.push(agent)
+  }
+  const result = [...groups.values()]
+  const seen = new Set<string>()
+  const shared = new Set<string>()
+  for (const { title } of result) {
+    if (seen.has(title)) shared.add(title)
+    seen.add(title)
+  }
+  for (const group of result) {
+    const run = group.agents[0].run!
+    if (shared.has(group.title)) {
+      if (grouping === 'workspace')
+        group.title += ' · ' + machineOf(run, machine)
+      if (run.remote) group.title += ' · ' + run.remote.engine.slice(0, 4)
+    }
+  }
+  result.sort(
+    (a, b) =>
+      Number(b.key === first) - Number(a.key === first) ||
+      a.title.localeCompare(b.title),
+  )
+  if (ended.length) result.push({ key: 'ended', title: 'Ended', agents: ended })
+  return result
 }
 
 /**

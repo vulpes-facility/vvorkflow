@@ -1,3 +1,10 @@
+import {
+  engineDisplay,
+  localInventory,
+  settingsKey,
+  settingsQuery,
+} from '@/shared/api'
+import { engineKeys } from '../../model/query-keys'
 import type { Home, PluginNotices } from '../../model/plugin-notices'
 import type { UsageSource } from '../../model/agent-usage'
 import type { TerminalStart } from '../../model/harnesses'
@@ -7,25 +14,29 @@ import { displayPath } from '../../model/display-path'
 import { appearanceSettings } from './appearance-settings'
 import { Check } from 'lucide-react'
 import { SettingsBrowser } from './settings-browser'
+import { SettingInput } from './setting-input'
 import { EngineSettings } from '../engines/engine-settings'
+import { SharingSettings } from '../engines/sharing-settings'
 import type { EngineSource } from '../../model/engines'
 import { Button, SettingsSwitch } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
-import type { Platform } from '@/shared/lib'
+import { useActiveEngine, type Platform } from '@/shared/lib'
 import { LanguageSettings } from './languages'
 import { HotkeySettings } from './hotkey-settings'
 import { HarnessSettings } from './harness-settings'
 import { LaunchSettings } from './launch-settings'
 import type { LaunchSource } from '../../model/agent-launches'
 import {
+  agentProgramsQuery,
   harnessKey,
   harnessNames,
   type HarnessSource,
 } from '../../model/harnesses'
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
   DEFAULT_SETTINGS,
+  settingsPatch,
   type ColorTheme,
   type ExternalTerminalApp,
   type Settings,
@@ -109,6 +120,7 @@ export function SettingsView({
   startTerminal,
   engines,
   engineVersion,
+  serverUpdate,
   profiles = [],
   defaultProfile,
   terminalApps,
@@ -127,30 +139,30 @@ export function SettingsView({
   startTerminal?: (start: TerminalStart) => void
   engines?: EngineSource
   engineVersion?: string
+  serverUpdate?: boolean
   profiles?: string[]
   defaultProfile?: string
   terminalApps?: ExternalTerminalApp[]
   layers?: SettingsLayer[]
 }) {
   const queryClient = useQueryClient()
-  const read = useQuery({ queryKey: ['settings'], queryFn: source.read }).data
+  const engine = useActiveEngine()
+  const read = useQuery(settingsQuery(source.read)).data
   // The controls show a change at once: the cache tells its readers a moment
   // later, and a control would show the old value in between.
   const [changed, setChanged] = useState<Settings>()
   const settings: Settings = changed ?? read ?? DEFAULT_SETTINGS
-  const programs = useQuery({
-    queryKey: ['agent-programs', harnesses?.engine],
-    queryFn: harnesses?.list ?? skipToken,
-    retry: false,
-  })
+  const programs = useQuery(
+    agentProgramsQuery(harnesses?.engine ?? engine, harnesses?.list),
+  )
+  const detected =
+    programs.data ?? localInventory(queryClient, harnesses?.engine).programs
   function harness(command: string) {
     if (!harnesses || !read) return
     const { engine, name } = harnesses
     const key = harnessKey(engine, command)
     const value = settings.agentCommands?.[key]
-    const path = programs.data?.find(
-      (program) => program.command === command,
-    )?.path
+    const path = detected?.find((program) => program.command === command)?.path
     return {
       label: harnessNames[command],
       wide: true,
@@ -165,7 +177,11 @@ export function SettingsView({
         <HarnessSettings
           key={key}
           command={command}
-          startTerminal={startTerminal}
+          startTerminal={
+            programs.isSuccess && !programs.isFetching
+              ? startTerminal
+              : undefined
+          }
           shell={defaultProfile ?? ''}
           path={path}
           value={value}
@@ -175,7 +191,7 @@ export function SettingsView({
             else delete agentCommands[key]
             if (!(await change({ ...settings, agentCommands }))) return false
             queryClient.removeQueries({
-              queryKey: ['agent-usage', engine, command],
+              queryKey: engineKeys.agentUsageOf(engine, command),
             })
             return true
           }}
@@ -189,6 +205,11 @@ export function SettingsView({
   const profileId = useId()
   const appId = useId()
   const readerId = useId()
+  const extensionsId = useId()
+  const extensions =
+    settings.terminalDefaultAppExtensions ??
+    DEFAULT_SETTINGS.terminalDefaultAppExtensions
+  const extensionsLabel = 'Open terminal links in default app'
   const previewId = useId()
   const idleId = useId()
   const app = settings.externalTerminal
@@ -233,29 +254,40 @@ export function SettingsView({
       ]}
     />
   )
-  const defaultLabel = defaultProfile
-    ? `Default (${defaultProfile})`
-    : 'Default'
+  const shownDefault =
+    defaultProfile ??
+    (!queryClient.getQueryData(engineKeys.terminalProfiles(engine))
+      ? engineDisplay(queryClient).profiles?.find((profile) => profile.default)
+          ?.name
+      : undefined)
+  const defaultLabel = shownDefault ? `Default (${shownDefault})` : 'Default'
 
   const change = async (next: Settings) => {
     setProblem(undefined)
     setChanged(next)
-    queryClient.setQueryData(['settings'], next)
+    queryClient.setQueryData(settingsKey, next)
+    // Only what changed goes to the app core, which keeps the other
+    // settings as they are now, also the ones of another window.
     const save = async () => {
-      queryClient.setQueryData(['settings'], await source.write(next))
+      queryClient.setQueryData(
+        settingsKey,
+        await source.write(settingsPatch(settings, next)),
+      )
       setChanged(undefined)
       if (
         next.worktreeRoot !== settings.worktreeRoot ||
         next.approvedWorktrees !== settings.approvedWorktrees
       ) {
-        await queryClient.invalidateQueries({ queryKey: ['engine', 'open'] })
+        await queryClient.invalidateQueries({
+          queryKey: engineKeys.opened(engine),
+        })
       }
       return true
     }
     return save().catch(async (thrown: unknown) => {
       setProblem(errorText(thrown))
       setChanged(undefined)
-      await queryClient.invalidateQueries({ queryKey: ['settings'] })
+      await queryClient.invalidateQueries({ queryKey: settingsKey })
       return false
     })
   }
@@ -508,6 +540,35 @@ export function SettingsView({
               ),
             }
           : undefined,
+        terminalDefaultAppExtensions: {
+          label: extensionsLabel,
+          inputId: extensionsId,
+          hint: 'Separate file extensions with commas. Leave blank to turn this off. Programs and shortcuts never open on a click.',
+          showHint: true,
+          terms: ['html htm browser', ...extensions].join(' '),
+          control: (
+            <SettingInput
+              id={extensionsId}
+              label={extensionsLabel}
+              value={extensions.join(', ')}
+              resetValue={DEFAULT_SETTINGS.terminalDefaultAppExtensions.join(
+                ', ',
+              )}
+              placeholder="None"
+              save={(value) =>
+                void change({
+                  ...settings,
+                  terminalDefaultAppExtensions: String(value ?? '')
+                    .split(',')
+                    .map((extension) =>
+                      extension.trim().replace(/^\./, '').toLowerCase(),
+                    )
+                    .filter(Boolean),
+                })
+              }
+            />
+          ),
+        },
         reader: {
           label: 'Terminal screen reader mode',
           hint: 'Keep text for screen readers. Output may slow down.',
@@ -528,8 +589,19 @@ export function SettingsView({
                 <EngineSettings
                   source={engines}
                   version={engineVersion}
-                  panel={panel}
+                  serverUpdate={serverUpdate}
                 />
+              ),
+            }
+          : undefined,
+        sharing: engines?.sharing
+          ? {
+              label: 'Shared workspaces',
+              section: true,
+              hint: 'Other devices see the projects root and the workspaces that you share, except the ones that you hide.',
+              terms: 'shared hidden hide show share recent workspaces devices',
+              control: (
+                <SharingSettings sharing={engines.sharing} panel={panel} />
               ),
             }
           : undefined,

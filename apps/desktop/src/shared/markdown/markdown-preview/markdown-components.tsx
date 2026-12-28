@@ -47,10 +47,9 @@ export const markdownComponents: Partial<Components> = {
   ),
   hr: ({ node: _node }) => <hr className="my-8 border-border" />,
   pre: ({ node: _node, ...props }) => (
-    // The block scrolls inside itself, and the keyboard can reach it.
-    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
     <pre
       {...props}
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The block scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
       tabIndex={0}
       className="my-4 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-normal outline-none focus-visible:ring-1 focus-visible:ring-ring [&_code]:bg-transparent [&_code]:p-0 [&_code]:[font-size:inherit]"
     />
@@ -65,8 +64,8 @@ export const markdownComponents: Partial<Components> = {
     </code>
   ),
   table: ({ node: _node, ...props }) => (
-    // The table scrolls inside itself, so that the page does not (SC 1.4.10).
     <div
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The table scrolls inside itself, so that the page does not (SC 1.4.10), and the keyboard can reach it.
       tabIndex={0}
       className="my-4 overflow-x-auto rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring"
     >

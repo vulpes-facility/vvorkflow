@@ -6,7 +6,9 @@
 //! a workspace"): no other window of the app owns them at the same time.
 mod drops;
 use super::{
-    EngineState, MAIN_WEBVIEW, access, browser_error, engine_client,
+    EngineState, MAIN_WEBVIEW, access,
+    base::{BaseEngine, Layout},
+    engine_client,
     engines::{EngineList, Engines},
     media_listener, read_range,
     settings::SettingsFile,
@@ -38,6 +40,7 @@ pub struct Workbench {
     /// the app or a switch to a workspace of another engine handed over, or
     /// none.
     pub(crate) startup: Option<Vec<String>>,
+    layout: Option<Layout>,
     dropped: DroppedPaths,
     media: Option<media_listener::MediaListener>,
 }
@@ -48,7 +51,7 @@ impl Workbench {
             let router = engine.clone();
             Some(
                 media_listener::start(move |read| read_range(router.clone(), read))
-                    .map_err(|e| browser_error(e.to_string()))?,
+                    .map_err(|e| EngineError::failed(e.to_string()))?,
             )
         } else {
             None
@@ -57,6 +60,7 @@ impl Workbench {
             engine,
             current,
             media,
+            layout: None,
             dropped: DroppedPaths::default(),
             workspaces: Vec::new(),
             startup: None,
@@ -73,16 +77,21 @@ pub struct Owner {
 }
 
 pub struct Workbenches {
+    pub base: BaseEngine,
+    pub lists: super::workspace_list::Reads,
     views: Mutex<HashMap<String, Workbench>>,
     next: AtomicU64,
     pub settings: PathBuf,
-    /// The draft counts of the local backups of the remote workspaces.
-    pub drafts: std::sync::Arc<crate::drafts::DraftCounts>,
+    /// The draft counts and the journals of the local backups of the remote
+    /// workspaces.
+    pub drafts: std::sync::Arc<crate::drafts::BackupCache>,
 }
 
 impl Workbenches {
     pub fn new(settings: PathBuf) -> Self {
         Self {
+            base: BaseEngine::default(),
+            lists: Default::default(),
             views: Mutex::default(),
             next: AtomicU64::new(1),
             settings,
@@ -129,6 +138,12 @@ impl Workbenches {
     /// manager").
     pub fn engine_list(&self, label: &str, mut list: EngineList) -> EngineList {
         let views = self.views.lock().unwrap();
+        list.open_engines = views
+            .values()
+            .filter_map(|view| view.current.clone())
+            .collect();
+        list.open_engines.sort();
+        list.open_engines.dedup();
         let view = views.get(label);
         list.current = view.and_then(|v| v.current.clone());
         if let Some(id) = view
@@ -232,9 +247,25 @@ impl Workbenches {
             .collect()
     }
 
-    pub fn replace(&self, label: &str, view: Workbench) -> Result<(), EngineError> {
+    pub fn layout(&self, label: &str) -> Option<Layout> {
+        self.views
+            .lock()
+            .unwrap()
+            .get(label)
+            .and_then(|view| view.layout)
+    }
+
+    pub fn remember_layout(&self, label: &str, layout: Layout) {
+        if let Some(view) = self.views.lock().unwrap().get_mut(label) {
+            view.layout = Some(layout);
+        }
+    }
+
+    pub fn replace(&self, label: &str, mut view: Workbench) -> Result<(), EngineError> {
         let mut views = self.views.lock().unwrap();
-        *views.get_mut(label).ok_or_else(closed)? = view;
+        let previous = views.get_mut(label).ok_or_else(closed)?;
+        view.layout = previous.layout;
+        *previous = view;
         Ok(())
     }
 
@@ -258,9 +289,7 @@ impl Workbenches {
         // Only the engine that owns a path can resolve its aliases.
         let canonical = if engine.is_none() && matches!(request, Request::WriteWorkspace(_)) {
             let path = PathBuf::from(key);
-            tokio::task::spawn_blocking(move || vvorkflow_engine::RealPath::resolve(path).ok())
-                .await
-                .map_err(|error| browser_error(error.to_string()))?
+            crate::blocking::run(move || vvorkflow_engine::RealPath::resolve(path).ok()).await?
         } else {
             None
         };
@@ -272,8 +301,8 @@ impl Workbenches {
                     owner == key || canonical.as_ref().is_some_and(|p| p.as_str() == owner)
                 })
         }) {
-            return Err(browser_error(
-                "This workspace is open in another window. Use that window or choose a different file.".into(),
+            return Err(EngineError::failed(
+                "This workspace is open in another window. Use that window or choose a different file.",
             ));
         }
         Ok(())
@@ -317,8 +346,46 @@ impl Workbenches {
         Ok(Claim::Owned(kept))
     }
 
+    /// The workbenches that read the saved settings again: each one but the
+    /// window that changed them, or each one after a change of the app core.
+    fn settings_recipients(&self, writer: Option<&str>) -> Vec<String> {
+        self.views
+            .lock()
+            .unwrap()
+            .keys()
+            .filter(|label| Some(label.as_str()) != writer)
+            .cloned()
+            .collect()
+    }
+
+    /// The remote engine of the window `label` and the workspaces that the
+    /// window shows on it, or none for a window of the local engine.
+    fn shown(&self, label: &str) -> Option<(String, Vec<String>)> {
+        let views = self.views.lock().unwrap();
+        let view = views.get(label)?;
+        Some((view.current.clone()?, view.workspaces.clone()))
+    }
+
     pub fn remove(&self, label: &str) {
-        self.views.lock().unwrap().remove(label);
+        let mut views = self.views.lock().unwrap();
+        if views.remove(label).is_some() {
+            self.base.close(label, views.is_empty());
+        }
+    }
+}
+
+/// Send no settings data. Release the views lock before emitting an event.
+pub fn settings_changed(app: &AppHandle, writer: Option<&str>) {
+    let Some(views) = app.try_state::<Workbenches>() else {
+        return;
+    };
+    if let Some(settings) = app.try_state::<SettingsFile>() {
+        views
+            .base
+            .set_commands(settings.read().local_agent_commands());
+    }
+    for label in views.settings_recipients(writer) {
+        let _ = app.emit_to(label.as_str(), "settings-changed", ());
     }
 }
 
@@ -350,7 +417,7 @@ enum Claim {
 }
 
 fn closed() -> EngineError {
-    browser_error("The workspace window closed.".into())
+    EngineError::failed("The workspace window closed.")
 }
 
 /// The engine of a window, and the id of its remote engine.
@@ -361,7 +428,7 @@ pub type Picked = (EngineState, Option<String>);
 /// the engine that a window moved to last, or the local engine when remote
 /// connections are off or that engine is gone. A saved engine that does not
 /// answer or whose credential the app cannot read stays the engine of the
-/// window, which then shows the error, and the local engine does not start.
+/// window, which then shows the error. The base runs independently.
 /// The credential store can be slow or wait for the user.
 pub fn picked(engines: &Engines, settings: &Path, folders: bool) -> Picked {
     let local = || (engine_client(None, settings.to_owned()), None);
@@ -464,7 +531,11 @@ fn build(
     let label = config.label.clone();
     let mut view = Workbench::new(engine, current)?;
     view.startup = startup;
-    views.views.lock().unwrap().insert(label.clone(), view);
+    {
+        let mut open = views.views.lock().unwrap();
+        views.base.start(&views.settings);
+        open.insert(label.clone(), view);
+    }
     let result = tauri::WebviewWindowBuilder::from_config(app, &config)
         .and_then(|b| b.enable_clipboard_access().build());
     match result {
@@ -485,7 +556,7 @@ fn build(
         }
         Err(error) => {
             views.remove(&label);
-            Err(browser_error(error.to_string()))
+            Err(EngineError::failed(error.to_string()))
         }
     }
 }
@@ -518,7 +589,7 @@ pub fn open_handed(app: &AppHandle, folders: Vec<String>) -> Result<(), String> 
 pub fn focus(app: &AppHandle, label: &str) -> Result<(), EngineError> {
     let target = app.get_window(label).ok_or_else(closed)?;
     let _ = target.unminimize();
-    take_foreground(&target).map_err(|err| browser_error(err.to_string()))
+    take_foreground(&target).map_err(|err| EngineError::failed(err.to_string()))
 }
 
 /// Brings a window to the foreground as the system allows, and never with a
@@ -560,11 +631,11 @@ pub fn claim_workspace(
     key: Option<String>,
     continues: Vec<String>,
 ) -> Result<Option<Vec<String>>, EngineError> {
-    match window
-        .state::<Workbenches>()
-        .claim(window.label(), key, continues)?
-    {
+    let views = window.state::<Workbenches>();
+    let before = views.shown(window.label());
+    match views.claim(window.label(), key, continues)? {
         Claim::Owned(kept) => {
+            compact_hidden(&views, before, window.label());
             claims_changed(&app);
             Ok(Some(kept))
         }
@@ -572,8 +643,36 @@ pub fn claim_workspace(
     }
 }
 
+/// Writes the whole local backup of each workspace of a remote engine that
+/// the window `label` showed in `before` and shows no more, off the thread
+/// of the caller, so that an app of an earlier version reads the last
+/// backup (`docs/architecture/workspaces.md`, "Workspace backups").
+fn compact_hidden(views: &Workbenches, before: Option<(String, Vec<String>)>, label: &str) {
+    let Some((engine, shown)) = before else {
+        return;
+    };
+    let now = views
+        .shown(label)
+        .filter(|(current, _)| *current == engine)
+        .map(|(_, keys)| keys)
+        .unwrap_or_default();
+    let hidden: Vec<String> = shown.into_iter().filter(|key| !now.contains(key)).collect();
+    if hidden.is_empty() {
+        return;
+    }
+    let drafts = super::drafts_of(views, engine);
+    tauri::async_runtime::spawn(crate::blocking::run(move || {
+        for key in hidden {
+            drafts.compact(&key);
+        }
+    }));
+}
+
 pub fn destroyed(window: &Window) {
-    window.state::<Workbenches>().remove(window.label());
+    let views = window.state::<Workbenches>();
+    let before = views.shown(window.label());
+    views.remove(window.label());
+    compact_hidden(&views, before, window.label());
     window.state::<access::Pairing>().close(window.label());
     claims_changed(window.app_handle());
 }
@@ -594,6 +693,7 @@ mod tests {
                 Workbench {
                     current,
                     engine: Err(closed()),
+                    layout: None,
                     dropped: DroppedPaths::default(),
                     workspaces: Vec::new(),
                     startup: None,
@@ -602,6 +702,56 @@ mod tests {
             );
         }
         views
+    }
+
+    #[test]
+    fn a_settings_change_notifies_each_window_but_the_one_that_made_it() {
+        let views = three_windows();
+        let mut labels = views.settings_recipients(Some("workbench-1"));
+        labels.sort();
+        assert_eq!(labels, ["main", "workbench-2"]);
+        // A change of the app core itself, such as the removal of an
+        // engine, goes to each window.
+        let mut labels = views.settings_recipients(None);
+        labels.sort();
+        assert_eq!(labels, ["main", "workbench-1", "workbench-2"]);
+        views.remove("main");
+        assert_eq!(
+            views.settings_recipients(Some("workbench-2")),
+            ["workbench-1"]
+        );
+        views.remove("workbench-1");
+        assert!(views.settings_recipients(Some("workbench-2")).is_empty());
+    }
+
+    #[test]
+    fn a_route_change_keeps_only_its_own_sidebar() {
+        let views = three_windows();
+        let layout = serde_json::json!({"view": "workspaces", "sideBarOpen": false});
+        views.remember_layout("main", serde_json::from_value(layout.clone()).unwrap());
+        let next = views.views.lock().unwrap().remove("workbench-1").unwrap();
+        views.replace("main", next).unwrap();
+        assert_eq!(serde_json::to_value(views.layout("main")).unwrap(), layout);
+        assert!(views.layout("workbench-2").is_none());
+        views.remove("main");
+        assert!(views.layout("main").is_none());
+    }
+
+    #[test]
+    fn the_window_keeps_the_listener_state_and_the_trust_file_error() {
+        let views = three_windows();
+        let catalog = EngineList {
+            remote_enabled: Some(true),
+            paired_problem: Some("Cannot read the trust file.".into()),
+            ..Default::default()
+        };
+        let list = views.engine_list("main", catalog);
+        assert_eq!(list.open_engines, ["peer"]);
+        assert_eq!(list.remote_enabled, Some(true));
+        assert_eq!(
+            list.paired_problem.as_deref(),
+            Some("Cannot read the trust file.")
+        );
     }
 
     // Start on a saved engine whose credential the app could not read, then

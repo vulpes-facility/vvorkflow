@@ -19,6 +19,13 @@ These rules keep each request of the protocol inside the folders that the user o
    Just before git runs, the engine checks that the path of the root still leads to its handle.\
    Each path that git names or takes MUST pass the rule of a file request: no `.git` name, no path in a nested checkout, and no path in `.vvorkflow` when the root is the projects root.\
    `Root::check_entry` keeps this rule for the entries, and `Root::check_git_path` and `Root::shows_git_path` keep it for git.\
+   One rule compares the names `.git` and `.vvorkflow`, and the names of a nested checkout, on each system (`vvorkflow_engine::names`): in any letter case of ASCII, and with no dot or space at the end, which Windows drops.\
+   The engine process and the app core MUST use the same rule, such as for a command of an agent and a drop of files, and MUST NOT keep another copy of it.\
+   A request MUST NOT read or change a path in a nested checkout or in `.vvorkflow`.\
+   The check compares the text of the path by that rule, and then each folder on the path after the links in the root, as an entry of the file system, with the folder of each nested checkout and with `.vvorkflow`.\
+   So another letter case, another name of the system for the folder, and a link or a junction into it are refused too.\
+   A copy, a move or a delete MUST NOT take a nested checkout or `.vvorkflow` along: the engine also compares the entry itself, with no link at its end followed, with each folder on the way to them.\
+   A link to such a folder holds none, because a move or a delete takes the link alone.\
    The check of an entry beside a `.git` entry compares the two entries of the file system, and MUST fail closed: an entry whose identity the engine cannot read is refused with a message that says so, and only an entry that does not exist yet passes.\
    The identity of an entry MUST NOT need a permission for the content of the entry: it is the device and the inode from a stat through the handle of the root, and on Windows the volume and the file index from an open with no access to the content, which no sharing mode of another program blocks.\
    So the check never refuses an entry that the user cannot read, such as a file with no permissions or a file that another program holds, and a delete or a rename needs only the permissions of its folder.\
@@ -41,6 +48,13 @@ These rules keep each request of the protocol inside the folders that the user o
    A remote client reaches only the workspace files in the projects root and the files of the workspaces that the owner shared, and the projects root and the approved projects of the visible workspaces ([Shared workspaces](../architecture/peers.md#shared-workspaces)).\
    The private folder `.vvorkflow` of the projects root stays out of each root that holds it, also a shared folder above the projects root, and no copy, move or delete takes it along.\
    A remote request runs under its admission, also on the threads that it starts, and each entry that it opens in a root and the folder of each entry that it makes pass the check of the volumes.\
+   The admission is the reach of the thread that runs the request: local or remote.\
+   Each check of the reach MUST refuse on a thread with no reach, so a remote request never runs as a local one because its work moved to another thread.\
+   The engine starts each of its threads with `sharing::spawn` or `sharing::spawn_scoped`, which give the thread the reach of its request, or with `sharing::spawn_shared` for a thread that serves more than one request, which has no reach.\
+   The lint `clippy::disallowed_methods` of the crate refuses each other way to start a thread (`crates/vvorkflow-engine/clippy.toml`).\
+   A public method of the engine runs as a local request only on a thread with no reach yet, such as a thread of the engine process or of a test.\
+   A method that checks a remote request, such as `Engine::refuse_outside_projects` and `Engine::open_remote_folder`, does not make the thread local.\
+   The engine process admits each remote request on the thread that runs it, before it calls the engine (`Engine::admitted`).\
    [Projects and workspaces](../architecture/workspaces.md#workspaces) gives the rules of the workspaces.
 10. Each reader of a search of the text of a worktree checks each folder once for git data, and keeps the result until the search ends.\
     So a file costs only the check of its own entry, not a check of each folder above it.\
@@ -51,3 +65,9 @@ These rules keep each request of the protocol inside the folders that the user o
     Known limit: while a search runs, another process that runs as the user can change a folder that the search checked into a link to the git data of the root, as rule 5 says.\
     The search can then read a file of the git data one time, and show its lines.\
     It never reads a file outside the root.
+11. The engine also reads the names of the folders of one folder for the folder picker of a remote window (`folder.browse`), and never a file or the content of an entry, and opens the folder that the user picked (`workspace.open` with `pickedFolderVersion`), which a device with the terminal permission can share ([Shared workspaces](../architecture/peers.md#shared-workspaces), rule 2).\
+    A device with no terminal permission reads only the folders that rule 9 lets it reach.\
+    A device with the terminal permission, and a client with the token, read each folder of a volume of the computer, except the private folder `.vvorkflow` of the projects root, because they can already run each command as the user ([Engine connections](../architecture/peers.md#remote-engine), rule 5).\
+    The engine decides the reach from the text of the path before any lookup, and again from the real path after the lookup, and it opens the folder as a directory handle, which MUST pass the check of the volumes and still lead to the same folder.\
+    On Windows, the text of the path MUST name a drive, so a remote browse never looks up a share and never opens a connection to another computer.\
+    The engine process gives the grant of the device through `vvorkflow_engine::Grant`, so the engine knows neither the store of the grants nor the connection.

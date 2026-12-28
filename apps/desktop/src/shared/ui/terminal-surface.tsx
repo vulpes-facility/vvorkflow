@@ -11,15 +11,21 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import type { TerminalSession, TerminalSink } from '@/shared/api'
-import { readColorToken, readToken } from '@/shared/lib'
+import {
+  windowHasFocus,
+  type TerminalSession,
+  type TerminalSink,
+} from '@/shared/api'
+import { primaryModifier, readColorToken, readToken } from '@/shared/lib'
 import { defaultTerminalFontSize } from '@/shared/text-size'
 import { webUrl } from '../lib/paths/web-address'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
 import { terminalFind, type TerminalFind } from './terminal-find'
+import { terminalFit, watchTerminalFocus } from './terminal-fit'
 import {
   focusForTyping,
   refocus,
@@ -38,6 +44,7 @@ import {
   type FileLinkActions,
 } from './terminal-links'
 import { limitRepeat } from './terminal-repeat'
+import { onUserInput } from './xterm-internals'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
 function terminalTheme(): ITheme {
@@ -116,7 +123,7 @@ export interface TerminalSurfaceProps {
    * Gets the find of the terminal after the terminal opens, and undefined
    * when the terminal closes. Without it, the terminal has no find.
    */
-  onFind?: (find: TerminalFind | undefined) => void
+  onFind?: (find: RefObject<TerminalFind | undefined> | undefined) => void
   /**
    * Gets the input of the terminal for the keys of the page, and undefined
    * when the terminal closes.
@@ -184,6 +191,9 @@ export function TerminalSurface({
     }
     refresh.current?.()
   }, [fontFamily, fontSize, lineHeight, scrollback, cursorStyle])
+  useEffect(() => {
+    session.setScrollback?.(scrollback)
+  }, [session, scrollback])
   const readerMode = useRef(screenReaderMode)
   useEffect(() => {
     readerMode.current = screenReaderMode
@@ -289,8 +299,7 @@ export function TerminalSurface({
   useEffect(() => {
     const element = host.current
     if (!element) return
-    const activates = (event: MouseEvent) =>
-      mac ? event.metaKey : event.ctrlKey
+    const activates = (event: MouseEvent) => primaryModifier(event, mac)
     // Read the font from the token: a hidden panel is detached, and a
     // detached element has no computed font.
     function options() {
@@ -322,8 +331,8 @@ export function TerminalSurface({
       screenReaderMode: readerMode.current,
       // A hyperlink of the program opens on Command+click on macOS, as in
       // iTerm2 and Terminal.app, and on Ctrl+click elsewhere, as in Windows
-      // Terminal and GNOME Terminal: a web link outside the app, and a file
-      // link in the app (docs/architecture/terminals.md, "Links").
+      // Terminal and GNOME Terminal. File links follow the same setting as
+      // paths in plain text (docs/architecture/terminals.md, "Links").
       linkHandler: {
         allowNonHttpProtocols: true,
         activate(event, uri) {
@@ -378,6 +387,16 @@ export function TerminalSurface({
     const records = windowsKeyboard && windowsKeys(terminal)
     terminalRef.current = terminal
     const fit = new FitAddon()
+    let hidden = false
+    const grid = terminalFit(
+      session,
+      () =>
+        !hidden &&
+        !document.hidden &&
+        !endedRef.current &&
+        element.isConnected &&
+        windowHasFocus(),
+    )
     terminal.loadAddon(fit)
     terminal.loadAddon(new Unicode11Addon())
     terminal.unicode.activeVersion = '11'
@@ -395,6 +414,8 @@ export function TerminalSurface({
     )
 
     const find = findChange.current && terminalFind(terminal)
+    // A parent can retain its last rendered state after unmount.
+    const findRef: RefObject<TerminalFind | undefined> = { current: find }
 
     const bindings = new AbortController()
     // The scheme changes the class of the root, so follow it.
@@ -446,19 +467,11 @@ export function TerminalSurface({
     // xterm emits onUserInput immediately before onData for keys, IME,
     // paste and mouse reports. onData alone cannot tell a pasted reply
     // from a real one. If the private event goes away, preserve all input.
-    const core = (
-      terminal as unknown as {
-        _core?: {
-          coreService?: {
-            onUserInput?: (listener: () => void) => { dispose(): void }
-          }
-        }
-      }
-    )._core?.coreService
     let userInput = false
     let passive = false
-    const user = core?.onUserInput?.(() => {
+    const user = onUserInput(terminal, () => {
       userInput = true
+      if (!paused.current) grid.activate()
     })
     // A screen restore sets the modes of the program again. When it sets the
     // focus mode (1004), xterm.js reports the focus at once, though the focus
@@ -519,6 +532,7 @@ export function TerminalSurface({
       })
     }
     function takeSize(columns: number, rows: number, reset = false) {
+      grid.reported(columns, rows)
       resized = new Promise<void>((resolve) => {
         output('', () => {
           terminal.resize(columns, rows)
@@ -527,8 +541,7 @@ export function TerminalSurface({
         })
       })
     }
-    let asked: string | undefined
-    function fitHost(screenSize?: { columns: number; rows: number }) {
+    function fitHost() {
       const size = fit.proposeDimensions()
       if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows)) return
       if (endedRef.current || !session.resize) {
@@ -536,27 +549,16 @@ export function TerminalSurface({
           terminal.resize(size.cols, size.rows)
         return
       }
-      // The PTY needs the pixel extent of the proposed grid. The current
-      // screen excludes the host padding, scrollbar and unused partial cells.
-      const screen =
-        terminal.element?.querySelector<HTMLElement>('.xterm-screen')
-      if (!screen?.clientWidth || !screen.clientHeight) return
-      const pixels = {
-        width: Math.round((screen.clientWidth * size.cols) / terminal.cols),
-        height: Math.round((screen.clientHeight * size.rows) / terminal.rows),
-      }
-      const key = `${size.cols}x${size.rows}:${pixels.width}x${pixels.height}`
-      // A restored screen gives the actual PTY grid. If it still fits,
-      // do not resize it for a rounding difference in the pixel estimate.
-      // Another client may have changed the grid while we were away.
-      const unchanged = screenSize
-        ? asked !== undefined &&
-          screenSize.columns === size.cols &&
-          screenSize.rows === size.rows
-        : key === asked
-      asked = key
-      if (unchanged) return
-      session.resize(size.cols, size.rows, pixels)
+      // Use the same cell metrics as FitAddon, independent of the size
+      // that another client set and of rounding on the current screen.
+      const cell = terminal.dimensions?.css.cell
+      if (!cell?.width || !cell.height) return
+      grid.measure(
+        size.cols,
+        size.rows,
+        Math.round(cell.width * size.cols),
+        Math.round(cell.height * size.rows),
+      )
     }
 
     // Take the output from the start. Until the terminal opens, its buffer
@@ -574,7 +576,7 @@ export function TerminalSurface({
           restoring = false
           restoredFocusMode = false
           done()
-          if (opened) fitHost({ columns, rows })
+          if (opened) grid.activate()
         })
       },
       output,
@@ -654,10 +656,16 @@ export function TerminalSurface({
           () => openLink.current,
           bindings.signal,
         )
-      if (find) findChange.current?.(find)
+      if (find) findChange.current?.(findRef)
       // A paused terminal must let Tab reach the resume button.
       element.addEventListener('keydown', tabWhilePaused, true)
       loadRenderer()
+      watchTerminalFocus(
+        terminal.textarea,
+        document,
+        grid.activate,
+        bindings.signal,
+      )
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
       commit = bridgeHangulComposition(terminal, bindings.signal)
@@ -667,7 +675,6 @@ export function TerminalSurface({
     // A terminal that does not show, such as in a hidden tab, takes no
     // output and holds no renderer. When it shows, the session sends its
     // screen, and the terminal takes a renderer again.
-    let hidden = false
     function hide() {
       releaseRenderer()
       if (hidden) return
@@ -696,9 +703,11 @@ export function TerminalSurface({
         webglEnabled = false
         if (renderer) return restoreDomRenderer()
       }
+      const becameVisible = hidden
       show()
       if (!opened) return openWhenReady()
       fitHost()
+      if (becameVisible) grid.activate()
     })
     resize.observe(element)
     // The observer reports no size for a host that does not show at the start.
@@ -751,6 +760,7 @@ export function TerminalSurface({
       user?.dispose()
       focusMode.dispose()
       if (find) {
+        findRef.current = undefined
         find.dispose()
         findChange.current?.(undefined)
       }
@@ -763,6 +773,14 @@ export function TerminalSurface({
       binary.dispose()
       title.dispose()
       repeat.dispose()
+      // Shrink the backing ring before resetting both buffers. clear()
+      // alone keeps the rows outside the logical length of the ring.
+      terminal.options.scrollback = 0
+      terminal.reset()
+      // A reset updates the public view of the newly active normal
+      // buffer. Refresh the cached view of the alternate buffer too.
+      // The minifier drops an unused property read without Reflect.get.
+      Reflect.get(terminal.buffer, 'alternate')
       terminal.dispose()
       terminalRef.current = undefined
     }

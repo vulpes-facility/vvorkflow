@@ -1,9 +1,112 @@
-//! Run only on temporary repositories. No user identity, hooks or signing.
+//! Run only on temporary repositories. No user identity or signing, and no
+//! hook but the one of a test repository.
+
+// A test thread is a caller of the engine, as a thread of the engine process is.
+#![allow(clippy::disallowed_methods)]
+
+#[path = "support/programs.rs"]
+mod programs;
+
+use std::time::{Duration, Instant};
 use std::{fs, process::Command};
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{
-    ErrorCode, GitAction::*, GitBlame, GitCommitFiles, GitPatch, GitSnapshot, GitUpdate, OpenFolder,
+    ErrorCode, GitAction::*, GitBlame, GitCommitFiles, GitPatch, GitSnapshot, GitUpdate,
+    OpenFolder, ReadFile, WriteFile,
 };
+
+/// A commit runs outside the lock of the changes: while a hook of Git waits,
+/// a read and a write of a file go on, and another change of Git in the
+/// worktree is refused with the reason, until the commit ends.
+#[test]
+fn a_commit_that_waits_for_a_hook_holds_no_other_read_or_write() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let tree = root.join("sample");
+    fs::create_dir_all(tree.join("hooks")).unwrap();
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .current_dir(&tree)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    git(&["init", "--quiet", "-b", "main"]);
+    for (key, value) in [
+        ("user.name", "Example"),
+        ("user.email", "test@example.com"),
+        ("commit.gpgsign", "false"),
+        ("core.hooksPath", "hooks"),
+        ("core.autocrlf", "false"),
+    ] {
+        git(&["config", key, value]);
+    }
+    // The hook tells that it runs, and waits until the test lets it go.
+    let hook = tree.join("hooks").join("pre-commit");
+    programs::write_program(
+        &hook,
+        "#!/bin/sh\n: > started\nwhile [ ! -f release ]; do sleep 0.05; done\n",
+    );
+    fs::write(tree.join("a.txt"), "one\n").unwrap();
+    let engine = Engine::new(&root).unwrap();
+    let worktree = tree.to_string_lossy().into_owned();
+    engine
+        .open_folder(OpenFolder {
+            path: worktree.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let update = |action, value: &str| {
+        engine.git_update(GitUpdate {
+            worktree: worktree.clone(),
+            action,
+            value: value.to_owned(),
+            expected: engine.git_state(&worktree).unwrap().revision,
+            rows: None,
+        })
+    };
+    update(Stage, "a.txt").unwrap();
+    std::thread::scope(|scope| {
+        let commit = scope.spawn(|| update(Commit, "first"));
+        let started = Instant::now();
+        while !tree.join("started").exists() {
+            assert!(started.elapsed() < Duration::from_secs(20), "the hook runs");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // A read and a write that waited for the commit would never end:
+        // the test lets the hook go then, and fails.
+        let (done, answer) = std::sync::mpsc::channel();
+        let (engine, worktree) = (&engine, &worktree);
+        scope.spawn(move || {
+            let read = engine.read_file(ReadFile {
+                worktree: worktree.clone(),
+                path: "a.txt".into(),
+            });
+            let write = engine.write_file(WriteFile {
+                worktree: worktree.clone(),
+                path: "b.txt".into(),
+                text: "two\n".into(),
+                expected: None,
+            });
+            let _ = done.send((read.map(drop), write.map(drop)));
+        });
+        let Ok((read, write)) = answer.recv_timeout(Duration::from_secs(10)) else {
+            fs::write(tree.join("release"), "").unwrap();
+            panic!("a read and a write wait for the commit");
+        };
+        assert!(read.is_ok(), "{read:?}");
+        assert!(write.is_ok(), "{write:?}");
+        let refused = update(Stage, "b.txt").unwrap_err();
+        assert_eq!(refused.code, ErrorCode::FailedPrecondition);
+        assert!(refused.message.contains("Git hook"), "{}", refused.message);
+        fs::write(tree.join("release"), "").unwrap();
+        commit.join().unwrap().unwrap();
+    });
+    // The commit ended, and Git changes go on.
+    update(Stage, "b.txt").unwrap();
+    assert!(engine.git_state(&worktree).unwrap().head.len() >= 7);
+}
 
 #[test]
 fn git_actions_are_explicit_and_blame_follows_inserted_lines() {

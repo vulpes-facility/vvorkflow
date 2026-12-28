@@ -1,3 +1,4 @@
+import { Terminal } from '@xterm/xterm'
 import {
   SessionHub,
   type SessionShell,
@@ -8,6 +9,7 @@ import { childPath } from '../src/shared/lib'
 
 declare global {
   interface Window {
+    onTerminalOpen?: (terminal: Terminal) => void
     /** Each profile that New terminal started, for the tests. */
     startedProfiles?: string[]
     /** The viewed worktree of each start of a terminal, for the tests. */
@@ -16,6 +18,9 @@ declare global {
     openedFolders?: string[]
     /** Each size that a terminal asked its session for, for the tests. */
     sizeRequests?: [number, number, { width: number; height: number }?][]
+    /** A test can share one size across the attached terminals of two pages. */
+    shareTerminalSize?: (columns: number, rows: number) => Promise<void>
+    terminalResized?: (columns: number, rows: number) => void
     beforeTerminalWrite?: () => Promise<void>
     terminalOutput?: (data: string, passive?: boolean) => Promise<void>
     /** Sends a screen frame of the session, as the engine does on a restore. */
@@ -24,6 +29,15 @@ declare global {
       rows: number,
       data: string,
     ) => Promise<void>
+  }
+}
+
+// Only the row lifetime test observes xterm instances.
+if (globalThis.window?.onTerminalOpen) {
+  const open = Terminal.prototype.open
+  Terminal.prototype.open = function (parent) {
+    open.call(this, parent)
+    window.onTerminalOpen?.(this)
   }
 }
 
@@ -177,6 +191,7 @@ export const lateSizeTerminal: TerminalSession = (() => {
     detach: async () => {},
     hide: async () => {},
     acknowledge: () => {},
+    kill: async () => {},
     clear: async () => {},
     resize: async () => {},
     write: async (_, data) => {
@@ -196,15 +211,21 @@ export const lateSizeTerminal: TerminalSession = (() => {
     subscribe(next) {
       const stop = session.subscribe(next)
       sink = next
+      window.terminalResized = (columns, rows) => next.resize(columns, rows)
       const hide = exposeSink(next)
       return () => {
         stop()
         sink = undefined
+        delete window.terminalResized
         hide()
       }
     },
     resize(columns, rows, pixels) {
       ;(window.sizeRequests ??= []).push([columns, rows, pixels])
+      if (window.shareTerminalSize) {
+        void window.shareTerminalSize(columns, rows)
+        return
+      }
       setTimeout(() => {
         sink?.output(`${esc}1;1H${esc}2K${esc}999CB`, () => {})
         sink?.resize(columns, rows)
@@ -224,6 +245,7 @@ export const windowsTerminal: TerminalSession = (() => {
     detach: async () => {},
     hide: async () => {},
     acknowledge: () => {},
+    kill: async () => {},
     clear: async () => {},
     resize: async () => {},
     write: async (_, data) => {
@@ -365,6 +387,17 @@ export const terminals: TerminalSession[] = [
   ),
   transcript('shell-terminal-tabs', 'zsh feat/terminal-tabs', shellLines),
 ]
+
+/**
+ * A terminal that the engine of an earlier release still runs after an
+ * update of the app.
+ */
+export const earlierTerminal: TerminalSession = {
+  ...transcript('earlier-release', 'zsh feat/explorer', [
+    `${prompt('~/code/vvorkflow.explorer', 'feat/explorer')}pnpm dev`,
+  ]),
+  engineVersion: '0.19.0',
+}
 
 /** A terminal that an agent launched, which opens behind the active tab. */
 export const launchedTerminal: TerminalSession = {

@@ -33,6 +33,16 @@ fn config_home(home: &str, config: Option<&str>) -> std::path::PathBuf {
     }
 }
 
+pub(super) const TIMER: &str = "vvorkflow-engine-update.timer";
+pub(super) const UPDATER: &str = "vvorkflow-engine-update.service";
+
+#[derive(Default, Debug)]
+pub(super) struct Schedule {
+    pub enabled: bool,
+    pub active: bool,
+    pub running: bool,
+}
+
 pub(super) trait Manager {
     async fn control(&self, args: &[&str]) -> Result<String, String>;
 
@@ -53,6 +63,72 @@ pub(super) trait Manager {
             overrides: value("DropInPaths"),
             load: value("LoadState"),
         })
+    }
+
+    /// Check the manager's view as well as the installed files. A different
+    /// fragment or a unit override can select an unrelated executable.
+    async fn schedule(&self, layout: &super::Layout) -> Result<Schedule, String> {
+        let mut schedule = Schedule::default();
+        for name in [UPDATER, TIMER] {
+            let text = self.control(&["show", name,
+                "--property=ActiveState,UnitFileState,FragmentPath,DropInPaths,LoadState,NeedDaemonReload"]).await?;
+            if field(&text, "LoadState") != Some("loaded")
+                || field(&text, "FragmentPath").map(std::path::Path::new)
+                    != Some(layout.unit_path(name).as_path())
+                || field(&text, "NeedDaemonReload") != Some("no")
+                || field(&text, "DropInPaths")
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .any(|path| {
+                        let dir = std::path::Path::new(path)
+                            .parent()
+                            .and_then(std::path::Path::file_name);
+                        !matches!(dir.and_then(|s| s.to_str()), Some("service.d" | "timer.d"))
+                    })
+            {
+                return Err(format!(
+                    "Unexpected update unit. Inspect systemctl --user cat {name}."
+                ));
+            }
+            if name == TIMER {
+                schedule.enabled = field(&text, "UnitFileState") == Some("enabled");
+                schedule.active = field(&text, "ActiveState") == Some("active");
+            } else {
+                schedule.running = field(&text, "ActiveState") == Some("activating");
+            }
+        }
+        Ok(schedule)
+    }
+
+    async fn enable_schedule(&self, layout: &super::Layout) -> Result<(), String> {
+        self.control(&["daemon-reload"]).await?;
+        self.schedule(layout).await?;
+        self.control(&["enable", "--now", TIMER]).await?;
+        let state = self.schedule(layout).await?;
+        if !state.enabled || !state.active {
+            return Err("The update timer is not enabled and active.".into());
+        }
+        Ok(())
+    }
+
+    async fn disable_schedule(&self, layout: &super::Layout) -> Result<(), String> {
+        // Disabling must still work after a local edit or an override.
+        // Only enabling and running require the known unit contents.
+        if layout.unit_path(TIMER).try_exists().map_err(error)? {
+            self.control(&["disable", "--now", TIMER]).await?;
+        } else if layout.timer_link()? {
+            // systemctl disable refuses a deleted fragment, even when the
+            // manager has the timer in memory and its wants link remains.
+            let state = self
+                .control(&["show", TIMER, "--property=ActiveState"])
+                .await?;
+            if field(&state, "ActiveState") != Some("inactive") {
+                self.control(&["stop", TIMER]).await?;
+            }
+            layout.remove_timer_link()?;
+            self.control(&["daemon-reload"]).await?;
+        }
+        Ok(())
     }
 
     async fn environment(&self) -> Result<(), String> {

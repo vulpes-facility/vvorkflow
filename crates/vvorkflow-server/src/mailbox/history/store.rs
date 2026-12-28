@@ -9,8 +9,7 @@ use ring::{
 };
 use serde::de::DeserializeOwned;
 use std::{
-    fs,
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -174,13 +173,11 @@ impl Store {
                 &mut body,
             )
             .map_err(|_| io::Error::other("Cannot encrypt the mail history."))?;
-        let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
-        file.write_all(&[VERSION])?;
-        file.write_all(&nonce)?;
-        file.write_all(&body)?;
-        file.as_file().sync_all()?;
-        file.persist(path).map_err(|e| e.error)?;
-        Ok(())
+        let mut bytes = Vec::with_capacity(1 + nonce.len() + body.len());
+        bytes.push(VERSION);
+        bytes.extend_from_slice(&nonce);
+        bytes.extend_from_slice(&body);
+        crate::atomic_file::write(path, &bytes)
     }
 
     /// Reads a shard as it is now, without its expired part.

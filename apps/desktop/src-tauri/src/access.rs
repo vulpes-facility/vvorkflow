@@ -5,7 +5,10 @@ use serde::Deserialize;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, Window, ipc::Channel};
 use tokio::sync::oneshot;
-use vvorkflow_protocol::{Hello, PROTOCOL_VERSION, Request};
+use vvorkflow_protocol::{
+    DisplayScope, DisplayShare, DisplayShareStatus, DisplaySlice, EngineError, Hello,
+    PROTOCOL_VERSION, Request,
+};
 use vvorkflow_server::{
     Endpoint, Permissions,
     access::{self, Action, Prompt, Review},
@@ -18,53 +21,69 @@ pub fn changed(app: &AppHandle) {
     }
 }
 
-pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, String> {
-    let engine = app.state::<super::EngineState>();
-    let router = engine
-        .inner()
-        .as_ref()
-        .map_err(|error| error.message.clone())?;
-    router
+// On Unix the socket path depends on the canonical runtime directory.
+pub(super) async fn endpoint() -> Result<Endpoint, EngineError> {
+    crate::blocking::run(Endpoint::of_user)
+        .await?
+        .map_err(EngineError::failed)
+}
+
+pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, EngineError> {
+    let views = app.state::<super::Workbenches>();
+    let router = views.base.router()?;
+    let at = views.base.version().await;
+    let hello = router
         .request(Request::Hello(Hello {
             protocol: PROTOCOL_VERSION,
         }))
-        .await
-        .map_err(|e| e.message)?;
-    let endpoint = Endpoint::of_user()?;
+        .await?;
+    let endpoint = endpoint().await?;
     if !matches!(action, Action::Read) && !access::settings(&endpoint, Action::Read).await?.peers {
-        return Err(
-            "Restart the local engine with the updated version to manage peer connections.".into(),
-        );
+        return Err(EngineError::failed(
+            "Restart the local engine with the updated version to manage peer connections.",
+        ));
     }
     let mut state = access::settings(&endpoint, action).await?;
     if state.enabled.is_none() && state.managed {
-        let views = app.state::<super::Workbenches>();
-        state.enabled = Some(state.address.is_some() || access::configured(&views.settings));
+        let configured = super::remote_enabled(app).await?;
+        state.enabled = Some(state.address.is_some() || configured);
+    }
+    if let Some(at) = at {
+        if let Some(facts) = super::base::Observation::Greeting.project(&hello) {
+            views.base.publish(&at, None, facts).await;
+        }
+        let summary = vvorkflow_protocol::DisplayAccess {
+            managed: state.managed,
+            enabled: state.enabled.unwrap_or(state.address.is_some()),
+            peers: state.peers,
+        };
+        views
+            .base
+            .publish(&at, None, DisplaySlice::Access(summary))
+            .await;
     }
     Ok(state)
 }
 
-pub async fn require_enabled(app: &AppHandle) -> Result<(), vvorkflow_protocol::EngineError> {
-    let state = control(app, Action::Read)
-        .await
-        .map_err(super::browser_error)?;
+pub async fn require_enabled(app: &AppHandle) -> Result<(), EngineError> {
+    let state = control(app, Action::Read).await?;
     if !state.peers || state.address.is_none() {
         if state.enabled == Some(true) {
-            return Err(super::browser_error(
+            return Err(EngineError::failed(
                 state
                     .problem
                     .unwrap_or_else(|| "The local address is unavailable.".into()),
             ));
         }
-        return Err(super::browser_error(
-            "Turn on remote connections on this device first.".into(),
+        return Err(EngineError::failed(
+            "Turn on remote connections on this device first.",
         ));
     }
     Ok(())
 }
 
 #[tauri::command]
-pub async fn local_access(app: AppHandle, action: Action) -> Result<access::State, String> {
+pub async fn local_access(app: AppHandle, action: Action) -> Result<access::State, EngineError> {
     if matches!(action, Action::Read) {
         return control(&app, action).await;
     }
@@ -74,11 +93,17 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
     if let Action::Forget { id } = &action
         && views.in_use(&format!("{}{id}", super::engines::PEER))
     {
-        return Err(
-            "Close the windows that use this device, or open a workspace on another engine in them first."
-                .into(),
-        );
+        return Err(EngineError::failed(
+            "Close the windows that use this device, or open a workspace on another engine in them first.",
+        ));
     }
+    let invalidate = match &action {
+        Action::Forget { id } | Action::Route { id, .. } => Some(DisplayScope::Engine {
+            engine: Some(format!("{}{id}", super::engines::PEER)),
+        }),
+        Action::Bind { address: None } => Some(DisplayScope::Peers),
+        _ => None,
+    };
     let binding = matches!(action, Action::Bind { .. });
     // A forgotten device is a removed engine: the same rule removes its
     // local backups and approved worktrees first.
@@ -86,20 +111,21 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
         let engine = format!("{}{id}", super::engines::PEER);
         super::drafts_of(&views, engine.clone())
             .forget(|| async {
-                app.state::<super::SettingsFile>()
-                    .forget_engine(&engine)
-                    .map_err(|e| e.message)?;
-                engines.unselect(&engine).map_err(|e| e.message)?;
+                super::forget_settings(&app, &engine).await?;
                 control(&app, action).await
             })
             .await?
     } else {
         control(&app, action).await?
     };
+    if let Some(scope) = invalidate {
+        views.lists.invalidate(&views.base, scope).await;
+    }
     if binding {
         views.set_remote_enabled(state.address.is_some()).await;
         if state.address.is_none() {
-            engines.select(None).map_err(|e| e.message)?;
+            let handle = app.clone();
+            crate::blocking::run(move || handle.state::<Engines>().select(None)).await??;
         }
     }
     super::sync_mail(app.clone()).await;
@@ -107,33 +133,47 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
     Ok(state)
 }
 
-/// Reads or changes what the local engine shares with the other devices
-/// (`docs/architecture/peers.md`, "Shared workspaces"). Each window hears of
-/// a change. A change, and a read of Settings > Engine, start the local
-/// engine; a read with `start` false, as of the Workspaces view, never does.
+/// Only the native app reads the sharing state and publishes a safe summary.
 #[tauri::command]
 pub async fn local_sharing(
     app: AppHandle,
     action: access::SharingAction,
-    start: Option<bool>,
-) -> Result<access::SharingState, String> {
+) -> Result<access::SharingState, EngineError> {
     let reading = matches!(action, access::SharingAction::ReadSharing);
-    // A read that must not start the engine gives the error of its endpoint
-    // when the engine does not run, also when it stops between two reads.
-    if !reading || start.unwrap_or(true) {
-        let engine = app.state::<super::EngineState>();
-        let router = engine
-            .inner()
-            .as_ref()
-            .map_err(|error| error.message.clone())?;
-        router
-            .request(Request::Hello(Hello {
-                protocol: PROTOCOL_VERSION,
-            }))
-            .await
-            .map_err(|e| e.message)?;
+    let views = app.state::<super::Workbenches>();
+    views
+        .base
+        .router()?
+        .request(Request::Hello(Hello {
+            protocol: PROTOCOL_VERSION,
+        }))
+        .await?;
+    let at = views.base.version().await;
+    let state = access::sharing(&endpoint().await?, action).await;
+    if let Ok(shared) = &state {
+        if shared.problem.is_some() {
+            views.base.invalidate(DisplayScope::Sharing).await;
+        } else if let Some(at) = at {
+            let rows = shared
+                .workspaces
+                .iter()
+                .map(|row| DisplayShare {
+                    key: row.key.clone(),
+                    name: row.name.clone(),
+                    file: row.file.clone(),
+                    status: match row.status {
+                        access::ShareStatus::Hidden => DisplayShareStatus::Hidden,
+                        access::ShareStatus::Shared => DisplayShareStatus::Shared,
+                        access::ShareStatus::NotShared => DisplayShareStatus::NotShared,
+                    },
+                })
+                .collect();
+            views
+                .base
+                .publish(&at, None, DisplaySlice::Sharing(rows))
+                .await;
+        }
     }
-    let state = access::sharing(&Endpoint::of_user()?, action).await;
     // A change can be saved and still fail its answer, as when a connection
     // of another device has not ended yet: each window reads the list again.
     if !reading {
@@ -175,35 +215,39 @@ pub fn pairing_decision(
     state: State<'_, Pairing>,
     id: String,
     permissions: Option<Permissions>,
-) -> Result<(), String> {
+) -> Result<(), EngineError> {
     let mut slot = state.0.lock().unwrap();
     let Some(pending) = slot
         .as_mut()
         .filter(|p| p.id == id && p.owner == window.label())
     else {
-        return Err("This pairing is no longer active.".into());
+        return Err(EngineError::failed("This pairing is no longer active."));
     };
     if let Some(rights) = permissions {
         pending
             .answer
             .take()
-            .ok_or("Already confirmed.")?
+            .ok_or_else(|| EngineError::failed("Already confirmed."))?
             .send(rights)
-            .map_err(|_| "Pairing expired.")?;
+            .map_err(|_| EngineError::failed("Pairing expired."))?;
     } else if let Some(pending) = slot.take() {
         let _ = pending.cancel.send(());
     }
     Ok(())
 }
 
-async fn connect(app: &AppHandle, target: Option<Target>, review: Review) -> Result<(), String> {
-    require_enabled(app).await.map_err(|e| e.message)?;
+async fn connect(
+    app: &AppHandle,
+    target: Option<Target>,
+    review: Review,
+) -> Result<(), EngineError> {
+    require_enabled(app).await?;
     let Some(target) = target else {
-        return access::receive(&Endpoint::of_user()?, review).await;
+        return access::receive(&endpoint().await?, review).await;
     };
     let name = target.name.trim();
     if name.is_empty() || name.chars().count() > 64 {
-        return Err("Use a name of 1 to 64 characters.".into());
+        return Err(EngineError::invalid("Use a name of 1 to 64 characters."));
     }
     let raw = target.address.trim();
     let address = format!(
@@ -212,11 +256,11 @@ async fn connect(app: &AppHandle, target: Option<Target>, review: Review) -> Res
     );
     let engines = app.state::<Engines>();
     if engines.list().engines.iter().any(|e| e.address == address) {
-        return Err(
-            "This address is already saved. Remove the old connection to pair again.".into(),
-        );
+        return Err(EngineError::failed(
+            "This address is already saved. Remove the old connection to pair again.",
+        ));
     }
-    access::pair(&Endpoint::of_user()?, name.to_owned(), &address, review).await
+    access::pair(&endpoint().await?, name.to_owned(), &address, review).await
 }
 
 #[tauri::command]
@@ -227,14 +271,14 @@ pub async fn pair_device(
     target: Option<Target>,
     id: String,
     channel: Channel<Prompt>,
-) -> Result<(), String> {
+) -> Result<(), EngineError> {
     let (prompt, mut code) = oneshot::channel();
     let (send, answer) = oneshot::channel();
     let (cancel, mut cancelled) = oneshot::channel();
     {
         let mut slot = state.0.lock().unwrap();
         if slot.is_some() {
-            return Err("Finish the current pairing first.".into());
+            return Err(EngineError::failed("Finish the current pairing first."));
         }
         *slot = Some(Pending {
             owner: window.label().to_owned(),
@@ -248,13 +292,13 @@ pub async fn pair_device(
         tokio::pin!(operation);
         tokio::select! {
             biased;
-            _=&mut cancelled=>Err("Pairing cancelled.".into()),
+            _=&mut cancelled=>Err(EngineError::failed("Pairing cancelled.")),
             result=&mut operation=>result,
             prompt=&mut code=>match prompt{
-                Ok(ref info) if channel.send(info.clone()).is_err()=>Err("The pairing view closed.".into()),
+                Ok(ref info) if channel.send(info.clone()).is_err()=>Err(EngineError::failed("The pairing view closed.")),
                 _=>tokio::select!{
                     biased;
-                    _=&mut cancelled=>Err("Pairing cancelled.".into()),
+                    _=&mut cancelled=>Err(EngineError::failed("Pairing cancelled.")),
                     result=&mut operation=>result
                 }
             }
@@ -270,6 +314,11 @@ pub async fn pair_device(
         }
     }
     if result.is_ok() {
+        let views = app.state::<super::Workbenches>();
+        views
+            .lists
+            .invalidate(&views.base, DisplayScope::Peers)
+            .await;
         changed(&app);
     }
     result

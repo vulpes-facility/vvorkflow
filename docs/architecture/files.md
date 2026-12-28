@@ -59,6 +59,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 3. `file.write` writes the text of a file.\
    With `expected`, the engine opens the file, reads it through that handle, and writes through the same handle only when the version is `expected`.\
    When it is not, or when the file is gone, the engine refuses with `conflict`, and changes nothing.\
+   With `expected`, a file that already has the text of the write passes with no write, so a save that the client sends again after it lost the answer gets the version of its text, and not a false `conflict`.\
    With no `expected`, the engine makes a new file with an operation that fails when the name is there, also as a symbolic link with no target, and then answers `conflict`.\
    The text has at most 4 MiB (`tooLarge`); the engine checks this, and each other rule, before it changes the file.
 4. The engine writes into the file that is there: it does not put a new file in its place.\
@@ -102,7 +103,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 4. The app core answers only a read request for such a URL, only with `file.readRange`, and off the thread of the web UI.\
    For a request with a range, it answers 206 with at most 1 MiB from the start of that range, and with `Content-Range`, `Accept-Ranges`, and the size, as the asset protocol of Tauri does; the web UI asks for the next part.\
    For a range that is not in the file, it answers 416.\
-   For a request with no range, it answers the whole file when it has at most 64 MiB, and an error for a larger one.
+   For a request with no range, it answers the whole file when it has at most 64 MiB, and an error for a larger one.\
+   It reads at most two whole files at a time, each into one buffer of its size.
 5. A file from this scheme is never a document and never active content.\
    The app core answers with the media type of an image, a video, or a sound, from a list, by the name of the file; each other name gets `application/octet-stream` as an attachment.\
    Each answer has `X-Content-Type-Options: nosniff` and a content security policy of its own with `sandbox` and `default-src 'none'`, so that a file that the webview shows as a document, such as an SVG image, runs no script and loads nothing.\
@@ -274,13 +276,13 @@ The tab reaches that one file by the token of `entry.locate` or `file.createLoos
 | `file.writeLoose`  | `{token, text, expected}` | `{version}`              |
 | `file.createLoose` | `{path, text, worktrees}` | `{token, name, version}` |
 
-1. A click on the link, or **Open in tab** in its menu, MUST first show one question with the full path of the file as plain text, and **Open** and **Cancel**.\
+1. A link that opens a tab, by a click or by **Open in tab** in its menu, MUST first show one question with the full path of the file as plain text, and **Open** and **Cancel**.\
    The web UI gets the path with `entry.resolveLoose`, and the question shows its plain form.\
    **Cancel** has the focus first, so a key that the user meant for the terminal opens nothing.\
    Nothing keeps the answer: each new file asks again in the window.\
    A file that a tab of the window shows already shows in that tab, with no question.
 2. **Open** sends `entry.openLoose`, and then opens the file in a tab by its type: the editor for a text file, with **Toggle Markdown preview** for a Markdown file, and the media viewer for an image, a video or a sound.\
-   A PDF and an Office document do not open in a tab: the click tells in the status bar that the file is not in an open folder, and the menu of the link opens it in another app.
+   A PDF and an Office document do not open in a tab. Their links follow [Links](terminals.md#links), rules 11 and 16.
 3. The engine answers these methods only for a client on its computer, on the connection that got the token, and refuses each of them for a remote client (`permissionDenied`).\
    `file.readLoose` and `file.writeLoose` take only a token that `entry.openLoose` opened, and answer `notFound` for each other token.\
    They have the limits and the errors of `file.read` and `file.write` ([Text](#text)): a write needs `expected`, writes into the file that is there, and refuses a file with more than one name.\
@@ -314,7 +316,7 @@ Known limit: a program that puts a new file in the place of the file, as an edit
 
 ### Copies of remote files
 
-A file of an engine on another computer opens in an app of this computer only as a copy that the app core makes and checks: on the desktop from the menu of a terminal link ([Links](terminals.md#links), rule 16), and on Android from its sheet.\
+A file of an engine on another computer opens in an app of this computer only as a copy that the app core makes and checks: on the desktop from a terminal link ([Links](terminals.md#links), rules 11 and 16), and on Android from its sheet.\
 The Explorer keeps its actions for local worktrees, and the file manager never shows a copy.\
 On macOS, the **Open with** submenu probes the file and lists handlers with an empty file that has the name of the copy in a private temporary folder.\
 The app removes the folder after the lookup.\
@@ -334,7 +336,9 @@ The desktop and Android share the classifier, the names, the cache and the check
      Thus `report.pdf.exe`, `disk.dmg`, `address.webloc` and `query.search-ms` are programs.\
      With any name, the app also refuses a Windows program (`MZ`), a Windows shortcut (`4C 00 00 00 01 14 02 00`), an ELF file, a Mach-O file, a universal Mach-O file with a plausible count of architectures, or a script (`#!`) by its first bytes.\
      The app refuses a folder and a file with the execute bit set.\
-     On a system with no execute bit, the name and the first bytes decide.
+     On a system with no execute bit, the name and the first bytes decide.\
+     The refusal of a program is a rule of the app on a file in reach, so it is `failedPrecondition` with its reason, and a client MUST show that reason.\
+     `permissionDenied` stays for a refusal of the access of the device, for which the Android app shows how to check the permissions of the device on the PC.
    - An **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens with the mark of its origin on Windows and macOS (rule 4).\
      The same rule applies to Access databases and projects (`accdb`, `accde`, `mdb`, `mde`, `ade`, `adp`).
    - Each **other file** opens as a copy.

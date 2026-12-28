@@ -22,6 +22,16 @@ async function go(step) {
 const request = (method, params) =>
   invoke('request', { request: { method, params } })
 
+/**
+ * The refusal of a command of the app core, which is an engine error with
+ * its code and its message, or `allowed` when the command succeeds.
+ */
+const refusal = (command, args) =>
+  invoke(command, args).then(
+    () => 'allowed',
+    (error) => `${error?.code}: ${error?.message}`,
+  )
+
 /** A path outside the open folder and a file cannot start another app. */
 async function checkExternalTerminal(worktree) {
   for (const [entry, expected] of [
@@ -174,26 +184,29 @@ async function checkAccess() {
   const inventory = await invoke('agent_home')
   if (!Array.isArray(inventory.files) || inventory.plugins.length !== 3)
     throw new Error('Missing local agent inventory')
-  const denied = await invoke('read_agent_instruction', {
+  const denied = await refusal('read_agent_instruction', {
     label: '~/private.txt',
-  }).catch(String)
-  if (!String(denied).includes('instruction file is unavailable'))
-    throw new Error('Unexpected instruction access result')
+  })
+  if (
+    !denied.startsWith('notFound: ') ||
+    !denied.includes('instruction file is unavailable')
+  )
+    throw new Error(`Unexpected instruction access result: ${denied}`)
   await invoke('device_certificate')
   const id = 'check-access'
   const channel = window.__TAURI_INTERNALS__.transformCallback(() => {}, true)
-  const refused = await invoke('pair_device', {
+  const refused = await refusal('pair_device', {
     id,
     target: { name: '', address: '' },
     channel: `__CHANNEL__:${channel}`,
-  }).catch(String)
-  if (refused !== 'Turn on remote connections on this device first.')
+  })
+  if (
+    refused !==
+    'failedPrecondition: Turn on remote connections on this device first.'
+  )
     throw new Error(`pair_device: ${refused}`)
-  const expired = await invoke('pairing_decision', {
-    id,
-    permissions: null,
-  }).catch(String)
-  if (expired !== 'This pairing is no longer active.')
+  const expired = await refusal('pairing_decision', { id, permissions: null })
+  if (expired !== 'failedPrecondition: This pairing is no longer active.')
     throw new Error(`pairing_decision: ${expired}`)
 }
 
@@ -292,7 +305,30 @@ async function windows(first) {
     workspace: label,
   })
   await request('session.attach', { session })
-  if (first) await invoke('new_window')
+  // The same window target as onWindowEvent. Register before the other
+  // window can save, then read the value that the app core has saved.
+  if (first) {
+    const changed = Promise.withResolvers()
+    await invoke('plugin:event|listen', {
+      event: 'settings-changed',
+      target: {
+        kind: 'Window',
+        label: window.__TAURI_INTERNALS__.metadata.currentWindow.label,
+      },
+      handler: window.__TAURI_INTERNALS__.transformCallback(
+        changed.resolve,
+        true,
+      ),
+    })
+    await invoke('new_window')
+    await changed.promise
+    const saved = await invoke('read_settings')
+    await tell('other-grouping', saved.pagerAgentGrouping)
+  } else {
+    await invoke('write_settings', {
+      patch: { pagerAgentGrouping: 'machine' },
+    })
+  }
   await tell(label + '-attached', true)
   await go('second-attached')
   await request('session.write', {

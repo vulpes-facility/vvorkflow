@@ -1,10 +1,12 @@
 //! The requests that the Android app sends to a PC (docs/architecture/android.md).
 //! The PC checks the permissions of the device again for each request.
-use vvorkflow_protocol::{EngineError, ErrorCode, Request};
+use vvorkflow_protocol::{EngineError, Request};
 
 /// Lets a request of the Android view go to the PC, or refuses it. A list of
 /// the sessions always tells their ends, so that an ended session leaves the
-/// list without polling.
+/// list without polling. The phone has no folder picker: it never browses
+/// the folders of the PC and never shares a folder with an open. This keeps
+/// the view simple; the PC checks the grant of the phone for each request.
 pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
     use Request::*;
     if let ListSessions(list) = request {
@@ -16,10 +18,25 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
             .as_deref()
             .is_some_and(|name| name.starts_with("vvorkflow/"))
     {
-        return Err(EngineError {
-            code: ErrorCode::PermissionDenied,
-            message: "Choose a shell profile on the PC.".into(),
-        });
+        return Err(EngineError::denied("Choose a shell profile on the PC."));
+    }
+    if let OpenWorkspace(open) = &request
+        && (open.approve == Some(true) || open.picked_folder_version.is_some())
+    {
+        return Err(EngineError::denied("Share a folder on the PC."));
+    }
+    if let ResumeWorkspace(resume) = &request
+        && (!matches!(
+            &resume.target,
+            vvorkflow_protocol::ResumeTarget::Path {
+                approve: None,
+                picked_folder_version: None,
+                ..
+            }
+        ) || resume.worktree_root.is_some()
+            || !resume.approvals.is_empty())
+    {
+        return Err(EngineError::denied("Select a shared workspace on the PC."));
     }
     if !matches!(
         request,
@@ -38,6 +55,7 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
             | SearchMore(_)
             | CancelSearch(_)
             | OpenWorkspace(_)
+            | ResumeWorkspace(_)
             | ListRecentWorkspaces(_)
             | SaveWorkspaceState(_)
             | ListProfiles(_)
@@ -51,10 +69,9 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
             | ClearSession(_)
             | KillSession(_)
     ) {
-        return Err(EngineError {
-            code: ErrorCode::PermissionDenied,
-            message: "This action is unavailable on Android.".into(),
-        });
+        return Err(EngineError::denied(
+            "This action is unavailable on Android.",
+        ));
     }
     Ok(())
 }
@@ -63,6 +80,7 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use vvorkflow_protocol::ErrorCode;
 
     fn request(method: &str, params: serde_json::Value) -> Request {
         serde_json::from_value(json!({ "method": method, "params": params })).unwrap()
@@ -93,6 +111,44 @@ mod tests {
         ] {
             let error = admit(&mut request(method, params)).unwrap_err();
             assert_eq!(error.code, ErrorCode::PermissionDenied, "{method}");
+        }
+    }
+
+    #[test]
+    fn the_phone_neither_browses_the_folders_of_the_pc_nor_shares_with_an_open() {
+        let error = admit(&mut request("folder.browse", json!({}))).unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        let error = admit(&mut request(
+            "workspace.open",
+            json!({ "path": "/srv/ci", "approve": true }),
+        ))
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        let error = admit(&mut request(
+            "workspace.open",
+            json!({ "path": "/srv/ci", "pickedFolderVersion": "1:2" }),
+        ))
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert!(admit(&mut request("workspace.open", json!({ "path": "/srv/ci" }))).is_ok());
+    }
+
+    #[test]
+    fn resume_accepts_only_a_path_without_desktop_scope_or_approval() {
+        let path = json!({"kind":"path", "path":"/srv/app"});
+        let resume = |params| admit(&mut request("workspace.resume", params));
+        resume(json!({"target":path})).unwrap();
+        for params in [
+            json!({"target":{"kind":"last"}}),
+            json!({"target":{"kind":"path","path":"/srv","approve":true}}),
+            json!({"target":{"kind":"path","path":"/srv","pickedFolderVersion":"1:2"}}),
+            json!({"target":path,"worktreeRoot":"/srv"}),
+            json!({"target":path,"approvals":[{"project":"/srv/app","paths":["/other"]}]}),
+        ] {
+            assert_eq!(
+                resume(params).unwrap_err().code,
+                ErrorCode::PermissionDenied
+            );
         }
     }
 

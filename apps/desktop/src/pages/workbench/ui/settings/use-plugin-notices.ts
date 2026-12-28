@@ -1,13 +1,18 @@
+import { localInventory } from '@/shared/api'
 import { useEffect, useMemo } from 'react'
-import { useQuery, skipToken, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  agentHomeQuery,
   observeRuns,
+  pagerHooksQuery,
   pagerKey,
   pluginNotices,
+  pluginSessionsQuery,
   pluginSummary,
   type Home,
   type Plugin,
 } from '../../model/plugin-notices'
+import { baseKeys, engineKeys } from '../../model/query-keys'
 import type { MailSource } from '../../model/mail'
 import { usePagerRuns } from '../../model/pager-runs'
 
@@ -16,58 +21,48 @@ const noPlugins: Plugin[] = []
 const noRuns: string[] = []
 
 export function usePluginNotices(
+  engine: string,
   home?: Home,
   mail?: MailSource,
   workspace?: string,
 ) {
   const client = useQueryClient()
-  const inventory = useQuery({
-    queryKey: ['agent-home', 'local'],
-    queryFn: home?.list ?? skipToken,
-    retry: false,
-  })
-  const plugins = home ? (inventory.data?.plugins ?? noPlugins) : noPlugins
+  const inventory = useQuery(agentHomeQuery(home?.list))
+  const cached = home ? localInventory(client, 'local').home : undefined
+  const plugins = home
+    ? (inventory.data?.plugins ?? cached?.plugins ?? noPlugins)
+    : noPlugins
   const checkHooks =
-    home && plugins.some((p) => p.command === 'codex' && p.bundled)
-  const approval = useQuery({
-    queryKey: ['pager-hooks', 'local'],
-    queryFn: checkHooks ? home.pagerHooks : skipToken,
-    retry: false,
-    gcTime: 0,
-    networkMode: 'always',
-    refetchOnWindowFocus: 'always',
-    refetchOnReconnect: false,
-  })
-  const hooks = approval.isError ? 'unavailable' : (approval.data ?? 'checking')
+    home &&
+    inventory.isSuccess &&
+    plugins.some((p) => p.command === 'codex' && p.bundled)
+  const approval = useQuery(
+    pagerHooksQuery(checkHooks ? home.pagerHooks : undefined),
+  )
+  const hooks = !inventory.data
+    ? undefined
+    : approval.isError
+      ? 'unavailable'
+      : (approval.data ?? 'checking')
   const installed = plugins.some((p) => p.command === 'codex' && p.installed)
-  const enabled = mail && workspace && installed
-  const sessions = useQuery({
-    queryKey: ['plugin-sessions', workspace],
-    queryFn: enabled
-      ? async () => {
-          const { runs } = await mail.read()
-          return runs
-            .filter((run) => !run.remote && run.agent === 'codex')
-            .map((run) => run.id)
-        }
-      : skipToken,
-    retry: false,
-    gcTime: 0,
-  })
+  const enabled = mail && workspace && inventory.isSuccess && installed
+  const sessions = useQuery(
+    pluginSessionsQuery(engine, workspace, enabled ? mail : undefined),
+  )
   useEffect(() => {
     if (enabled)
       return mail?.subscribe(() => {
         void client.invalidateQueries({
-          queryKey: ['plugin-sessions', workspace],
+          queryKey: engineKeys.pluginSessionsOf(engine, workspace),
         })
       })
-  }, [enabled, client, mail, workspace])
+  }, [enabled, client, engine, mail, workspace])
   const record = usePagerRuns((state) => state.record)
   const key = pagerKey(plugins)
   const at = inventory.dataUpdatedAt
   // Wait for a pending session list. An unavailable list is unknown.
   const next =
-    home && inventory.data && !(enabled && sessions.isPending)
+    home && inventory.isSuccess && !(enabled && sessions.isPending)
       ? observeRuns(
           record,
           key,
@@ -80,10 +75,14 @@ export function usePluginNotices(
   }, [next, record])
   // Another window saw a newer inventory. Read it again instead of
   // replacing that record with an earlier key.
-  const behind = !!home && !!record && record.key !== key && at <= record.at
+  const behind =
+    !!home &&
+    inventory.isSuccess &&
+    !!record &&
+    record.key !== key &&
+    at <= record.at
   useEffect(() => {
-    if (behind)
-      void client.invalidateQueries({ queryKey: ['agent-home', 'local'] })
+    if (behind) void client.invalidateQueries({ queryKey: baseKeys.agentHome })
   }, [behind, client])
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -97,10 +96,10 @@ export function usePluginNotices(
   // Settings tab renders again only when they change.
   const restart = useMemo(
     () =>
-      installed && next
+      inventory.data && installed && next
         ? (next.runs?.map((id) => id.slice(0, 8)) ?? null)
         : noRuns,
-    [installed, next],
+    [installed, next, inventory.data],
   )
   const notices = useMemo(
     () => pluginNotices(plugins, restart, hooks),
@@ -109,7 +108,9 @@ export function usePluginNotices(
   const summary =
     home && inventory.error
       ? 'Pager inventory unavailable'
-      : pluginSummary(plugins, notices, hooks, restart)
+      : inventory.data || cached
+        ? pluginSummary(plugins, notices, hooks, restart)
+        : undefined
   return { notices, summary }
 }
 
@@ -120,7 +121,7 @@ export function useRefreshPager(visible: boolean) {
   useEffect(() => {
     if (visible)
       void client.invalidateQueries(
-        { queryKey: ['pager-hooks'] },
+        { queryKey: baseKeys.pagerHooks },
         { cancelRefetch: false },
       )
   }, [client, visible])

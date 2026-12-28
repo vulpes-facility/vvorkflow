@@ -1,6 +1,7 @@
 import type { Navigation } from './navigation'
 import type { Text } from '@codemirror/state'
 import { createContext } from 'react'
+import { createEmitter } from '@/shared/lib'
 import type { TabParams } from './workspace-tabs'
 
 /**
@@ -11,7 +12,7 @@ import type { TabParams } from './workspace-tabs'
  */
 export class LiveDocuments {
   private docs = new Map<string, { doc: Text; editors: number }>()
-  private listeners = new Set<() => void>()
+  private readonly listeners = createEmitter()
   read(key: string) {
     return this.docs.get(key)?.doc
   }
@@ -40,14 +41,9 @@ export class LiveDocuments {
     entry.doc = doc
     this.changed()
   }
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
+  subscribe = this.listeners.subscribe
   private changed() {
-    for (const listener of this.listeners) listener()
+    this.listeners.emit()
   }
 }
 

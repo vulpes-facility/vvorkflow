@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use vvorkflow_protocol::{EngineError, ErrorCode};
+use vvorkflow_protocol::EngineError;
 use vvorkflow_server::{Credential, Token, access, direct_address, validate_certificate};
 
 pub const PEER: &str = "peer-";
@@ -36,6 +36,14 @@ pub struct EngineList {
     /// Only the live catalog reports a failed automatic credential read.
     #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub unavailable_credentials: Vec<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub open_engines: Vec<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub remote_enabled: Option<bool>,
+    /// Only the live catalog reports a trust file that the app cannot read,
+    /// whose paired devices are then not in the list.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub paired_problem: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,10 +128,6 @@ pub struct Engines {
     pub(crate) change: tokio::sync::Mutex<()>,
 }
 
-fn error(code: ErrorCode, message: String) -> EngineError {
-    EngineError { code, message }
-}
-
 /// A new id of a remote engine, which no earlier engine had: the local
 /// backups of its workspaces, its token, and its approved worktrees are kept
 /// by this id (`docs/architecture/workspaces.md`, "Workspace backups"). An
@@ -131,10 +135,9 @@ fn error(code: ErrorCode, message: String) -> EngineError {
 fn new_id() -> Result<String, EngineError> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|failure| {
-        error(
-            ErrorCode::FailedPrecondition,
-            format!("The app cannot make the id of the engine: {failure}."),
-        )
+        EngineError::failed(format!(
+            "The app cannot make the id of the engine: {failure}."
+        ))
     })?;
     Ok(bytes.iter().fold(String::from("remote-"), |mut id, byte| {
         id.push_str(&format!("{byte:02x}"));
@@ -176,6 +179,8 @@ impl Engines {
 
     /// Paired routes are derived from the daemon's grants. They never need
     /// a second record or a credential-store write on the accepting computer.
+    /// It reads the trust file, so it runs off the async threads
+    /// ([`crate::blocking::run`]).
     pub fn catalog(&self) -> EngineList {
         let mut result = self.list();
         result.unavailable_credentials = self
@@ -186,28 +191,18 @@ impl Engines {
             .filter(|(_, value)| value.is_none())
             .map(|(id, _)| id.clone())
             .collect();
-        let peers = access::peers().unwrap_or_default();
-        for peer in peers {
-            let address = format!("wss://{}", peer.address);
-            result.engines.push(RemoteEngine {
-                id: format!("{PEER}{}", peer.id),
-                name: peer.name,
-                address,
-            });
-        }
-        result
+        with_peers(result, access::peers())
     }
 
+    /// The engine `id`. A paired device that is not in a trust file that the
+    /// app cannot read gives the error of the read (`failedPrecondition`).
     pub fn find(&self, id: &str) -> Result<RemoteEngine, EngineError> {
         let list = if id.starts_with(PEER) {
             self.catalog()
         } else {
             self.list()
         };
-        list.engines
-            .into_iter()
-            .find(|e| e.id == id)
-            .ok_or_else(|| error(ErrorCode::NotFound, format!("No engine has the id {id}.")))
+        find_in(list, id)
     }
 
     /// Keep the trusted public certificate or the loopback bearer in the
@@ -215,15 +210,13 @@ impl Engines {
     pub fn add(&self, name: &str, address: &str, token: &str) -> Result<RemoteEngine, EngineError> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 64 {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                "The name must have 1 to 64 characters.".to_owned(),
+            return Err(EngineError::invalid(
+                "The name must have 1 to 64 characters.",
             ));
         }
         let address = checked_address(address)?;
-        let invalid = |message| error(ErrorCode::InvalidArgument, message);
         let (value, credential) = if address.starts_with("wss://") {
-            validate_certificate(token.trim()).map_err(invalid)?;
+            validate_certificate(token.trim())?;
             (
                 format!("device:{}", token.trim()),
                 Credential::Direct(token.trim().to_owned()),
@@ -231,16 +224,15 @@ impl Engines {
         } else {
             (
                 token.to_owned(),
-                Credential::Loopback(Token::new(token).map_err(invalid)?),
+                Credential::Loopback(Token::new(token).map_err(EngineError::invalid)?),
             )
         };
         let id = new_id()?;
         // No other engine has the new id, so the store needs no lock.
         self.secrets.set(&id, &value).map_err(|message| {
-            error(
-                ErrorCode::FailedPrecondition,
-                format!("The credential store refuses the credential: {message}"),
-            )
+            EngineError::failed(format!(
+                "The credential store refuses the credential: {message}"
+            ))
         })?;
         let engine = RemoteEngine {
             id,
@@ -274,18 +266,16 @@ impl Engines {
         {
             let mut list = self.lock();
             if list.current.as_deref() == Some(id) {
-                return Err(error(
-                    ErrorCode::FailedPrecondition,
-                    "The first window of the app opens on this engine.".to_owned(),
+                return Err(EngineError::failed(
+                    "The first window of the app opens on this engine.",
                 ));
             }
             let mut next = list.clone();
             next.engines.retain(|engine| engine.id != id);
             if next.engines.len() == list.engines.len() {
-                return Err(error(
-                    ErrorCode::NotFound,
-                    format!("No engine has the id {id}."),
-                ));
+                return Err(EngineError::not_found(format!(
+                    "No engine has the id {id}."
+                )));
             }
             self.save(&next)?;
             *list = next;
@@ -329,17 +319,14 @@ impl Engines {
     ) -> Result<(String, Credential), EngineError> {
         let address = checked_address(&engine.address)?;
         let missing = |message: String| {
-            error(
-                ErrorCode::FailedPrecondition,
-                format!(
-                    "Check the credential for {} ({message}). Remove the engine and add it again.",
-                    engine.name
-                ),
-            )
+            EngineError::failed(format!(
+                "Check the credential for {} ({message}). Remove the engine and add it again.",
+                engine.name
+            ))
         };
         if let Some(id) = engine.id.strip_prefix(PEER) {
             let peer = access::peers()
-                .map_err(missing)?
+                .map_err(|error| missing(error.message))?
                 .into_iter()
                 .find(|p| p.id == id && format!("wss://{}", p.address) == address)
                 .ok_or_else(|| missing("This device is no longer paired".into()))?;
@@ -356,7 +343,7 @@ impl Engines {
         // lock: the list and the other credentials stay free.
         let value = self.secrets.get(&engine.id, prompt).map_err(|message| {
             self.remember(&engine.id, None);
-            error(ErrorCode::FailedPrecondition, format!(
+            EngineError::failed(format!(
                 "Cannot read the credential for {} ({message}). Retry access in Settings > Engine.",
                 engine.name
             ))
@@ -365,7 +352,7 @@ impl Engines {
             let pin = value
                 .strip_prefix("device:")
                 .ok_or_else(|| missing("Missing device certificate".into()))?;
-            validate_certificate(pin).map_err(missing)?;
+            validate_certificate(pin).map_err(|error| missing(error.message))?;
             Credential::Direct(pin.to_owned())
         } else {
             Credential::Loopback(Token::new(&value).map_err(missing)?)
@@ -402,35 +389,63 @@ impl Engines {
             .collect()
     }
 
-    /// Writes the list to a new file, and then puts it in the place of the
-    /// file, so that a stop of the app leaves the old list or the new one.
+    /// Writes the list to a new file that takes the place of the file at once
+    /// ([`vvorkflow_server::atomic_file`]), so that a stop of the app leaves
+    /// the old list or the new one.
     fn save(&self, list: &EngineList) -> Result<(), EngineError> {
         let failed = |message: std::io::Error| {
-            error(
-                ErrorCode::FailedPrecondition,
-                format!(
-                    "The app cannot keep the engines in {}: {message}.",
-                    self.file.display()
-                ),
-            )
+            EngineError::failed(format!(
+                "The app cannot keep the engines in {}: {message}.",
+                self.file.display()
+            ))
         };
         if let Some(folder) = self.file.parent() {
             std::fs::create_dir_all(folder).map_err(failed)?;
         }
-        let next = self.file.with_extension("json.new");
         let bytes = serde_json::to_vec_pretty(list)
             .map_err(std::io::Error::other)
             .map_err(failed)?;
-        std::fs::write(&next, bytes).map_err(failed)?;
-        std::fs::rename(&next, &self.file).map_err(failed)
+        vvorkflow_server::atomic_file::write(&self.file, &bytes).map_err(failed)
     }
+}
+
+/// `list` with the paired devices of `peers`, or with the error of a trust
+/// file that the app cannot read, which the caller shows: a corrupt file is
+/// not a file with no device.
+fn with_peers(mut list: EngineList, peers: Result<Vec<access::Peer>, EngineError>) -> EngineList {
+    match peers {
+        Ok(peers) => {
+            list.engines
+                .extend(peers.into_iter().map(|peer| RemoteEngine {
+                    id: format!("{PEER}{}", peer.id),
+                    name: peer.name,
+                    address: format!("wss://{}", peer.address),
+                }));
+        }
+        Err(problem) => {
+            list.paired_problem =
+                Some(format!("The app cannot read the paired devices: {problem}"));
+        }
+    }
+    list
+}
+
+fn find_in(list: EngineList, id: &str) -> Result<RemoteEngine, EngineError> {
+    let problem = list.paired_problem.filter(|_| id.starts_with(PEER));
+    list.engines
+        .into_iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| match problem {
+            Some(problem) => EngineError::failed(problem),
+            None => EngineError::not_found(format!("No engine has the id {id}.")),
+        })
 }
 
 fn checked_address(text: &str) -> Result<String, EngineError> {
     let Some(address) = text.trim().strip_prefix("wss://") else {
         return loopback_address(text);
     };
-    let socket = direct_address(address).map_err(|e| error(ErrorCode::InvalidArgument, e))?;
+    let socket = direct_address(address)?;
     Ok(format!("wss://{socket}"))
 }
 
@@ -438,7 +453,7 @@ fn checked_address(text: &str) -> Result<String, EngineError> {
 pub fn loopback_address(text: &str) -> Result<String, EngineError> {
     let text = text.trim();
     vvorkflow_server::loopback_endpoint(text)
-        .map_err(|reason| error(ErrorCode::InvalidArgument, reason.to_owned()))?;
+        .map_err(|reason| EngineError::invalid(reason.to_owned()))?;
     Ok(text.to_owned())
 }
 
@@ -967,6 +982,61 @@ mod tests {
         check(&engines, &saved);
         release.send(()).unwrap();
         removed.join().unwrap().unwrap();
+    }
+
+    // A trust file that the app cannot read is not a file with no device:
+    // the list keeps the saved engines and gives the error, and a paired
+    // device gives that error, not `notFound`, which would read as a device
+    // that is gone.
+    #[test]
+    fn a_trust_file_that_the_app_cannot_read_reaches_the_caller() {
+        use vvorkflow_protocol::ErrorCode;
+        let saved = || EngineList {
+            engines: vec![super::RemoteEngine {
+                id: "remote-1".into(),
+                name: "Saved".into(),
+                address: "localhost:7878".into(),
+            }],
+            ..EngineList::default()
+        };
+        let peer = vvorkflow_server::access::Peer {
+            id: "abc".into(),
+            name: "Laptop".into(),
+            address: "192.0.2.1:7879".parse().unwrap(),
+            certificate: String::new(),
+            permissions: vvorkflow_server::Permissions::default(),
+        };
+        let paired = super::with_peers(saved(), Ok(vec![peer]));
+        assert_eq!(paired.paired_problem, None);
+        assert_eq!(paired.engines[1].id, "peer-abc");
+        assert_eq!(paired.engines[1].address, "wss://192.0.2.1:7879");
+        assert_eq!(super::find_in(paired, "peer-abc").unwrap().name, "Laptop");
+
+        let broken = super::with_peers(
+            saved(),
+            Err(vvorkflow_protocol::EngineError::failed("expected value")),
+        );
+        assert_eq!(broken.engines, saved().engines);
+        let problem = broken.paired_problem.clone().unwrap();
+        assert!(problem.contains("expected value"), "{problem}");
+        let json = serde_json::to_value(&broken).unwrap();
+        assert_eq!(json["pairedProblem"], problem.as_str());
+        let refused = super::find_in(broken.clone(), "peer-abc").unwrap_err();
+        assert_eq!(
+            (refused.code, refused.message),
+            (ErrorCode::FailedPrecondition, problem)
+        );
+        // A saved engine does not depend on the trust file.
+        assert_eq!(
+            super::find_in(broken.clone(), "remote-1").unwrap().name,
+            "Saved"
+        );
+        assert_eq!(
+            super::find_in(broken, "remote-2").unwrap_err().code,
+            ErrorCode::NotFound
+        );
+        let json = serde_json::to_value(saved()).unwrap();
+        assert!(json.get("pairedProblem").is_none(), "{json}");
     }
 
     #[test]

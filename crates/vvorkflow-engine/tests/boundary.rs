@@ -2,6 +2,9 @@
 //! no `.git` entry at any depth, no private data of the projects root in a
 //! list of git, and no answer about a path outside the projects root.
 
+// A test thread is a caller of the engine, as a thread of the engine process is.
+#![allow(clippy::disallowed_methods)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
@@ -275,6 +278,7 @@ fn a_remote_workspace_watch_starts_only_inside_the_projects_root() {
             approve: None,
             watch: Some(true),
             path: text(path),
+            picked_folder_version: None,
         };
         watch.read(engine, request, true, move || {
             let _ = tx.send(());
@@ -350,6 +354,7 @@ fn a_workspace_pipe_does_not_hold_the_changes_lock() {
             approve: None,
             watch: Some(true),
             path,
+            picked_folder_version: None,
         };
         let result = WorkspaceWatch::default().read(&reader, request, true, || {});
         let _ = tx.send(code(result));

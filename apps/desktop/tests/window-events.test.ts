@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { appSettings } from '../src/pages/workbench/api/app-settings.ts'
 import { deviceAccess } from '../src/shared/api/access.ts'
 import { onPageNavigated } from '../src/shared/api/browser.ts'
 import { onMenuCommand } from '../src/shared/api/menu.ts'
 import {
   fileDropPoint,
   onWindowEvent,
+  trackWindowFocus,
   watchFileDrop,
+  windowFocusEvent,
+  windowHasFocus,
 } from '../src/shared/api/window.ts'
 
 // The events that the app core sends to one window (`menu.rs`, `browser.rs`,
-// `access.rs`). A fake of the event system of Tauri 2 delivers them as
+// `access.rs`, `workbenches.rs`). A fake of the event system of Tauri 2 delivers them as
 // `emit_to` with a label does: to each listener whose target is `Any`, and
 // to each listener whose target has that label.
 interface Target {
@@ -29,6 +33,7 @@ let currentWindow = 'main'
 /** While set, a registration answers only when it resolves. */
 let held: Promise<void> | undefined
 let unlistened = 0
+const readFocus = vi.fn(async () => false)
 const readScale = vi.fn(async () => 1)
 
 function emitTo(label: string, event: string, payload: unknown) {
@@ -47,6 +52,7 @@ beforeEach(() => {
   unlistened = 0
   readScale.mockClear()
   vi.stubGlobal('window', {
+    dispatchEvent: vi.fn(),
     __TAURI_INTERNALS__: {
       metadata: {
         get currentWindow() {
@@ -62,6 +68,7 @@ beforeEach(() => {
         return id
       },
       invoke: (command: string, args: Record<string, unknown>) => {
+        if (command === 'plugin:window|is_focused') return readFocus()
         if (command === 'plugin:window|scale_factor') return readScale()
         if (command === 'plugin:event|unlisten') unlistened += 1
         if (command !== 'plugin:event|listen') return Promise.resolve()
@@ -106,6 +113,12 @@ describe('an event of the app core to one window', () => {
         onPageNavigated((id, url) => heard.push([id, url])),
     },
     {
+      name: 'settings-changed',
+      payload: null,
+      subscribe: (heard: unknown[]) =>
+        appSettings.subscribe!(() => heard.push('changed')),
+    },
+    {
       name: 'peers-changed',
       payload: null,
       subscribe: (heard: unknown[]) =>
@@ -121,6 +134,41 @@ describe('an event of the app core to one window', () => {
 
     expect(first).toEqual([])
     expect(second).toHaveLength(1)
+  })
+})
+
+describe('native window focus', () => {
+  it('keeps background windows inactive until their own focus event', async () => {
+    const stop = await inWindow('main', trackWindowFocus)
+    expect(windowHasFocus()).toBe(false)
+    emitTo('window-2', 'tauri://focus', null)
+    expect(windowHasFocus()).toBe(false)
+    emitTo('main', 'tauri://focus', null)
+    expect(windowHasFocus()).toBe(true)
+    expect(window.dispatchEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: windowFocusEvent }),
+    )
+    emitTo('main', 'tauri://blur', null)
+    expect(windowHasFocus()).toBe(false)
+    stop?.()
+    emitTo('main', 'tauri://focus', null)
+    expect(window.dispatchEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores an earlier focus reading that arrives after a blur', async () => {
+    let resolve!: (active: boolean) => void
+    readFocus.mockReturnValueOnce(
+      new Promise((answer) => {
+        resolve = answer
+      }),
+    )
+    const stop = await inWindow('main', trackWindowFocus)
+    emitTo('main', 'tauri://blur', null)
+    resolve(true)
+    await new Promise((done) => setTimeout(done, 0))
+    expect(windowHasFocus()).toBe(false)
+    expect(window.dispatchEvent).not.toHaveBeenCalled()
+    stop?.()
   })
 })
 

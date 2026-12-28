@@ -4,6 +4,7 @@ import { formatShortcut, type Platform } from '@/shared/lib'
 import {
   closeMenus,
   focusOrigin,
+  LastFocus,
   Menubar,
   MenubarContent,
   MenubarItem,
@@ -37,23 +38,29 @@ export function MenuBar({
   onFileOpen,
 }: MenuBarProps) {
   const root = useRef<HTMLDivElement>(null)
-  const before = useRef<Element | null>(null)
+  // The menu bar stays for the life of the window, so it keeps the element
+  // only weakly: a closed editor leaves memory.
+  const before = useRef(new LastFocus<Element>())
   const escape = useRef(false)
   const remember = () => {
     const active = focusOrigin()
     // The popup is in a portal outside the menu bar.
     if (
-      !root.current?.contains(active) &&
-      !active?.closest('[data-slot="menubar-content"]')
+      root.current?.contains(active) ||
+      active?.closest('[data-slot="menubar-content"]')
     )
-      before.current = active
+      return
+    if (active) before.current.remember(active)
+    else before.current.forget()
   }
-  const back = () =>
-    before.current instanceof HTMLElement &&
-    before.current !== document.body &&
-    before.current.isConnected
-      ? before.current
+  const back = () => {
+    const element = before.current.recall()
+    return element instanceof HTMLElement &&
+      element !== document.body &&
+      element.isConnected
+      ? element
       : true
+  }
   // The focus leaves the menu bar for the element that had it before.
   const leave = (target: EventTarget | null) => {
     const focus = back()
@@ -121,7 +128,9 @@ export function MenuBar({
         return (
           <MenubarItem
             key={item.action}
-            onClick={() => runEditAction(item.action, before.current)}
+            onClick={() =>
+              runEditAction(item.action, before.current.recall() ?? null)
+            }
           >
             {item.name}
           </MenubarItem>

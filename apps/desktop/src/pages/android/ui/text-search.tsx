@@ -1,6 +1,13 @@
 import { CaseSensitive, Regex, WholeWord, X } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { childPath, cn, displayPath, useVirtualRows } from '@/shared/lib'
+import {
+  childPath,
+  cn,
+  displayPath,
+  relativeName,
+  relativeParent,
+  useVirtualRows,
+} from '@/shared/lib'
 import {
   MatchPreview,
   searchStatus,
@@ -8,8 +15,8 @@ import {
   type SearchMatch,
 } from '@/shared/search'
 import { Button, Input } from '@/shared/ui'
-import { useTextSearch, type SearchFlags } from '../api/search'
-import type { Checkout } from '../api/workspace'
+import type { Checkout } from '../model/ports'
+import { useTextSearch, type SearchFlags } from '../model/search'
 import { Failure, IconAction, TopBar, WorktreeSelect } from './controls'
 import type { Place } from './file-editor'
 
@@ -97,18 +104,15 @@ export function TextSearch({
   })
   const toggle = (key: keyof SearchFlags) =>
     setFlags((current) => ({ ...current, [key]: !current[key] }))
-  const nameOf = (file: SearchFile) => {
-    const names = file.path.split('/')
-    return {
-      name: names.at(-1)!,
-      folder: displayPath(
-        childPath(
-          trees.length > 1 ? file.worktree : '',
-          names.slice(0, -1).join('/'),
-        ),
+  const nameOf = (file: SearchFile) => ({
+    name: relativeName(file.path),
+    folder: displayPath(
+      childPath(
+        trees.length > 1 ? file.worktree : '',
+        relativeParent(file.path),
       ),
-    }
-  }
+    ),
+  })
   return (
     <div className={cn('flex min-h-0 flex-1 flex-col', hidden && 'hidden')}>
       <TopBar title="Search" detail={title} back={back} />
@@ -122,6 +126,7 @@ export function TextSearch({
       >
         <Input
           ref={field}
+          // oxlint-disable-next-line jsx-a11y/no-autofocus -- The sheet moves the focus to its field when it opens.
           autoFocus
           type="search"
           enterKeyHint="search"

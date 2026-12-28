@@ -21,22 +21,25 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/architecture/files.md` - File paths, text, byte ranges, changes, directory entries and external apps.
 - `docs/architecture/peers.md` - Connections between devices, pairing, trust, permissions and remote access.
 - `docs/architecture/tools.md` - Search, source control, file navigation, editor navigation and Git review.
-- `docs/architecture/workbench.md` - Commands, input, menus, the palette, Agents, Pager, Settings and the browser.
+- `docs/architecture/workbench.md` - Commands, input, menus, the palette, Agents, Pager, Settings, the browser, and the query keys and stores of the web UI.
 - `docs/architecture/limits.md` - Memory limits and security rules for the app and the engine.
 - `docs/conventions/agent-instructions.md` - The rules for `CLAUDE.md`, `AGENTS.md`, `docs/conventions/`, and the format of each index.
 - `docs/conventions/writing.md` - How to write the documents: English, ASD-STE100, BCP 14 keywords, and Semantic Line Breaks.
 - `docs/conventions/git.md` - Git Flow, branch names, signed Conventional Commits, and release merges.
 - `docs/conventions/design.md` - The design rules: the tokens, WCAG 2.2 AA, the window shell, and the stories and screen captures.
 - `docs/conventions/engine.md` - The rules that keep each request of the engine in the opened folders, and their known limit.
-- `docs/conventions/engineering.md` - The engineering rules for designs and reviews cover dependency inversion, starting programs without a shell, and normalized path types at each boundary.
+- `docs/conventions/engineering.md` - The engineering rules for designs and reviews cover dependency inversion, starting programs without a shell, blocking work off the main thread, normalized path types at each boundary, files that take their place at once, a match of each kind of message once, engine errors from their constructors at each boundary to a client, and the recovery of a poisoned lock.
 - `docs/conventions/tooling.md` - How to reuse libraries across platforms and apply the project rules for oxlint, shadcn, Node.js, Rust, Turborepo and the `crates/` folder.
 - `docs/conventions/release.md` - The release decisions of the owner: the systems, the packages, the signatures, release-please, and the updates through GitHub Releases with their key.
 - `docs/conventions/performance.md` - Where the performance baseline of the app runs, its fixed scenarios, and the form of its result.
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
 - `apps/desktop/src/app/android.tsx` - The Android entry point, theme and query cache.
 - `apps/desktop/src/pages/android/` - PC pairing, workspace navigation, text editing and terminal controls on Android.
-- `apps/desktop/src/shared/licenses/` - The read-only view of the third-party notices, which About opens on the desktop and the screen of the PCs opens on Android.
+- `apps/desktop/src/pages/android/model/ports.ts` - The ports of the Android UI to the PC, the app core and the system, which `api/ports.ts` builds.
+- `apps/desktop/src/shared/licenses/` - The read-only view of the third-party notices, which About opens on the desktop and Settings opens on Android.
 - `apps/desktop/src-tauri/src/notices.rs` - The reader of the third-party notices in the web bundle of the app, with no network.
+- `apps/desktop/src-tauri/src/blocking.rs` - The one way of the app core to run work that can wait, such as files and the credential store, off the main thread and the workers of the async runtime.
+- `apps/desktop/src/shared/ui/xterm-internals.ts` - The only module that uses the private parts of xterm.js, with a check of each part.
 - `apps/desktop/src/shared/editor/` - The common CodeMirror theme, indentation, line endings, and the diff of the diff views.
 - `apps/desktop/src/shared/file-icon/` - The icon and the color of each file type, with the generated icons of the Material Icon Theme and their MIT license.
 - `apps/desktop/src-tauri/src/android.rs` - The native commands available to the Android WebView.
@@ -53,6 +56,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.
 - `apps/desktop/src/pages/workbench/` - The window shell: the activity bar, the side bar, the title bar with the menu bar of Windows and Linux, the menus, the editor area with the tabs of the current workspace, the status bar, the Welcome tab with the recent workspaces, the dialog that asks for a name, the connection manager of the engines, the Explorer tree with its menu, the Workspaces view of the recent workspaces of each engine, the Search view, the command palette, the Settings tab, the browser tabs, the terminal tabs, the file tabs with their saves, the code editor with its diff, the Markdown preview, and the media viewer.
+- `apps/desktop/src/pages/workbench/ui/ports.ts` - The grouped ports of the workbench page and their contexts, which `ui/workbench.tsx` builds once.
 - `apps/desktop/src/pages/workbench/api/` - The connection of the workbench page to the engine and the app core: the projects, the workspaces, the Explorer, the files, the terminals, the settings layers, and the commands of the app core, which `ui/workbench.tsx` gives to the page.
 - `apps/desktop/stories/` - The Storybook stories of the screens and the tokens, which the screen capture uses.
 - `apps/desktop/fixtures/` - The sample data of the stories, which the code in `src/` never imports.
@@ -64,11 +68,14 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/shared/api/ide.ts` - The IDE watch of a workbench window, which watches its workspace on each connection and gives the actions of agents to the page.
 - `apps/desktop/src/shared/api/recovery.ts` - The restore of the watches, the terminals, the session list, the mail and the workspace when a probe reaches the engine after the connection ends.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
+- `crates/vvorkflow-protocol/src/journal.rs` - The journal of the workspace states and the local backups, which writes only the changes of each save.
 - `crates/vvorkflow-server/mail/skills/vpager/SKILL.md` - The Pager instructions in Claude Code, Codex and Antigravity.
 - `crates/vvorkflow-server/src/agent_tools/bundle.rs` - The local installer of the Pager plugin that ships with the IDE.
 - `crates/vvorkflow-server/src/agent_tools/plugin.rs` - The read-only inventory of Pager plugin registrations and versions on this computer.
 - `crates/vvorkflow-server/` - The engine process, the app client and the primary engine that routes terminal requests to the earlier engines on the same computer.
 - `crates/vvorkflow-server/src/direct/access/primary.rs` - The local handover of the desktop listener and the recovery of the previous owner if the handover fails.
+- `crates/vvorkflow-server/src/atomic_file.rs` - The one way of the engine process and the app core to put a file in its place at once.
+- `crates/vvorkflow-engine/src/names.rs` - The one rule of the names `.git` and `.vvorkflow`, which the engine, the engine process and the app core use.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.
 - `third-party/` - The accepted licenses, the template and the scripts that write the third-party notices of each product, the manifest of the GStreamer plugin of the Linux packages, and the fixtures of the license gates.
 - `apps/desktop/scripts/notices.ts` - The Vite plugin that writes the notices of the web packages of a build and refuses a license outside the list.

@@ -1,7 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { Workbench } from '@/pages/workbench'
-import { currentWindowControls, isTauri, readSettings } from '@/shared/api'
+import {
+  baseStatus,
+  currentWindowControls,
+  isTauri,
+  readSettings,
+  settingsQuery,
+  trackWindowFocus,
+} from '@/shared/api'
 import {
   applyColorScheme,
   detectPlatform,
@@ -14,10 +21,16 @@ export function App() {
   const windowControls = useMemo(() => currentWindowControls(), [])
   const systemScheme = useSystemColorScheme()
   const settings = useQuery({
-    queryKey: ['settings'],
-    queryFn: readSettings,
+    ...settingsQuery(readSettings),
     enabled: isTauri(),
   })
+  const base = useSyncExternalStore(baseStatus.subscribe, baseStatus.get)
+  const baseProblem =
+    base === 'retired'
+      ? 'A newer engine took over. Relaunch vvorkflow to continue.'
+      : base === 'unavailable'
+        ? 'The local engine is unavailable.'
+        : undefined
   const theme = settings.data?.colorTheme ?? 'system'
   const colorScheme = resolveColorScheme(theme, systemScheme)
 
@@ -26,5 +39,13 @@ export function App() {
     [colorScheme],
   )
 
-  return <Workbench platform={platform} windowControls={windowControls} />
+  useEffect(trackWindowFocus, [])
+
+  return (
+    <Workbench
+      baseProblem={baseProblem}
+      platform={platform}
+      windowControls={windowControls}
+    />
+  )
 }

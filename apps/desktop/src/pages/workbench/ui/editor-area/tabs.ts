@@ -37,6 +37,7 @@ import type { GroupZone } from '../../model/explorer-drag'
 import { untitledName, type SavedFile } from '../../model/untitled'
 import { focusContent, focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
+import { relativeName } from '@/shared/lib'
 
 /** A group, or a new group on a side of it. */
 interface PanePlace {
@@ -564,7 +565,7 @@ function addReview(
   return api.addPanel({
     id: paneId(api, filePanelId('review:' + comparison, worktree, path)),
     component: 'review',
-    title: path.split('/').at(-1) + ' (' + label + ')',
+    title: relativeName(path) + ' (' + label + ')',
     params,
     position,
   })
@@ -575,7 +576,7 @@ function addReview(
  * Each other pane of it in another group has this id, a NUL and a short
  * random part (`paneId`).
  */
-export function filePanelId(
+function filePanelId(
   kind: string,
   worktree: string | undefined,
   path: string,
@@ -605,7 +606,7 @@ function paneId(api: DockviewApi, id: string): string {
  * The open pane of a file, its diff, its preview or its review: the one in
  * the active group, or else the first one. An open of a file shows it.
  */
-export function findFilePanel(
+function findFilePanel(
   api: DockviewApi,
   kind: string,
   worktree: string | undefined,
@@ -768,7 +769,7 @@ function addFile(
 }
 
 /** The id of the panel of an untitled tab, by its name. */
-export function untitledPanelId(name: string): string {
+function untitledPanelId(name: string): string {
   return `untitled\0${name}`
 }
 
@@ -1081,6 +1082,20 @@ function addTab(
     preview: kept.preview,
     pinned: kept.pinned,
   })
+}
+
+/** One Pager per window, even when the editor has several groups. */
+export function openPager(api: DockviewApi) {
+  const params: EditorTabParams = { kind: 'pager' }
+  showTab(
+    api.getPanel('pager') ??
+      api.addPanel({
+        id: 'pager',
+        component: 'pager',
+        title: 'Pager',
+        params,
+      }),
+  )
 }
 
 /** Opens the Settings tab, or shows the one that is open. */

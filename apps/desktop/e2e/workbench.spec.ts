@@ -5,8 +5,11 @@ declare global {
     /** Each action of the Workspaces view (`fixtures/workspaces.ts`). */
     workspaceActions?: [string, string | null, string][]
     reorderWorkspaces?: (keys: string[]) => void
-    refuseEngineStart?: string
+    endWorkspaceRefresh?: () => void
     noEngineFolders?: boolean
+    pickedFolders?: { version: string; approve: boolean }[]
+    resumeFolderRead?: () => void
+    refuseFolderOpen?: string
   }
 }
 
@@ -263,23 +266,18 @@ test('the Workspaces view switches with Enter and keeps a workspace with a termi
     ])
 })
 
-// A window on a remote engine: the local engine has its section first,
-// and does not run until Start, which keeps the window on its engine
-// (docs/architecture/workbench.md, "Workspaces view").
+// A remote window also sees the local section.
 const remoteSwitch =
   '/iframe.html?id=screens-workbench--workspace-switch-remote&viewMode=story&globals=a11y.manual:!true'
 
-test('a local engine that does not run starts only with Start, and the focus goes to its first row', async ({
+test('a remote window has the local rows without a start step', async ({
   page,
 }) => {
   await page.goto(remoteSwitch)
   await page.getByRole('tab', { name: 'Workspaces' }).click()
   const local = page.getByRole('region', { name: 'Local engine' })
-  const start = local.getByRole('button', { name: 'Start' })
-  await expect(local).toContainText('Not running')
-  // A stopped engine has no count and no actions in its header.
-  await expect(local.locator('h3')).toHaveText('Local engine')
-  await expect(local.locator('h3').getByRole('button')).toHaveCount(1)
+  await expect(local.getByRole('button', { name: 'Start' })).toHaveCount(0)
+  await expect(local.getByRole('option')).toHaveCount(4)
   const build = page.getByRole('region', { name: 'Build box' })
   for (const name of [
     'New workspace on Build box',
@@ -300,32 +298,10 @@ test('a local engine that does not run starts only with Start, and the focus goe
     page.getByRole('button', { name: 'Retry Lab server' }),
   ).toBeVisible()
 
-  // A Start that fails keeps the section and tells why in the status bar.
-  await page.evaluate(
-    () => (window.refuseEngineStart = 'The engine did not start.'),
-  )
-  await start.click()
-  await expect(page.locator('footer[aria-label="Status"]')).toContainText(
-    'The engine did not start.',
-  )
-  await expect(start).toBeVisible()
-  await page.evaluate(() => (window.refuseEngineStart = undefined))
-
-  await start.focus()
-  await page.keyboard.press('Enter')
-  const rows = page
-    .getByRole('listbox', { name: 'Local engine' })
-    .getByRole('option')
-  await expect(rows).toHaveCount(4)
-  await expect(rows.first()).toBeFocused()
   await expect(
     local.getByRole('button', { name: 'New workspace on Local engine' }),
   ).toBeVisible()
   await expect(local.locator('h3')).toContainText('4')
-  expect(await page.evaluate(() => window.workspaceActions)).toEqual([
-    ['start', null, ''],
-    ['start', null, ''],
-  ])
 })
 
 test('New workspace and Open folder act on the engine of their section, and Open folder of a remote window lists its engine', async ({
@@ -359,37 +335,45 @@ test('New workspace and Open folder act on the engine of their section, and Open
     ['folder', 'build', '/srv/ci/api'],
   ])
 
-  // Open folder of a remote engine lists the folders of its projects root.
   const openFolder = page.getByRole('button', {
     name: 'Open folder on Build box',
   })
   await openFolder.focus()
   await page.keyboard.press('Enter')
-  const picker = page.getByRole('combobox', {
-    name: 'Open folder on Build box',
-  })
-  await expect(picker).toBeFocused()
-  await expect(page.getByRole('option')).toHaveText([/^deploy/, /^runner/])
+  const picker = page.getByRole('dialog', { name: 'Open folder on Build box' })
+  const path = picker.getByRole('textbox', { name: 'Path' })
+  const ok = picker.getByRole('button', { name: 'OK', exact: true })
+  await expect(path).toBeFocused()
+  await expect(path).toHaveValue('/srv/ci/runner')
+  await expect(picker.getByRole('option')).toHaveText(['deploy', 'logs'])
+  await path.dispatchEvent('keydown', { key: 'Escape', isComposing: true })
+  await expect(picker).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(openFolder).toBeFocused()
-  // Open folder of the window, on Build box, lists the same folders, and
-  // the window has no Open workspace, whose file is of this computer.
   await page.keyboard.press('Meta+O')
-  await expect(picker).toBeFocused()
-  await page.getByRole('option', { name: /^deploy/ }).click()
+  await expect(path).toBeFocused()
+  await picker.getByRole('button', { name: 'Up', exact: true }).click()
+  await expect(path).toHaveValue('/srv/ci')
+  await picker.getByRole('option', { name: 'deploy' }).click()
+  await expect(path).toHaveValue('/srv/ci/deploy')
+  await expect(picker.getByRole('option')).toHaveCount(3)
+  expect((await actions()).length).toBe(3)
+  await ok.click()
+  await expect(picker).toBeHidden()
   await expect
     .poll(async () => (await actions()).slice(-2))
     .toEqual([
       ['focus', 'build', '/srv/ci/deploy'],
       ['folder', 'build', '/srv/ci/deploy'],
     ])
-  // A folder that another window shows gives it the focus, and this window
-  // stays, with no backup.
+  expect(await page.evaluate(() => window.pickedFolders)).toEqual([
+    { version: 'version-/srv/ci/deploy', approve: false },
+  ])
+  // A folder that another window shows gives it the focus with no open.
   await page.keyboard.press('Meta+O')
-  await page.getByRole('option', { name: /^runner/ }).click()
-  await expect
-    .poll(async () => (await actions()).at(-1))
-    .toEqual(['focus', 'build', '/srv/ci/runner'])
+  await expect(path).toHaveValue('/srv/ci/runner')
+  await ok.click()
+  await expect(picker).toBeHidden()
   expect(
     (await actions()).filter(([, , key]) => key === '/srv/ci/runner'),
   ).toEqual([['focus', 'build', '/srv/ci/runner']])
@@ -403,12 +387,140 @@ test('New workspace and Open folder act on the engine of their section, and Open
   // A projects root with no folders offers a new workspace.
   await page.evaluate(() => (window.noEngineFolders = true))
   await openFolder.click()
-  await page
-    .getByRole('option', { name: 'New workspace on Build box…' })
+  await expect(path).toHaveValue('/srv/ci')
+  await expect(picker).toContainText('No subfolders.')
+  await expect(ok).toBeEnabled()
+  await picker
+    .getByRole('button', { name: 'New workspace on Build box' })
     .click()
   await expect(
     page.getByRole('dialog', { name: 'New workspace on Build box' }),
   ).toBeVisible()
+})
+
+test('the remote picker navigates by keyboard and confirms an external share once', async ({
+  page,
+}) => {
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  await page.keyboard.press('Meta+O')
+  const picker = page.getByRole('dialog', { name: 'Open folder on Build box' })
+  const path = picker.getByRole('textbox')
+  await expect(path).toHaveValue('/srv/ci/runner')
+  await path.press('ArrowDown')
+  await picker
+    .getByRole('listbox')
+    .dispatchEvent('keydown', { key: 'l', altKey: true })
+  await expect(path).toHaveValue('/srv/ci/runner/logs')
+  await page.keyboard.press('Home')
+  await expect(path).toHaveValue('/srv/ci/runner/deploy')
+  await page.keyboard.press('End')
+  await expect(path).toHaveValue('/srv/ci/runner/logs')
+  await page.keyboard.press('Enter')
+  await expect(picker).toContainText('No subfolders.')
+  await picker.getByRole('button', { name: 'Projects root' }).click()
+  await picker.getByRole('option', { name: 'deploy' }).dblclick()
+  await expect(picker).toContainText('No subfolders.')
+  await expect(path).toHaveValue('/srv/ci/deploy')
+  const ok = picker.getByRole('button', { name: 'OK', exact: true })
+  const go = async (text: string) => {
+    await path.fill(text)
+    await path.press('Enter')
+  }
+  await go('/hidden')
+  await expect(ok).toBeDisabled()
+  await expect(picker).toContainText('The owner hid')
+  await go('/many')
+  await expect(picker).toContainText('More folders')
+  await go('/denied')
+  await expect(picker).toContainText('Folder access denied.')
+  await expect(ok).toBeDisabled()
+  await go('/offline')
+  await expect(picker).toContainText('Connection lost.')
+  await expect(ok).toBeDisabled()
+  await go('/wait')
+  await page.waitForFunction(() => !!window.resumeFolderRead)
+  const target = '/home/' + 'nested/'.repeat(50) + 'repo'
+  await go(target)
+  await expect(picker).toContainText(
+    'Each paired device with Read files can see this folder and its files.',
+  )
+  await page.evaluate(() => window.resumeFolderRead?.())
+  await expect(path).toHaveValue(target)
+  await ok.click()
+  await expect(picker).toBeHidden()
+  expect(await page.evaluate(() => window.pickedFolders)).toEqual([
+    { version: 'version-' + target, approve: true },
+  ])
+})
+
+test('the remote picker shows the link target and warning before opening and cancels pending reads', async ({
+  page,
+}) => {
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  await page.keyboard.press('Meta+O')
+  const picker = page.getByRole('dialog', { name: 'Open folder on Build box' })
+  const path = picker.getByRole('textbox')
+  await picker.getByRole('button', { name: 'Projects root' }).click()
+  await picker.getByRole('option', { name: 'linked' }).click()
+  await expect(path).toHaveValue('/srv/ci/linked')
+  await picker.getByRole('button', { name: 'OK', exact: true }).click()
+  await expect(path).toHaveValue('/home/build')
+  await expect(picker).toContainText('Each paired device with Read files')
+  await path.fill('/wait')
+  await path.press('Enter')
+  await page.waitForFunction(() => !!window.resumeFolderRead)
+  await page.keyboard.press('Escape')
+  await expect(picker).toBeHidden()
+  await page.evaluate(() => window.resumeFolderRead?.())
+  expect(await page.evaluate(() => window.workspaceActions ?? [])).toEqual([])
+})
+
+test('the remote picker displays a drive path and uses the engine key for focus and open', async ({
+  page,
+}) => {
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  await page.keyboard.press('Meta+O')
+  const picker = page.getByRole('dialog', { name: 'Open folder on Build box' })
+  const path = picker.getByRole('textbox')
+  await expect(path).toHaveValue('/srv/ci/runner')
+  await path.fill('C:\\repo')
+  await path.press('Enter')
+  await expect(picker).toContainText('No subfolders.')
+  await expect(path).toHaveValue('C:\\repo')
+  await picker.getByRole('button', { name: 'OK', exact: true }).click()
+  await expect(picker).toBeHidden()
+  expect(await page.evaluate(() => window.workspaceActions)).toEqual([
+    ['focus', 'build', '\\\\?\\C:\\repo'],
+    ['folder', 'build', '\\\\?\\C:\\repo'],
+  ])
+})
+
+test('a picker for another engine starts at its root and lets the user cancel after a refused open', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  await page.getByRole('button', { name: 'Open folder on Build box' }).click()
+  const picker = page.getByRole('dialog', { name: 'Open folder on Build box' })
+  await expect(picker.getByRole('textbox')).toHaveValue('/srv/ci')
+  await page.evaluate(() => {
+    window.refuseFolderOpen = 'This folder changed.'
+  })
+  await picker.getByRole('option', { name: 'deploy' }).click()
+  const ok = picker.getByRole('button', { name: 'OK', exact: true })
+  await ok.click()
+  await expect(picker).toContainText('This folder changed.')
+  await expect(ok).toBeDisabled()
+  await picker.getByRole('button', { name: 'Cancel' }).click()
+  await expect(picker).toBeHidden()
+  expect(await page.evaluate(() => window.workspaceActions)).toEqual([
+    ['focus', 'build', '/srv/ci/deploy'],
+  ])
 })
 
 test('Open folder of the local engine picks a folder of this computer', async ({
@@ -431,7 +543,8 @@ test('Open folder of the local engine picks a folder of this computer', async ({
 
 // A new read of the list can move the rows, as when another window opens a
 // workspace: the focused workspace stays the active row, and Enter acts on
-// it. A workspace that leaves the list gives the tab stop to the first row.
+// it. A workspace that leaves the list gives the tab stop and the focus to
+// the first row.
 test('a new order of the Workspaces view keeps the focused workspace active', async ({
   page,
 }) => {
@@ -472,6 +585,272 @@ test('a new order of the Workspaces view keeps the focused workspace active', as
   await expect(rows).toHaveCount(2)
   await expect(rows.first()).toHaveAttribute('tabindex', '0')
   await expect(rows.first()).toHaveAttribute('aria-selected', 'true')
+  await expect(rows.first()).toBeFocused()
+})
+
+// A row menu that stays open while a new answer comes acts on the row of
+// now, and refuses a workspace that left the list
+// (docs/architecture/workbench.md, "Workspaces view", rule 4).
+test('a row menu that stays open across a new answer refuses a workspace that left the list', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  const local = page.getByRole('listbox', { name: 'Local engine' })
+  const row = (name: string) =>
+    local.getByRole('option', { name: new RegExp(`^${name}`) })
+  await row('notes').click({ button: 'right' })
+  const switchTo = page.getByRole('menuitem', { name: 'Switch to workspace' })
+  await expect(switchTo).toBeVisible()
+  await page.evaluate(
+    (keys) => window.reorderWorkspaces!(keys),
+    [
+      '~/code/vvorkflow.vvorkflow-workspace',
+      '~/code/atlas-api',
+      '~/code/atlas-web',
+    ],
+  )
+  await expect(row('notes')).toHaveCount(0)
+  await switchTo.click()
+  await expect(page.locator('footer[aria-label="Status"]')).toContainText(
+    'notes is no longer a recent workspace.',
+  )
+  expect(await page.evaluate(() => window.workspaceActions ?? [])).toEqual([])
+})
+
+// The view that opens again shows the last answer of each engine at once,
+// with its count until the new answer. Nothing
+// moves (docs/architecture/workbench.md, "Workspaces view", rule 1).
+test('a Workspaces view that opens again shows the last answers until the new ones, and nothing moves', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspaces-refreshing&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  const section = (name: string) => page.getByRole('region', { name })
+  const header = (name: string) =>
+    section(name).getByRole('button', { name: new RegExp(`^${name}`) })
+  const local = page.getByRole('listbox', { name: 'Local engine' })
+  await expect(local.getByRole('option', { name: /^atlas-api/ })).toBeVisible()
+  await expect(header('Local engine')).toHaveAccessibleName(/4$/)
+  await expect(local).not.toHaveAttribute('aria-busy')
+  // The last answer of an engine that did not answer keeps its error.
+  await expect(header('Lab server')).not.toHaveAccessibleName(/Refreshing/)
+  const boxes = () =>
+    page.locator('[data-slot="side-bar-section"] h3').evaluateAll((headers) =>
+      headers.map((h3) => {
+        const { top, height } = h3.getBoundingClientRect()
+        return [top, height]
+      }),
+    )
+  const before = await boxes()
+
+  await page.evaluate(() => window.endWorkspaceRefresh!())
+  await expect(header('Local engine')).not.toHaveAccessibleName(/Refreshing/)
+  await expect(header('Local engine')).toHaveAccessibleName(/\d$/)
+  await expect(local).not.toHaveAttribute('aria-busy', 'true')
+  await expect(header('Lab server')).not.toHaveAccessibleName(/Refreshing/)
+  expect(await boxes()).toEqual(before)
+})
+
+// The workspace item and the engine item of the status bar show the
+// Workspaces view with the focus on the row of the window or on the section
+// of its engine (docs/architecture/workbench.md, "Workspaces view", rule 11).
+const statusBar = (page: Page) => page.locator('footer[aria-label="Status"]')
+const workspaceItem = (page: Page) =>
+  statusBar(page).getByRole('button', {
+    name: /: Reveal workspace in Workspaces$/,
+  })
+const sectionHeader = (page: Page, name: string) =>
+  page.getByRole('region', { name }).locator('h3 button').first()
+
+test('the status items reveal the row of the window and the section of its engine', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true',
+  )
+  const view = page.getByRole('tabpanel', { name: 'Workspaces' })
+  const row = page
+    .getByRole('listbox', { name: 'Local engine' })
+    .getByRole('option', { name: /^vvorkflow/ })
+  // The item opens a hidden side bar, and a second press keeps it open.
+  await page.getByRole('tab', { name: 'Explorer' }).click()
+  await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeHidden()
+  // WebKit gives no focus to a button on a click, so the keys press it.
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(view).toBeVisible()
+  await expect(row).toBeFocused()
+  await expect(row).toHaveAttribute('aria-current', 'true')
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Space')
+  await expect(view).toBeVisible()
+  await expect(row).toBeFocused()
+
+  // The engine item gives the focus to the header of the section.
+  const engine = statusBar(page).getByRole('button', { name: /^Local engine/ })
+  await engine.focus()
+  await page.keyboard.press('Enter')
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+
+  // A folded section opens for the row.
+  await sectionHeader(page, 'Local engine').click()
+  await expect(row).toHaveCount(0)
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(row).toBeFocused()
+  // A reveal switches to no workspace.
+  expect(await page.evaluate(() => window.workspaceActions ?? [])).toEqual([])
+})
+
+test('the status items of a window on a remote engine reveal its section', async ({
+  page,
+}) => {
+  await page.goto(remoteSwitch)
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(
+    page
+      .getByRole('listbox', { name: 'Build box' })
+      .getByRole('option', { name: /^runner/ }),
+  ).toBeFocused()
+  await statusBar(page)
+    .getByRole('button', { name: /^Build box/ })
+    .focus()
+  await page.keyboard.press('Enter')
+  await expect(sectionHeader(page, 'Build box')).toBeFocused()
+})
+
+// The drawer of a narrow window that shows again takes no focus request of
+// an earlier drawer, so it never moves the focus of a reveal.
+test('a reveal in the drawer of a narrow window keeps its focus after an earlier Show Workspaces', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  await page.keyboard.press('F1')
+  await page.getByRole('combobox', { name: 'Command' }).fill('Show Workspaces')
+  await expect(page.getByRole('option')).toHaveText([/^Show Workspaces/])
+  await page.keyboard.press('Enter')
+  const runner = page
+    .getByRole('listbox', { name: 'Build box' })
+    .getByRole('option', { name: /^runner/ })
+  await expect(runner).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(runner).toBeHidden()
+
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(runner).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(runner).toBeHidden()
+  await statusBar(page)
+    .getByRole('button', { name: /^Build box/ })
+    .focus()
+  await page.keyboard.press('Space')
+  await expect(sectionHeader(page, 'Build box')).toBeFocused()
+})
+
+// While the section waits for its answer, the header has the focus, and the
+// row takes it when the answer brings it, only while the focus stays there.
+test('a reveal waits on the header for the row of the window, and never takes a focus that moved', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspaces-refreshing&viewMode=story&globals=a11y.manual:!true',
+  )
+  const local = page.getByRole('listbox', { name: 'Local engine' })
+  const row = (name: string) =>
+    local.getByRole('option', { name: new RegExp(`^${name}`) })
+  const key = (name: string) => `~/code/${name}`
+  const answer = (names: string[]) =>
+    page.evaluate((keys) => window.reorderWorkspaces!(keys), names.map(key))
+  // The story installs its answers when it shows.
+  await expect(workspaceItem(page)).toBeVisible()
+  await answer(['atlas-api', 'notes'])
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+  await answer(['vvorkflow.vvorkflow-workspace', 'atlas-api', 'notes'])
+  await expect(row('vvorkflow')).toBeFocused()
+
+  await answer(['atlas-api', 'notes'])
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+  await row('notes').focus()
+  await answer(['vvorkflow.vvorkflow-workspace', 'atlas-api', 'notes'])
+  await expect(row('vvorkflow')).toBeVisible()
+  await expect(row('notes')).toBeFocused()
+
+  // A blur of the header ends the wait, also when the focus comes back.
+  await answer(['atlas-api', 'notes'])
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(sectionHeader(page, 'Local engine')).not.toBeFocused()
+  await sectionHeader(page, 'Local engine').focus()
+  await answer(['vvorkflow.vvorkflow-workspace', 'atlas-api', 'notes'])
+  await expect(row('vvorkflow')).toBeVisible()
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+
+  // An answer with no row of the window leaves the focus on the header.
+  await answer(['atlas-api', 'notes'])
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await page.evaluate(() => window.endWorkspaceRefresh!())
+  await expect(local).not.toHaveAttribute('aria-busy', 'true')
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+})
+
+// An engine older than the app has the update of Settings > Engine in the
+// header of its section too (docs/architecture/peers.md, "Connection
+// manager", rule 7).
+test('the section of an older engine has Server update available', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          document.documentElement.dataset.copied = text
+        },
+      },
+    })
+  })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch-remote-update&viewMode=story&globals=a11y.manual:!true',
+  )
+  await statusBar(page)
+    .getByRole('button', { name: /^Build box.*Server update available/ })
+    .focus()
+  await page.keyboard.press('Enter')
+  const section = page.getByRole('region', { name: 'Build box' })
+  await expect(sectionHeader(page, 'Build box')).toBeFocused()
+  const trigger = page.getByRole('button', {
+    name: 'Server update available',
+    exact: true,
+  })
+  await expect(trigger).toHaveCount(1)
+  await expect(
+    section.getByRole('button', {
+      name: 'Server update available',
+      exact: true,
+    }),
+  ).toBeVisible()
+  await trigger.click()
+  const popup = page.getByRole('dialog', { name: 'Server update available' })
+  const command = 'vvorkflow-server update apply'
+  await popup.getByRole('button', { name: 'Copy ' + command }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-copied', command)
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
 })
 
 // A folder of 2,000 entries renders only the rows near the scroll area, so

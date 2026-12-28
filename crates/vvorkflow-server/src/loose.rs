@@ -17,6 +17,7 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use vvorkflow_protocol::locks;
 
 use vvorkflow_engine::locate::{Location, LooseFile};
 use vvorkflow_engine::{Admission, Engine};
@@ -78,10 +79,7 @@ pub(crate) struct Issue<'a> {
 
 impl LooseFiles {
     fn state(&self, now: Instant) -> std::sync::MutexGuard<'_, State> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = locks::lock(&self.state);
         state
             .kept
             .retain(|kept| kept.opened || now.duration_since(kept.at) < LOOSE_TIME);
@@ -252,19 +250,13 @@ impl LooseFiles {
 
     /// Ends a token, opened or not. An unknown token changes nothing.
     pub(crate) fn end(&self, token: &str) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = locks::lock(&self.state);
         state.kept.retain(|kept| kept.token != token);
     }
 
     /// Ends each token, and each later one, at the end of the connection.
     pub(crate) fn close(&self) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = locks::lock(&self.state);
         state.closed = true;
         state.kept.clear();
     }
@@ -447,6 +439,7 @@ mod tests {
                 approve: Some(true),
                 watch: None,
                 path: outside.to_str().unwrap().to_owned(),
+                picked_folder_version: None,
             })
             .unwrap();
         let files = LooseFiles::default();
@@ -519,6 +512,7 @@ mod tests {
                 approve: Some(true),
                 watch: None,
                 path: outside.to_str().unwrap().to_owned(),
+                picked_folder_version: None,
             })
             .unwrap();
         let gate = std::sync::Arc::new(Gate {

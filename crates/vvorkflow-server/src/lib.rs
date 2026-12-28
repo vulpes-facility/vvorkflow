@@ -3,8 +3,15 @@
 //! WebSocket frames; a text frame holds one JSON message of the envelope of
 //! `vvorkflow-protocol`. `docs/architecture.md` gives the rules.
 
+// The one way to put a file in its place at once, which the app core uses
+// too.
+pub mod atomic_file;
 mod client;
 mod direct;
+/// Programs that a test writes and runs at once, which no fork keeps busy.
+#[cfg(test)]
+#[path = "../../vvorkflow-engine/tests/support/programs.rs"]
+mod programs;
 #[cfg(any(unix, feature = "host"))]
 mod secret;
 
@@ -17,6 +24,8 @@ pub use direct::{
 pub mod agent_tools;
 #[cfg(feature = "host")]
 mod connection;
+#[cfg(feature = "host")]
+mod display;
 #[cfg(feature = "host")]
 mod endpoint;
 #[cfg(feature = "host")]

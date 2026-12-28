@@ -9,9 +9,14 @@ use crate::{Endpoint, Token};
 pub(super) use presence::Presence;
 use presence::Routes;
 use tokio::sync::{mpsc, oneshot};
+use vvorkflow_protocol::locks;
 
 pub(crate) const PATH: &str = "/mailbox/peers/v1";
 const DEADLINE: Duration = Duration::from_secs(10);
+/// The time with no frame of the other engine after which a link ends, as
+/// a network client does ([`crate::Limits::silent`]). After half of it, the
+/// link sends a ping, which a live engine answers.
+const SILENT: Duration = crate::host::SILENT;
 const MAX_REPLACED: usize = 16;
 type Reply = Result<Value, &'static str>;
 
@@ -62,11 +67,10 @@ pub async fn configure_connections(
                 MailKey::Loopback(token.mail_key()),
             ),
             Credential::Direct(cert) => {
-                crate::validate_certificate(&cert)?;
+                crate::validate_certificate(&cert).map_err(|error| error.message)?;
                 (
-                    crate::direct_address(
-                        address.strip_prefix("wss://").ok_or("Expected wss://")?,
-                    )?,
+                    crate::direct_address(address.strip_prefix("wss://").ok_or("Expected wss://")?)
+                        .map_err(|error| error.message)?,
                     MailKey::Direct(cert),
                 )
             }
@@ -102,6 +106,10 @@ enum Packet {
         // The engine reads Acknowledged. Earlier engines leave it out.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         acks: bool,
+        // The engine takes WebSocket pings on this link, and sends them.
+        // Earlier engines leave it out, and end a link that gets a ping.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pings: bool,
     },
     RosterPart(HashMap<Uuid, Run>),
     Roster(HashMap<Uuid, Run>),
@@ -273,7 +281,7 @@ impl Default for Peers {
 
 impl Peers {
     fn routes(&self) -> std::sync::MutexGuard<'_, Routes> {
-        self.routes.lock().unwrap_or_else(|p| p.into_inner())
+        locks::lock(&self.routes)
     }
 
     pub(super) fn changed(&self) {
@@ -295,10 +303,7 @@ impl Peers {
             .filter(|r| r.ready)
             .filter_map(|r| r.address.clone())
             .collect::<std::collections::HashSet<_>>();
-        let mut attempts: Vec<_> = self
-            .workers
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+        let mut attempts: Vec<_> = locks::lock(&self.workers)
             .iter()
             .filter(|(address, _)| !live.contains(*address))
             .map(|(_, w)| w.ready.clone())
@@ -418,7 +423,7 @@ impl Mail {
             self.peers.discover().await;
         }
         let active = !self.members().is_empty();
-        let workers = self.peers.workers.lock().unwrap_or_else(|p| p.into_inner());
+        let workers = locks::lock(&self.peers.workers);
         let mut connected = workers
             .iter()
             .filter(|(_, worker)| *worker.ready.borrow())
@@ -439,7 +444,7 @@ impl Mail {
     }
 
     pub(crate) fn set_peers(self: &Arc<Self>, enabled: bool, peers: Vec<crate::access::Peer>) {
-        let mut sources = self.peers.sources.lock().unwrap();
+        let mut sources = locks::lock(&self.peers.sources);
         sources.disabled = !enabled;
         if !enabled {
             sources.manual.clear();
@@ -449,7 +454,7 @@ impl Mail {
     }
 
     pub(crate) fn configure(self: &Arc<Self>, targets: Vec<Destination>) {
-        let mut sources = self.peers.sources.lock().unwrap();
+        let mut sources = locks::lock(&self.peers.sources);
         if !sources.disabled {
             sources.manual = targets;
         }
@@ -457,7 +462,7 @@ impl Mail {
     }
 
     fn reconcile(self: &Arc<Self>, targets: Vec<Destination>) {
-        let mut workers = self.peers.workers.lock().unwrap_or_else(|p| p.into_inner());
+        let mut workers = locks::lock(&self.peers.workers);
         workers.retain(|address, w| {
             targets
                 .iter()
@@ -588,16 +593,26 @@ impl Mail {
     }
 }
 
-pub(crate) async fn accept<S: AsyncRead + AsyncWrite + Unpin>(
+/// Serves a link that another engine opened. The link proves that it has
+/// the mail key by `deadline`, the end of the handshake time of its
+/// connection, and only then takes its place from `admit`, which gives none
+/// when the mail connections are full.
+pub(crate) async fn accept<S: AsyncRead + AsyncWrite + Unpin, P>(
     ws: WebSocketStream<S>,
     mail: &Mail,
     key: [u8; 32],
     address: Option<DirectAddress>,
     deadline: Instant,
+    admit: impl FnOnce() -> Option<P>,
 ) {
-    if let Ok(Ok((link, channel))) =
-        timeout_at(deadline, Link::open(mail, ws, &key, None, address)).await
-    {
+    let Ok(Ok((channel, hello))) = timeout_at(deadline, Link::prove(mail, ws, &key, false)).await
+    else {
+        return;
+    };
+    let Some(_place) = admit() else {
+        return;
+    };
+    if let Ok((link, channel)) = Link::register(mail, channel, hello, None, address) {
         let _ = link.exchange(channel, None).await;
     }
 }
@@ -637,6 +652,15 @@ impl Drop for Link<'_> {
     }
 }
 
+/// The `hello` of the other engine of a link.
+struct Greeting {
+    engine: Uuid,
+    platform: String,
+    machine: Option<String>,
+    acks: bool,
+    pings: bool,
+}
+
 impl<'a> Link<'a> {
     async fn open<S: AsyncRead + AsyncWrite + Unpin>(
         mail: &'a Mail,
@@ -645,13 +669,26 @@ impl<'a> Link<'a> {
         owner: Option<Uuid>,
         address: Option<DirectAddress>,
     ) -> Result<(Self, wire::Channel<S>), ()> {
-        let mut channel = wire::Channel::open(ws, key, owner.is_some()).await?;
+        let (channel, hello) = Self::prove(mail, ws, key, owner.is_some()).await?;
+        Self::register(mail, channel, hello, owner, address)
+    }
+
+    /// The handshake of a link: both engines prove that they have the mail
+    /// key, and say `hello`.
+    async fn prove<S: AsyncRead + AsyncWrite + Unpin>(
+        mail: &Mail,
+        ws: WebSocketStream<S>,
+        key: &[u8; 32],
+        outbound: bool,
+    ) -> Result<(wire::Channel<S>, Greeting), ()> {
+        let mut channel = wire::Channel::open(ws, key, outbound).await?;
         channel
             .send(&Packet::Hello {
                 engine: mail.peers.instance,
                 machine: mail.peers.machine.clone(),
                 platform: std::env::consts::OS.into(),
                 acks: true,
+                pings: true,
             })
             .await?;
         let Packet::Hello {
@@ -659,6 +696,7 @@ impl<'a> Link<'a> {
             platform,
             machine,
             acks,
+            pings,
         } = channel.read().await?
         else {
             return Err(());
@@ -666,9 +704,35 @@ impl<'a> Link<'a> {
         if engine == mail.peers.instance || platform.len() > 32 {
             return Err(());
         }
+        let hello = Greeting {
+            engine,
+            platform,
+            machine,
+            acks,
+            pings,
+        };
+        Ok((channel, hello))
+    }
+
+    /// Adds the route of a link whose engine proved the mail key.
+    fn register<S>(
+        mail: &'a Mail,
+        mut channel: wire::Channel<S>,
+        hello: Greeting,
+        owner: Option<Uuid>,
+        address: Option<DirectAddress>,
+    ) -> Result<(Self, wire::Channel<S>), ()> {
+        let Greeting {
+            engine,
+            platform,
+            machine,
+            acks,
+            pings,
+        } = hello;
+        channel.pings = pings;
         let id = Uuid::new_v4();
         let (tx, outgoing) = mpsc::channel(MAX_PENDING);
-        let workers = mail.peers.workers.lock().unwrap_or_else(|p| p.into_inner());
+        let workers = locks::lock(&mail.peers.workers);
         let destination = match owner {
             Some(id) => Some(
                 workers
@@ -756,6 +820,7 @@ impl<'a> Link<'a> {
         let changed = recovery::host_change();
         tokio::pin!(changed);
         loop {
+            let alive = channel.keep_alive().await?;
             let expiry = pending
                 .values()
                 .map(|out| out.expires)
@@ -765,6 +830,7 @@ impl<'a> Link<'a> {
                 _ = freeze.changed()=>return Err(()),
                 _ = &mut changed => return Err(()),
                 _ = tokio::time::sleep_until(expiry.unwrap_or_else(Instant::now)), if expiry.is_some() => return Err(()),
+                () = tokio::time::sleep_until(alive.unwrap_or_else(Instant::now)), if alive.is_some() => {}
                 _ = roster.changed() => channel.send_roster(self.mail.roster()).await?,
                 queued = self.outgoing.recv(), if pending.len() < MAX_PENDING => {
                     let out = match queued.ok_or(())? {

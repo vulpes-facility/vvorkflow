@@ -7,6 +7,7 @@ declare global {
   interface Window {
     keptSettings?: {
       colorTheme: string
+      pagerAgentGrouping?: string
       hotkeys?: Record<string, string>
       stopEngineWhenIdle?: boolean
       terminalScreenReader: boolean

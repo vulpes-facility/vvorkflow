@@ -1571,6 +1571,197 @@ async fn a_remote_client_needs_the_token() {
     server.await.unwrap().unwrap();
 }
 
+/// A network client whose peer is gone, as a laptop that sleeps, answers no
+/// ping: the engine ends its connection after the silent time, and its place
+/// is free again. A client that reads answers each ping and stays.
+#[tokio::test]
+async fn a_network_client_that_answers_no_ping_loses_its_connection() {
+    let place = place();
+    let limits = Limits {
+        silent: Duration::from_millis(600),
+        clients: 1,
+        ..limits()
+    };
+    let (_server, port) = start_remote(&place, limits).await;
+    let header = format!("Bearer {TOKEN}");
+    let hello = json!({"protocol": PROTOCOL_VERSION});
+
+    // A live client reads, so its WebSocket answers each ping.
+    let mut live = connect_remote(port, Some(&header)).await.unwrap();
+    request(&mut live, 1, "hello", hello.clone()).await;
+    let mut pings = 0;
+    let until = tokio::time::Instant::now() + Duration::from_millis(1_500);
+    while let Ok(Some(Ok(message))) = tokio::time::timeout_at(until, live.next()).await {
+        pings += usize::from(matches!(message, Message::Ping(_)));
+    }
+    assert!(pings > 0, "the engine sends a ping to a silent client");
+    let answer = request(&mut live, 2, "project.list", json!({})).await;
+    assert!(answer.get("result").is_some(), "{answer}");
+    drop(live);
+
+    // A gone client reads nothing: the engine ends its connection.
+    let mut gone = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(mut socket) = connect_remote(port, Some(&header)).await
+                && request(&mut socket, 1, "hello", hello.clone()).await["result"].is_object()
+            {
+                return socket;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match gone.next().await {
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return true,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(ended);
+    // The place of the gone client is free for a new one.
+    let mut next = connect_remote(port, Some(&header)).await.unwrap();
+    let welcome = request(&mut next, 1, "hello", hello).await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+}
+
+/// Network peers that prove nothing have their own few places for the
+/// handshake: they never keep out a local client, and each of them has one
+/// deadline from its accept.
+#[tokio::test]
+async fn network_peers_that_prove_nothing_never_keep_out_a_local_client() {
+    use tokio::io::AsyncReadExt;
+    let place = place();
+    let limits = Limits {
+        hello: Duration::from_millis(500),
+        clients: 1,
+        peers: 1,
+        ..limits()
+    };
+    let (_server, port) = start_remote(&place, limits).await;
+    // A peer that sends nothing takes the one network place.
+    let mut silent = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The next network peer is closed at once.
+    let mut next = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let mut byte = [0];
+    let read = tokio::time::timeout(Duration::from_millis(300), next.read(&mut byte)).await;
+    assert!(matches!(read, Ok(Ok(0) | Err(_))), "{read:?}");
+    // A local client still connects and says hello.
+    let mut local = connect(&place.endpoint).await;
+    let welcome = hello(&mut local, PROTOCOL_VERSION).await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+    // The silent peer is closed at its deadline from the accept.
+    let read = tokio::time::timeout(Duration::from_secs(2), silent.read(&mut byte)).await;
+    assert!(matches!(read, Ok(Ok(0) | Err(_))), "{read:?}");
+}
+
+/// A mail link of another engine that does not prove the mail key takes no
+/// mail place: the mail of the agents still connects, and the link is
+/// closed at the deadline of its handshake.
+#[tokio::test]
+async fn a_mail_link_that_proves_nothing_takes_no_mail_place() {
+    let place = place();
+    let limits = Limits {
+        hello: Duration::from_millis(500),
+        mail: 1,
+        ..limits()
+    };
+    let (_server, port) = start_remote(&place, limits).await;
+    let stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let (mut link, _) =
+        tokio_tungstenite::client_async(format!("ws://127.0.0.1:{port}/mailbox/peers/v1"), stream)
+            .await
+            .expect("the handshake of a mail link needs no token");
+    // The one mail place stays for an agent.
+    let _mail = mail_connection(&place.endpoint).await;
+    let closed = tokio::time::timeout(Duration::from_secs(5), link.next()).await;
+    assert!(
+        matches!(
+            closed,
+            Ok(None | Some(Err(_)) | Some(Ok(Message::Close(_))))
+        ),
+        "{closed:?}"
+    );
+}
+
+/// A client with the token can already run each command on the engine
+/// computer, so the folder picker reads each folder of it for that client,
+/// but not the private folder of the projects root, and its open of the
+/// picked folder shares it.
+#[tokio::test]
+async fn a_client_with_the_token_browses_each_folder_but_the_private_one() {
+    let place = place();
+    let outside = place.root.parent().unwrap().join("outside");
+    std::fs::create_dir_all(outside.join("inner")).unwrap();
+    std::fs::create_dir_all(place.root.join(".vvorkflow")).unwrap();
+    let (server, port) = start_remote(&place, limits()).await;
+    let header = format!("Bearer {TOKEN}");
+    let mut remote = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut remote,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+
+    let browse = json!({"path": outside.to_string_lossy()});
+    let listing = request(&mut remote, 2, "folder.browse", browse).await;
+    let listing = &listing["result"];
+    assert_eq!(listing["folders"][0]["name"], "inner", "{listing}");
+    assert_eq!(listing["canOpen"], true, "{listing}");
+    assert_eq!(listing["sharesOnOpen"], true, "{listing}");
+    let browse = json!({"path": place.root.to_string_lossy(), "child": ".vvorkflow"});
+    let refused = request(&mut remote, 3, "folder.browse", browse).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+
+    let open = json!({
+        "path": listing["key"],
+        "approve": true,
+        "pickedFolderVersion": listing["folderVersion"],
+    });
+    let wrong = json!({"target":{"kind":"path","path":listing["key"],"approve":true,"pickedFolderVersion":"stale"}});
+    let refused = request(&mut remote, 40, "workspace.resume", wrong).await;
+    assert_eq!(refused["error"]["code"], "conflict", "{refused}");
+    let mut picked = open.clone();
+    picked["kind"] = json!("path");
+    let resumed = request(
+        &mut remote,
+        41,
+        "workspace.resume",
+        json!({"target":picked}),
+    )
+    .await;
+    assert_eq!(
+        resumed["result"]["opened"]["workspace"]["key"], listing["key"],
+        "{resumed}"
+    );
+    let opened = request(&mut remote, 4, "workspace.open", open).await;
+    assert!(opened["result"]["key"].is_string(), "{opened}");
+    assert_eq!(opened["result"]["key"], listing["key"], "{opened}");
+    let recent = request(&mut remote, 5, "workspace.recent", json!({})).await;
+    assert_eq!(
+        recent["result"][0]["key"], opened["result"]["key"],
+        "{recent}"
+    );
+
+    request(&mut remote, 6, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
 /// A remote client opens and reaches only the folders in the projects root,
 /// also after a symbolic link, and also when a local client opened the
 /// folder outside it.
@@ -1619,6 +1810,35 @@ async fn a_remote_client_reaches_only_the_projects_root() {
     assert!(request(&mut remote, 6, "directory.list", list).await["result"].is_array());
 
     request(&mut remote, 7, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
+/// The check of `ide.watch` of a remote client resolves the path of the
+/// workspace on a blocking thread: a workspace in the projects root is
+/// watched, one outside it is refused, and the connection goes on.
+#[tokio::test]
+async fn a_remote_client_watches_only_a_workspace_in_its_reach() {
+    let place = place();
+    let inside = place.root.join("app");
+    std::fs::create_dir(&inside).unwrap();
+    let outside = place.root.parent().unwrap().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let (server, port) = start_remote(&place, limits()).await;
+    let header = format!("Bearer {TOKEN}");
+    let mut remote = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut remote,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    let watch = |path: &std::path::Path| json!({"workspace": path.to_string_lossy()});
+    let refused = request(&mut remote, 2, "ide.watch", watch(&outside)).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+    let watched = request(&mut remote, 3, "ide.watch", watch(&inside)).await;
+    assert_eq!(watched["result"], json!({}), "{watched}");
+    request(&mut remote, 4, "shutdown", json!({})).await;
     server.await.unwrap().unwrap();
 }
 
@@ -1778,7 +1998,7 @@ async fn an_isolated_engine_leaves_the_mail_cli_of_the_user() {
         .join("bin")
         .join(format!("vvorkflow-server{}", std::env::consts::EXE_SUFFIX));
     std::fs::create_dir(program.parent().unwrap()).unwrap();
-    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    support::programs::copy_program(&std::env::current_exe().unwrap(), &program);
     let mut command = std::process::Command::new(&program);
     command
         .args(["--exact", "isolated_engine_fixture"])
@@ -1787,7 +2007,8 @@ async fn an_isolated_engine_leaves_the_mail_cli_of_the_user() {
     command.env("XDG_RUNTIME_DIR", &user).env("HOME", &user);
     #[cfg(windows)]
     command.env("LOCALAPPDATA", &user);
-    let mut child = Child(support::start_copy(&mut command));
+    let mut child =
+        Child(support::start(&mut command).expect("the copy of the test binary starts"));
 
     // A new program can take long to start under a virus scan.
     let endpoint = Endpoint::in_folder(isolated.join("run"));
@@ -2024,7 +2245,6 @@ async fn the_launch_policy_notices_its_change_and_a_watch_gets_each_new_terminal
 #[cfg(unix)]
 #[tokio::test]
 async fn usage_refresh_notifies_another_connection_without_a_second_provider_read() {
-    use std::os::unix::fs::PermissionsExt;
     use tokio::time::timeout;
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let base = dir.path().canonicalize().unwrap();
@@ -2035,8 +2255,7 @@ async fn usage_refresh_notifies_another_connection_without_a_second_provider_rea
 echo read >> "$HOME/calls"
 echo '{"command":{"data":{"groups":[{"name":"test","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}'
 "#;
-    std::fs::write(&agy, script).unwrap();
-    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+    support::programs::write_program(&agy, script);
     let _child = Child(
         std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "isolated_engine_fixture"])
@@ -2114,6 +2333,7 @@ async fn a_hide_of_the_owner_ends_the_remote_connections_before_its_answer() {
             approve: Some(true),
             watch: None,
             path: outside.to_string_lossy().into_owned(),
+            picked_folder_version: None,
         })
         .unwrap();
     let endpoint = place.endpoint.clone();
@@ -2516,7 +2736,11 @@ async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     let written = local(&mut socket, 6, "file.writeLoose", write.clone()).await;
     assert!(written["result"]["version"].is_string(), "{written}");
     assert_eq!(std::fs::read_to_string(&notes).unwrap(), "two\n");
-    let stale = local(&mut socket, 7, "file.writeLoose", write).await;
+    // The same write again, as after a lost answer, finds its text.
+    let again = local(&mut socket, 7, "file.writeLoose", write).await;
+    assert_eq!(again["result"]["version"], written["result"]["version"]);
+    let stale = json!({"token": token, "text": "three\n", "expected": version});
+    let stale = local(&mut socket, 8, "file.writeLoose", stale).await;
     assert_eq!(stale["error"]["code"], "conflict", "{stale}");
 
     // The token is of its connection only.
@@ -2559,4 +2783,137 @@ async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     .await;
     receive(&mut socket).await;
     server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn display_values_outlive_the_local_workbench_but_a_raw_client_cannot_use_them() {
+    let place = place();
+    let endpoint = place.endpoint.clone();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let file = place._base.path().join("settings.json");
+    let server = tokio::spawn(async move {
+        vvorkflow_server::serve_configured(&endpoint, engine, limits(), None, None, Some(file))
+            .await
+    });
+    let mut raw = connect(&place.endpoint).await;
+    hello(&mut raw, PROTOCOL_VERSION).await;
+    let workbench = async || {
+        let stream = place.endpoint.connect().await.unwrap();
+        let (mut socket, _) =
+            tokio_tungstenite::client_async("ws://localhost/workbench/v1", stream)
+                .await
+                .unwrap();
+        hello(&mut socket, PROTOCOL_VERSION).await;
+        socket
+    };
+    let mut first = workbench().await;
+    let sources = json!({"sources": ["saved"]});
+    let before = local(&mut first, 2, "display.snapshot", sources.clone()).await;
+    assert_eq!(before["result"]["entries"], json!([]), "{before}");
+    let write = json!({"at":before["result"]["version"],"engine":"saved","value":{"kind":"workspaces","data":[{"key":"docs","name":"Docs"}]}});
+    let saved = local(&mut first, 3, "display.publish", write.clone()).await;
+    assert_eq!(saved["result"]["revision"], 1, "{saved}");
+    drop(first);
+    let clear = json!({"at":saved["result"],"scope":{"kind":"peers"}});
+    for (method, params) in [
+        ("display.snapshot", sources.clone()),
+        ("display.publish", write),
+        ("display.invalidate", clear.clone()),
+    ] {
+        let answer = local(&mut raw, 4, method, params).await;
+        assert_eq!(answer["error"]["code"], "permissionDenied", "{answer}");
+    }
+    let mut next = workbench().await;
+    let shown = local(&mut next, 5, "display.snapshot", sources.clone()).await;
+    assert_eq!(
+        shown["result"]["entries"][0]["value"]["data"][0]["name"],
+        "Docs"
+    );
+    let removed = local(&mut next, 6, "display.invalidate", clear).await;
+    assert_eq!(removed["result"]["revision"], 2);
+    let empty = local(&mut next, 7, "display.snapshot", sources).await;
+    assert_eq!(empty["result"]["entries"], json!([]));
+    local(&mut next, 8, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_remote_token_never_gives_access_to_the_display_store() {
+    let place = place();
+    let (server, port) = start_remote(&place, limits()).await;
+    let mut remote = connect_remote(port, Some(&format!("Bearer {TOKEN}")))
+        .await
+        .unwrap();
+    let welcome = request(
+        &mut remote,
+        1,
+        "hello",
+        json!({"protocol":PROTOCOL_VERSION}),
+    )
+    .await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+    let at = json!({"epoch":"previous","revision":0});
+    for (method, params) in [
+        ("display.snapshot", json!({"sources":[]})),
+        (
+            "display.publish",
+            json!({"at":at,"engine":null,"value":{"kind":"workspaces","data":[]}}),
+        ),
+        (
+            "display.invalidate",
+            json!({"at":at,"scope":{"kind":"peers"}}),
+        ),
+    ] {
+        let answer = request(&mut remote, 2, method, params).await;
+        assert_eq!(answer["error"]["code"], "permissionDenied", "{answer}");
+        assert!(answer.get("result").is_none());
+    }
+    request(&mut remote, 3, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn resume_opens_once_and_preserves_the_state_and_project_order() {
+    let place = place();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let last = json!({"target":{"kind":"last"}});
+    let none = local(&mut socket, 2, "workspace.resume", last.clone()).await;
+    assert_eq!(
+        none["result"],
+        json!({"opened":null, "sessions":{"value":[]}})
+    );
+
+    let path = place.root.join("test.vvorkflow-workspace");
+    std::fs::create_dir(place.root.join("app")).unwrap();
+    std::fs::write(&path, r#"{"projects":[{"path":"missing"},{"path":"app"}]}"#).unwrap();
+    let request = json!({"target":{"kind":"path","path":path,"approve":true}});
+    let cold = local(&mut socket, 3, "workspace.resume", request).await;
+    let opened = &cold["result"]["opened"];
+    assert_eq!(opened["workspace"]["key"], json!(path), "{cold}");
+    let entries = &opened["projects"]["entries"];
+    assert_eq!(entries[0]["error"]["code"], "notFound");
+    assert_eq!(entries[1]["value"]["name"], "app");
+    let state = json!({"opaque":["draft", 7]});
+    let saved = local(
+        &mut socket,
+        4,
+        "workspace.saveState",
+        json!({"key":path,"state":state}),
+    )
+    .await;
+    assert_eq!(saved["result"], json!({}));
+    let warm = local(&mut socket, 5, "workspace.resume", last).await;
+    let workspace = &warm["result"]["opened"]["workspace"];
+    assert_eq!(workspace["state"], state);
+    assert_eq!(workspace["version"], opened["workspace"]["version"]);
+    assert_eq!(
+        local(&mut socket, 6, "workspace.recent", json!({})).await["result"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    server.abort();
 }

@@ -12,12 +12,15 @@ import {
   TooltipTrigger,
 } from '@/shared/ui'
 import { errorText } from '@/shared/lib'
+import { engineKeys } from '../../model/query-keys'
 import {
+  agentCatalogQuery,
   agentProfiles,
   effortChoices,
   effortNotListed,
   modelChoices,
   modelNotListed,
+  launchPolicyQuery,
   problemsAt,
   withEntry,
   withoutEntry,
@@ -55,31 +58,25 @@ export function LaunchSettings({
   engine: string
 }) {
   const client = useQueryClient()
-  const policyKey = ['agent-launch-policy', engine]
-  const catalogKey = ['agent-catalog', engine]
-  const policy = useQuery({
-    queryKey: policyKey,
-    queryFn: source.read,
-    retry: false,
-  })
-  const catalogs = useQuery({
-    queryKey: catalogKey,
-    queryFn: () => source.catalog(),
-    retry: false,
-  })
+  const policyQuery = launchPolicyQuery(engine, source)
+  const catalogQuery = agentCatalogQuery(engine, source)
+  const policy = useQuery(policyQuery)
+  const catalogs = useQuery(catalogQuery)
   useEffect(
     () =>
       source.subscribe(() => {
         void client.invalidateQueries({
-          queryKey: ['agent-launch-policy', engine],
+          queryKey: engineKeys.launchPolicy(engine),
         })
-        void client.invalidateQueries({ queryKey: ['agent-catalog', engine] })
+        void client.invalidateQueries({
+          queryKey: engineKeys.agentCatalog(engine),
+        })
       }),
     [source, engine, client],
   )
   const refresh = useMutation({
     mutationFn: () => source.catalog(true),
-    onSuccess: (data) => client.setQueryData(catalogKey, data),
+    onSuccess: (data) => client.setQueryData(catalogQuery.queryKey, data),
     retry: false,
     networkMode: 'always',
   })
@@ -101,7 +98,7 @@ export function LaunchSettings({
     return source.save(next).then(
       (answer) => {
         if (change !== sent.current) return answer.problems.length === 0
-        client.setQueryData(policyKey, answer.policy)
+        client.setQueryData(policyQuery.queryKey, answer.policy)
         setProblems(answer.problems)
         setPending(undefined)
         return answer.problems.length === 0
@@ -393,6 +390,7 @@ function NotListed({ program, what }: { program: string; what: string }) {
       <TooltipTrigger
         render={
           <span
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The keyboard reaches the hint of the tooltip (SC 1.4.13).
             tabIndex={0}
             className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />

@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { noticesKey } from '@/shared/api'
 import { cn, errorText } from '@/shared/lib'
 import {
   Button,
@@ -14,7 +15,7 @@ import {
 
 /**
  * The third-party licenses of this build (`docs/architecture/workbench.md`,
- * "Menus", and `docs/architecture/android.md`, "Version and licenses"): the
+ * "Menus", and `docs/architecture/android.md`, "Settings"): the
  * notices that `read` gives, read-only in a scroll area. The dialog has a
  * fixed size, so that it keeps its size while it reads. A build without
  * notices, such as a development build, shows a note.
@@ -33,7 +34,7 @@ export function ThirdPartyLicenses({
   sheet?: boolean
 }) {
   const notices = useQuery({
-    queryKey: ['third-party-notices'],
+    queryKey: noticesKey,
     queryFn: read,
     enabled: open,
     staleTime: Infinity,

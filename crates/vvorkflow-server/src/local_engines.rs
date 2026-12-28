@@ -9,7 +9,7 @@ use std::io;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use vvorkflow_protocol::{EngineError, ErrorCode, ListSessions, Request, Shutdown};
+use vvorkflow_protocol::{EngineError, ListSessions, Request, Shutdown};
 
 use crate::{Endpoint, EngineClient};
 
@@ -71,11 +71,7 @@ impl Drop for StatusFile {
 }
 
 fn write_atomic(path: &std::path::Path, status: &EngineStatus) -> io::Result<()> {
-    let mut next = path.as_os_str().to_owned();
-    next.push(".next");
-    let next = PathBuf::from(next);
-    std::fs::write(&next, serde_json::to_vec(status)?)?;
-    std::fs::rename(&next, path)
+    crate::atomic_file::write(path, &serde_json::to_vec(status)?)
 }
 
 /// An engine that runs in the runtime folder.
@@ -108,10 +104,9 @@ impl LocalEngine {
             .client()
             .request(Request::ListSessions(ListSessions::default()))
             .await?;
-        list.as_array().map(Vec::len).ok_or_else(|| EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: "The engine answered no list of sessions.".into(),
-        })
+        list.as_array()
+            .map(Vec::len)
+            .ok_or_else(|| EngineError::failed("The engine answered no list of sessions."))
     }
 
     /// Stops the engine through one connection. Without `force`, an engine

@@ -50,6 +50,26 @@ describe('Android Back', () => {
     expect(unregister).toHaveBeenCalledOnce()
   })
 
+  it('closes licenses before Settings and leaves the connected PC open', () => {
+    const { push, listen, back } = phone()
+    const disconnect = vi.fn()
+    const closeSettings = vi.fn()
+    const closeLicenses = vi.fn()
+    const leave = push('screen', disconnect)
+    const settings = push('layer', closeSettings)
+    const sheet = push('layer', closeLicenses)
+    back()
+    expect(closeLicenses).toHaveBeenCalledOnce()
+    expect(closeSettings).not.toHaveBeenCalled()
+    sheet()
+    back()
+    expect(closeSettings).toHaveBeenCalledOnce()
+    expect(disconnect).not.toHaveBeenCalled()
+    expect(listen).toHaveBeenCalledOnce()
+    settings()
+    leave()
+  })
+
   it('keeps the visible screen active when an older screen unmounts', () => {
     const { push, back } = phone()
     const remove = push('screen', vi.fn())

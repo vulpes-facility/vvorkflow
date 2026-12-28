@@ -7,7 +7,12 @@ This file gives only the rules that are different from that plugin, or that it d
    create-vite 9 makes oxlint the linter of the `react-compiler-ts` template.\
    In `apps/desktop/src`, the rule `no-restricted-imports` refuses `listen` and `once` of `@tauri-apps/api/event`, because a global listener also hears the events that the app core sends to the other windows.\
    `onWindowEvent` of `src/shared/api/window.ts` listens on the current window.\
-   The same rule refuses the `cn` package, because only `cn` of `src/shared/lib` knows the names of the theme ([design.md](design.md#tokens), rule 3).
+   The same rule refuses the `cn` package, because only `cn` of `src/shared/lib` knows the names of the theme ([design.md](design.md#tokens), rule 3).\
+   The list of plugins in `.oxlintrc.json` replaces the default list, so it names `jsx-a11y` with `react`, `typescript` and `oxc`, and the rules of accessibility run.\
+   `jsx-a11y/prefer-tag-over-role` is off: a status is a block with `role="status"` ([design.md](design.md#shell), rule 8), not `output`, which is the result of a form, and the code keeps the roles of its composite widgets, such as a listbox with `aria-activedescendant`.\
+   A scroll area with the role `region` or `group` takes the focus, so that the keyboard can scroll it (WCAG 2.2 SC 2.1.1), and `jsx-a11y/no-noninteractive-tabindex` accepts these roles.\
+   `jsx-a11y/label-has-associated-control` knows `Input` and `Checkbox` as controls, and `jsx-a11y/no-noninteractive-element-to-interactive-role` accepts the lists, the rows and the grids of composite widgets.\
+   Each other exception is a comment `oxlint-disable-next-line` with its reason after `--`, on the line before the finding.
 2. Keep the shadcn components in `apps/desktop/src/shared/ui/`.\
    `components.json` points shadcn at the `shared` segments of Feature-Sliced Design.\
    You MAY change their classes to fit the design, but keep their structure and their exports, so that the diff of a later `shadcn add` stays small.\
@@ -39,7 +44,9 @@ This file gives only the rules that are different from that plugin, or that it d
     A Rust test and a Vitest test fail when the schema or the client is out of date.\
     The generator types the union of the requests as `any`, so `engine.ts` keeps a map of each method to its params and its value, and a Vitest test checks the map and the protocol version against the schema.\
     The envelope of a connection, `ClientMessage` and `ServerMessage`, is not in the schema, because only the app core reads it; a Rust test checks its shape.\
-    The client parses each answer of the engine at run time, because a value from another process can be wrong.
+    The client parses each answer of the engine at run time, because a value from another process can be wrong.\
+    The crate MAY also hold the on-disk formats and the small helpers that the engine, the engine process and the app core share, such as the journal of the workspace states and the lock helpers.\
+    It MUST stay light: it does no I/O of its own, so the journal reads and writes through a port that each process implements, and it depends on nothing beyond serde, serde_json and schemars.
 13. `apps/desktop/scripts/build-server.mjs` builds `vvorkflow-server` before `tauri dev` and `tauri build`, so that the app finds it next to its own executable.\
     `pnpm --filter @vvorkflow/desktop bundle` adds `src-tauri/tauri.bundle.json`, which puts the binary in the installer as a sidecar.\
     The sidecar is only in that file, because `tauri-build` copies each sidecar at each build of the app, also for the lint.\
@@ -100,3 +107,6 @@ This file gives only the rules that are different from that plugin, or that it d
     The script pins the version, and each job of CI that writes notices runs the same command.\
     `apps/desktop/package.json` pins `rollup-plugin-license` and `spdx-license-list` to exact versions, and the Gradle project of Android pins Licensee (`app.cash.licensee`).\
     [release.md](release.md#third-party-notices) gives the rules of the third-party notices.
+23. A Rust test that writes a program and runs it at once, or has another program run it, such as a fake agent or a git hook, MUST write it with `write_program` or copy it with `copy_program` of `crates/vvorkflow-engine/tests/support/programs.rs`, which each crate includes with `#[path]`.\
+    Linux refuses to run a file while a process has it open for writing (ETXTBSY), and a child that another thread of the test forks keeps a copy of the descriptor of the test until its exec.\
+    On Unix the helpers make the program with `cp` in its own process, so the test process never opens the program for writing.

@@ -1,6 +1,7 @@
 //! A short, in-memory handoff between registrations. Only the engine can
 //! select a saved mailbox, after it resolves the live workspace and address.
 use super::*;
+use vvorkflow_protocol::locks;
 
 const LIMIT: usize = 64;
 /// Claude Code starts the next conversation right after a `/clear` end.
@@ -64,18 +65,28 @@ pub(super) enum Offer {
 pub(super) struct Resumes(VecDeque<Entry>);
 
 impl Resumes {
+    /// Takes the saved mailboxes of a handover. Each one keeps the file of
+    /// its pending letters closed, as [`Resumes::keep`] leaves it.
     pub(super) fn adopt(&mut self, endpoint: &crate::Endpoint) {
         for entry in &mut self.0 {
-            entry.saved.marker = Marker::reopen(endpoint, entry.address, &entry.workspace);
+            entry.saved.marker = Marker::new(endpoint, entry.address, &entry.workspace).ok();
         }
     }
 
+    /// Saves the mailbox of a run that ended. Its client is gone, so the
+    /// saved mailbox keeps the file of its pending letters on the disk but
+    /// closes it: the engine keeps an open file only for a live run, and the
+    /// run that takes the mailbox opens the file again.
     pub(super) fn keep(&mut self, member: Member, handoff: Option<Handoff>) {
         if member.rooms.is_empty() && member.remaining() == 0 {
             return;
         }
         if self.0.len() == LIMIT {
             self.0.pop_front();
+        }
+        let mut marker = member.marker;
+        if let Some(marker) = &mut marker {
+            marker.release();
         }
         self.0.push_back(Entry {
             address: member.address,
@@ -84,7 +95,7 @@ impl Resumes {
             saved: Saved {
                 rooms: member.rooms,
                 pending: member.pending,
-                marker: member.marker,
+                marker,
                 unavailable: member.unavailable,
                 changes: member.changes,
             },
@@ -144,7 +155,7 @@ impl Mail {
         saved: Option<history::Restored>,
     ) {
         let member = &members[&id];
-        let mut resumes = self.resumes.lock().unwrap();
+        let mut resumes = locks::lock(&self.resumes);
         let mut found = resumes
             .take(member.address, &member.workspace, member.agent)
             .map(Offer::Taken);
@@ -158,6 +169,8 @@ impl Mail {
             );
         }
         drop(resumes);
+        // A saved mailbox closed the file of its pending letters.
+        let taken = matches!(found, Some(Offer::Taken(_)));
         let mut saved = match found {
             Some(Offer::Taken(saved)) => saved,
             refused => {
@@ -218,10 +231,16 @@ impl Mail {
             let recorded = (member.pending.is_empty() && member.unavailable.is_none())
                 || member.protect_mail().is_ok();
             if recorded && let Some(previous) = &mut saved.marker {
+                if taken {
+                    previous.adopt();
+                }
                 previous.clear();
             }
         } else {
             member.marker = saved.marker;
+            if taken && (!member.pending.is_empty() || member.unavailable.is_some()) {
+                let _ = member.protect_mail();
+            }
         }
         let wake = member
             .pending
@@ -300,6 +319,11 @@ impl Marker {
 
     fn held(&self) -> bool {
         self.held.is_some()
+    }
+
+    /// Closes the file and so releases its lock, and leaves it on the disk.
+    fn release(&mut self) {
+        self.held = None;
     }
 
     fn clear(&mut self) {
@@ -388,6 +412,55 @@ mod tests {
             Some(Offer::Taken(_)) => "taken",
             Some(Offer::Refused) => "refused",
         }
+    }
+
+    /// The file of the pending letters of a run stays open and locked only
+    /// while the run lives: the saved mailbox of a run that ended keeps the
+    /// file closed, and the run that takes the mailbox locks it again.
+    #[test]
+    fn a_saved_mailbox_keeps_the_file_of_its_letters_closed_until_a_run_takes_it() {
+        let base = tempfile::tempdir().unwrap();
+        let endpoint = crate::Endpoint::in_folder(base.path().join("profile"));
+        endpoint.prepare().unwrap();
+        let mail = Mail::default();
+        let (id, _, _) = mail.join("alpha".into(), Claude);
+        let (_, sender, _) = mail.join("alpha".into(), Codex);
+        let address = mail.members()[&id].address;
+        let marker = || Marker::new(&endpoint, address, "alpha").unwrap();
+        mail.members().get_mut(&id).unwrap().marker = Some(marker());
+        let path = identity::pending_path(&endpoint, address, "alpha").unwrap();
+        let locked = || {
+            let file = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap();
+            file.try_lock().is_err()
+        };
+        let send = Command::Send {
+            target: Target::Agent(id.to_string()),
+            key: "one".into(),
+            body: "wait for me".into(),
+        };
+        mail.call(sender, send).unwrap();
+        assert!(locked());
+
+        // The client of the run is gone.
+        mail.end(&mut mail.members(), id, None);
+        assert!(path.is_file());
+        assert!(!locked());
+
+        // A new run of the same address takes the saved mailbox.
+        let (next, _, _) = mail.join("alpha".into(), Claude);
+        {
+            let mut members = mail.members();
+            let member = members.get_mut(&next).unwrap();
+            member.address = address;
+            member.marker = Some(marker());
+            mail.restore(&mut members, next, None);
+            assert_eq!(members[&next].pending.len(), 1);
+        }
+        assert!(locked());
     }
 
     #[test]

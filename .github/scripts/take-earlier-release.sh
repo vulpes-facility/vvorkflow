@@ -3,8 +3,9 @@
 # from that of this commit, from its Linux package, for the tests of the
 # engines of two versions. The release of the version of this commit has
 # the same endpoint, except v0.3.0, the last release with no version in the
-# names of its engine. It writes VVORKFLOW_EARLIER_ENGINE and
-# VVORKFLOW_EARLIER_APP to $GITHUB_ENV, or nothing when no such release is.
+# names of its engine. It writes VVORKFLOW_EARLIER_ENGINE,
+# VVORKFLOW_EARLIER_APP and its release VVORKFLOW_EARLIER_VERSION to
+# $GITHUB_ENV, or nothing when no such release is.
 set -euo pipefail
 
 version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
@@ -22,3 +23,4 @@ dpkg-deb -x "$folder"/*.deb "$folder/root"
 echo "Took $tag."
 echo "VVORKFLOW_EARLIER_ENGINE=$folder/root/usr/bin/vvorkflow-server" >> "$GITHUB_ENV"
 echo "VVORKFLOW_EARLIER_APP=$folder/root/usr/bin/vvorkflow-desktop" >> "$GITHUB_ENV"
+echo "VVORKFLOW_EARLIER_VERSION=${tag#v}" >> "$GITHUB_ENV"

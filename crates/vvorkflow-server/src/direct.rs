@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "host")]
 use std::sync::{Mutex, MutexGuard};
+use vvorkflow_protocol::{EngineError, locks};
 
 #[cfg(feature = "host")]
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -46,9 +47,10 @@ use tokio_rustls::{
 
 const MAIL_LABEL: &[u8] = b"EXPORTER-vvorkflow-mail-v1";
 
-/// The route to another engine (`DirectAddress`).
-pub fn direct_address(value: &str) -> Result<DirectAddress, String> {
-    value.parse()
+/// The route to another engine (`DirectAddress`). Refuses a text that is no
+/// route (`invalidArgument`).
+pub fn direct_address(value: &str) -> Result<DirectAddress, EngineError> {
+    value.parse().map_err(EngineError::invalid)
 }
 
 /// The address of a listener: one IP of this computer and a port.
@@ -71,8 +73,30 @@ fn certificate(text: &str, roots: &mut RootCertStore) -> Result<CertificateDer<'
     Ok(der)
 }
 
-pub fn validate_certificate(text: &str) -> Result<(), String> {
-    certificate(text, &mut RootCertStore::empty()).map(|_| ())
+/// Refuses a text that is not a device certificate (`invalidArgument`).
+pub fn validate_certificate(text: &str) -> Result<(), EngineError> {
+    certificate(text, &mut RootCertStore::empty())
+        .map(|_| ())
+        .map_err(EngineError::invalid)
+}
+
+/// Why a connection to a paired engine did not open.
+#[derive(Debug)]
+pub(crate) enum ConnectFailure {
+    /// The network did not lead to the engine: the lookup, the connection
+    /// or the TLS stream failed, and a later try can succeed.
+    Unreachable(String),
+    /// The engine answered, but not as the pinned engine: its certificate
+    /// changed, or the TLS handshake refused.
+    Refused(String),
+}
+
+impl From<ConnectFailure> for String {
+    fn from(failure: ConnectFailure) -> String {
+        match failure {
+            ConnectFailure::Unreachable(text) | ConnectFailure::Refused(text) => text,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -86,13 +110,19 @@ pub struct DirectClient {
 }
 
 impl DirectClient {
-    pub fn new(device: &Device, address: DirectAddress, peer: &str) -> Result<Self, String> {
+    /// The client of the engine at `address` with the certificate `peer`.
+    /// The device and the certificate were checked when they were saved, so
+    /// a failure is `failedPrecondition`.
+    pub fn new(device: &Device, address: DirectAddress, peer: &str) -> Result<Self, EngineError> {
         let mut roots = RootCertStore::empty();
-        let expected = certificate(peer, &mut roots)?;
+        let expected = certificate(peer, &mut roots).map_err(EngineError::failed)?;
         let config = ClientConfig::builder_with_protocol_versions(&[&TLS13])
             .with_root_certificates(roots)
-            .with_client_auth_cert(device.chain()?, device.key()?)
-            .map_err(|e| e.to_string())?;
+            .with_client_auth_cert(
+                device.chain().map_err(EngineError::failed)?,
+                device.key().map_err(EngineError::failed)?,
+            )
+            .map_err(|error| EngineError::failed(error.to_string()))?;
         Ok(Self {
             address,
             primed: Arc::default(),
@@ -109,18 +139,24 @@ impl DirectClient {
     /// lookup that the caller made and checked, so that the check and the
     /// connection use one answer.
     pub fn prime(&self, addresses: Vec<SocketAddr>) {
-        *self.primed.lock().unwrap_or_else(|p| p.into_inner()) = Some(addresses);
+        *locks::lock(&self.primed) = Some(addresses);
     }
 
     pub(crate) async fn connect(
         &self,
-    ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), String> {
-        let primed = self.primed.lock().unwrap_or_else(|p| p.into_inner()).take();
+    ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), ConnectFailure> {
+        let primed = locks::lock(&self.primed).take();
         let addresses = match primed {
             Some(addresses) => addresses,
-            None => self.address.lookup().await?,
+            None => self
+                .address
+                .lookup()
+                .await
+                .map_err(ConnectFailure::Unreachable)?,
         };
-        let stream = address::connect_to(addresses).await?;
+        let stream = address::connect_to(addresses)
+            .await
+            .map_err(ConnectFailure::Unreachable)?;
         self.handshake(stream, MAIL_LABEL).await
     }
 
@@ -128,20 +164,30 @@ impl DirectClient {
         &self,
         stream: TcpStream,
         label: &[u8],
-    ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), String> {
+    ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), ConnectFailure> {
         let _ = stream.set_nodelay(true);
         let stream = self
             .tls
             .connect(device::NAME.try_into().unwrap(), stream)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                // rustls gives each refusal of the handshake as invalid
+                // data; another error is the network.
+                if e.kind() == std::io::ErrorKind::InvalidData {
+                    ConnectFailure::Refused(e.to_string())
+                } else {
+                    ConnectFailure::Unreachable(e.to_string())
+                }
+            })?;
         let session = stream.get_ref().1;
         if session.peer_certificates().and_then(|chain| chain.first()) != Some(&self.expected) {
-            return Err("The engine certificate changed.".into());
+            return Err(ConnectFailure::Refused(
+                "The engine certificate changed.".into(),
+            ));
         }
         let key = session
             .export_keying_material([0; 32], label, None)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| ConnectFailure::Refused(e.to_string()))?;
         Ok((stream, key))
     }
 }
@@ -503,7 +549,7 @@ impl<'a> Reading<'a> {
         path: &Path,
         read: impl FnOnce(&Path) -> Result<Vec<Entry>, String>,
     ) -> Self {
-        let _file = file.lock().unwrap();
+        let _file = locks::lock(file);
         Self {
             entries: read(path),
             _file,
@@ -513,7 +559,7 @@ impl<'a> Reading<'a> {
     /// Puts the trust of the read in place. A file that is not valid gives the
     /// default trust, which refuses every device.
     fn put(self, trust: &Mutex<Trust>, device: &Device) -> Result<(), String> {
-        let mut current = trust.lock().unwrap();
+        let mut current = locks::lock(trust);
         let next = self
             .entries
             .and_then(|entries| current.next(entries, device));
@@ -578,7 +624,11 @@ impl DirectListener {
         if initialize && !path.try_exists().map_err(|e| e.to_string())? {
             Trust::write(&path, &[])?;
         }
-        Self::new(listener, Device::load()?, path)
+        Self::new(
+            listener,
+            Device::load().map_err(|error| error.message)?,
+            path,
+        )
     }
 
     pub fn new(listener: TcpListener, device: Device, path: PathBuf) -> Result<Self, String> {
@@ -657,7 +707,7 @@ impl Incoming {
     pub(crate) async fn serve(self, shared: Arc<crate::connection::Shared>, client: crate::Client) {
         let mut byte = [0];
         if !matches!(
-            tokio::time::timeout(shared.hello, self.stream.peek(&mut byte)).await,
+            tokio::time::timeout_at(client.deadline, self.stream.peek(&mut byte)).await,
             Ok(Ok(1))
         ) {
             return;
@@ -666,11 +716,12 @@ impl Incoming {
             self.pairing.offer(self.stream);
             return;
         }
-        let Some(tls) = self.trust.lock().unwrap().tls.clone() else {
+        let Some(tls) = locks::lock(&self.trust).tls.clone() else {
             return;
         };
         let _ = self.stream.set_nodelay(true);
-        let Ok(Ok(stream)) = tokio::time::timeout(shared.hello, tls.accept(self.stream)).await
+        let Ok(Ok(stream)) =
+            tokio::time::timeout_at(client.deadline, tls.accept(self.stream)).await
         else {
             return;
         };
@@ -684,7 +735,7 @@ impl Incoming {
         let device = Sha256::digest(leaf).into();
         // Recheck the current grant after the handshake, including resumed TLS.
         let origin = {
-            let trust = self.trust.lock().unwrap();
+            let trust = locks::lock(&self.trust);
             if self.closed.has_changed().is_err() {
                 return;
             }

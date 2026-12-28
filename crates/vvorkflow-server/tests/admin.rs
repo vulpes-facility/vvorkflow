@@ -212,10 +212,15 @@ fn update_commands_are_explicit_and_separate_from_service_actions() {
             .unwrap(),
     );
     assert!(help.contains("update check|apply"));
+    assert!(help.contains("update auto on|off|status"));
     for args in [
         &["service", "check"][..],
         &["update", "install"],
         &["update", "apply", "--force"],
+        &["update", "auto"],
+        &["update", "auto", "apply"],
+        &["update", "auto", "on", "--force"],
+        &["service", "auto", "on"],
     ] {
         assert!(
             !cli(folder.path())
@@ -390,6 +395,7 @@ fn workspace_commands_use_the_managed_engines_hidden_list_and_approvals() {
             path: other.to_str().unwrap().to_owned(),
             approve: None,
             watch: None,
+            picked_folder_version: None,
         })
         .unwrap()
         .key;

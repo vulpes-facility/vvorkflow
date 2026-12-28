@@ -21,7 +21,7 @@ Each message is a JSON object.\
 The receiver checks each message against the schema, at run time.
 
 ```text
-→ {"id": 7, "method": "session.attach", "params": {"session": "5f0c2a9e41b7d386"}}
+→ {"id": 7, "method": "session.attach", "params": {"session": "5f0c2a9e41b7d386", "scrollback": 5000}}
 ← {"id": 7, "result": {"id": "5f0c2a9e41b7d386", "title": "zsh", "folder": "/code/app", "columns": 120, "rows": 30}}
 ← {"id": 8, "error": {"code": "permissionDenied", "message": "…"}}
 ← (binary frame: the screen of the session, then its output)
@@ -35,7 +35,10 @@ The receiver checks each message against the schema, at run time.
    For example, only the attached clients of a session get its output.
 3. The first request of a connection is `hello`, with the protocol version of the client.\
    When the engine uses another version, it answers with the error `failedPrecondition`, and closes the connection.\
-   The message of the error names both versions, such as `The protocols differ: client 17, engine 18. Update the older one.`\
+   The message of the error names both versions and the older side, such as `The protocols differ: client 17, engine 18. Update the client.`\
+   An engine before protocol 21 ends the message with `Update the older one.`\
+   The client of the engine keeps both versions of the refusal and names the side to update, such as `The protocols differ: client 21, engine 20. Update the engine on that computer.` or `… Update this app.`\
+   This refusal MUST stay `failedPrecondition` with a message that starts with `The protocols differ: client`, because a client of each version reads it.\
    A request before `hello` gets `failedPrecondition`, and the connection stays open.\
    The engine accepts `hello` again on the same connection.\
    For a direct peer, the reply includes the permissions that this engine grants to this connection.\
@@ -52,14 +55,22 @@ The receiver checks each message against the schema, at run time.
    It is valid before `hello`.\
    Its params are `{}` or `{"force": true}` ([Engine stop with sessions](terminals.md#engine-stop-with-sessions)), and this shape never changes from M4, so that each app can stop an engine of another version.
 6. A message that is not a request with an `id` closes the connection.\
-   A request with an `id` and a method or params that the engine does not know gets `invalidArgument`.
+   A request with an `id` and a method or params that the engine does not know gets `invalidArgument`.\
+   From protocol 21, the error `unavailable` tells that the client cannot reach the engine, for example when the network is down or no engine listens, and that the same request can succeed later.\
+   The error `connectionRefused` tells that the client could not open the connection because one side refuses it, for example an engine of another protocol (rule 3), a refused token or certificate, or an engine that does not start, and that the same request fails again until one side changes.\
+   Only the client of the engine gives these two errors, in the app core or in a primary engine for an earlier engine.\
+   An engine passes them on only to a client after `hello`, which has the protocol of the engine, so an earlier peer never gets them.\
+   Each answer of an engine on an open connection, also a refusal, has another code.
 7. Over Tauri IPC, the web UI sends only `method` and `params`, and the app core adds the `id`.
 8. A client keeps at most 16 requests open on a connection: sent, and not answered yet.\
+   The requests of a terminal session that keep their order (rule 10), `session.attach`, `session.detach`, `session.hide`, `session.write`, `session.clear` and `session.resize`, have 16 places of their own, apart from the other requests, so that a key never waits in the app core behind a slow request, such as a save or a search.\
    The engine closes the connection of a client that sends more.
 9. An event is a text frame with an `event` and `params`.\
    The engine can send it at any time after `hello`, between the answers.\
    The engine answers a WebSocket ping with a pong.\
-   The app core sends a ping after 20 seconds with no message of the engine, and ends the connection when no message comes in 20 seconds more ([Limits](limits.md#memory-limits)).\
+   The app core sends a ping after 20 seconds with no byte in either direction, and ends the connection when no byte moves in 20 seconds more ([Limits](limits.md#memory-limits)).\
+   A byte that the app core reads counts, and a byte that the connection takes after it made the app core wait, because then the engine took the bytes before it.\
+   So a large message that moves over a slow link keeps the connection, and a ping to an engine that is gone does not.\
    A network that drops with no reset gives no error for minutes, or never on an idle connection, so this ends such a connection too, with `connection.closed` (rule 13).\
    The time counts only while the app core reads the connection, not while it waits for the web UI (rule 12).
 10. The engine does the requests of a terminal session that must keep their order when it reads them ([Attach, output, and input](terminals.md#attach-output-and-input)).\
@@ -81,13 +92,19 @@ The receiver checks each message against the schema, at run time.
     The attachments and the watches of that connection are gone: the web UI attaches and watches again (rule 14), and the next request opens a new connection.\
     An attach is safe to repeat, so an event that the web UI reads late only brings the screen again.\
     The app core never sends a request again by itself.\
-    The engine never sends this event.
+    The engine never sends this event.\
+    When the connection of the primary engine to an earlier engine ends, the connection of the app core stays, and the primary does not send `connection.closed` ([Engine versions](engine.md#engine-versions)).\
+    It sends `session.detached` (protocol 21) with the sessions of that earlier engine, after the last frame of that connection.\
+    The web UI pauses the input of those sessions that the engine did not confirm, and attaches again each of them that a terminal shows, as after `connection.closed`, and restores nothing else.
 14. After `connection.closed`, the web UI restores its parts in one place (`apps/desktop/src/shared/api/recovery.ts`).\
     At once, each part forgets what the connection held, and sends no request.\
     Then the web UI sends a probe: on the desktop it lists the sessions, so that the list shows the sessions of the engine again, and on Android it sends `hello`.\
     The first probe goes at once.\
     After a probe that does not reach the engine, the next one waits, first 0.5 seconds, and then twice the last wait, up to 10 seconds ([Limits](limits.md#memory-limits)).\
-    A probe reaches the engine when the engine answers it, also with a refusal; the app core gives `failedPrecondition` when it cannot reach the engine.\
+    A probe reaches the engine when the engine answers it, also with a refusal of the probe, such as for a peer with no permission for it; the app core gives `unavailable` when it cannot reach the engine (rule 6).\
+    A probe whose connection is refused (`connectionRefused`, rule 6), such as by an engine of another protocol (rule 3) or by a remote engine that refuses the token, ends the probes, because each next probe gets the same answer until one side changes.\
+    A refusal of the probe by an engine that serves the connection, also `failedPrecondition`, is its answer.\
+    Then no part asks again, and the web UI shows the refusal with **Retry**, which probes again: the desktop window as a notice of the status bar, so the layout does not move, and the Android app over the page and on the screen of the PCs ([Android](android.md#terminals-and-recovery)).\
     When a probe reaches the engine, each part asks again for what the connection held: the web UI watches each worktree again ([Changes](files.md#changes)), attaches each terminal that shows, and reads the mail and the workspace again.\
     A new `connection.closed` starts again from the first probe.\
     So no part sends its requests while the network is down, and each part comes back without an action of the user.
@@ -104,7 +121,9 @@ Each new field is optional, so the primary reads the sessions of an earlier engi
    The checks are the limits of the policy, and, for an approved agent profile of a policy that is on, a model or an effort that the arguments of the owner set too ([IDE actions of agents](workbench.md#ide-actions-of-agents), rule 6).\
    A failed write of the file is an error, not a problem.
 2. `agent.catalog` answers the models and the efforts of each agent program: the last good read, and the error of the last read, if it failed.\
-   With `{"refresh": true}`, the engine reads the programs again before it answers.
+   With `{"refresh": true}`, the engine reads the programs again before it answers.\
+   From protocol 21, `agent.setCommands` replaces the program and the arguments of each agent program that the engine runs for a launch and for the catalog (`AgentCommands`), and answers `done` ([IDE actions of agents](workbench.md#ide-actions-of-agents), rule 6).\
+   An agent program with no command is the program that the engine finds, with no arguments.
 3. A read of the policy or of the catalog arms one `agent.launchPolicyChanged` or `agent.catalogChanged` event for that connection, as `mail.read` arms `mail.changed`.\
    The engine sends the event once after the next change, with no data, and sends no other one until the client reads again.
 4. `ide.watch` is a lasting subscription: it sends the IDE events of one workspace to the connection until it ends.\
@@ -121,6 +140,36 @@ Each new field is optional, so the primary reads the sessions of an earlier engi
    A session and the list of terminals MUST NOT include the prompt text.\
    The title of a launched session is its profile until its program sets one.\
    `MailRun.launchedBy` and `MailRun.terminal` are only in `mail.read` of the owner, never in the runs of a peer, and the mail history has a `launch` record for each launch.
+
+### Workspace resume
+
+Protocol 21 adds `workspace.resume` for a [first visit](workspaces.md#first-visit).
+The request MUST include one `target`.
+
+- `{"kind":"last"}` takes the first entry of the permitted `workspace.recent` list.
+  The request grants no approval.
+- `{"kind":"path","path":"/code/app"}` takes the same optional `approve` and `pickedFolderVersion` as `workspace.open`.
+  The request cannot replace the workspace watch.
+
+The app core supplies the optional `worktreeRoot` and `approvals` from its settings for this engine.
+Each approval has a `project` and a list of exact `paths`.
+Only a project that the workspace returned can supply a path to `folder.open`.
+
+The result has `opened` and `sessions`.
+With no permitted recent entry, `opened` is null.
+Otherwise it contains the `workspace` and `projects`.
+Failure to open the workspace fails the request.
+The workspace keeps the version and the order of projects from the open.
+The entries of `projects.entries` have that order.
+Each entry has a repository in `value`, an engine `error`, or `deferred: true` if the read did not finish in time.
+The sessions section has the full ordered list in `value` or an engine `error`.
+A timeout or an incomplete list gives `unavailable`.
+The client MUST treat only a successful list as authoritative.
+
+If the full reply exceeds the message limit, the engine MUST replace `projects` with `{"deferred":true}` first.
+If the reply still cannot fit, it MUST replace a successful session list with a `tooLarge` error.
+If the mandatory reply cannot fit, the request fails with `tooLarge`.
+See [Workspace resume limits](limits.md#workspace-resume-limits).
 
 ### Workspace list
 
@@ -163,6 +212,73 @@ The engine answers them only for a client on its computer, on the connection tha
 `file.readCopyRange` of the loose file of an opened token reads the file as it is now, for the media viewer of the tab.\
 A client MUST greet an engine of protocol 20 with protocol 20.\
 The primary engine does not send these methods to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
+
+### Folder picker
+
+Protocol 21 adds `folder.browse`, which reads the folders of one folder of the engine computer for the folder picker of a window on another computer ([Engine connections](peers.md#remote-engine), rule 5).\
+A request without `path` reads the projects root; `child` is one name of a folder, which the engine joins to `path`, so a client never splits or joins a path of the engine computer.\
+A `child` with a separator, `.` or `..`, and on Windows a drive, a `:`, a name that ends with a dot or a space, or the name of a device, gives `invalidArgument` before any lookup.\
+The answer gives the canonical workspace `key`, the real `path` of the folder, the folder above it, its folders with the path of each one and whether it is a link, `truncated`, `canOpen`, `sharesOnOpen`, `folderVersion` and `reason`.\
+The client MUST use the `key` unchanged to find the window that owns the workspace and to open the folder.\
+Each path is in the form for a person: on Windows the plain form, without `\\?\`, when it names the same entry, as the user reads it and types it again.\
+`folderVersion` is the identity of the folder that gave the folders of the answer, read from the same handle; an answer with `canOpen` always has it, so that a later open from the picker opens that folder and no other one at the same path; it grants nothing.\
+`workspace.open` takes the optional `pickedFolderVersion` of the same protocol: the `folderVersion` of the folder that the user picked, which opens that folder with no watch, and which, with `approve`, shares it for a device with the terminal permission ([Shared workspaces](peers.md#shared-workspaces), rule 2).\
+The phone sends no `folder.browse` and no `pickedFolderVersion` ([Android](android.md#workspaces-and-files)).\
+A client MUST greet an engine of protocol 21 with protocol 21.\
+The primary engine does not send `folder.browse` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
+
+### Desktop display values
+
+The base engine is the local engine of the version of the desktop app.\
+The active engine of a window supplies the content of its workspace.\
+When the window uses a remote engine, the app core keeps the credentials and reads that engine itself.\
+Protocol 21 lets the app core keep the last display values in the base engine.
+
+1. After `hello`, only a [local workbench](peers.md#local-administration) of the primary desktop engine can use the three display requests.\
+   The generic request command of the WebView MUST refuse each one.\
+   The base engine MUST NOT forward a display request to another engine.
+2. `display.snapshot` takes `sources`, the keys of the saved engines to include.\
+   Without a `view`, it gives the entries of the base engine and those sources, with one version for that read.\
+   An optional `view` selects entries before the engine decodes their stored bytes.\
+   `version` returns no entries.\
+   `window` selects workspace lists and the current engine’s facts, availability and terminal profiles.
+   It includes sharing for the Workspaces view and local inventory for the local Agents view when requested.\
+   `engines` selects facts, availability and local access for Engine settings.
+   `workspaces` selects recent lists and sharing.\
+   A read with a view fits in 1 MiB.
+   It takes smaller entries first and omits a list as a whole when the list does not fit.\
+   A version has the epoch of the engine process and a revision that increases on each accepted change.\
+   An entry has the key of its source (`null` for the base), the revision of its last change and one display value.\
+   The engine reads only its memory.
+3. `display.publish` takes the version `at` the start of the read, the key of the source and one typed value.\
+   It replaces only the value of that kind for that source and returns the new version.\
+   Workspace rows, engine facts, terminal profiles and reachability have separate entries.\
+   Engine facts contain only the protocol number, release version and build label from the greeting.\
+   Each profile has only its name and the flag for the default profile.\
+   An empty list is an answer. An absent entry has no answer.\
+   A connection failure changes only reachability, so the last successful list stays.\
+   Only the base engine can supply the access summary, the sharing list and the inventory of local agents and plugins.\
+   The access summary has only the flags `enabled`, `managed` and `peers`.\
+   The inventory has detected program paths, instruction file labels, plugin versions and registration status.\
+   It MUST NOT include registration records, file contents, access grants, error messages or usage reports.\
+   The app core MUST keep window claims and counts of its own remote drafts out of these entries.
+4. `display.invalidate` takes the current version and a scope.\
+   It removes the rows of one workspace from the recent and sharing lists, the local sharing summary, all entries of one engine or all entries of remote engines.\
+   The app core MUST invalidate obsolete data on removal, loss of access or replacement of a source.\
+   Even when nothing matches, the request returns a new version and prevents an earlier read from restoring a removed value.
+5. A publish from another epoch, from a future revision, from before an invalidation or from before a change of the same entry fails with `conflict`.\
+   Concurrent reads of different entries can publish from the same version.\
+   An invalidation with an old version also fails with `conflict`.\
+   The app core MUST check the current source again before it retries.\
+   A value above the [limits](limits.md#desktop-display-values) fails with `tooLarge` and leaves the last answer in place.
+6. Display values grant no access.\
+   Each action MUST check its current target, permissions and ownership again.
+7. After `hello`, a local workbench of a desktop profile receives `engine.retired` with empty params once when its engine becomes secondary and the transfer is final.\
+   A workbench that connects to a retired engine receives the event after `hello`.\
+   The engine MUST NOT send it to a remote connection or while it can still take back the primary role.
+
+The store and its tests are in `crates/vvorkflow-server/src/display.rs`.\
+The endpoint tests are in `crates/vvorkflow-server/tests/server.rs` and `crates/vvorkflow-server/tests/managed_access.rs`.
 
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

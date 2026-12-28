@@ -156,11 +156,18 @@ export function sampleSharing(problem?: string): LocalSharing {
       listeners.add(changed)
       return () => void listeners.delete(changed)
     },
-    change: (action) => {
+    change: async (action) => {
       window.sharingActions = [
         ...(window.sharingActions ?? []),
         action as { action: string; key?: string },
       ]
+      const held = window.sharingAnswers
+      if (held) {
+        const refusal = await new Promise<string | undefined>((answer) =>
+          held.push(answer),
+        )
+        if (refusal) throw new Error(refusal)
+      }
       if (action.action === 'resetHidden')
         state = {
           problem: null,
@@ -180,7 +187,7 @@ export function sampleSharing(problem?: string): LocalSharing {
               : workspace,
           ),
         }
-      return Promise.resolve(structuredClone(state))
+      return structuredClone(state)
     },
   }
 }
@@ -189,5 +196,11 @@ declare global {
   interface Window {
     /** Each change that a sample sharing list got. */
     sharingActions?: ({ action: string; key?: string } | undefined)[]
+    /**
+     * While a test sets it, the sample sharing list holds the answer of each
+     * request here, also of a read, until the test calls it: with the
+     * message of a refusal, or with none to answer.
+     */
+    sharingAnswers?: ((refusal?: string) => void)[]
   }
 }

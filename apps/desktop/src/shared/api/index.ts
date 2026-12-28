@@ -10,10 +10,14 @@ export {
   importDroppedEntries,
   inspectDroppedPaths,
   isTauri,
+  onWindowEvent,
   onWorkspaceClaims,
   readTerminalSelection,
   setWindowTitle,
+  trackWindowFocus,
   watchFileDrop,
+  windowFocusEvent,
+  windowHasFocus,
   type DroppedPath,
   type SystemFileDrag,
   type WindowControls,
@@ -21,9 +25,9 @@ export {
 export {
   acknowledge,
   addEngine,
-  attachSession,
   authorizeEngine,
   checkUpdate,
+  command,
   aboutApp,
   type AppAbout,
   thirdPartyNotices,
@@ -31,7 +35,6 @@ export {
   createProject,
   createSession,
   deleteEntry,
-  detachSession,
   deviceCertificate,
   EngineRequestError,
   hello,
@@ -60,17 +63,21 @@ export {
   listRecentWorkspaces,
   listWorkspaces,
   switchWorkspace,
-  startLocalEngine,
   createEngineWorkspace,
-  listEngineProjects,
+  browseEngineFolder,
+  type FolderListing,
+  type BrowseFolder,
+  type PickedFolder,
   openEngineFolder,
   focusEngineFolder,
-  probeLocalWorkspaces,
   focusWorkspace,
   openWorkspaceWindow,
   forgetWorkspace,
   type WorkspaceSection,
   openWorkspace,
+  resumeWorkspace,
+  type ResumeTarget,
+  type Resumed,
   saveWorkspaceState,
   writeWorkspace,
   watchWorkspace,
@@ -90,12 +97,16 @@ export {
   readDocument,
   readFile,
   readSettings,
+  readBootstrap,
+  readSurfaceDisplay,
+  rememberLayout,
+  type BaseStatus,
+  type Bootstrap,
   readStatus,
   removeEngine,
   engineDrafts,
   copyEntry,
   renameEntry,
-  resizeSession,
   replaceMatches,
   gitSource,
   type GitState,
@@ -160,7 +171,12 @@ export {
   type MenuItem,
   type SystemItem,
 } from './menu'
-export { Recovery, unreachable, type RecoveryPart } from './recovery'
+export {
+  Recovery,
+  refusedConnection,
+  unreachable,
+  type RecoveryPart,
+} from './recovery'
 export { SessionList } from './session-list'
 export { routeStream, type StreamParts } from './stream'
 export { IdeWatch, type IdeEvent, type IdeOpen } from './ide'
@@ -169,7 +185,6 @@ export {
   deviceAccess,
   localSharing,
   pairingPresets,
-  readRunningSharing,
   type Permission,
   type DeviceAccess,
   type AccessState,
@@ -181,6 +196,22 @@ export {
   type SharingState,
 } from './access'
 export { agentHome } from './agent-home'
+export {
+  seedDisplay,
+  rememberFacts,
+  engineDisplay,
+  accessDisplay,
+  workspacesDisplay,
+  localInventory,
+} from './display'
+export { baseStatus } from './base-status'
+export {
+  enginesKey,
+  enginesQuery,
+  noticesKey,
+  settingsKey,
+  settingsQuery,
+} from './queries'
 export {
   PROJECT_SETTINGS,
   readProjectSettings,

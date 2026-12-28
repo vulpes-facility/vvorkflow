@@ -8,10 +8,14 @@ const {
   authorizeEngine,
   listEngines,
   listProjects,
+  browseEngineFolder,
+  openEngineFolder,
+  openWorkspace,
   openExternalTerminal,
   openFolder,
   readStatus,
   searchText,
+  writeSettings,
   EngineRequestError,
   PROTOCOL_VERSION,
 } = await import('../src/shared/api/engine.ts')
@@ -45,6 +49,10 @@ describe('the engine client', () => {
       current: null,
       engines: [{ id: '1', name: 'Host', address: 'localhost:9000' }],
       unavailableCredentials: ['1'],
+      openEngines: ['1'],
+      remoteEnabled: true,
+      // A trust file that the app core cannot read reaches the page.
+      pairedProblem: 'The app cannot read the paired devices: expected value',
     }
     // Another engine than the one of this window: no reload.
     const reload = vi.fn()
@@ -62,6 +70,37 @@ describe('the engine client', () => {
     vi.unstubAllGlobals()
   })
 
+  it('sends each change of the settings after the answer to the one before', async () => {
+    const settings = {
+      colorTheme: 'system',
+      terminalScreenReader: false,
+      terminalProfile: null,
+      externalTerminal: null,
+    }
+    let answer: (value: unknown) => void = () => {}
+    invoke
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)),
+      )
+      .mockRejectedValueOnce({ code: 'failedPrecondition', message: 'busy' })
+      .mockResolvedValueOnce(settings)
+    const first = writeSettings({ terminalFontSize: 13 })
+    const failed = writeSettings({ terminalFontSize: 14 })
+    const last = writeSettings({ terminalFontSize: 15 })
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(invoke).toHaveBeenCalledTimes(1)
+    answer(settings)
+    await expect(first).resolves.toEqual(settings)
+    // A failed change does not stop the next one.
+    await expect(failed).rejects.toThrow('busy')
+    await expect(last).resolves.toEqual(settings)
+    expect(invoke.mock.calls.map(([, args]) => args)).toEqual([
+      { patch: { terminalFontSize: 13 } },
+      { patch: { terminalFontSize: 14 } },
+      { patch: { terminalFontSize: 15 } },
+    ])
+  })
+
   it('sends the request and returns the parsed answer', async () => {
     const repository = {
       name: 'app',
@@ -73,6 +112,61 @@ describe('the engine client', () => {
     expect(invoke).toHaveBeenCalledWith('request', {
       request: { method: 'folder.open', params: { path: '/code/app' } },
     })
+  })
+
+  it('sends a folder identity only for a confirmed pick on the selected engine', async () => {
+    const path = '/srv/app'
+    const listing = {
+      key: path,
+      path,
+      folders: [],
+      truncated: false,
+      canOpen: true,
+      sharesOnOpen: true,
+      folderVersion: 'stamp',
+    }
+    const folder = { path: '/srv', child: 'app' }
+    invoke.mockResolvedValueOnce(listing)
+    await expect(browseEngineFolder('other', folder)).resolves.toEqual(listing)
+    expect(invoke).toHaveBeenLastCalledWith('browse_engine_folder', {
+      engine: 'other',
+      folder,
+    })
+    const picked = { version: 'stamp', approve: true }
+    invoke.mockResolvedValueOnce(false)
+    await openEngineFolder('other', path, picked)
+    expect(invoke).toHaveBeenLastCalledWith('open_engine_folder', {
+      engine: 'other',
+      path,
+      picked,
+    })
+
+    const workspace = { key: path, name: 'app', projects: [path], settings: {} }
+    invoke.mockResolvedValue(workspace)
+    await openWorkspace(path, true, picked.version)
+    await openWorkspace(path, false, picked.version)
+    await openWorkspace(path)
+    expect(invoke.mock.calls.slice(-3)).toEqual([
+      [
+        'request',
+        {
+          request: {
+            method: 'workspace.open',
+            params: { path, approve: true, pickedFolderVersion: 'stamp' },
+          },
+        },
+      ],
+      [
+        'request',
+        {
+          request: {
+            method: 'workspace.open',
+            params: { path, pickedFolderVersion: 'stamp' },
+          },
+        },
+      ],
+      ['request', { request: { method: 'workspace.open', params: { path } } }],
+    ])
   })
 
   it('starts with the protocol version, and lists the projects', async () => {

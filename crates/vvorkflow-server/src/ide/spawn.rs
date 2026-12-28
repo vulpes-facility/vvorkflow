@@ -4,9 +4,8 @@ mod arguments;
 mod batch;
 mod native;
 
-use serde::Deserialize;
 use std::path::Path;
-use vvorkflow_protocol::{MailAgent, TerminalProfile};
+use vvorkflow_protocol::{AgentArguments, MailAgent, TerminalProfile};
 
 pub use native::run_agent;
 use native::{HELPER, PROGRAM, PROMPT, Program};
@@ -33,29 +32,15 @@ fn shell_of(program: &str) -> Shell {
     }
 }
 
-/// The owner's argument line or the list of words in old settings.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(untagged)]
-pub(crate) enum Args {
-    Line(String),
-    Words(Vec<String>),
-}
-
-impl Default for Args {
-    fn default() -> Self {
-        Self::Line(String::new())
-    }
-}
-
 /// The flags of the owner's arguments that pick the model and the effort, as
 /// written, in each form of the three programs: `--model`, `-m`, `--effort`,
 /// their `--flag=value` forms, and the Codex settings `model` and
 /// `model_reasoning_effort` after `-c` or `--config`. A line of shell text
 /// splits at spaces, and each word loses its quotes.
-pub(crate) fn owner_choices(owner: &Args) -> (Option<String>, Option<String>) {
+pub(crate) fn owner_choices(owner: &AgentArguments) -> (Option<String>, Option<String>) {
     let words: Vec<&str> = match owner {
-        Args::Line(line) => line.split_whitespace().collect(),
-        Args::Words(words) => words.iter().map(String::as_str).collect(),
+        AgentArguments::Line(line) => line.split_whitespace().collect(),
+        AgentArguments::List(words) => words.iter().map(String::as_str).collect(),
     };
     let bare = |word: &str| word.trim_matches(['"', '\'']).to_owned();
     let (mut model, mut effort) = (None, None);
@@ -92,7 +77,7 @@ pub(crate) fn owner_choices(owner: &Args) -> (Option<String>, Option<String>) {
 /// the flag and the place of the owner's arguments.
 pub(crate) fn model_args(
     agent: MailAgent,
-    owner: &Args,
+    owner: &AgentArguments,
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<Vec<String>, String> {
@@ -141,7 +126,7 @@ pub(crate) fn model_args(
 pub(crate) fn program(
     agent: MailAgent,
     path: String,
-    owner: Args,
+    owner: AgentArguments,
     model: Option<&str>,
     effort: Option<&str>,
     prompt: String,
@@ -224,12 +209,12 @@ pub(crate) fn launch_profile(
 mod tests {
     use super::*;
 
-    fn line(text: &str) -> Args {
-        Args::Line(text.into())
+    fn line(text: &str) -> AgentArguments {
+        AgentArguments::Line(text.into())
     }
 
-    fn words(list: &[&str]) -> Args {
-        Args::Words(list.iter().map(|word| (*word).to_owned()).collect())
+    fn words(list: &[&str]) -> AgentArguments {
+        AgentArguments::List(list.iter().map(|word| (*word).to_owned()).collect())
     }
 
     #[test]
@@ -287,7 +272,7 @@ mod tests {
 
     /// The reason of a refused launch, which names the flag and the place
     /// where the owner set it.
-    fn refused(agent: MailAgent, owner: &Args, model: bool, effort: bool) -> String {
+    fn refused(agent: MailAgent, owner: &AgentArguments, model: bool, effort: bool) -> String {
         let reason = model_args(
             agent,
             owner,
@@ -368,7 +353,7 @@ mod tests {
             let target = program(
                 MailAgent::Codex,
                 "codex".into(),
-                Args::default(),
+                AgentArguments::default(),
                 None,
                 None,
                 prompt.into(),
@@ -417,7 +402,7 @@ mod tests {
             program(
                 MailAgent::Codex,
                 path.into(),
-                Args::default(),
+                AgentArguments::default(),
                 None,
                 None,
                 prompt.clone(),
@@ -440,7 +425,7 @@ mod tests {
             let result = program(
                 MailAgent::Claude,
                 name.into(),
-                Args::default(),
+                AgentArguments::default(),
                 None,
                 None,
                 "a\nb".into(),
@@ -452,7 +437,7 @@ mod tests {
             program(
                 MailAgent::Claude,
                 "bad\npath".into(),
-                Args::default(),
+                AgentArguments::default(),
                 None,
                 None,
                 "ok".into()

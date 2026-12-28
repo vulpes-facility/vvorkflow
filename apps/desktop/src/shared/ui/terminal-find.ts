@@ -1,6 +1,6 @@
 import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import type { Terminal } from '@xterm/xterm'
-import { readColorToken } from '../lib'
+import { createEmitter, readColorToken } from '../lib'
 
 /** The most matches that a find in a terminal highlights and counts. */
 export const TERMINAL_FIND_LIMIT = 1000
@@ -84,14 +84,14 @@ export function terminalFind(terminal: Terminal) {
   const addon = new SearchAddon({ highlightLimit: TERMINAL_FIND_LIMIT })
   terminal.loadAddon(addon)
   let last: { query: string; options: TerminalFindOptions } | undefined
-  const listeners = new Set<(results: TerminalFindResults) => void>()
+  const listeners = createEmitter<[results: TerminalFindResults]>()
   const results = addon.onDidChangeResults(({ resultIndex, resultCount }) => {
     const found: TerminalFindResults = {
       total: resultCount,
       capped: resultCount >= TERMINAL_FIND_LIMIT,
       ...(resultIndex >= 0 && { current: resultIndex + 1 }),
     }
-    for (const listener of listeners) listener(found)
+    listeners.emit(found)
   })
   function find(
     query: string,
@@ -126,10 +126,7 @@ export function terminalFind(terminal: Terminal) {
       terminal.clearSelection()
     },
     focus: () => terminal.focus(),
-    onResults(listener: (results: TerminalFindResults) => void) {
-      listeners.add(listener)
-      return () => void listeners.delete(listener)
-    },
+    onResults: listeners.subscribe,
     refresh,
     dispose() {
       screen.dispose()

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  enginesKey,
   pairingPresets,
   type DeviceAccess,
   type PairPrompt,
@@ -9,6 +10,7 @@ import {
 } from '@/shared/api'
 import { Button, Checkbox } from '@/shared/ui'
 import { errorText } from '@/shared/lib'
+import { baseKeys } from '../../model/query-keys'
 
 const choices: [Permission, string][] = [
   ['mail', 'Pager'],
@@ -147,8 +149,8 @@ export function Pairing({
         if (active.current === id) setPrompt(info)
       })
       .then(() => {
-        void cache.invalidateQueries({ queryKey: ['local-access'] })
-        void cache.invalidateQueries({ queryKey: ['engines'] })
+        void cache.invalidateQueries({ queryKey: baseKeys.localAccess })
+        void cache.invalidateQueries({ queryKey: enginesKey })
         if (active.current === id) {
           setPaired(true)
           onPaired?.()

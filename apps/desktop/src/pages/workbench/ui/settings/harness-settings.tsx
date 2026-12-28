@@ -63,6 +63,7 @@ export function HarnessSettings({
       .finally(() => setBusy(false))
   }
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- The keys of its fields bubble to the form.
     <form
       className="grid min-w-0 gap-3 text-ui"
       onSubmit={(event) => {

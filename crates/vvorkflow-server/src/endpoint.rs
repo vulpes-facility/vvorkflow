@@ -301,7 +301,13 @@ impl Endpoint {
         #[cfg(unix)]
         {
             let canonical = resolved(&self.folder)?;
-            walk(&canonical, effective_user(), Others::Nothing)?;
+            walk(&canonical, effective_user(), Others::Nothing).map_err(|error| {
+                if error.kind() != io::ErrorKind::PermissionDenied {
+                    return error;
+                }
+                const HELP: &str = r#"Use a short, private runtime directory owned by this user. For example, run `mkdir -m 700 "$HOME/.vvorkflow-run" && export XDG_RUNTIME_DIR="$HOME/.vvorkflow-run"` and start vvorkflow from that shell."#;
+                io::Error::new(error.kind(), format!("{error} {HELP}"))
+            })?;
             Ok(canonical)
         }
         #[cfg(windows)]
@@ -383,12 +389,15 @@ impl Endpoint {
         #[cfg(windows)]
         {
             let pipe = format!(r"\\.\pipe\vvorkflow-{}", pipe::random_name());
-            let next = pipe::instance(&pipe, true)?;
+            let mut free = vec![pipe::instance(&pipe, true)?];
+            for _ in 1..pipe::FREE {
+                free.push(pipe::instance(&pipe, false)?);
+            }
             // Only the user can read the folder, so no other user learns the
             // name of the pipe.
             let file = self.file("pipe")?;
             std::fs::write(&file, format!("{pipe}\n{}\n", std::process::id()))?;
-            Ok(Listener { pipe, next, file })
+            Ok(Listener { pipe, free, file })
         }
     }
 
@@ -453,8 +462,9 @@ pub struct Listener {
     socket: PathBuf,
     #[cfg(windows)]
     pipe: String,
+    /// The instances of the pipe that no client took yet ([`pipe::FREE`]).
     #[cfg(windows)]
-    next: tokio::net::windows::named_pipe::NamedPipeServer,
+    free: Vec<tokio::net::windows::named_pipe::NamedPipeServer>,
     #[cfg(windows)]
     file: PathBuf,
 }
@@ -477,13 +487,19 @@ impl Listener {
         }
         #[cfg(windows)]
         {
+            // A client can take each free instance, also one that the engine
+            // does not wait on now, so the engine waits on all of them.
+            let (connected, index) = {
+                let connects = self.free.iter().map(|free| Box::pin(free.connect()));
+                let (connected, index, _) = futures_util::future::select_all(connects).await;
+                (connected, index)
+            };
             // A client that leaves before the engine takes it spoils its pipe
             // instance: replace the instance, so that the next client finds a
             // good one.
-            let connected = self.next.connect().await;
             let next = pipe::instance(&self.pipe, false)?;
-            let current = std::mem::replace(&mut self.next, next);
-            connected.map(|()| current)
+            let taken = std::mem::replace(&mut self.free[index], next);
+            connected.map(|()| taken)
         }
     }
 }
@@ -506,17 +522,25 @@ impl Drop for Listener {
 /// read the folder, so it MUST hold no secret.
 #[cfg(unix)]
 pub(crate) fn owned_folder(folder: &Path) -> io::Result<PathBuf> {
+    data_folder(folder, Others::Read)
+}
+
+/// Like `owned_folder`, but other users cannot open the last folder.
+#[cfg(unix)]
+pub(crate) fn private_folder(folder: &Path) -> io::Result<PathBuf> {
+    data_folder(folder, Others::Nothing)
+}
+
+#[cfg(unix)]
+fn data_folder(folder: &Path, others: Others) -> io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
-    if let Some(parent) = folder.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    if let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(folder)
-        && error.kind() != io::ErrorKind::AlreadyExists
-    {
-        return Err(error);
-    }
+    // A group-writable parent made under umask 002 would fail the walk.
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
     let canonical = resolved(folder)?;
-    walk(&canonical, effective_user(), Others::Read)?;
+    walk(&canonical, effective_user(), others)?;
     Ok(canonical)
 }
 
@@ -576,7 +600,6 @@ enum Others {
 fn walk(canonical: &Path, user: u32, others: Others) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let refused = |message: String| io::Error::new(io::ErrorKind::PermissionDenied, message);
-    const HELP: &str = r#"Use a short, private runtime directory owned by this user. For example, run `mkdir -m 700 "$HOME/.vvorkflow-run" && export XDG_RUNTIME_DIR="$HOME/.vvorkflow-run"` and start vvorkflow from that shell."#;
     let (closed, verb) = match others {
         Others::Nothing => (0o077, "open"),
         Others::Read => (0o022, "change"),
@@ -590,19 +613,35 @@ fn walk(canonical: &Path, user: u32, others: Others) -> io::Result<()> {
         let owner = metadata.uid() == 0 || metadata.uid() == user;
         let sticky = metadata.mode() & 0o1000 != 0;
         let shared = metadata.mode() & 0o022 != 0;
-        if !metadata.is_dir() || !owner || (shared && !sticky) {
-            return Err(refused(format!(
-                "Other users can replace {}, because of {}. {HELP}",
+        let mut message = if !metadata.is_dir() || !owner || (shared && !sticky) {
+            format!(
+                "Other users can replace {}, because of {}.",
                 canonical.display(),
                 path.display()
-            )));
-        }
-        if last && (metadata.uid() != user || metadata.mode() & closed != 0) {
-            return Err(refused(format!(
-                "{} MUST be a folder of this user that other users cannot {verb}. {HELP}",
+            )
+        } else if last && (metadata.uid() != user || metadata.mode() & closed != 0) {
+            format!(
+                "{} MUST be a folder of this user that other users cannot {verb}.",
                 canonical.display()
-            )));
+            )
+        } else {
+            continue;
+        };
+        if metadata.is_dir()
+            && metadata.uid() == user
+            && let Some(name) = path.to_str().filter(|s| !s.chars().any(char::is_control))
+        {
+            let mode = if last && matches!(others, Others::Nothing) {
+                "go-rwx"
+            } else {
+                "go-w"
+            };
+            message.push_str(&format!(
+                " Run `chmod {mode} {}`.",
+                shell_words::quote(name)
+            ));
         }
+        return Err(refused(message));
     }
     Ok(())
 }
@@ -654,10 +693,25 @@ fn plain(char: char) -> bool {
     char.is_ascii_alphanumeric() || matches!(char, '.' | '-' | '+')
 }
 
+/// Whether a connect that failed met an engine that listens but has no free
+/// place for this client yet: a busy pipe on Windows, or a full queue of the
+/// socket on Unix. Such an engine runs, on a busy computer.
+pub fn busy(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    return error.raw_os_error() == Some(pipe::PIPE_BUSY);
+    #[cfg(unix)]
+    return error.kind() == io::ErrorKind::WouldBlock;
+}
+
 /// The named pipe of Windows: a random name, a security descriptor that lets
 /// only the owner and the system open it, and the process id of the server.
 #[cfg(windows)]
 mod pipe {
+    /// ERROR_PIPE_BUSY: other clients took each free instance, and the
+    /// engine makes the next one when it runs again, which takes longer on
+    /// a busy computer.
+    pub(super) const PIPE_BUSY: i32 = 231;
+
     use std::io;
     use std::os::windows::io::AsRawHandle;
     use std::time::Duration;
@@ -697,6 +751,15 @@ mod pipe {
         format!("{:016x}{:016x}", parts[0], parts[1])
     }
 
+    /// The free instances of the pipe that the engine keeps. A client takes
+    /// one at once, also while the engine is busy and does not accept, and
+    /// the engine replaces each one that a client takes.
+    pub(super) const FREE: usize = 4;
+
+    /// The time that a client waits for a free instance of the pipe of an
+    /// engine that runs: as long as an engine has to answer `hello`.
+    const BUSY_WAIT: Duration = Duration::from_secs(10);
+
     /// Makes one instance of the pipe, which only its owner and the system
     /// can open.
     pub(super) fn instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
@@ -734,20 +797,21 @@ mod pipe {
         server
     }
 
-    /// Opens the pipe, and waits while each instance is busy.
+    /// Opens the pipe, and waits while each instance is busy, for at most
+    /// [`BUSY_WAIT`].
     pub(super) async fn open(name: &str) -> io::Result<NamedPipeClient> {
-        // ERROR_PIPE_BUSY: each instance is taken, and the engine makes the
-        // next one at once.
-        const PIPE_BUSY: i32 = 231;
-        for _ in 0..50 {
+        let deadline = tokio::time::Instant::now() + BUSY_WAIT;
+        loop {
             match ClientOptions::new().open(name) {
-                Err(error) if error.raw_os_error() == Some(PIPE_BUSY) => {
+                Err(error)
+                    if error.raw_os_error() == Some(PIPE_BUSY)
+                        && tokio::time::Instant::now() < deadline =>
+                {
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
                 other => return other,
             }
         }
-        ClientOptions::new().open(name)
     }
 
     /// The process id of the server of a pipe.
@@ -855,6 +919,42 @@ mod tests {
     }
 
     #[test]
+    fn mail_creates_private_parents_and_reports_the_first_writable_one() {
+        use std::fs::{Permissions, set_permissions};
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let base = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .unwrap();
+        let local = base.path().canonicalize().unwrap().join("user's data");
+        let share = local.join("share");
+        let profile = share.join(PROFILE_DIR);
+        let mail = profile.join("mail");
+        assert_eq!(super::private_folder(&mail).unwrap(), mail);
+        for folder in [&local, &share, &profile, &mail] {
+            assert_eq!(folder.metadata().unwrap().mode() & 0o777, 0o700);
+        }
+
+        set_permissions(&local, Permissions::from_mode(0o775)).unwrap();
+        let error = super::private_folder(&mail).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        let message = error.to_string();
+        assert!(!message.contains("XDG_RUNTIME_DIR"), "{message}");
+        let command = message.split('`').nth(1).unwrap();
+        assert_eq!(
+            shell_words::split(command).unwrap(),
+            ["chmod", "go-w", local.to_str().unwrap()]
+        );
+        assert_eq!(local.metadata().unwrap().mode() & 0o777, 0o775);
+
+        set_permissions(&local, Permissions::from_mode(0o755)).unwrap();
+        set_permissions(&mail, Permissions::from_mode(0o755)).unwrap();
+        let error = super::private_folder(&mail).unwrap_err();
+        assert!(error.to_string().contains("chmod go-rwx"), "{error}");
+    }
+
+    #[test]
     fn the_walk_does_not_follow_a_link() {
         use std::os::unix::fs::PermissionsExt;
         let base = tempfile::tempdir().unwrap();
@@ -873,6 +973,7 @@ mod tests {
         let refused =
             super::walk(&base.join("link").join("run"), user, super::Others::Nothing).unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(!refused.to_string().contains("chmod"));
     }
 
     #[test]
@@ -887,5 +988,44 @@ mod tests {
             unix_folder(Some(link), tmp, 1000, "engine-0.3.0.sock"),
             PathBuf::from("/var/tmp").join(format!("{PROFILE_DIR}-1000"))
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod pipe_tests {
+    use std::time::Duration;
+
+    use super::{Endpoint, pipe};
+
+    /// The free instances let clients in while the engine accepts nothing,
+    /// and a client that finds each instance taken waits for the next one
+    /// longer than a busy engine needs to accept again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_waits_for_a_free_instance_while_the_engine_is_busy() {
+        let folder = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(folder.path().join("vvorkflow"));
+        endpoint.prepare().unwrap();
+        let mut listener = endpoint.bind().unwrap();
+
+        let mut clients = Vec::new();
+        for _ in 0..pipe::FREE {
+            clients.push(endpoint.connect().await.unwrap());
+        }
+        let waiting = tokio::spawn({
+            let endpoint = endpoint.clone();
+            async move { endpoint.connect().await }
+        });
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the client did not wait for a free instance"
+        );
+
+        let _accepted = listener.accept().await.unwrap();
+        let client = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the client got the next instance")
+            .unwrap();
+        client.unwrap();
     }
 }

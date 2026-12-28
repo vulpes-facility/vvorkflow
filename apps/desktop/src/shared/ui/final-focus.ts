@@ -1,3 +1,37 @@
+/**
+ * The element that had the focus last, which this keeps only weakly: an
+ * element that left the page, such as the editor of a closed tab with its
+ * whole document, does not stay in memory through it. Each reader checks
+ * `isConnected` itself, because an element can leave the page and stay in
+ * memory through another reference.
+ */
+export class LastFocus<T extends object> {
+  #element: WeakRef<T> | undefined
+
+  /** Keeps `element` as the element that has the focus now. */
+  remember(element: T) {
+    this.#element = new WeakRef(element)
+  }
+
+  /** Forgets the element, as if none had the focus. */
+  forget() {
+    this.#element = undefined
+  }
+
+  /** Whether an element had the focus, also one that left the page since. */
+  get remembers() {
+    return this.#element !== undefined
+  }
+
+  /**
+   * The element, while something else keeps it in memory, such as the page;
+   * none after the garbage collector took it.
+   */
+  recall(): T | undefined {
+    return this.#element?.deref()
+  }
+}
+
 /** A `finalFocus` function of a Base UI popup. */
 type FinalFocusFunction<Args extends unknown[]> = (
   ...args: Args
@@ -9,7 +43,7 @@ const popups = '[data-focus-owner]'
 
 let lastOwner: string | undefined
 /** The last element with the focus outside each popup and the menu bar. */
-let lastOutside: HTMLElement | undefined
+const lastOutside = new LastFocus<HTMLElement>()
 
 if (typeof document !== 'undefined') {
   const record = (event: Event) => {
@@ -26,7 +60,7 @@ if (typeof document !== 'undefined') {
         target instanceof HTMLElement &&
         !target.closest(`${popups}, [role="menubar"]`)
       )
-        lastOutside = target
+        lastOutside.remember(target)
     },
     true,
   )
@@ -38,7 +72,8 @@ if (typeof document !== 'undefined') {
  * command palette opens gives the focus back.
  */
 export function focusBeforePopups() {
-  return lastOutside?.isConnected ? lastOutside : undefined
+  const element = lastOutside.recall()
+  return element?.isConnected ? element : undefined
 }
 
 /**

@@ -3,14 +3,12 @@ import { useState } from 'react'
 import { fn, within } from 'storybook/test'
 import {
   AndroidApp,
+  AndroidPorts,
   AndroidTerminal,
   ExternalLinkSheet,
+  androidPorts,
 } from '../../src/pages/android'
-import {
-  openLink,
-  type SessionInfo,
-  type TerminalSession,
-} from '../../src/shared/api'
+import type { SessionInfo, TerminalSession } from '../../src/shared/api'
 import {
   phoneIPC,
   phoneSession,
@@ -26,12 +24,13 @@ function PhoneTerminal(props: { session: TerminalSession; info: SessionInfo }) {
       {link && (
         <ExternalLinkSheet
           url={link}
-          onOpen={openLink}
+          onOpen={androidPorts.system.openLink}
           onClose={() => setLink(undefined)}
         />
       )}
       <AndroidTerminal
         {...props}
+        kill={fn()}
         back={fn()}
         offline={false}
         confirmLink={setLink}
@@ -52,9 +51,12 @@ const meta = {
     ),
   decorators: [
     (Story) => (
-      <div className="flex h-dvh min-h-0 flex-col bg-background">
-        <Story />
-      </div>
+      // The real ports, on the IPC of the phone that `phoneIPC` fakes.
+      <AndroidPorts value={androidPorts}>
+        <div className="flex h-dvh min-h-0 flex-col bg-background">
+          <Story />
+        </div>
+      </AndroidPorts>
     ),
   ],
 } satisfies Meta<typeof AndroidApp>
@@ -87,9 +89,12 @@ export const ComputersForget: Story = {
 }
 /** A newer release, in the row below the PCs. */
 export const ComputersUpdate: Story = { parameters: { release: 'v0.20.0' } }
-/** Third-party licenses, from the last row of the PCs screen. */
-export const ComputersLicenses: Story = {
+/** Third-party licenses, from the last row of Settings. */
+export const SettingsLicenses: Story = {
   play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Settings' }),
+    )
     await userEvent.click(
       await canvas.findByRole('button', { name: 'Third-party licenses' }),
     )
@@ -290,7 +295,7 @@ export const SettingsLandscape: Story = {
 }
 export const ComputersForgetLandscape: Story = { ...ComputersForget }
 export const ComputersUpdateLandscape: Story = { ...ComputersUpdate }
-export const ComputersLicensesLandscape: Story = { ...ComputersLicenses }
+export const SettingsLicensesLandscape: Story = { ...SettingsLicenses }
 export const WorkspacesLandscape: Story = { ...Workspaces }
 export const OpenCopyLandscape: Story = { ...OpenCopy }
 export const FilesLandscape: Story = { ...Files }

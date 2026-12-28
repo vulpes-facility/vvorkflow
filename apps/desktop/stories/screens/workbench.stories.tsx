@@ -14,6 +14,7 @@ import {
   type Switching,
 } from '../../src/pages/workbench/model/switch-progress'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
+import { workbenchPorts } from '../../fixtures/workbench-ports'
 import {
   expandedPaths,
   largeExpandedPaths,
@@ -40,11 +41,12 @@ import { sampleAbout } from '../../fixtures/about'
 import { noNotices, sampleNotices } from '../../fixtures/third-party-notices'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
-import { sampleSettings } from '../../fixtures/settings'
+import { pagerSettings, sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
 import { sampleUpdates } from '../../fixtures/updates'
 import {
   defaultTerminalProfile,
+  earlierTerminal,
   externalTerminals,
   findTerminal,
   linkTerminal,
@@ -348,9 +350,26 @@ export const EnginesLight: Story = {
   globals: { colorScheme: 'light' },
 }
 
+/** A remote engine older than this desktop. The label is display only. */
+export const EnginesUpdate: Story = {
+  ...Engines,
+  args: {
+    engines: sampleEngines({ ...sampleEngineList, current: '1' }),
+    engineRelease: '0.9.0',
+    engineVersion: '0.9.0-dev.3+abc1234',
+    about: sampleAbout,
+  },
+}
+export const EnginesUpdateLight: Story = {
+  ...EnginesUpdate,
+  globals: { colorScheme: 'light' },
+}
+export const EnginesUpdateReflow320: Story = { ...EnginesUpdate }
+
 /**
- * Engine settings with the shared workspaces of the local engine: shared,
- * hidden and not shared ones, each with the action that changes it.
+ * Engine settings with the row of the shared workspaces of the local engine,
+ * whose dialog the screen tests open: shared, hidden and not shared ones,
+ * each with the action that changes it.
  */
 export const EnginesSharing: Story = {
   ...Engines,
@@ -504,18 +523,20 @@ export const LinkedWorktree: Story = {
     ]
     return (
       <WorkbenchPage
-        {...args}
-        settings={settings}
-        explorer={source}
-        repositories={[
-          {
-            name: 'app',
-            project,
-            git: true,
-            worktrees: trees,
-            pending: allowed ? [] : [path],
-          },
-        ]}
+        {...workbenchPorts({
+          ...args,
+          settings,
+          explorer: source,
+          repositories: [
+            {
+              name: 'app',
+              project,
+              git: true,
+              worktrees: trees,
+              pending: allowed ? [] : [path],
+            },
+          ],
+        })}
       />
     )
   },
@@ -1012,6 +1033,7 @@ export const Pager: Story = {
     ...Files.args,
     workspace: { key: '/code/vvorkflow', save: fn() },
     mail: sampleMail(),
+    settings: pagerSettings(),
   },
 }
 export const PagerLight: Story = {
@@ -1020,7 +1042,9 @@ export const PagerLight: Story = {
 }
 /** The screen test opens the details of a room. */
 export const PagerRoom: Story = { ...Pager }
-/** The screen test opens a message. */
+/** The screen test selects a room and filters its log by a member. */
+export const PagerLog: Story = { ...Pager }
+/** The screen test opens a ledger. */
 export const PagerMessage: Story = { ...PagerLight }
 /** A launch with a first prompt, which older entries do not have. */
 export const PagerLaunch: Story = {
@@ -1198,6 +1222,31 @@ export const Terminal: Story = {
 }
 
 /**
+ * The active tab is a terminal that the engine of an earlier release still
+ * runs after an update of the app: the engine in the status bar shows the
+ * release of that engine.
+ */
+export const TerminalEarlierEngine: Story = {
+  args: {
+    repositories,
+    expandedPaths,
+    terminals: [...terminals, earlierTerminal],
+    engineVersion: '0.20.0',
+  },
+  render: function Render(args) {
+    const [engines] = useState(() => sampleEngines())
+    const [settings] = useState(() => sampleSettings())
+    return <SampleWorkbench {...args} engines={engines} settings={settings} />
+  },
+}
+
+/** The same terminal in the light theme. */
+export const TerminalEarlierEngineLight: Story = {
+  ...TerminalEarlierEngine,
+  globals: { colorScheme: 'light' },
+}
+
+/**
  * A terminal whose program names files of the workspace and web addresses,
  * on an engine with absolute paths: Command+click on macOS, or Ctrl+click
  * elsewhere, opens a file at its line, shows a folder in the Explorer, tells
@@ -1207,6 +1256,8 @@ export const Terminal: Story = {
 export const TerminalLinks: Story = {
   args: {
     repositories: fileRepositories,
+    onRemoteFileClass: async (target) =>
+      'path' in target && target.path.endsWith('.js') ? 'executable' : 'other',
     onOpenSettings: undefined,
     onOpenLink: (url) => {
       window.openedLinks = [...(window.openedLinks ?? []), url]
@@ -1217,12 +1268,17 @@ export const TerminalLinks: Story = {
     const [files] = useState(() => sampleFiles())
     const [loose] = useState(() => sampleLooseFiles())
     const [terminal] = useState(() => linkTerminal(windows))
+    const [settings] = useState(() => sampleSettings())
     const absolute = useMemo(
       () =>
         args.repositories?.map((repository) => ({
           ...repository,
           worktrees: repository.worktrees.map((worktree) => ({
             ...worktree,
+            children: [
+              ...worktree.children,
+              { kind: 'file' as const, id: 'tt/page.HTML', name: 'page.HTML' },
+            ],
             path: windows
               ? worktree.path.replace('~', 'C:').replaceAll('/', '\\')
               : worktree.path.replace('~', ''),
@@ -1234,12 +1290,21 @@ export const TerminalLinks: Story = {
       <SampleWorkbench
         {...args}
         repositories={absolute}
+        settings={settings}
         terminals={[terminal]}
         files={files}
         looseFiles={loose}
         changes={files.changes}
       />
     )
+  },
+}
+
+export const TerminalLinksRemote: Story = {
+  ...TerminalLinks,
+  args: {
+    ...TerminalLinks.args,
+    engines: sampleEngines({ ...sampleEngineList, current: '1' }),
   },
 }
 
@@ -1425,12 +1490,37 @@ export const WorkspaceSwitchPalette: Story = {
   render: WorkspaceSwitch.render,
 }
 
+/** The list of the Workspaces view that opens again, which a test can end. */
+const refreshingSwitch = workspaceListStore(false, true)
+
+/**
+ * The Workspaces view that opens again: each section shows the last answer
+ * of its engine and keeps its count until the new answer.
+ */
+export const WorkspacesRefreshing: Story = {
+  beforeEach: () => refreshingSwitch.reset(),
+  render: function Render(args) {
+    const [engines] = useState(() => sampleEngines(workspaceEngines))
+    const list = useSyncExternalStore(
+      refreshingSwitch.subscribe,
+      refreshingSwitch.get,
+    )
+    return <SampleWorkbench {...args} engines={engines} workspaceList={list} />
+  },
+}
+
+/** The same view in the light theme. */
+export const WorkspacesRefreshingLight: Story = {
+  beforeEach: WorkspacesRefreshing.beforeEach,
+  render: WorkspacesRefreshing.render,
+  globals: { colorScheme: 'light' },
+}
+
 /** The list of the Workspaces stories of a window on Build box. */
 const remoteSwitch = workspaceListStore(true)
 
 /**
- * The Workspaces view of a window on Build box: the local engine does not
- * run, and shows Start, which starts it with no move of the window.
+ * A window on Build box keeps the local section and its rows.
  */
 export const WorkspaceSwitchRemote: Story = {
   beforeEach: () => remoteSwitch.reset(),
@@ -1459,13 +1549,27 @@ export const WorkspaceSwitchRemoteLight: Story = {
   globals: { colorScheme: 'light' },
 }
 
+/**
+ * The view of a window on Build box, an engine older than this desktop: the
+ * header of its section has Server update available.
+ */
+export const WorkspaceSwitchRemoteUpdate: Story = {
+  beforeEach: WorkspaceSwitchRemote.beforeEach,
+  render: WorkspaceSwitchRemote.render,
+  args: {
+    engineRelease: '0.9.0',
+    engineVersion: '0.9.0-dev.3+abc1234',
+    about: sampleAbout,
+  },
+}
+
 /** The view of a window on Build box in the drawer of a window 320 pixels wide. */
 export const WorkspaceSwitchRemoteReflow320: Story = {
   beforeEach: WorkspaceSwitchRemote.beforeEach,
   render: WorkspaceSwitchRemote.render,
 }
 
-/** Open folder of a window on Build box: the folders of its projects root. */
+/** The remote folder picker starts at the folder of the current workspace. */
 export const WorkspaceSwitchRemoteFolders: Story = {
   beforeEach: WorkspaceSwitchRemote.beforeEach,
   render: WorkspaceSwitchRemote.render,
@@ -1478,6 +1582,7 @@ export const WorkspaceSwitchRemoteFolders: Story = {
  */
 export const Workspaces: Story = {
   args: {
+    mail: sampleMail(),
     repositories: fileRepositories,
     expandedPaths,
     recentWorkspaces,

@@ -80,7 +80,7 @@ test.describe('Android Settings', () => {
     await entry.click()
     await page.keyboard.press('Escape')
     await expect(entry).toBeFocused()
-    await expect(button(page, 'Third-party licenses')).toBeVisible()
+    await expect(button(page, 'Third-party licenses')).toHaveCount(0)
     expect(await requests(page)).toEqual(before)
     await button(page, 'Forget Studio Mac').click()
     const question = page.getByText(/3 unsaved drafts/)
@@ -384,7 +384,7 @@ test('the update notice takes its row below the PCs, opens its release and stays
   expect((await heading.boundingBox())?.y).toBe(form)
 })
 
-test('the last row of the PCs shows the version of the app and opens its third-party licenses as a sheet, which Back closes', async ({
+test('Settings ends with the version and licenses and Back returns focus one layer at a time', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 640 })
@@ -392,10 +392,17 @@ test('the last row of the PCs shows the version of the app and opens its third-p
   const studio = page.getByRole('button', { name: /^Studio Mac / })
   await expect(studio).toBeVisible()
   const before = (await studio.boundingBox())?.y
-  await expect(
-    page.getByText('vvorkflow 0.19.0', { exact: true }),
-  ).toBeVisible()
+  const entry = page.getByRole('button', { name: 'Settings', exact: true })
+  const version = page.getByText('vvorkflow 0.19.0', { exact: true })
   const open = page.getByRole('button', { name: 'Third-party licenses' })
+  await expect(open).toHaveCount(0)
+  await expect(version).toHaveCount(0)
+  await entry.click()
+  const settings = page.getByRole('main', { name: 'Settings' })
+  await expect(version).toBeVisible()
+  await expect(settings.getByRole('button').last()).toHaveText(
+    'Third-party licenses',
+  )
   const box = (await open.boundingBox())!
   expect(box.height).toBeGreaterThanOrEqual(48)
   expect(box.x + box.width).toBeLessThanOrEqual(320)
@@ -410,6 +417,9 @@ test('the last row of the PCs shows the version of the app and opens its third-p
     .toEqual({ x: 0, y: 0, width: 320, height: 640 })
   await page.evaluate(() => window.phoneLink!.back())
   await expect(sheet).toBeHidden()
+  await expect(open).toBeFocused()
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(entry).toBeFocused()
   expect((await studio.boundingBox())?.y).toBe(before)
 })
 
@@ -421,6 +431,7 @@ test('the version and licenses fit above the bottom inset with large text', asyn
   const height = 640 - bottomInset
   await page.setViewportSize({ width: 320, height })
   await page.goto(story)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const version = page.getByText('vvorkflow 0.19.0', { exact: true })
   const open = page.getByRole('button', { name: 'Third-party licenses' })
   await expect(version).toBeVisible()
@@ -448,39 +459,31 @@ test('the version and licenses fit above the bottom inset with large text', asyn
   await expect(close).toBeInViewport({ ratio: 1 })
   await close.click()
   await expect(sheet).toBeHidden()
+  await expect(open).toBeFocused()
 })
 
-test('one Back closes the licenses sheet over the pairing form or the question before Forget PC, and the next Back closes that', async ({
+test('licenses open from Workspaces without leaving the PC and Escape closes only the top layer', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 320, height: 640 })
   await page.goto(story)
-  const sheet = page.getByRole('dialog', { name: 'Third-party licenses' })
+  await page.getByRole('button', { name: /^Studio Mac / }).click()
+  const workspace = page.getByRole('button', { name: /^atlas-api/ }).first()
+  await expect(workspace).toBeVisible()
+  const before = await page.evaluate(() => window.phoneLink!.requests)
+  const entry = page.getByRole('button', { name: 'Settings', exact: true })
+  await entry.click()
   const licenses = page.getByRole('button', { name: 'Third-party licenses' })
-  const back = () => page.evaluate(() => window.phoneLink!.back())
-
-  await page.getByRole('button', { name: 'Pair another PC' }).click()
-  const form = page.getByRole('heading', { name: 'Connect to a PC' })
-  await expect(form).toBeVisible()
   await licenses.click()
+  const sheet = page.getByRole('dialog', { name: 'Third-party licenses' })
   await expect(sheet).toBeVisible()
-  await back()
+  expect(await page.evaluate(() => window.phoneLink!.backListeners())).toBe(1)
+  await page.keyboard.press('Escape')
   await expect(sheet).toBeHidden()
-  await expect(form).toBeVisible()
-  await back()
-  await expect(form).toBeHidden()
-  await expect(page.getByRole('heading', { name: 'Your PCs' })).toBeVisible()
-
-  await page.getByRole('button', { name: 'Forget Studio Mac' }).click()
-  const question = page.getByText(/unsaved drafts/)
-  await expect(question).toBeVisible()
-  await licenses.click()
-  await expect(sheet).toBeVisible()
-  await back()
-  await expect(sheet).toBeHidden()
-  await expect(question).toBeVisible()
-  await back()
-  await expect(question).toBeHidden()
+  await expect(licenses).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(entry).toBeFocused()
+  await expect(workspace).toBeVisible()
+  expect(await page.evaluate(() => window.phoneLink!.requests)).toEqual(before)
 })
 
 test('a PC of another protocol tells which side to update, and the notice opens the releases', async ({
@@ -983,6 +986,33 @@ test('the paths of a PC on Windows show in their plain form in each row, top bar
   await plain()
 })
 
+test('a read-only PC opens Files without a terminal failure or a retry', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(
+    '/iframe.html?id=screens-android--read-only&viewMode=story&globals=a11y.manual:!true',
+  )
+  await expect(
+    page.getByRole('textbox', { name: 'job-queue.ts' }),
+  ).toBeVisible()
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(page.getByText('worker.ts', { exact: true })).toBeVisible()
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(page.getByText(/To use a terminal/)).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'Terminal', exact: true }),
+  ).toBeDisabled()
+  const calls = await page.evaluate(() => window.phoneLink!.requests)
+  expect(
+    calls.filter((method) =>
+      ['workspace.resume', 'folder.open', 'session.list'].includes(method),
+    ),
+  ).toEqual(['workspace.resume'])
+})
+
 // The terminal folder is one of the worktrees of the workspace: when another
 // client removes the chosen one, a new terminal starts in the first one.
 test('a new terminal starts in a worktree of the workspace after another client removes the chosen one', async ({
@@ -1001,6 +1031,12 @@ test('a new terminal starts in a worktree of the workspace after another client 
     .first()
     .click()
   await expect(page.getByText('Projects and worktrees')).toBeVisible()
+  const calls = await page.evaluate(() => window.phoneLink!.requests)
+  expect(
+    calls.filter((method) =>
+      ['workspace.resume', 'folder.open', 'session.list'].includes(method),
+    ),
+  ).toEqual(['workspace.resume'])
   await page.getByRole('button', { name: 'Terminal', exact: true }).click()
   await page.getByLabel('Terminal folder').selectOption(web)
 
@@ -2474,7 +2510,7 @@ test('only an explicit choice opens a copy of a PC file', async ({ page }) => {
   await page.getByRole('button', { name: /^src\b/ }).click()
   await page.getByRole('button', { name: 'Open a copy of worker.ts' }).click()
   await expect(dialog.getByRole('alert')).toHaveText(
-    'Programs from another computer do not open here',
+    'Programs from another computer do not open here.',
   )
   await expect(dialog.getByRole('button', { name: 'Open copy' })).toBeDisabled()
   await page.evaluate(() => window.phoneLink?.back())

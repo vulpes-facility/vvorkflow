@@ -27,7 +27,7 @@ const screens = [
   'screens-android--settings',
   'screens-android--computers-forget',
   'screens-android--computers-update',
-  'screens-android--computers-licenses',
+  'screens-android--settings-licenses',
   'screens-android--computers-old-app',
   'screens-android--workspaces',
   'screens-android--files',
@@ -49,7 +49,7 @@ const screens = [
   'screens-android--settings-landscape',
   'screens-android--computers-forget-landscape',
   'screens-android--computers-update-landscape',
-  'screens-android--computers-licenses-landscape',
+  'screens-android--settings-licenses-landscape',
   'screens-android--workspaces-landscape',
   'screens-android--files-landscape',
   'screens-android--open-copy-landscape',
@@ -82,10 +82,13 @@ const screens = [
   'screens-workbench--workspace-switch-menu',
   'screens-workbench--workspace-switch-reflow-320',
   'screens-workbench--workspace-switch-palette',
+  'screens-workbench--workspaces-refreshing',
+  'screens-workbench--workspaces-refreshing-light',
   'screens-workbench--workspace-switch-remote',
   'screens-workbench--workspace-switch-remote-light',
   'screens-workbench--workspace-switch-remote-reflow-320',
   'screens-workbench--workspace-switch-remote-folders',
+  'screens-workbench--workspace-switch-remote-update',
   'screens-workbench--terminal',
   'screens-workbench--terminal-link-menu',
   'screens-workbench--terminal-link-target',
@@ -95,6 +98,8 @@ const screens = [
   'screens-workbench--agent-actions-light',
   'screens-workbench--agent-actions-reflow-320',
   'screens-workbench--terminal-light',
+  'screens-workbench--terminal-earlier-engine',
+  'screens-workbench--terminal-earlier-engine-light',
   'screens-workbench--terminal-paste-warning',
   'screens-workbench--long-tab-names',
   'screens-workbench--long-tab-names-light',
@@ -191,6 +196,7 @@ const screens = [
   'screens-workbench--pager',
   'screens-workbench--pager-light',
   'screens-workbench--pager-room',
+  'screens-workbench--pager-log',
   'screens-workbench--pager-message',
   'screens-workbench--pager-launch',
   'screens-workbench--pager-launch-reflow-320',
@@ -210,6 +216,9 @@ const screens = [
   'screens-workbench--files-in-workspace',
   'screens-workbench--engines',
   'screens-workbench--engines-light',
+  'screens-workbench--engines-update',
+  'screens-workbench--engines-update-light',
+  'screens-workbench--engines-update-reflow-320',
   'screens-workbench--engines-remove',
   'screens-workbench--engines-remove-light',
   'screens-workbench--engines-remove-reflow-320',
@@ -225,6 +234,9 @@ const screens = [
   'screens-workbench--engines-receive-reflow-320',
   'screens-workbench--engines-error',
   'screens-workbench--engines-error-reflow-320',
+  'screens-workbench--engines-sharing',
+  'screens-workbench--engines-sharing-light',
+  'screens-workbench--engines-sharing-reflow-320',
   'screens-editor--type-script-dark',
   'screens-editor--type-script-light',
   'screens-editor--markdown',
@@ -272,7 +284,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--settings': { width: 320, height: 640 },
   'screens-android--computers-forget': { width: 320, height: 640 },
   'screens-android--computers-update': { width: 320, height: 640 },
-  'screens-android--computers-licenses': { width: 320, height: 640 },
+  'screens-android--settings-licenses': { width: 320, height: 640 },
   'screens-android--computers-old-app': { width: 320, height: 640 },
   'screens-android--workspaces': { width: 390, height: 844 },
   'screens-android--open-copy': { width: 390, height: 844 },
@@ -296,7 +308,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--settings-landscape': { width: 640, height: 320 },
   'screens-android--computers-forget-landscape': { width: 640, height: 320 },
   'screens-android--computers-update-landscape': { width: 640, height: 320 },
-  'screens-android--computers-licenses-landscape': { width: 640, height: 320 },
+  'screens-android--settings-licenses-landscape': { width: 640, height: 320 },
   'screens-android--workspaces-landscape': { width: 844, height: 390 },
   'screens-android--files-landscape': { width: 844, height: 390 },
   'screens-android--quick-open-landscape': { width: 844, height: 390 },
@@ -360,6 +372,7 @@ const viewports: Record<string, { width: number; height: number }> = {
     width: 320,
     height: 640,
   },
+  'screens-workbench--engines-update-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-remove-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-permissions-reflow-320': {
     width: 320,
@@ -368,6 +381,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--engines-address-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-receive-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-error-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--engines-sharing-reflow-320': { width: 320, height: 640 },
   'screens-workbench--new-project-error-reflow-320': {
     width: 320,
     height: 256,
@@ -417,7 +431,7 @@ for (const id of screens) {
           'This also deletes 3 unsaved drafts that this device keeps for this PC.',
         'computers-update': 'Update available',
         'computers-old-app': 'Update this app',
-        'computers-licenses': 'Third-party licenses',
+        'settings-licenses': 'Third-party licenses',
         workspaces: 'Workspaces',
         files: 'README.md',
         'open-copy': 'Open copy',
@@ -452,7 +466,7 @@ for (const id of screens) {
         await page.locator('.cm-line span[class]').first().waitFor()
       if (screen === 'terminal' || screen === 'terminal-text-size')
         await page.locator('.xterm-screen').first().waitFor()
-      if (screen === 'computers-licenses') {
+      if (screen === 'settings-licenses') {
         await page.getByRole('region', { name: 'License texts' }).waitFor()
         await page.evaluate(() =>
           Promise.allSettled(
@@ -911,14 +925,13 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--pager')) {
       await page.getByRole('tab', { name: 'Pager' }).click()
       await page
-        .getByText('Select a room or an agent to see its messages')
+        .getByRole('textbox', { name: 'Filter agents by name' })
         .waitFor()
       if (id.startsWith('screens-workbench--pager-launch')) {
         await page
           .getByRole('region', { name: 'Agents' })
           .getByRole('button', { name: /Ended/ })
           .click()
-        await page.getByRole('button', { name: /launched claude,/ }).click()
         await page.getByRole('textbox', { name: 'First prompt' }).waitFor()
       } else if (id.endsWith('-room') || id.endsWith('-reflow-320')) {
         await page.getByRole('button', { name: 'win-tests details' }).click()
@@ -929,10 +942,14 @@ for (const id of screens) {
           .getByRole('region', { name: 'Agents' })
           .getByRole('button', { name: /^Codex/ })
           .click()
-        await page.getByRole('button', { name: /All 18 checks/ }).click()
+        await page.getByText(/All 18 checks/).waitFor()
+      }
+      if (id.endsWith('-log')) {
+        await page.getByRole('button', { name: 'win-tests 2 members' }).click()
         await page
-          .getByRole('dialog', { name: /Antigravity to Codex/ })
-          .waitFor()
+          .getByRole('combobox', { name: 'Room member' })
+          .selectOption({ label: 'Codex 843de0c5' })
+        await page.getByText(/All 18 checks/).waitFor()
       }
       await page.mouse.move(0, 0)
       await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
@@ -1018,12 +1035,21 @@ for (const id of screens) {
         .all())
         await expect(editor).toContainText('# Job queue')
     }
-    if (id.startsWith('screens-workbench--workspace-switch-remote')) {
+    // The view keeps the previous rows while the story holds the new answer.
+    if (id.startsWith('screens-workbench--workspaces-refreshing')) {
       await page.getByRole('tab', { name: 'Workspaces' }).click()
       await page
-        .getByRole('region', { name: 'Local engine' })
-        .getByRole('button', { name: 'Start' })
+        .getByRole('listbox', { name: 'Local engine' })
+        .getByRole('option', { name: /^atlas-api/ })
         .waitFor()
+    }
+    if (id.startsWith('screens-workbench--workspace-switch-remote')) {
+      await page.getByRole('tab', { name: 'Workspaces' }).click()
+      const local = page.getByRole('listbox', { name: 'Local engine' })
+      await expect(local.getByRole('option')).toHaveCount(4)
+      await expect(
+        local.getByRole('option', { name: /^atlas-api/ }),
+      ).toBeVisible()
       if (id.endsWith('-folders')) {
         await page
           .getByRole('button', { name: 'Open folder on Build box' })
@@ -1190,7 +1216,25 @@ for (const id of screens) {
       await page.getByRole('tree', { name: 'Results' }).waitFor()
     }
     if (id.startsWith('screens-workbench--engines')) {
-      await page.getByRole('button', { name: /^Local engine/ }).click()
+      // The engine item of the status bar reveals the Workspaces view, so
+      // the command opens Engine in Settings.
+      await page.getByRole('tab', { name: 'Explorer' }).focus()
+      await page.keyboard.press('F1')
+      await page
+        .getByRole('combobox', { name: 'Command' })
+        .fill('Engine settings')
+      await page.getByRole('option', { name: /^Engine settings/ }).waitFor()
+      await page.keyboard.press('Enter')
+      if (id.includes('engines-update')) {
+        await page
+          .getByRole('tabpanel', { name: 'Settings', exact: true })
+          .getByRole('button', { name: 'Server update available', exact: true })
+          .click()
+        await page
+          .getByRole('dialog', { name: 'Server update available' })
+          .waitFor()
+        await page.mouse.move(0, 0)
+      }
       if (id.endsWith('-waiting')) {
         await page.getByText(/retrying automatically/i).waitFor()
       } else {
@@ -1226,6 +1270,14 @@ for (const id of screens) {
         await page
           .getByLabel('Address', { exact: true })
           .fill('100.64.0.8:7879')
+      }
+      if (id.includes('engines-sharing')) {
+        await page.getByRole('button', { name: 'Manage…' }).click()
+        await page
+          .getByRole('dialog', { name: 'Shared workspaces' })
+          .getByRole('listitem')
+          .first()
+          .waitFor()
       }
       if (id.includes('engines-receive')) {
         await page.getByRole('button', { name: 'Allow pairing' }).click()

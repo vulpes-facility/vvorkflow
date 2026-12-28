@@ -21,9 +21,10 @@ import {
 import { cn, type ColorTheme } from '@/shared/lib'
 import { TEXT_SIZES, type ZoomStep } from '@/shared/text-size'
 import { Button, SettingsSwitch } from '@/shared/ui'
-import { androidSettings } from '../api/settings-storage'
 import { useBackLayer } from '../model/back'
+import { usePorts } from '../model/ports'
 import { useFileTextZoom, useTerminalTextZoom } from '../model/text-zoom'
+import { AboutRow } from './about-row'
 import { IconAction, TopBar } from './controls'
 
 export type OpenSettings = (button: HTMLButtonElement) => void
@@ -56,6 +57,7 @@ const themes = [
 ] as const
 
 function Theme({ selected }: { selected: ColorTheme }) {
+  const { settings } = usePorts()
   const id = useId()
   return (
     <section className="pt-4 pb-3">
@@ -85,7 +87,7 @@ function Theme({ selected }: { selected: ColorTheme }) {
                 value={value}
                 checked={checked}
                 aria-checked={checked}
-                onChange={() => androidSettings.update({ colorTheme: value })}
+                onChange={() => settings.update({ colorTheme: value })}
                 className="absolute inset-0 z-10 size-full cursor-pointer opacity-0"
               />
               {checked && (
@@ -191,15 +193,11 @@ function Toggle({
   )
 }
 
-interface ReleaseActions {
-  checkRelease: () => Promise<string | null>
-  openReleasePage: (tag?: string) => Promise<void>
-}
-
-function Updates({ checkRelease, openReleasePage }: ReleaseActions) {
+function Updates() {
+  const { app } = usePorts()
   // A manual check always asks again, even after Dismiss or with automatic checks off.
-  const check = useMutation({ mutationFn: checkRelease })
-  const open = useMutation({ mutationFn: openReleasePage })
+  const check = useMutation({ mutationFn: app.checkRelease })
+  const open = useMutation({ mutationFn: app.openReleasePage })
   let message = ''
   if (open.isError) message = 'Could not open the release page.'
   else if (check.isError) message = 'Could not check for updates.'
@@ -243,6 +241,7 @@ function Updates({ checkRelease, openReleasePage }: ReleaseActions) {
 }
 
 function Reset() {
+  const { settings } = usePorts()
   const [confirming, setConfirming] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
@@ -270,7 +269,7 @@ function Reset() {
         <Button
           className="h-12"
           onClick={() => {
-            androidSettings.reset()
+            settings.reset()
             setConfirming(false)
           }}
         >
@@ -291,31 +290,26 @@ function Reset() {
   )
 }
 
-export function Settings({
-  onClose,
-  checkRelease,
-  openReleasePage,
-}: ReleaseActions & {
-  onClose: () => void
-}) {
-  const settings = useSyncExternalStore(
-    androidSettings.subscribe,
-    androidSettings.snapshot,
-  )
+export function Settings({ onClose }: { onClose: () => void }) {
+  const store = usePorts().settings
+  const settings = useSyncExternalStore(store.subscribe, store.snapshot)
   const terminal = useTerminalTextZoom()
   const file = useFileTextZoom()
   const view = useRef<HTMLElement>(null)
+  const [licenses, setLicenses] = useState(false)
   useBackLayer(onClose)
+  useBackLayer(licenses ? () => setLicenses(false) : undefined)
   useLayoutEffect(() => {
     view.current?.focus({ preventScroll: true })
   }, [])
   useEffect(() => {
+    if (licenses) return
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
     }
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
-  }, [onClose])
+  }, [licenses, onClose])
   return (
     <main
       ref={view}
@@ -337,25 +331,19 @@ export function Settings({
             label="Editor word wrap"
             hint="Wrap long lines in the code editor."
             checked={settings.editorWordWrap}
-            change={(editorWordWrap) =>
-              androidSettings.update({ editorWordWrap })
-            }
+            change={(editorWordWrap) => store.update({ editorWordWrap })}
           />
           <section className="mt-2 border-t border-hairline pt-2">
             <Toggle
               label="Automatic update checks"
               hint="Check for a new version on startup."
               checked={settings.autoCheckUpdates}
-              change={(autoCheckUpdates) =>
-                androidSettings.update({ autoCheckUpdates })
-              }
+              change={(autoCheckUpdates) => store.update({ autoCheckUpdates })}
             />
-            <Updates
-              checkRelease={checkRelease}
-              openReleasePage={openReleasePage}
-            />
+            <Updates />
           </section>
           <Reset />
+          <AboutRow open={licenses} setOpen={setLicenses} />
         </div>
       </div>
     </main>

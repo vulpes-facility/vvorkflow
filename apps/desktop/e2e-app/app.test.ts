@@ -24,7 +24,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createServer as createWebServer } from 'node:http'
-import { createServer, type AddressInfo } from 'node:net'
+import { createServer, connect, type Socket, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -47,6 +47,7 @@ import {
 } from './terminal.ts'
 import {
   closeApp,
+  type Element,
   exited,
   Key,
   listens,
@@ -63,6 +64,8 @@ import {
 const app = process.env.VVORKFLOW_APP
 /** The app of the last release, with its engine next to it. */
 const earlierApp = process.env.VVORKFLOW_EARLIER_APP
+/** The release of that app, such as `0.19.0`. */
+const earlierVersion = process.env.VVORKFLOW_EARLIER_VERSION
 /** A video of more than one part of 1 MiB. */
 const video = process.env.VVORKFLOW_LONG_VIDEO
 const driver = 'http://127.0.0.1:4444'
@@ -259,6 +262,20 @@ test(
         async () => (await screen(session)).includes('42-old'),
         'its screen comes back',
       )
+      // The engine of the last release runs the terminal of the active tab,
+      // so the engine in the status bar shows its release
+      // (docs/architecture/workbench.md, "Workspaces view", rule 11).
+      if (earlierVersion) {
+        const label = await until(
+          () =>
+            session.run<string | null>(
+              'return [...document.querySelectorAll("[data-status-item]")].find((item) => item.title === arguments[0])?.textContent ?? null',
+              `Engine v${earlierVersion}`,
+            ),
+          'the engine in the status bar names the last release',
+        )
+        assert.ok(label.includes(`· v${earlierVersion}`), label)
+      }
     } finally {
       await session.close()
     }
@@ -1833,7 +1850,157 @@ test(
   },
 )
 
-// It runs last: each later start of the app uses the remote engine.
+/** Delay the remote engine's replies without changing its saved address.
+ * The local engine, desktop and transport are the real programs. */
+async function remoteGate(port: number) {
+  const connections = new Set<Socket>()
+  let held = false
+  const proxy = createServer((client) => {
+    const upstream = connect(port, '127.0.0.1')
+    connections.add(upstream)
+    const end = () => {
+      connections.delete(upstream)
+      client.destroy()
+      upstream.destroy()
+    }
+    client.on('error', end).on('close', end)
+    upstream.on('error', end).on('close', end)
+    client.pipe(upstream)
+    upstream.pipe(client)
+    if (held) upstream.pause()
+  })
+  await new Promise<void>((resolve, reject) => {
+    proxy.on('error', reject)
+    proxy.listen(0, '127.0.0.1', resolve)
+  })
+  return {
+    port: (proxy.address() as AddressInfo).port,
+    hold(value: boolean) {
+      held = value
+      for (const upstream of connections) {
+        if (held) upstream.pause()
+        else upstream.resume()
+      }
+    },
+    close() {
+      for (const socket of connections) socket.destroy()
+      proxy.close()
+    },
+  }
+}
+
+/** Only the local engine of this run, excluding the separate remote. */
+function localProcess() {
+  if (process.platform === 'win32') return engineIds(base).filter(alive).sort()
+  const expected = realpathSync(join(dirname(app!), 'vvorkflow-server'))
+  return readdirSync('/proc')
+    .filter((id) => {
+      try {
+        return (
+          /^\d+$/.test(id) &&
+          realpathSync('/proc/' + id + '/exe') === expected &&
+          readFileSync('/proc/' + id + '/environ', 'utf8')
+            .split('\0')
+            .includes('XDG_RUNTIME_DIR=' + join(base, 'run'))
+        )
+      } catch {
+        return false
+      }
+    })
+    .map(Number)
+    .sort()
+}
+
+const workspaceTab = 'button[role="tab"][aria-label="Workspaces"]'
+const localRows = '[role="listbox"][aria-label="Local engine"] [role="option"]'
+const farRows = '[role="listbox"][aria-label="Far box"] [role="option"]'
+
+// The old document can show the new engine as soon as the claims change.
+// Wait for its replacement before a click can land in the old activity bar.
+async function switchEngine(session: Session, action: Element, name: string) {
+  await session.run(
+    `document.documentElement.setAttribute('data-before-switch', '')`,
+  )
+  await action.click()
+  await until(
+    () =>
+      session.findText(
+        'html:not([data-before-switch]) [aria-label="Status"] button',
+        name,
+      ),
+    `the new document shows ${name} in the status bar`,
+  )
+}
+
+async function showRemoteFile(session: Session) {
+  const tab = 'button[role="tab"][aria-label="Explorer"]'
+  // Clicking the selected tab closes the side bar.
+  const selected = tab + '[aria-selected="true"]'
+  const explorer = await session.wait(tab)
+  if (!(await session.find(selected))) await explorer.click()
+  await session.wait(selected)
+  await until(
+    () => session.findText('[role="treeitem"]', 'far.md'),
+    'the file of the remote engine shows in the Explorer',
+  )
+}
+
+/** Observe the very first commit of the reopened view and the next frames.
+ * A fast answer must not hide an empty frame from the test. */
+async function checkWarmRows(session: Session) {
+  // Wait for the tab and attach the observer in one script.
+  const frames = await until(
+    () =>
+      session.runAsync<boolean[] | null>(
+        `
+    const [tab, local, far, done] = arguments
+    const button = document.querySelector(tab)
+    if (!button) {
+      done(null)
+      return
+    }
+    const samples = []
+    function check() {
+      const view = document.querySelector('[role="tabpanel"][aria-label="Workspaces"]')
+      if (!view) return false
+      const good = (selector,name) => {
+        const rows = [...view.querySelectorAll(selector)]
+        const section = rows[0]?.closest('section')
+        return rows.some(row=>row.textContent.includes(name)) &&
+          section?.querySelector('h3 button span:last-child')?.textContent.trim() === String(rows.length) &&
+          !section.querySelector('[aria-busy="true"], .animate-spin') &&
+          !/Reading workspaces|Checking…|Refreshing/.test(section.textContent)
+      }
+      samples.push(good(local, 'access') && good(far,'remote'))
+      return true
+    }
+    const observer = new MutationObserver(() => { if(check()) observer.disconnect() })
+    observer.observe(document.body,{childList:true,subtree:true})
+    if (button.getAttribute('aria-selected') !== 'true') button.click()
+    else check()
+    let left = 6
+    let attempts = 60
+    function frame() {
+      if (check()) --left
+      if (left && --attempts) requestAnimationFrame(frame)
+      else { observer.disconnect(); done(left ? [] : samples) }
+    }
+    requestAnimationFrame(frame)
+  `,
+        workspaceTab,
+        localRows,
+        farRows,
+      ),
+    'the Workspaces tab is ready in the new document',
+  )
+  assert.ok(
+    frames.length >= 6 && frames.every(Boolean),
+    'both workspace lists and counts on every visible frame: ' +
+      JSON.stringify(frames),
+  )
+}
+
+// Each later start of the app uses the remote engine.
 test(
   'a folder of a saved remote engine moves only this window, and the app remembers its engine',
   { skip: !app, timeout },
@@ -1843,6 +2010,9 @@ test(
     mkdirSync(join(far, 'run'), { recursive: true })
     writeFileSync(join(far, 'projects', 'remote', 'far.md'), '# far\n')
     const port = await freePort()
+    const gate = await remoteGate(port)
+    const farVersion = '[aria-label="Status"] button[title^="Engine v"]'
+    let beforeRestart: number[] = []
     const token = randomBytes(24).toString('hex')
     const server =
       process.platform === 'win32' ? 'vvorkflow-server.exe' : 'vvorkflow-server'
@@ -1870,12 +2040,16 @@ test(
       try {
         await opened(session, 'access')
         // Exercise the real webview permissions before changing engines.
-        const local = await until(
+        await until(
           () =>
             session.findText('[aria-label="Status"] button', 'Local engine'),
           'the local engine shows in the status bar',
         )
-        await local.click()
+        // Search works at each width of the Settings tab.
+        await (await session.wait('button[aria-label="Settings"]')).click()
+        await (
+          await session.wait('input[aria-label="Search settings"]')
+        ).type('Engine connections')
         await until(
           () =>
             session.findText(
@@ -1922,7 +2096,7 @@ test(
         ).type('Far box')
         await (
           await session.wait('input[placeholder="127.0.0.1:7878"]')
-        ).type(`127.0.0.1:${port}`)
+        ).type(`127.0.0.1:${gate.port}`)
         await (await session.wait('input[type="password"]')).type(token)
         const add = await until(
           () =>
@@ -1945,26 +2119,42 @@ test(
         await (
           await until(
             () => session.findText('[role="option"]', 'remote'),
-            'the folders of the remote engine show in the palette',
+            'the folders of the remote engine show in the dialog',
           )
         ).click()
-        await until(
-          () => session.findText('[aria-label="Status"] button', 'Far box'),
-          'the current window connects to the remote engine',
+        const confirm = await until(
+          () => session.findText('[role="dialog"] button', 'OK'),
+          'the folder picker can confirm the selected folder',
         )
-        // The status comes from the list of the engines, before the window
-        // opens the folder and saves it as its last workspace.
-        await (
-          await session.wait('button[role="tab"][aria-label="Explorer"]')
-        ).click()
-        await until(
-          () => session.findText('[role="treeitem"]', 'far.md'),
-          'the folder of the remote engine opens in the window',
+        await switchEngine(session, confirm, 'Far box')
+        await showRemoteFile(session)
+        await (await session.wait(workspaceTab)).click()
+        const recent = async (selector: string, name: string) =>
+          until(
+            () => session.findText(selector, name),
+            name + ' in the workspace list',
+          )
+        await recent(farRows, 'remote')
+        await switchEngine(
+          session,
+          await recent(localRows, 'access'),
+          'Local engine',
         )
+        await checkWarmRows(session)
+        await switchEngine(session, await recent(farRows, 'remote'), 'Far box')
+        await checkWarmRows(session)
+        await session.wait(farRows + '[aria-current="true"]')
+        await until(
+          () => session.findText(farVersion, 'Far box'),
+          'the remote greeting supplies the engine version',
+        )
+        beforeRestart = localProcess()
+        assert.ok(beforeRestart.length)
       } finally {
         await session.close().catch(() => undefined)
       }
 
+      gate.hold(true)
       session = await Session.start(driver, app!, [], environment())
       try {
         await until(
@@ -1973,19 +2163,23 @@ test(
         ).catch(async (thrown: unknown) => {
           throw new Error(`${String(thrown)}: ${await describe(session)}`)
         })
-        // The window opens the last workspace of the remote engine again.
-        await (
-          await session.wait('button[role="tab"][aria-label="Explorer"]')
-        ).click()
-        await until(
-          () => session.findText('[role="treeitem"]', 'far.md'),
-          'the file of the remote engine shows in the Explorer',
+        assert.ok(
+          await session.findText(farVersion, 'Far box'),
+          'the base supplies the remote version while replies are held',
         )
+        assert.deepEqual(localProcess(), beforeRestart)
+        await checkWarmRows(session)
+        await (await session.wait(workspaceTab)).click()
+        await checkWarmRows(session)
+        gate.hold(false)
+        // The window opens the last workspace of the remote engine again.
+        await showRemoteFile(session)
         await runInNewTerminal(session, printLine('-far'), '42-far')
       } finally {
         await session.close()
       }
     } finally {
+      gate.close()
       if (engine.pid !== undefined) await endProcess(engine.pid)
     }
   },

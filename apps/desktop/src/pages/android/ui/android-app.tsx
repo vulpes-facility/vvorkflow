@@ -13,14 +13,17 @@ import {
   removalMessage,
   sameDefinition,
   workspaceFailure,
-  listProjects,
-  listRecentWorkspaces,
 } from '@/shared/api'
-import { cn, displayPath } from '@/shared/lib'
-import { disconnect, resume, type Connection } from '../api/computers'
-import { checkRelease, openReleasePage } from '../api/release'
-import { loadProjects, openProjects, type Opened } from '../api/workspace'
+import {
+  ActiveEngine,
+  cn,
+  displayPath,
+  engineScope,
+  useActiveEngine,
+} from '@/shared/lib'
 import { useSystemBack } from '../model/back'
+import { usePorts, type Connection, type Opened } from '../model/ports'
+import { projectsQuery, recentQuery } from '../model/queries'
 import { Computers } from './computers'
 import { Failure, IconAction, Note, Row, Section, TopBar } from './controls'
 import { Settings, SettingsButton, type OpenSettings } from './settings'
@@ -28,6 +31,9 @@ import { Workspace } from './workspace'
 
 export function AndroidApp() {
   const [connection, setConnection] = useState<Connection>()
+  // The refusal of the PC that the last connection ended with, which the
+  // screen of the PCs shows with its update notice.
+  const [refusal, setRefusal] = useState<unknown>()
   const [opener, setOpener] = useState<HTMLButtonElement>()
   const cache = useQueryClient()
   useEffect(() => {
@@ -40,25 +46,28 @@ export function AndroidApp() {
       {/* Keep the connection, its watches and the current screen while Settings is open. */}
       <div className="h-full min-h-0" hidden={!!opener} inert={!!opener}>
         {connection ? (
-          <Connected
-            connection={connection}
-            openSettings={setOpener}
-            leave={() => {
-              cache.removeQueries({ queryKey: ['pc'] })
-              setConnection(undefined)
-            }}
-          />
+          <ActiveEngine value={connection.computer.id}>
+            <Connected
+              connection={connection}
+              openSettings={setOpener}
+              leave={(refused) => {
+                cache.removeQueries({
+                  queryKey: engineScope(connection.computer.id),
+                })
+                setRefusal(refused)
+                setConnection(undefined)
+              }}
+            />
+          </ActiveEngine>
         ) : (
-          <Computers opened={setConnection} openSettings={setOpener} />
+          <Computers
+            opened={setConnection}
+            openSettings={setOpener}
+            refusal={refusal}
+          />
         )}
       </div>
-      {opener && (
-        <Settings
-          onClose={() => setOpener(undefined)}
-          checkRelease={checkRelease}
-          openReleasePage={openReleasePage}
-        />
-      )}
+      {opener && <Settings onClose={() => setOpener(undefined)} />}
     </>
   )
 }
@@ -74,8 +83,10 @@ function Connected({
 }: {
   connection: Connection
   openSettings: OpenSettings
-  leave: () => void
+  /** Leaves the PC, with the refusal of its last probe, if any. */
+  leave: (refused?: unknown) => void
 }) {
+  const { computers, workspaces } = usePorts()
   const cache = useQueryClient()
   const [opened, setOpened] = useState<Opened>()
   // The one recovery of the connection: while the PC cannot be reached, the
@@ -102,7 +113,7 @@ function Connected({
         const request = (latest.read += 1)
         setProblem(undefined)
         if (sameDefinition(opened.workspace, next)) return
-        void loadProjects(next, opened.drafts).then((result) => {
+        void workspaces.load(next, opened.drafts).then((result) => {
           if (request !== latest.read) return
           const message = removalMessage(opened.workspace, next)
           if (message) setNotice(message)
@@ -118,13 +129,16 @@ function Connected({
       latest.read += 1
       stop()
     }
-  }, [connection, opened, offline])
+  }, [connection, opened, offline, workspaces])
 
   // Each probe that reaches the PC reads the lists and the files again.
   useEffect(
     () =>
       connection.link.onRestored(
-        () => void cache.invalidateQueries({ queryKey: ['pc'] }),
+        () =>
+          void cache.invalidateQueries({
+            queryKey: engineScope(connection.computer.id),
+          }),
       ),
     [cache, connection],
   )
@@ -132,7 +146,7 @@ function Connected({
   // core opens the connection again, and the recovery probes the PC.
   useEffect(() => {
     const reopen = () => {
-      if (!document.hidden) resume()
+      if (!document.hidden) computers.resume()
     }
     window.addEventListener('online', reopen)
     document.addEventListener('visibilitychange', reopen)
@@ -140,7 +154,7 @@ function Connected({
       window.removeEventListener('online', reopen)
       document.removeEventListener('visibilitychange', reopen)
     }
-  }, [])
+  }, [computers])
   return (
     <main className="relative flex h-full min-h-0 flex-col bg-background">
       {opened ? (
@@ -166,13 +180,15 @@ function Connected({
             )
             setOpened(next)
           }}
-          leave={leave}
+          leave={() => leave(refused)}
         />
       )}
       <ConnectionState
         reconnecting={reconnecting}
         error={refused ?? problem}
-        retry={refused != null ? resume : connection.workspaceWatch.changed}
+        retry={
+          refused != null ? computers.resume : connection.workspaceWatch.changed
+        }
         notice={notice}
         dismiss={() => setNotice(undefined)}
       />
@@ -241,14 +257,10 @@ function Projects({
   open: (data: Opened) => void
   leave: () => void
 }) {
-  const projects = useQuery({
-    queryKey: ['pc', 'projects'],
-    queryFn: listProjects,
-  })
-  const recent = useQuery({
-    queryKey: ['pc', 'recent'],
-    queryFn: listRecentWorkspaces,
-  })
+  const ports = usePorts()
+  const engine = useActiveEngine()
+  const projects = useQuery(projectsQuery(ports, engine))
+  const recent = useQuery(recentQuery(ports, engine))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   const pc = connection.computer
@@ -256,7 +268,7 @@ function Projects({
     if (busy) return
     setBusy(true)
     try {
-      await disconnect()
+      await ports.computers.disconnect()
       leave()
     } catch (e) {
       setError(e)
@@ -269,7 +281,7 @@ function Projects({
     setError(undefined)
     setBusy(true)
     try {
-      open(await openProjects(path))
+      open(await ports.workspaces.open(path, connection))
     } catch (e) {
       setError(e)
       setBusy(false)

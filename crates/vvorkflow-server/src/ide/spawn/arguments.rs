@@ -1,21 +1,20 @@
 //! Convert the owner's arguments to words once, before the launch.
 //! Never interpolate a prompt into a line of shell text.
 
-use super::{Args, MailAgent};
+use super::{AgentArguments, MailAgent};
 
 const ARGUMENTS: &str = "the program arguments in Settings > Agents";
 
-impl Args {
-    fn words(&self) -> Result<Vec<String>, String> {
-        match self {
-            Self::Words(words) => Ok(words.clone()),
-            Self::Line(line) => {
-                // A backslash in a Windows path is not a shell escape.
-                #[cfg(windows)]
-                let line = line.replace('\\', r"\\");
-                shell_words::split(line.as_str())
-                    .map_err(|_| format!("Close the quotes in {ARGUMENTS}."))
-            }
+/// The words of the owner's arguments.
+fn words(args: &AgentArguments) -> Result<Vec<String>, String> {
+    match args {
+        AgentArguments::List(words) => Ok(words.clone()),
+        AgentArguments::Line(line) => {
+            // A backslash in a Windows path is not a shell escape.
+            #[cfg(windows)]
+            let line = line.replace('\\', r"\\");
+            shell_words::split(line.as_str())
+                .map_err(|_| format!("Close the quotes in {ARGUMENTS}."))
         }
     }
 }
@@ -124,11 +123,11 @@ fn conflicts(agent: MailAgent, flag: &str) -> bool {
 
 /// An explicit first prompt or a positional in the owner's settings would
 /// compete with the argument of this launch. Keep the text out of errors.
-pub(super) fn owner_args(agent: MailAgent, owner: &Args) -> Result<Vec<String>, String> {
-    if matches!(owner, Args::Line(text) if text.chars().any(char::is_control)) {
+pub(super) fn owner_args(agent: MailAgent, owner: &AgentArguments) -> Result<Vec<String>, String> {
+    if matches!(owner, AgentArguments::Line(text) if text.chars().any(char::is_control)) {
         return Err(format!("Remove the control character from {ARGUMENTS}."));
     }
-    let words = owner.words()?;
+    let words = words(owner)?;
     if words.iter().any(|word| word.chars().any(char::is_control)) {
         return Err(format!("Remove the control character from {ARGUMENTS}."));
     }
@@ -164,29 +163,31 @@ mod tests {
                 "--prompt=old",
                 "--print",
             ] {
-                let error = owner_args(agent, &Args::Line(line.into())).unwrap_err();
+                let error = owner_args(agent, &AgentArguments::Line(line.into())).unwrap_err();
                 assert!(error.contains("Settings > Agents") && !error.contains("earlier"));
             }
-            assert!(owner_args(agent, &Args::Words(vec!["old prompt".into()])).is_err());
-            assert!(owner_args(agent, &Args::Line("--model 'unterminated".into())).is_err());
+            assert!(owner_args(agent, &AgentArguments::List(vec!["old prompt".into()])).is_err());
+            assert!(
+                owner_args(agent, &AgentArguments::Line("--model 'unterminated".into())).is_err()
+            );
         }
         for flag in ["-i", "--prompt-interactive", "-p", "--prompt"] {
             assert!(
                 owner_args(
                     MailAgent::Agy,
-                    &Args::Words(vec![flag.into(), "old".into()])
+                    &AgentArguments::List(vec![flag.into(), "old".into()])
                 )
                 .is_err()
             );
         }
-        assert!(owner_args(MailAgent::Claude, &Args::Line("-p".into())).is_err());
+        assert!(owner_args(MailAgent::Claude, &AgentArguments::Line("-p".into())).is_err());
     }
 
     #[test]
     fn option_values_are_not_first_prompts() {
         let line = r#"--model "two words" --system-prompt "a role" --verbose"#;
         assert_eq!(
-            owner_args(MailAgent::Claude, &Args::Line(line.into())).unwrap(),
+            owner_args(MailAgent::Claude, &AgentArguments::Line(line.into())).unwrap(),
             [
                 "--model",
                 "two words",
@@ -197,13 +198,17 @@ mod tests {
         );
         let words = ["-c", "mode=fast", "-p", "work", "-i", "one image.png"];
         assert_eq!(
-            owner_args(MailAgent::Codex, &Args::Words(words.map(Into::into).into())).unwrap(),
+            owner_args(
+                MailAgent::Codex,
+                &AgentArguments::List(words.map(Into::into).into())
+            )
+            .unwrap(),
             words
         );
         assert!(
             owner_args(
                 MailAgent::Agy,
-                &Args::Line("--model=x --effort high".into())
+                &AgentArguments::Line("--model=x --effort high".into())
             )
             .is_ok()
         );

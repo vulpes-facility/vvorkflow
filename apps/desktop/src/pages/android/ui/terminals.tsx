@@ -11,24 +11,21 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useRef, useState } from 'react'
-import {
-  createSession,
-  killSession,
-  listSessions,
-  readProjectSettings,
-  terminalProfileFromSettings,
-  type SessionInfo,
-  type TerminalSession,
-  type Workspace,
+import type {
+  SessionInfo,
+  SessionList,
+  TerminalSession,
+  Workspace,
 } from '@/shared/api'
-import { displayPath } from '@/shared/lib'
+import { displayPath, useActiveEngine } from '@/shared/lib'
 import {
   Button,
   TerminalSurface,
   type TerminalInput,
   type TerminalSurfaceProps,
 } from '@/shared/ui'
-import type { Checkout } from '../api/workspace'
+import { usePorts, type Checkout } from '../model/ports'
+import { sessionsQuery, settingsQuery } from '../model/queries'
 import { useTerminalTextZoom } from '../model/text-zoom'
 import {
   BarButton,
@@ -51,32 +48,28 @@ declare global {
 }
 
 export function Terminals({
+  list,
   workspace,
   trees,
   selected,
-  queryKey,
   open,
   back,
   disabled,
   lock,
 }: {
+  list: SessionList
   workspace: Workspace
   trees: Checkout[]
   selected?: Checkout
-  queryKey: string[]
   open: (info: SessionInfo) => void
   back: () => void
   disabled: boolean
   lock: (busy: boolean) => void
 }) {
-  const sessions = useQuery({
-    queryKey,
-    queryFn: async () =>
-      (await listSessions()).filter(
-        (session) => session.workspace === workspace.key,
-      ),
-    gcTime: 0,
-  })
+  const ports = usePorts()
+  const { terminalProfileFromSettings, createSession } = ports.engine
+  const pc = useActiveEngine()
+  const sessions = useQuery(sessionsQuery(list, pc, workspace.key))
   // The chosen folder, while the workspace still has it; else the first one.
   const [chosen, setRoot] = useState(selected?.worktree)
   const root = trees.some((tree) => tree.worktree === chosen)
@@ -84,10 +77,8 @@ export function Terminals({
     : trees[0]?.worktree
   const [error, setError] = useState<unknown>()
   const project = useQuery({
-    queryKey: ['pc', 'files', root, 'settings'],
-    queryFn: () => (root ? readProjectSettings(root) : null),
+    ...settingsQuery(ports, pc, root),
     enabled: !!root && !disabled,
-    gcTime: 0,
   })
   async function create() {
     if (disabled || !root) return
@@ -204,12 +195,14 @@ const keys = [
 ]
 export function Shell({
   session,
+  kill,
   info,
   back,
   offline,
   confirmLink,
 }: {
   session: TerminalSession
+  kill: () => Promise<void>
   info: SessionInfo
   back: () => void
   offline: boolean
@@ -236,7 +229,7 @@ export function Shell({
     if (ending || offline || !confirm) return
     setEnding(true)
     try {
-      await killSession(session.id)
+      await kill()
       back()
     } catch (e) {
       setError(e)

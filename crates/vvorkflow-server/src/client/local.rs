@@ -6,17 +6,23 @@ use std::io::{Read, Seek, SeekFrom};
 use std::process::{Child, ExitStatus, Stdio};
 
 impl EngineClient {
+    /// Prevent a superseded desktop from launching another process. Existing
+    /// connections and sessions on a draining engine remain available.
+    #[must_use]
+    pub fn start_when(mut self, allowed: fn() -> bool) -> Self {
+        if let Target::Local { can_start, .. } = &mut self.target {
+            *can_start = allowed;
+        }
+        self
+    }
+
     pub(super) async fn establish_local(&self) -> Result<Connection, EngineError> {
-        let other_version = || {
-            refused(
-                "An engine of another protocol version listens on the endpoint of this version."
-                    .to_owned(),
-            )
-        };
+        let other_version =
+            |refusal: Option<EngineError>| other_protocol(refusal.as_ref(), "the engine");
         match self.open().await {
             Ok(connection) => return Ok(connection),
             Err(Refused::Failed(error)) => return Err(error),
-            Err(Refused::OtherVersion) => return Err(other_version()),
+            Err(Refused::OtherVersion(refusal)) => return Err(other_version(refusal)),
             Err(Refused::Absent) => {}
         }
         // Another app can start the engine while this one waits for its
@@ -25,15 +31,23 @@ impl EngineClient {
         match self.open().await {
             Ok(connection) => return Ok(connection),
             Err(Refused::Failed(error)) => return Err(error),
-            Err(Refused::OtherVersion) => return Err(other_version()),
+            Err(Refused::OtherVersion(refusal)) => return Err(other_version(refusal)),
             Err(Refused::Absent) => {}
+        }
+        if let Target::Local { can_start, .. } = &self.target
+            && !can_start()
+        {
+            return Err(EngineError::failed(
+                "A newer engine took over. Relaunch vvorkflow.",
+            ));
         }
         self.start().await?;
         match self.open().await {
             Ok(connection) => Ok(connection),
             Err(Refused::Failed(error)) => Err(error),
-            Err(Refused::Absent | Refused::OtherVersion) => Err(refused(
-                "The engine that the app started does not answer.".to_owned(),
+            Err(Refused::OtherVersion(refusal)) => Err(other_version(refusal)),
+            Err(Refused::Absent) => Err(EngineError::unavailable(
+                "The engine that the app started does not answer.",
             )),
         }
     }
@@ -41,15 +55,15 @@ impl EngineClient {
     /// Waits for the turn of this app to start the engine.
     async fn turn(&self) -> Result<File, EngineError> {
         let (endpoint, _) = self.local()?;
-        endpoint.prepare().map_err(refused)?;
+        endpoint.prepare().map_err(EngineError::failed)?;
         let deadline = tokio::time::Instant::now() + TURN;
         loop {
-            if let Some(turn) = endpoint.turn().map_err(refused)? {
+            if let Some(turn) = endpoint.turn().map_err(EngineError::failed)? {
                 return Ok(turn);
             }
             if tokio::time::Instant::now() > deadline {
-                return Err(refused(
-                    "Another app starts the engine, and does not finish.".to_owned(),
+                return Err(EngineError::unavailable(
+                    "Another app starts the engine, and does not finish.",
                 ));
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -64,9 +78,9 @@ impl EngineClient {
             Target::Local {
                 endpoint, program, ..
             } => Ok((endpoint, program.as_ref())),
-            Target::Other { .. } | Target::Remote { .. } | Target::Direct { .. } => Err(refused(
-                "The app starts only the engine of its own version.".to_owned(),
-            )),
+            Target::Other { .. } | Target::Remote { .. } | Target::Direct { .. } => Err(
+                EngineError::failed("The app starts only the engine of its own version."),
+            ),
         }
     }
 
@@ -94,7 +108,7 @@ impl EngineClient {
 
     async fn start_once(&self) -> Result<(), EngineError> {
         let (endpoint, program) = self.local()?;
-        endpoint.prepare().map_err(refused)?;
+        endpoint.prepare().map_err(EngineError::failed)?;
         let log_path = endpoint.log().map_err(lost)?;
         let mut log = std::fs::File::options()
             .create(true)
@@ -103,7 +117,7 @@ impl EngineClient {
             .write(true)
             .open(&log_path)
             .map_err(|error| {
-                refused(format!(
+                EngineError::failed(format!(
                     "The app cannot open {}: {error}.",
                     log_path.display()
                 ))
@@ -114,10 +128,9 @@ impl EngineClient {
             .stdout(Stdio::null())
             .stderr(log.try_clone().map_err(lost)?);
         detach(&mut command);
-        let mut process =
-            Starting(Some(command.spawn().map_err(|error| {
-                refused(format!("The app cannot start the engine: {error}."))
-            })?));
+        let mut process = Starting(Some(command.spawn().map_err(|error| {
+            EngineError::failed(format!("The app cannot start the engine: {error}."))
+        })?));
         let deadline = tokio::time::Instant::now() + self.start;
         loop {
             if endpoint.connect().await.is_ok() {
@@ -141,10 +154,12 @@ impl EngineClient {
                         || format!("The engine stopped at start ({status})."),
                         str::to_owned,
                     );
-                return Err(refused(message));
+                return Err(EngineError::failed(message));
             }
             if tokio::time::Instant::now() > deadline {
-                return Err(refused("The engine did not start in time.".to_owned()));
+                return Err(EngineError::unavailable(
+                    "The engine did not start in time.",
+                ));
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

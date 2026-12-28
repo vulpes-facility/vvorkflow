@@ -1,4 +1,5 @@
 import type { Terminal } from '@xterm/xterm'
+import { composition, inputPlacer } from './xterm-internals'
 
 /**
  * xterm.js 6.1 delays both the end offset and the send by one timer. A
@@ -10,19 +11,11 @@ import type { Terminal } from '@xterm/xterm'
  * compares the textarea, and Android can deliver the insert after that timer.
  * Send each such insert here once, at its input event, and stop the timer.
  *
- * The public API cannot flush or position the input. Keep both calls here
- * and fall back to xterm if its implementation changes. See the Chromium
- * burst and focus tests in terminal-composition.spec.ts, and the keys after
- * a commit in android-ime.spec.ts.
+ * The public API cannot flush or position the input, so both go through
+ * `xterm-internals.ts`, and fall back to xterm if its implementation changes.
+ * See the Chromium burst and focus tests in terminal-composition.spec.ts, and
+ * the keys after a commit in android-ime.spec.ts.
  */
-interface CompositionHelper {
-  isComposing: boolean
-  _compositionPosition: { start: number; end: number }
-  _compositionSuffix: string
-  _isSendingComposition: boolean
-  _textareaChangeTimer?: number
-  _finalizeComposition: (wait: boolean) => void
-}
 
 export function flushComposition(
   terminal: Terminal,
@@ -30,33 +23,16 @@ export function flushComposition(
   signal: AbortSignal,
 ): (() => void) | undefined {
   const { textarea } = terminal
-  const core = (
-    terminal as unknown as {
-      _core?: {
-        _compositionHelper?: CompositionHelper
-        _syncTextArea?: () => void
-      }
-    }
-  )._core
   // xterm starts the textarea off screen until a cursor move or resize.
   // Use its own cell metrics and its guards for scrollback and composition.
   // Capture focus before xterm reports it to the program and before focusin.
-  if (textarea && typeof core?._syncTextArea === 'function') {
-    const placeInput = core._syncTextArea.bind(core)
+  const placeInput = inputPlacer(terminal)
+  if (textarea && placeInput) {
     placeInput()
     textarea.addEventListener('focus', placeInput, { capture: true, signal })
   }
-  const helper = core?._compositionHelper
-  if (
-    !textarea ||
-    typeof helper?.isComposing !== 'boolean' ||
-    typeof helper._compositionPosition?.start !== 'number' ||
-    typeof helper._compositionPosition.end !== 'number' ||
-    typeof helper._compositionSuffix !== 'string' ||
-    typeof helper._isSendingComposition !== 'boolean' ||
-    typeof helper._finalizeComposition !== 'function'
-  )
-    return undefined
+  const helper = composition(terminal)
+  if (!textarea || !helper) return undefined
 
   let managed = false
   // The IME processes the key that is down (keyCode 229), such as a space,
@@ -66,10 +42,6 @@ export function flushComposition(
   // when a focus loss takes the keyup, both stay set, and this path still
   // sends the next insert once. A reset on blur would lose that insert.
   let processed = false
-  const stopTimer = () => {
-    window.clearTimeout(helper._textareaChangeTimer)
-    helper._textareaChangeTimer = undefined
-  }
   const start = (event: CompositionEvent) => {
     // In WebKit take only edits from the Hangul bridge. Other IMEs there
     // have different ordering between compositionend and the DOM edit.
@@ -77,20 +49,19 @@ export function flushComposition(
     if (!managed) return
     // A Process key (229) can precede compositionstart. Its fallback timer
     // must not emit the same change after the whole composition has ended.
-    stopTimer()
+    helper.stopInsertTimer()
   }
   // A composition event comes only inside a composition (UI Events). If the
   // IME updates a composition after xterm ended it, such as after a commit
   // before a key, start one at the caret before the update edits the
   // textarea. The range then excludes the text that xterm already sent.
   const update = () => {
-    if (!helper.isComposing)
+    if (!helper.composing)
       textarea.dispatchEvent(new CompositionEvent('compositionstart'))
   }
   const sync = () => {
-    if (!managed || !helper.isComposing) return
-    const range = helper._compositionPosition
-    const suffix = helper._compositionSuffix
+    if (!managed || !helper.composing) return
+    const { range, suffix } = helper
     const end = textarea.value.endsWith(suffix)
       ? textarea.value.length - suffix.length
       : textarea.selectionEnd
@@ -101,17 +72,16 @@ export function flushComposition(
     // Consume a compositionend that comes after xterm ended the composition,
     // such as at a commit before a key, a paste, or a blur. xterm has sent
     // its text, and a second send could include the next edit.
-    if (end && (managed || !helper.isComposing))
-      event?.stopImmediatePropagation()
+    if (end && (managed || !helper.composing)) event?.stopImmediatePropagation()
     if (!managed) return
     sync()
     if (end) managed = false
-    if (!helper.isComposing) return
+    if (!helper.composing) return
     if (event?.type === 'paste') event.preventDefault()
-    const range = helper._compositionPosition
+    const { range } = helper
     if (event instanceof CompositionEvent && event.data === '')
       range.end = range.start
-    helper._finalizeComposition(false)
+    helper.finish()
     // A pointer paste starts an asynchronous read. Release the browser's
     // composition range now so the next edit can start during that read.
     if (!event) textarea.value = ''
@@ -121,9 +91,9 @@ export function flushComposition(
     if (!processed || event.target !== textarea || inputType !== 'insertText')
       return
     // xterm sends the text of its own composition.
-    if (!data || helper.isComposing || helper._isSendingComposition) return
+    if (!data || helper.composing || helper.sending) return
     event.stopImmediatePropagation()
-    stopTimer()
+    helper.stopInsertTimer()
     terminal.input(data)
   }
   const press = (event: KeyboardEvent) => {

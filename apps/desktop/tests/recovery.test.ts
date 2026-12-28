@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
-import { readsAgain } from '@/pages/workbench/model/changes'
+import {
+  engineKeys,
+  fileIds,
+  readsAgain,
+} from '@/pages/workbench/model/query-keys'
 import type { SessionInfo, TerminalSink } from '@/shared/api'
 
 // The process boundary: the IPC of Tauri. Behind it, a fake app core and
@@ -30,16 +34,21 @@ interface Sent {
 
 /**
  * The app core and the engine: while the network is down, each request
- * fails as the app client fails it (`failedPrecondition`), and a drop sends
- * `connection.closed` on the stream, as the app core does.
+ * fails as the app client fails it (`unavailable`), and a drop sends
+ * `connection.closed` on the stream, as the app core does. An engine of
+ * another protocol refuses each request as the app client refuses it
+ * (`connectionRefused`).
  */
 function appCore() {
   const sent: Sent[] = []
   const state = {
     up: true,
+    greeting: Promise.resolve('0.19.0'),
     sessions: [shell('5f0c2a9e41b7d386')],
     /** The methods that the engine refuses, as a peer with no permission. */
     refused: new Set<string>(),
+    /** The refusal of the connection, as by an engine of another protocol. */
+    refusal: undefined as string | undefined,
   }
   let channel: { onmessage?: (data: ArrayBuffer) => void } | undefined
   invoke.mockImplementation(async (command: string, args) => {
@@ -52,11 +61,19 @@ function appCore() {
     sent.push({ at: Date.now(), method, reached: state.up })
     if (!state.up)
       throw {
-        code: 'failedPrecondition',
+        code: 'unavailable',
         message: 'The engine stopped before it answered.',
       }
+    if (state.refusal !== undefined)
+      throw { code: 'connectionRefused', message: state.refusal }
     if (state.refused.has(method))
       throw { code: 'permissionDenied', message: 'Refused.' }
+    if (method === 'hello')
+      return {
+        protocol: params.protocol,
+        root: '/code',
+        engineVersion: await state.greeting,
+      }
     if (method === 'session.list') return state.sessions
     if (method === 'session.attach')
       return state.sessions.find((each) => each.id === params.session)
@@ -121,6 +138,45 @@ afterEach(() => {
 })
 
 describe('the restore after a loss of the connection', () => {
+  it('keeps the project commands and old label until the next greeting after recovery', async () => {
+    const core = appCore()
+    const { greeting, openEngineStream } = await desktop()
+    const { greetingQuery } =
+      await import('@/pages/workbench/api/engine-projects')
+    await openEngineStream()
+    const client = new QueryClient()
+    const query = new QueryObserver(
+      client,
+      greetingQuery('local', greeting.current()),
+    )
+    const stop = query.subscribe(() => {})
+    const unsubscribe = greeting.subscribe(() =>
+      query.setOptions(greetingQuery('local', greeting.current())),
+    )
+    await advance(0)
+    expect(query.getCurrentResult().data?.engineVersion).toBe('0.19.0')
+    const next = deferred()
+    core.state.greeting = next.promise.then(() => '0.20.0')
+    core.close()
+    await advance(0)
+    expect(core.of('hello')).toHaveLength(2)
+    expect(query.getCurrentResult()).toMatchObject({
+      isSuccess: true,
+      isPlaceholderData: true,
+      data: { engineVersion: '0.19.0' },
+    })
+    next.resolve()
+    await advance(0)
+    expect(query.getCurrentResult()).toMatchObject({
+      isSuccess: true,
+      isPlaceholderData: false,
+      data: { engineVersion: '0.20.0' },
+    })
+    unsubscribe()
+    stop()
+    client.clear()
+  })
+
   it('opens the project folders before watching and reading a cold engine', async () => {
     const core = appCore()
     const { openEngineStream, worktreeWatch } = await desktop()
@@ -162,7 +218,7 @@ describe('the restore after a loss of the connection', () => {
     await openEngineStream()
     const tree = '/code/a'
     const client = new QueryClient()
-    const observe = (queryKey: string[]) => {
+    const observe = (queryKey: readonly string[]) => {
       const query = new QueryObserver(client, {
         queryKey,
         retry: false,
@@ -177,11 +233,13 @@ describe('the restore after a loss of the connection', () => {
       return query
     }
     let revision = 1
-    const file = observe(['file', 'engine', tree, 'a.txt'])
-    const folder = observe(['explorer', 'engine', 'directory', tree, ''])
+    const file = observe(
+      engineKeys.file('local', fileIds.worktree('engine', tree, 'a.txt')),
+    )
+    const folder = observe(engineKeys.directory('local', 'engine', tree, ''))
     worktreeWatch.subscribe((change) => {
       void client.invalidateQueries({
-        predicate: (query) => readsAgain(change, query.queryKey),
+        predicate: (query) => readsAgain('local', change, query.queryKey),
       })
     })
     await advance(0)
@@ -364,6 +422,60 @@ describe('the restore after a loss of the connection', () => {
       true,
       true,
     ])
+  })
+
+  it('stops the probes at a refused connection, shows it, and probes again at Retry', async () => {
+    const core = appCore()
+    const { openEngineStream, worktreeWatch, recovery } = await desktop()
+    await openEngineStream()
+    await worktreeWatch.watch('/code/a')
+    const versions =
+      'The protocols differ: client 21, engine 22. Update this app.'
+
+    core.drop()
+    await advance(2_000)
+    core.state.up = true
+    core.state.refusal = versions
+    await advance(60_000)
+    // The probe after the network returns is refused, and no probe follows.
+    const probes = core.of('session.list').length
+    await advance(60_000)
+    expect(core.of('session.list')).toHaveLength(probes)
+    expect(recovery.reconnecting()).toBe(false)
+    expect(recovery.refusal()).toMatchObject({
+      code: 'connectionRefused',
+      message: versions,
+    })
+    // The parts ask for nothing while the connection is refused.
+    expect(core.of('worktree.watch', 2_000)).toEqual([])
+
+    core.state.refusal = undefined
+    recovery.retry()
+    await advance(0)
+    expect(recovery.refusal()).toBeUndefined()
+    expect(core.of('worktree.watch', 2_000).map((r) => r.reached)).toEqual([
+      true,
+    ])
+  })
+
+  it('takes a refusal of a request by an engine that it reaches as its answer, not as a refused connection', async () => {
+    const core = appCore()
+    const { openEngineStream, worktreeWatch, recovery } = await desktop()
+    await openEngineStream()
+    await worktreeWatch.watch('/code/a')
+    const original = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (command: string, args) => {
+      if (command === 'request' && args.request.method === 'session.list')
+        throw { code: 'failedPrecondition', message: 'A newer engine serves.' }
+      return original(command, args)
+    })
+
+    core.close()
+    await advance(0)
+
+    expect(recovery.refusal()).toBeUndefined()
+    expect(recovery.reconnecting()).toBe(false)
+    expect(core.of('worktree.watch')).toHaveLength(2)
   })
 
   it('tells that it reconnects from the first probe that fails until the network returns', async () => {

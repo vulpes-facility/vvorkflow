@@ -173,6 +173,55 @@ test('a workspace file keeps the terminals of its saved tabs in its window', asy
   await expect(terminalTab(second, 'Kept')).toHaveCount(0)
 })
 
+for (const destination of ['Welcome', 'workspace']) {
+  test(`Retry on ${destination} restores sessions without reopening a workspace`, async ({
+    context,
+  }) => {
+    const welcome = destination === 'Welcome'
+    const engine = new FakeEngine([api], welcome ? [] : [file])
+    engine.startup.set('main', [])
+    engine.files.set(file, { projects: [api], settings: {}, version: 1 })
+    engine.states.set(file, {
+      groups: [{ tabs: [{ kind: 'terminal', sessionId: 'session-kept' }] }],
+    })
+    engine.sessions.push({
+      id: 'session-kept',
+      title: 'Kept',
+      folder: api,
+      columns: 80,
+      rows: 24,
+      workspace: welcome ? undefined : api,
+    })
+    engine.refusals.set('session.list', {
+      code: 'unavailable',
+      message: 'The earlier engine did not answer.',
+    })
+    const page = await openWindow(context, engine, 'main')
+    const notice = page.locator('[data-slot="status-notice"]')
+    await expect(notice).toContainText(
+      'Could not restore terminal sessions. The earlier engine did not answer.',
+    )
+    engine.refusals.delete('session.list')
+    await notice.getByRole('button', { name: 'Retry' }).click()
+    await expect(notice).not.toContainText(
+      'Could not restore terminal sessions.',
+    )
+    if (welcome)
+      await expect(
+        page.getByRole('region', { name: 'Terminals' }),
+      ).toContainText('Kept')
+    else {
+      await expect(terminalTab(page, 'Kept')).toBeVisible()
+      expect(engine.owners.get('main')).toContain(api)
+    }
+    expect(
+      engine.answered.filter(
+        (method) => method === 'workspace.resume' || method === 'session.list',
+      ),
+    ).toEqual(['workspace.resume', 'session.list', 'session.list'])
+  })
+}
+
 test('a terminal of a window with no workspace stays in that window', async ({
   context,
 }) => {
@@ -202,6 +251,16 @@ test('New terminal starts in the project that the user views', async ({
   const page = await openWindow(context, engine, 'main')
   await expect(project(page, 'atlas-web')).toBeVisible()
 
+  expect(
+    engine.answered.filter((method) =>
+      [
+        'workspace.resume',
+        'folder.open',
+        'session.list',
+        'workspace.recent',
+      ].includes(method),
+    ),
+  ).toEqual(['workspace.resume'])
   await project(page, 'atlas-web').click()
   await runCommand(page, 'New terminal')
   await expect(terminalTab(page, 'T1')).toBeVisible()
@@ -219,7 +278,7 @@ test('a folder of the command line opens when the engine refuses the recent work
   const engine = new FakeEngine([api, web], [api])
   engine.startup.set('main', [web])
   engine.refusals.set('workspace.recent', {
-    code: 'failedPrecondition',
+    code: 'unavailable',
     message: 'The engine did not start in time.',
   })
   const page = await openWindow(context, engine, 'main')
@@ -232,8 +291,8 @@ test('a failed reopen of the last workspace shows in the status bar, and Retry r
 }) => {
   const engine = new FakeEngine([api, web], [api])
   engine.startup.set('main', [])
-  engine.refusals.set('workspace.recent', {
-    code: 'failedPrecondition',
+  engine.refusals.set('workspace.resume', {
+    code: 'unavailable',
     message: 'The engine did not start in time.',
   })
   const page = await openWindow(context, engine, 'main')
@@ -242,7 +301,7 @@ test('a failed reopen of the last workspace shows in the status bar, and Retry r
     'The last workspace did not reopen. The engine did not start in time.',
   )
   await expect(project(page, 'atlas-api')).toHaveCount(0)
-  engine.refusals.delete('workspace.recent')
+  engine.refusals.delete('workspace.resume')
   await notice.getByRole('button', { name: 'Retry' }).click()
   await expect(project(page, 'atlas-api')).toBeVisible()
   // The place of the notice stays, so the layout does not move.
@@ -254,23 +313,23 @@ test('a project that the user opens before the answer of a Retry stays', async (
 }) => {
   const engine = new FakeEngine([api, web], [api])
   engine.startup.set('main', [])
-  engine.refusals.set('workspace.recent', {
-    code: 'failedPrecondition',
+  engine.refusals.set('workspace.resume', {
+    code: 'unavailable',
     message: 'The engine did not start in time.',
   })
   const page = await openWindow(context, engine, 'main')
   const notice = page.locator('[data-slot="status-notice"]')
   await expect(notice).toContainText('The last workspace did not reopen.')
-  engine.refusals.delete('workspace.recent')
+  engine.refusals.delete('workspace.resume')
   let release = () => {}
   engine.holds.set(
-    'workspace.recent',
+    'resume.last',
     new Promise<void>((resolve) => {
       release = resolve
     }),
   )
   const recent = () =>
-    engine.answered.filter((method) => method === 'workspace.recent').length
+    engine.answered.filter((method) => method === 'workspace.resume').length
   const before = recent()
   await notice.getByRole('button', { name: 'Retry' }).click()
   await page
@@ -278,11 +337,11 @@ test('a project that the user opens before the answer of a Retry stays', async (
     .getByRole('button', { name: /^atlas-web/ })
     .click()
   await expect(project(page, 'atlas-web')).toBeVisible()
-  engine.holds.delete('workspace.recent')
+  engine.holds.delete('resume.last')
   release()
   // The held answer of the Retry comes after the open of the user, and the
   // window then has the time to act on it.
-  await expect.poll(recent).toBeGreaterThan(before)
+  await expect.poll(recent).toBeGreaterThan(before + 1)
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)))
   expect(engine.recent[0]).toBe(web)
   await expect(project(page, 'atlas-web')).toBeVisible()
@@ -312,10 +371,7 @@ test('a change of the workspace during a slow start leaves no terminal in the pr
     .toEqual([])
   await expect(terminalTab(page, 'T1')).toHaveCount(0)
 })
-// The Welcome tab still asks for its own recent workspaces. Saved
-// connections, and the question whether a local engine with no window runs,
-// are only needed while the Workspaces view is shown: each opening asks once,
-// and focus, the visibility of the window and a terminal ask nothing more.
+// A closed view keeps its rows without connecting to saved peers.
 test('only a visible Workspaces view asks saved engines and switches to a remote row', async ({
   context,
 }) => {
@@ -324,29 +380,20 @@ test('only a visible Workspaces view asks saved engines and switches to a remote
   const page = await openWindow(context, engine, 'main')
   await expect(project(page, 'atlas-api')).toBeVisible()
   expect(engine.savedReads).toBe(0)
-  expect(engine.probes).toBe(0)
   const view = page.getByRole('tab', { name: 'Workspaces' })
   const remote = page.getByRole('listbox', { name: 'Build box' })
   await view.click()
   await expect(remote).toBeVisible()
   expect(engine.savedReads).toBe(1)
-  await expect.poll(() => engine.probes).toBe(1)
-  // Storybook's Query client listens for visibilitychange on the window.
-  // Signal focus without hiding the document or reopening the view.
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('visibilitychange'))
-  })
   await view.click()
   await expect(remote).toBeHidden()
   await page.evaluate(() => {
     window.dispatchEvent(new Event('blur'))
     window.dispatchEvent(new Event('focus'))
   })
-  expect(engine.probes).toBe(1)
   await view.click()
   await expect(remote).toBeVisible()
   expect(engine.savedReads).toBe(2)
-  await expect.poll(() => engine.probes).toBe(2)
   // A hidden webview can still receive focus notifications.
   const hide = (hidden: boolean) =>
     page.evaluate((hidden) => {
@@ -366,7 +413,6 @@ test('only a visible Workspaces view asks saved engines and switches to a remote
   // A terminal reads the list of the windows again, and asks no more.
   await runCommand(page, 'New terminal')
   await expect.poll(() => engine.savedReads).toBeGreaterThan(3)
-  expect(engine.probes).toBe(2)
   await remote.getByRole('option', { name: /^runner/ }).click()
   await expect
     .poll(() => engine.switched)
@@ -375,4 +421,187 @@ test('only a visible Workspaces view asks saved engines and switches to a remote
       key: '/srv/ci/runner',
       path: '/srv/ci/runner',
     })
+})
+
+test('two warm windows keep rows and counts from first paint and reject a removed row', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api], [api])
+  engine.warm = true
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  engine.holds.set('list.build', held)
+  engine.holds.set('list.local', held)
+  await context.addInitScript(() => {
+    const frames: boolean[] = []
+    Object.assign(window, { listFrames: frames })
+    const sample = () => {
+      const view = document.querySelector(
+        '[role="tabpanel"][aria-label="Workspaces"]',
+      )
+      if (!view) return
+      const rows = [...view.querySelectorAll('[role="option"]')]
+      frames.push(
+        rows.length === 2 &&
+          rows[0].textContent?.includes('atlas-api') === true &&
+          rows[1].textContent?.includes('runner') === true &&
+          [...view.querySelectorAll('h3')].every((header) =>
+            header.textContent?.endsWith('1'),
+          ) &&
+          !view.querySelector('[aria-busy="true"],.animate-spin') &&
+          !/Checking…|Refreshing|Reading workspaces/.test(
+            view.textContent ?? '',
+          ),
+      )
+    }
+    new MutationObserver(sample).observe(document, {
+      childList: true,
+      subtree: true,
+    })
+    function frame() {
+      sample()
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  try {
+    for (const label of ['main', 'second']) {
+      const page = await openWindow(context, engine, label)
+      const row = page.getByRole('option', { name: /^runner/ })
+      await expect(row).toBeVisible()
+      const view = page.getByRole('tab', { name: 'Workspaces' })
+      await view.click()
+      await expect(row).toBeHidden()
+      await view.click()
+      await expect(row).toBeVisible()
+      const frames = await page.evaluate(
+        () => (window as Window & { listFrames?: boolean[] }).listFrames,
+      )
+      expect(frames?.length).toBeGreaterThan(1)
+      expect(frames?.every(Boolean)).toBe(true)
+      if (label === 'second') {
+        await row.click()
+        expect(engine.switched).toBeUndefined()
+        engine.remoteRows = []
+        release()
+        await expect(row).toHaveCount(0)
+        await expect(page.locator('footer[aria-label="Status"]')).toContainText(
+          'no longer a recent workspace',
+        )
+        expect(engine.switched).toBeUndefined()
+      }
+    }
+    expect(engine.bootstraps).toBe(2)
+  } finally {
+    release()
+  }
+})
+
+test('warm engine facts and local inventory paint before live answers and never authorize actions', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api], [api])
+  engine.warmAgents = true
+  engine.startup.set('main', [api])
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  for (const method of [
+    'hello',
+    'agent_home',
+    'agent.list',
+    'session.profiles',
+    'local_access',
+  ])
+    engine.holds.set(method, held)
+  await context.addInitScript(() => {
+    const frames: boolean[] = []
+    Object.assign(window, { agentFrames: frames })
+    const sample = () => {
+      const view = document.querySelector(
+        '[role="tabpanel"][aria-label="Agents"]',
+      )
+      if (
+        !view ||
+        !document.querySelector(
+          '[role="tab"][aria-label="Agents"][aria-selected="true"]',
+        )
+      )
+        return
+      frames.push(
+        !!document.querySelector('footer [title="Engine vwarm"]') &&
+          !!view.textContent?.includes('CLAUDE.md') &&
+          !!view.textContent?.includes('Claude Code') &&
+          !/No user instructions|Reading user instructions/.test(
+            view.textContent ?? '',
+          ) &&
+          !view.querySelector('.animate-spin'),
+      )
+    }
+    new MutationObserver(sample).observe(document, {
+      subtree: true,
+      childList: true,
+    })
+    function frame() {
+      sample()
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  try {
+    const page = await openWindow(context, engine, 'main')
+    const file = page.getByRole('button', { name: /CLAUDE\.md/ })
+    await expect(file).toBeDisabled()
+    const agents = page.getByRole('tab', { name: 'Agents' })
+    await agents.click()
+    await expect(file).toBeHidden()
+    await agents.click()
+    await expect(file).toBeDisabled()
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const categories = page.getByRole('navigation', {
+      name: 'Settings categories',
+    })
+    await categories.getByRole('button', { name: 'Terminal' }).click()
+    await expect(
+      page.getByText('Default (cached shell)', { exact: true }),
+    ).toBeVisible()
+    await categories.getByRole('button', { name: 'Agents' }).click()
+    await expect(page.getByPlaceholder('/usr/bin/claude')).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: 'Start Claude Code' }),
+    ).toHaveCount(0)
+    await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await expect(
+      page.getByRole('button', { name: 'Uninstall Pager for Claude Code' }),
+    ).toBeDisabled()
+    await page.getByRole('button', { name: 'Engine', exact: true }).click()
+    const access = page.getByRole('switch', { name: 'Remote connections' })
+    await expect(access).toBeChecked()
+    await expect(access).toBeDisabled()
+    await expect(page.getByText('Checking local engine…')).toHaveCount(0)
+    const frames = await page.evaluate(
+      () => (window as Window & { agentFrames?: boolean[] }).agentFrames ?? [],
+    )
+    expect(frames.length).toBeGreaterThan(1)
+    expect(frames.every(Boolean)).toBe(true)
+    expect(engine.bootstraps).toBe(1)
+    expect(engine.homeReads).toBe(1)
+    release()
+    await expect(file).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /AGENTS\.md/ })).toBeEnabled()
+    await expect(access).not.toBeChecked()
+    await expect(page.locator('footer [title="Engine v0.0.0"]')).toBeVisible()
+    await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await expect(
+      page.getByRole('button', {
+        name: 'Install Pager for Claude Code',
+        exact: true,
+      }),
+    ).toBeEnabled()
+  } finally {
+    release()
+  }
 })
