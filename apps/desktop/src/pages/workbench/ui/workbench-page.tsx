@@ -537,6 +537,7 @@ function Page(ports: WorkbenchPorts) {
   }>()
   const {
     editor,
+    getEditor,
     active,
     split,
     tabIds,
@@ -789,21 +790,23 @@ function Page(ports: WorkbenchPorts) {
   const tabActions = useMemo(
     () => ({
       review: (tree: string, path: string, comparison: string) => {
-        if (editor.current) openReview(editor.current, tree, path, comparison)
+        const api = getEditor()
+        if (api) openReview(api, tree, path, comparison)
       },
       copyPath,
       revealInExplorer,
       revealInOs,
       openChanges: canDiff
         ? (worktree: string, path: string) => {
-            if (editor.current)
-              openFile(editor.current, worktree, path, { kind: 'diff' })
+            const api = getEditor()
+            if (api) openFile(api, worktree, path, { kind: 'diff' })
           }
         : undefined,
       documents,
       navigation,
       openPreview: (worktree: string, path: string, split?: boolean) => {
-        if (editor.current) showPreview(editor.current, worktree, path, split)
+        const api = getEditor()
+        if (api) showPreview(api, worktree, path, split)
       },
     }),
     [
@@ -813,7 +816,7 @@ function Page(ports: WorkbenchPorts) {
       copyPath,
       revealInExplorer,
       revealInOs,
-      editor,
+      getEditor,
     ],
   )
   // Reopen closed tab asks; `reopenClosedTab` opens the tab.
@@ -1106,7 +1109,6 @@ function Page(ports: WorkbenchPorts) {
       }),
     [agentActions, history, setAgentNotice, editor, requests],
   )
-  const getEditor = useCallback(() => editor.current, [editor])
   const terminalZoom = activePanel && terminalZooms[activePanel.id]
   const zoomItems: StatusItem[] = [
     ...(windowZoom

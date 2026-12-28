@@ -100,6 +100,10 @@ export function useEditorDock({
   onWorkspaceShown,
 }: EditorDockInputs) {
   const editor = useRef<DockviewApi | undefined>(undefined)
+  // The editor area for the memos of the page: a ref that a hook returns is
+  // a plain value to the React Compiler, so a memo that reads its `current`
+  // keeps the page from being compiled; a call of this getter does not.
+  const getEditor = useCallback(() => editor.current, [])
   const [active, setActive] = useState<ActivePanel>()
   const [split, setSplit] = useState(false)
   const [tabIds, setTabIds] = useState<ReadonlySet<string>>(new Set())
@@ -300,6 +304,7 @@ export function useEditorDock({
 
   return {
     editor,
+    getEditor,
     active,
     split,
     tabIds,
