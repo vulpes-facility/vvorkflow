@@ -67,7 +67,7 @@ class SelectTests(unittest.TestCase):
         self.assertTrue(check())
         self.assertFalse(check("different"))
         # A partial run cannot vouch for a later skip.
-        for name in ("android", "engine (ubuntu-24.04)", "engine (ubuntu-24.04-arm)"):
+        for name in ("screens", "android", "engine (ubuntu-24.04)", "engine (ubuntu-24.04-arm)"):
             job = next(j for j in jobs if j["name"] == name)
             job["conclusion"] = "skipped"
             self.assertFalse(check())
@@ -230,6 +230,47 @@ class AndroidTests(unittest.TestCase):
         files = ci.git("ls-files", "-z").split("\0")[:-1]
         for pattern in ci.ANDROID:
             self.assertTrue(any(ci.glob(pattern).fullmatch(path) for path in files), pattern)
+
+
+class ScreenShardTests(unittest.TestCase):
+    def test_full_suite_and_full_selection_use_four_runners(self):
+        for mode, paths in (("full", None), ("changed", {ci.SPEC_MAP})):
+            specs = ci.screen_selection(mode, paths)
+            self.assertEqual(specs, "full")
+            self.assertEqual(ci.screen_shards(specs), [1, 2, 3, 4])
+            ci.check_screens(specs, "success", {f"shard{i}": "success" for i in range(1, 5)})
+
+    def test_selected_specs_stay_together(self):
+        paths = {ci.DESKTOP + spec for spec in ("e2e/search.spec.ts", "e2e/edit-menu.spec.ts")}
+        specs = ci.screen_selection("changed", paths)
+        self.assertEqual(specs, "e2e/edit-menu.spec.ts e2e/search.spec.ts")
+        self.assertEqual(ci.screen_shards(specs), [1])
+        ci.check_screens(specs, "success", {"shard1": "success"})
+
+    def test_no_specs_skip_the_matrix(self):
+        for mode in ("changed", "native", "metadata", "version", "verified", "docs"):
+            specs = ci.screen_selection(mode, {".github/workflows/ci.yml"})
+            self.assertEqual(specs, "", mode)
+            self.assertEqual(ci.screen_shards(specs), [])
+            ci.check_screens(specs, "skipped", {})
+
+    def test_failed_cancelled_or_skipped_matrix_cannot_pass(self):
+        for specs in ("full", "e2e/search.spec.ts"):
+            outputs = {f"shard{i}": "success" for i in ci.screen_shards(specs)}
+            for result in ("failure", "cancelled", "skipped"):
+                with self.subTest(specs=specs, result=result), self.assertRaises(ValueError):
+                    ci.check_screens(specs, result, outputs)
+
+    def test_success_requires_every_expected_runner(self):
+        for specs in ("full", "e2e/search.spec.ts"):
+            for index in ci.screen_shards(specs):
+                outputs = {f"shard{i}": "success" for i in ci.screen_shards(specs) if i != index}
+                with self.subTest(specs=specs, missing=index), self.assertRaises(ValueError):
+                    ci.check_screens(specs, "success", outputs)
+                for result in ("failure", "cancelled", "skipped"):
+                    outputs[f"shard{index}"] = result
+                    with self.subTest(specs=specs, index=index, result=result), self.assertRaises(ValueError):
+                        ci.check_screens(specs, "success", outputs)
 
 
 class ScreenSpecTests(unittest.TestCase):
