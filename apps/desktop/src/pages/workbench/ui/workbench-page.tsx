@@ -56,6 +56,7 @@ import { statusItems } from '../model/status-items'
 import { withStatusIcon } from './status-bar/status-icons'
 import { WorkbenchLayout } from './workbench-layout'
 import { WorkbenchProviders } from './workbench-providers'
+import { useTerminalFiles } from './terminal/use-terminal-files'
 import { activeTabCommands } from './editor-area/active-tab-commands'
 import { tabContent } from '../model/tab-content'
 import { useCommandTable } from '../model/use-command-table'
@@ -120,8 +121,7 @@ import { useLayout, pendingFocusRequest } from '../model/layout'
 import { CloseGuard, type CloseRequest } from '../model/close-guard'
 import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments } from '../model/tab-actions'
-import { directoryQuery, type ExplorerRepository } from '../model/explorer'
-import type { TerminalFileHost } from '../model/terminal-files'
+import type { ExplorerRepository } from '../model/explorer'
 import {
   endTerminals,
   terminalWorktree,
@@ -141,9 +141,8 @@ import { useTabMenuKeys } from '../model/use-tab-menu-keys'
 import { commandName, shortcutOf } from '../model/shortcuts'
 import { views } from '../model/views'
 import { WorkspaceJournal } from '../model/workspace-journal'
-import { looseTabOf, parseTabs } from '../model/workspace-tabs'
+import { parseTabs } from '../model/workspace-tabs'
 import { OutsideFileDialog } from './file/outside-file-dialog'
-import type { Reveal } from './editor/reveal'
 import type { TerminalZoom } from './terminal/terminal-view'
 import { zoomEvent } from '../model/zoom'
 const sideBarId = 'workbench-side-bar'
@@ -1044,56 +1043,6 @@ function Page(ports: WorkbenchPorts) {
     if (drawer) setSideBarOpen(false)
     open(editor.current)
   }
-  // A file outside the open worktrees that a terminal link names: its tab
-  // shows when it is open, and else the question asks with the full path of
-  // the file. Nothing keeps the answer, so each new file asks again.
-  const [outside, setOutside] = useState<{
-    token: string
-    path: string
-    reveal?: Reveal
-  }>()
-  const openOutside = (token: string, line?: number, column?: number) => {
-    if (!looseFiles) return
-    void looseFiles
-      .resolve(token)
-      .then((resolved) => {
-        const path = displayPath(resolved)
-        const reveal: Reveal | undefined =
-          line === undefined
-            ? undefined
-            : {
-                line,
-                column: Math.max((column ?? 1) - 1, 0),
-                length: 0,
-                at: Date.now(),
-              }
-        const kept = editor.current?.panels
-          .map((panel) => looseTabOf(panel.params))
-          .find((tab) => tab?.path === path)
-        if (kept)
-          openTab((api) =>
-            openFile(api, undefined, path, { loose: kept.loose, reveal }),
-          )
-        else setOutside({ token, path, reveal })
-      })
-      .catch((error: unknown) => reportError('Files', error))
-  }
-  const openAsked = () => {
-    const asked = outside
-    setOutside(undefined)
-    if (!asked || !looseFiles) return
-    void looseFiles
-      .open(asked.token)
-      .then(() =>
-        openTab((api) =>
-          openFile(api, undefined, asked.path, {
-            loose: asked.token,
-            reveal: asked.reveal,
-          }),
-        ),
-      )
-      .catch((error: unknown) => reportError('Files', error))
-  }
   // The last closed tab of an open worktree, or of a page, opens again.
   const reopenClosedTab = useEffectEvent(() => {
     const entry = closedTabs.pop(
@@ -1109,66 +1058,28 @@ function Page(ports: WorkbenchPorts) {
   // Opens a file as the user asked: in the preview tab of the active group
   // for a single click, a match of the search or Quick Open (`preview`),
   // while the setting is on, and else in a normal tab.
-  const opener = tabOpener(openTab, previewTabs, guard)
-  // The files that the programs of the terminals name, on the engine of the
-  // workspace (docs/architecture/terminals.md, "Links").
+  const opener = tabOpener(openTab, () => editor.current, previewTabs, guard)
   const [findInFolder, setFindInFolder] = useState<{
     root: string
     folder: string
     at: number
   }>()
-  const terminalFiles: TerminalFileHost | undefined =
-    explorer && ports.files.source
-      ? {
-          worktrees,
-          locate: explorer.locateEntry,
-          // The Explorer's reads of the folders, which a change reads again.
-          listDirectory: (worktree, path) =>
-            queryCache.fetchQuery({
-              ...directoryQuery(
-                engine,
-                explorer,
-                ports.files.changes,
-                worktree,
-                path,
-              ),
-              staleTime: Infinity,
-            }),
-          openFile: (worktree, path, line, column) =>
-            openTab((api) =>
-              openFile(api, worktree, path, {
-                reveal:
-                  line === undefined
-                    ? undefined
-                    : {
-                        line,
-                        column: Math.max((column ?? 1) - 1, 0),
-                        length: 0,
-                        at: Date.now(),
-                      },
-              }),
-            ),
-          showFolder: (worktree, path) => {
-            setChosen({ worktree })
-            showView('explorer')
-            setRevealed({ worktree, path, at: Date.now() })
-          },
-          refuse: (message) => reportError('Terminal', message),
-          defaultAppExtensions: settings.data?.terminalDefaultAppExtensions,
-          apps: ports.files.externalApps,
-          // A link of another computer opens a checked copy of its file.
-          external:
-            ports.files.openExternal &&
-            ((target, action) =>
-              void ports.files
-                .openExternal?.(target, action)
-                .catch((error: unknown) => reportError('Files', error))),
-          remote: !local,
-          classify: ports.files.remoteClass,
-          openLoose: looseFiles && openOutside,
-          platform,
-        }
-      : undefined
+  const terminalLinks = useTerminalFiles({
+    engine,
+    files: ports.files,
+    worktrees,
+    local,
+    looseFiles,
+    defaultAppExtensions: settings.data?.terminalDefaultAppExtensions,
+    platform,
+    opener,
+    showFolder: (worktree, path) => {
+      setChosen({ worktree })
+      showView('explorer')
+      setRevealed({ worktree, path, at: Date.now() })
+    },
+    reportError,
+  })
   // The Agents view needs the settings and, with engines, the current engine.
   const agentsReady =
     !!ports.settings.source &&
@@ -1424,7 +1335,7 @@ function Page(ports: WorkbenchPorts) {
     associations,
     hotkeys,
     terminalScreenReader: settings.data?.terminalScreenReader ?? false,
-    terminalFiles,
+    terminalFiles: terminalLinks.host,
     onTerminalZoom,
     onSaveUntitled: untitled.save,
   }
@@ -1677,9 +1588,9 @@ function Page(ports: WorkbenchPorts) {
         onDone={() => setCloseRequest(undefined)}
       />
       <OutsideFileDialog
-        path={outside?.path}
-        onOpen={openAsked}
-        onCancel={() => setOutside(undefined)}
+        path={terminalLinks.outside.path}
+        onOpen={terminalLinks.outside.open}
+        onCancel={terminalLinks.outside.cancel}
       />
       {ports.files.drops && (
         <FileDrop

@@ -2,6 +2,7 @@ import type { DockviewApi } from 'dockview-react'
 import type { CloseGuard } from '../../model/close-guard'
 import type { GroupZone } from '../../model/explorer-drag'
 import type { RowOpen } from '../../model/row-open'
+import { looseTabOf } from '../../model/workspace-tabs'
 import type { Reveal } from '../editor/reveal'
 import {
   openDropped,
@@ -18,8 +19,8 @@ interface WorktreeFile {
 }
 
 /**
- * How a view of the side bar or the palette opens tabs, with no access to
- * dockview.
+ * How a view of the side bar, the palette or a terminal link opens tabs,
+ * with no access to dockview.
  */
 export interface TabOpener {
   /**
@@ -43,15 +44,20 @@ export interface TabOpener {
   toSide: (files: WorktreeFile[]) => void
   /** Opens dropped files in the group and the zone of the drop. */
   dropped: (files: WorktreeFile[], at: Element, zone: GroupZone) => void
+  /** Opens a file outside the worktrees by its full path and its token. */
+  loose: (path: string, token: string, reveal?: Reveal) => void
+  /** The token of the open tab of a file outside the worktrees, by its path. */
+  looseToken: (path: string) => string | undefined
 }
 
 /**
  * The opener of the tabs of the editor area. `openTab` gives the dockview
  * API, after it closes the drawer of a narrow window, so that the tab shows
- * and takes the focus.
+ * and takes the focus; `dock` gives it to read the open tabs.
  */
 export function tabOpener(
   openTab: (open: (api: DockviewApi) => void) => void,
+  dock: () => DockviewApi | undefined,
   previewTabs: boolean,
   guard: CloseGuard,
 ): TabOpener {
@@ -69,5 +75,13 @@ export function tabOpener(
       openTab((api) => openFilesTogether(api, files, { side: true })),
     dropped: (files, at, zone) =>
       openTab((api) => openDropped(api, files, at, zone)),
+    loose: (path, token, reveal) =>
+      openTab((api) =>
+        openFile(api, undefined, path, { loose: token, reveal }),
+      ),
+    looseToken: (path) =>
+      dock()
+        ?.panels.map((panel) => looseTabOf(panel.params))
+        .find((tab) => tab?.path === path)?.loose,
   }
 }

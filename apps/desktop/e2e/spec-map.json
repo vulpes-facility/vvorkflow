@@ -119,6 +119,7 @@
       "sources": [
         "src/pages/workbench/ui/terminal/**",
         "src/pages/workbench/ui/file/outside-file-dialog.tsx",
+        "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/terminal-*.ts",
         "src/pages/workbench/api/engine-terminals.ts",
         "src/pages/workbench/api/external-terminals.ts",
