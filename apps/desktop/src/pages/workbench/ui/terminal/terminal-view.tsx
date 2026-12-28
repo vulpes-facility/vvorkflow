@@ -6,6 +6,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type RefObject,
 } from 'react'
 import { formatShortcut, type Platform } from '@/shared/lib'
 import {
@@ -95,14 +96,14 @@ export function TerminalView({
   useEffect(() => () => zoomChange.current?.(undefined), [])
   // The find of the terminal, and a new number for each request to open
   // its bar, or 0 while the bar is closed.
-  const [find, setFind] = useState<TerminalFind>()
+  const [find, setFind] = useState<RefObject<TerminalFind | undefined>>()
   const [findAsk, setFindAsk] = useState(0)
   const openFind = useCallback(() => setFindAsk((ask) => ask + 1), [])
   // The bar gives the focus back to the terminal before it leaves, so that
   // the IME of WebView2 follows the input of the terminal.
   const closeFind = () => {
-    find?.clear()
-    find?.focus()
+    find?.current?.clear()
+    find?.current?.focus()
     setFindAsk(0)
   }
   const trigger = useRef<HTMLDivElement>(null)
