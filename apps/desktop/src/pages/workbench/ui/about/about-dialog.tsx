@@ -32,6 +32,7 @@ export function AboutDialog({
   open,
   origin,
   onClose,
+  onClosed,
   read,
   notices,
   engine,
@@ -41,6 +42,13 @@ export function AboutDialog({
   /** The element that gets the focus back when the dialog closes. */
   origin?: HTMLElement
   onClose: () => void
+  /**
+   * The dialog closed and gave the focus back, so the owner can forget
+   * `origin`. Base UI takes the element of `finalFocus` when the popup
+   * unmounts, in the render of this call or before it, so a new `origin`
+   * cannot change it.
+   */
+  onClosed?: () => void
   read: () => Promise<AppAbout>
   /** The third-party notices of the build, or `null` for none. */
   notices?: () => Promise<string | null>
@@ -62,6 +70,9 @@ export function AboutDialog({
         if (next) return
         setLicenses(false)
         onClose()
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next) onClosed?.()
       }}
     >
       <DialogContent

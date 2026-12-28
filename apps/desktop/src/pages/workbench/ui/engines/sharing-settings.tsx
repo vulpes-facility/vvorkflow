@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useId, useRef, useState } from 'react'
 import { workspacesDisplay, type LocalSharing } from '@/shared/api'
 import { errorText } from '@/shared/lib'
-import { Button, DialogDescription } from '@/shared/ui'
+import { Button, DialogDescription, LastFocus } from '@/shared/ui'
 import { PanelNoticesContext, type Notice } from '../../model/notices'
 import { sharingQuery, sharingSummary } from '../../model/sharing'
 import { baseKeys } from '../../model/query-keys'
@@ -42,7 +42,9 @@ export function SharingSettings({
   const manage = useRef<HTMLButtonElement>(null)
   // The Reset list action of the status bar, which has the focus again when
   // the owner keeps the list.
-  const opener = useRef<HTMLElement | null>(null)
+  // The action of the status bar that opened the reset, which can go
+  // before this view does: only weakly.
+  const opener = useRef(new LastFocus<HTMLElement>())
   const summary = useId()
   const notices = useContext(PanelNoticesContext)
   const readProblem = state.error ? errorText(state.error) : undefined
@@ -59,7 +61,7 @@ export function SharingSettings({
           label: 'Reset list',
           run: (trigger) => {
             // A pointer click in WebKit leaves focus outside the button.
-            opener.current = trigger
+            opener.current.remember(trigger)
             setResetting(true)
           },
         },
@@ -116,9 +118,10 @@ export function SharingSettings({
         onClose={() => setResetting(false)}
         // After a reset, the action of the status bar goes with the problem:
         // Manage… has the focus.
-        finalFocus={() =>
-          opener.current?.isConnected ? opener.current : manage.current
-        }
+        finalFocus={() => {
+          const element = opener.current.recall()
+          return element?.isConnected ? element : manage.current
+        }}
       >
         <DialogDescription>
           The new list is empty, so each workspace that you hid before is
