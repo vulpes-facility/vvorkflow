@@ -146,7 +146,9 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    It MUST do the same when the history dropped an unacknowledged letter of the address.\
    This can occur after a limit or the end of the day, when the queue of the history was full, when the history cannot be read, or while another live engine holds the file.\
    Another live engine can still hold the lock. That file already records pending mail, so the engine accepts new mail without the lock.\
-   Only the owner MAY clear the file, after acknowledgment of all letters and the warning.
+   Only the owner MAY clear the file, after acknowledgment of all letters and the warning.\
+   When a run ends, its saved mailbox keeps the file on the disk but closes it, so that the engine holds the file open only for a live run.\
+   The run that takes the saved mailbox opens and locks the file again while its letters wait, and a run after `/clear` that takes the letters to its new address removes the file of the old one.
 4. The engine accepts at most 64 pending messages per recipient and 1,024 distinct sends per sender run.
    A message has a body of up to 4,096 UTF-8 bytes and a retry key of 1 to 128 bytes.
    Reusing the key with the same destination and body MUST return the original receipt, even after acknowledgment.
