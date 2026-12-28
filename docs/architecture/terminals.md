@@ -601,8 +601,13 @@ An existing shell keeps its host until the session ends.
    A client that watches only for the end, waits for a screen, is behind (Attach, output, and input, rule 4), hid its terminal (Attach, output, and input, rule 2) or would exceed the queue limit cannot receive the block.\
    After a detach, the next block uses the remaining queues.\
    The block that completes a split query sets which client answers it.\
-   If no queue can receive the block, a client that waits for a screen, is behind, or hid its terminal answers its queries, so that each query gets exactly one answer; a terminal that shows comes first:\
-   the engine queues for that client a snapshot of the state after the block, then the bytes of the queries, before the screen that the client waits for, and does not answer them itself.\
+   If no queue can receive the block, a client that waits for a screen, is behind, or hid its terminal can answer its queries.
+   A terminal that shows comes first.\
+   When only a hidden terminal can answer and every query in the block is a cursor report request (`CSI 6 n` or `CSI ? 6 n`), the engine answers directly.
+   It uses the cursor position at each request.
+   This keeps repeated screen restores out of the stream while the WebView is stalled.\
+   For other queries, including a mixed block, each query gets exactly one answer from the selected terminal.
+   The engine queues a snapshot of the state after the block, then the queries, before the screen that the client waits for.\
    The queries are the requests that xterm.js and its image add-on answer: the device attributes, the device status and the cursor position, a mode (DECRQM), the version (XTVERSION), the size of the window or of a cell, the graphics attributes, a color (OSC 4, 10, 11, and 12), a status string (DECRQSS), a capability (XTGETTCAP), and the Kitty graphics commands.\
    Known limit: the answer comes from the state after the block of at most 64 bytes, not from the state at the query, and a query string of more than 4 KiB is not given.\
    If no client is attached for the output, the engine answers only the cursor position and device attributes.\
@@ -629,7 +634,7 @@ An existing shell keeps its host until the session ends.
    Closing the connection removes the watch and the session continues.\
    From protocol 14, `session.hide` hides the terminal of an attached client, which does not show, for example in a hidden tab.\
    Until the next `session.attach`, which brings the full screen, the engine queues no output and no size change of that session for that client.\
-   It queues only what the hidden terminal needs: the title sequence (OSC 2) after each read that sets a title, so that the tab shows it; a snapshot and the query for each query that no other client answers (Screen state, rule 6); and the full screen before the end of the session, so that the terminal shows the last output.\
+   It queues only what the hidden terminal needs: the title sequence (OSC 2) after each read that sets a title, so that the tab shows it; a snapshot and the queries that the hidden terminal must answer (Screen state, rule 6); and the full screen before the end of the session, so that the terminal shows the last output.\
    A client that is not attached gets `notFound`, also for a session of an engine of an earlier version, which keeps sending the output of the session to the terminal.\
    The web UI hides a session while none of its terminals shows, and attaches it again when one shows; after `connection.closed`, it attaches each session again and hides it again if no terminal of it shows.\
    After `session.detached` ([Protocol](protocol.md#protocol), rule 13), it does the same only for the sessions that the event names.

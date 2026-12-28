@@ -337,6 +337,21 @@ impl Queue {
     }
 }
 
+// The parser has already extracted complete queries. A mixed block
+// stays together for a single terminal to answer in order.
+fn cursor_reports(mut bytes: &[u8]) -> bool {
+    while !bytes.is_empty() {
+        let Some(rest) = bytes
+            .strip_prefix(b"\x1b[6n")
+            .or_else(|| bytes.strip_prefix(b"\x1b[?6n"))
+        else {
+            return false;
+        };
+        bytes = rest;
+    }
+    true
+}
+
 struct State {
     terminal: Terminal,
     clients: Vec<Queue>,
@@ -423,9 +438,9 @@ impl State {
     /// no client takes it before its end.
     ///
     /// When no client can take the part, a client that waits for a screen, is
-    /// behind, or hid its terminal still answers its queries: it gets a
+    /// behind, or hid its terminal can answer its queries: it gets a
     /// snapshot of the state and then the queries, so that each query gets
-    /// exactly one answer.
+    /// exactly one answer. Hidden cursor reports can use the engine instead.
     ///
     /// Returns the answers to the queries in the part, and the answers that no
     /// client gives, for the input of the program.
@@ -498,7 +513,10 @@ impl State {
     /// Gives `queries` to a client that waits for a screen, is behind, or
     /// hid its terminal, after a snapshot of the state, so that its terminal
     /// answers them from that state. A terminal that shows comes first.
-    /// Returns false when no such client is attached.
+    /// A hidden terminal needs a screen restore to answer each query. If
+    /// only hidden terminals can answer cursor reports, let the engine
+    /// reply directly at the cursor position where it read each request.
+    /// Returns false when the engine should supply its answers.
     fn ask(&mut self, queries: Vec<u8>) -> bool {
         let Some(queue) = self
             .clients
@@ -510,6 +528,9 @@ impl State {
         else {
             return false;
         };
+        if queue.hidden && cursor_reports(&queries) {
+            return false;
+        }
         queue.items.push_back(Delivery::Screen {
             columns: self.terminal.columns(),
             rows: self.terminal.rows(),
@@ -2324,6 +2345,20 @@ mod tests {
         assert_eq!(taken.len(), 2, "{taken:?}");
         assert!(!screen_of(&taken[0]).contains("line 001"));
         assert_eq!(taken[1], output(b"\x1b]11;?\x07"));
+    }
+
+    #[test]
+    fn hidden_cursor_reports_use_the_position_of_each_query_without_screens() {
+        let mut state = hidden();
+        let (_, replies) = state.read(b"\x1b[3;7H\x1b[6n\x1b[5;1H\x1b[?6n", false);
+        assert_eq!(replies, b"\x1b[3;7R\x1b[?5;1R");
+        assert!(state.take(1, Instant::now()).is_empty());
+        let mixed = b"\x1b[6n\x1b]11;?\x07";
+        let (_, replies) = state.read(mixed, false);
+        assert!(replies.is_empty());
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 2);
+        assert_eq!(taken[1], output(mixed));
     }
 
     /// Each title that the program sets goes to a hidden terminal, as the
