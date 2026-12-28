@@ -15,8 +15,16 @@ import { counted } from '@/shared/lib'
 
 interface Props {
   open: boolean
+  /** The element that gets the focus back when the dialog closes. */
   origin?: HTMLElement
   onClose: () => void
+  /**
+   * The dialog closed and gave the focus back, so the owner can forget
+   * `origin`. Base UI takes the element of `finalFocus` when the popup
+   * unmounts, in the render of this call or before it, so a new `origin`
+   * cannot change it.
+   */
+  onClosed?: () => void
   commands: CommandEntry[]
   platform: Platform
 }
@@ -26,6 +34,7 @@ export function KeyboardShortcuts({
   open,
   origin,
   onClose,
+  onClosed,
   commands,
   platform,
 }: Props) {
@@ -35,6 +44,9 @@ export function KeyboardShortcuts({
       open={open}
       onOpenChange={(show) => {
         if (!show) onClose()
+      }}
+      onOpenChangeComplete={(show) => {
+        if (!show) onClosed?.()
       }}
     >
       <DialogContent
