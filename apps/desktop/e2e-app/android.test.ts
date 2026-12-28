@@ -555,9 +555,15 @@ test(
     await expect(button('Forget ' + label)).toHaveCount(0)
 
     // Exercise the app core and Android intent, independent of the sheet.
+    // A refusal of the app core is an engine error with a code and a message.
     const openLink = (url: string) =>
       page.evaluate(
-        (url) => window.__TAURI_INTERNALS__.invoke('open_link', { url }),
+        (url) =>
+          window.__TAURI_INTERNALS__
+            .invoke('open_link', { url })
+            .catch((error: { code: string; message: string }) => {
+              throw new Error(`${error.code}: ${error.message}`)
+            }),
         url,
       )
     for (const url of [
@@ -566,7 +572,10 @@ test(
       'https://user@example.org/',
       'mailto:a@example.org',
     ]) {
-      await assert.rejects(openLink(url), /scheme|user name|absolute HTTP/)
+      await assert.rejects(
+        openLink(url),
+        /invalidArgument: .*(scheme|user name|absolute HTTP)/,
+      )
     }
     await openLink('HTTPS://Example.org/docs')
     launch()
@@ -575,7 +584,11 @@ test(
     const openRelease = (tag?: string) =>
       page.evaluate(
         (tag) =>
-          window.__TAURI_INTERNALS__.invoke('open_release_page', { tag }),
+          window.__TAURI_INTERNALS__
+            .invoke('open_release_page', { tag })
+            .catch((error: { code: string; message: string }) => {
+              throw new Error(`${error.code}: ${error.message}`)
+            }),
         tag,
       )
     for (const tag of [
@@ -589,7 +602,10 @@ test(
       'v1.2',
       'v1.2.3-rc',
     ]) {
-      await assert.rejects(openRelease(tag), /Invalid release tag/)
+      await assert.rejects(
+        openRelease(tag),
+        /invalidArgument: Invalid release tag/,
+      )
     }
     await openRelease()
     launch()

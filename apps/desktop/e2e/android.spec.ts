@@ -2477,7 +2477,7 @@ test('only an explicit choice opens a copy of a PC file', async ({ page }) => {
   await page.getByRole('button', { name: /^src\b/ }).click()
   await page.getByRole('button', { name: 'Open a copy of worker.ts' }).click()
   await expect(dialog.getByRole('alert')).toHaveText(
-    'Programs from another computer do not open here',
+    'Programs from another computer do not open here.',
   )
   await expect(dialog.getByRole('button', { name: 'Open copy' })).toBeDisabled()
   await page.evaluate(() => window.phoneLink?.back())

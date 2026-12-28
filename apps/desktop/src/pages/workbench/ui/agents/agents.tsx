@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { IconButton } from '@/shared/ui'
+import { errorText } from '@/shared/lib'
 import { localInventory, type agentHome, type listAgents } from '@/shared/api'
 import {
   agentProgramsQuery,
@@ -134,7 +135,7 @@ export function Agents({
             )}
             {inventory.error && (
               <p role="alert" className="px-3 wrap-anywhere text-destructive">
-                {String(inventory.error)}
+                {errorText(inventory.error)}
               </p>
             )}
           </>

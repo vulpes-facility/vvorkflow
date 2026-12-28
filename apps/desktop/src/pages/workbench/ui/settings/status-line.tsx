@@ -3,7 +3,7 @@ import { Check, Copy } from 'lucide-react'
 import { agentUsageQuery, type UsageSource } from '../../model/agent-usage'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, DialogDescription, ErrorMark } from '@/shared/ui'
-import { useActiveEngine, useClipboardCopy } from '@/shared/lib'
+import { errorText, useActiveEngine, useClipboardCopy } from '@/shared/lib'
 import { statusLineQuery, type Home } from '../../model/plugin-notices'
 import { statusLinePrompt } from '../../model/status-line'
 import { EngineDialog } from '../engines/engine-dialog'
@@ -42,7 +42,7 @@ export function StatusLine({
       {query.isError ? (
         <ErrorMark
           label="Status line unavailable"
-          message={String(query.error)}
+          message={errorText(query.error)}
         />
       ) : status ? (
         <>

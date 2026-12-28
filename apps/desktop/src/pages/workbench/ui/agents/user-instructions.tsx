@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { FileText } from 'lucide-react'
 import type { agentHome } from '@/shared/api'
 import { instructionQuery } from '../../model/plugin-notices'
-import type { Platform } from '@/shared/lib'
+import { errorText, type Platform } from '@/shared/lib'
 import { CodeEditor } from '../editor/code-editor'
 
 /**
@@ -60,7 +60,7 @@ export function InstructionFile({
   if (file.isError)
     return (
       <p role="alert" className="p-4 text-ui wrap-anywhere text-destructive">
-        {String(file.error)}
+        {errorText(file.error)}
       </p>
     )
   return (

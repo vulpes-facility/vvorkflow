@@ -335,7 +335,9 @@ The desktop and Android share the classifier, the names, the cache and the check
      Thus `report.pdf.exe`, `disk.dmg`, `address.webloc` and `query.search-ms` are programs.\
      With any name, the app also refuses a Windows program (`MZ`), a Windows shortcut (`4C 00 00 00 01 14 02 00`), an ELF file, a Mach-O file, a universal Mach-O file with a plausible count of architectures, or a script (`#!`) by its first bytes.\
      The app refuses a folder and a file with the execute bit set.\
-     On a system with no execute bit, the name and the first bytes decide.
+     On a system with no execute bit, the name and the first bytes decide.\
+     The refusal of a program is a rule of the app on a file in reach, so it is `failedPrecondition` with its reason, and a client MUST show that reason.\
+     `permissionDenied` stays for a refusal of the access of the device, for which the Android app shows how to check the permissions of the device on the PC.
    - An **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens with the mark of its origin on Windows and macOS (rule 4).\
      The same rule applies to Access databases and projects (`accdb`, `accde`, `mdb`, `mde`, `ade`, `adp`).
    - Each **other file** opens as a copy.

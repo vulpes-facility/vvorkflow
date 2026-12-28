@@ -87,12 +87,12 @@ export function PluginSettings({
     <div className="min-w-0 text-ui">
       {inventory.error && (
         <p role="alert" className="wrap-anywhere text-destructive">
-          {String(inventory.error)}
+          {errorText(inventory.error)}
         </p>
       )}
       {programs.error && (
         <p role="alert" className="wrap-anywhere text-destructive">
-          {String(programs.error)}
+          {errorText(programs.error)}
         </p>
       )}
       {shown ? (
