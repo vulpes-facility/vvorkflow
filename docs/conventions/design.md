@@ -650,7 +650,9 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    Each preview prefixes its footnote ids, so that two previews do not share an id.
 5. A task list shows a shape (a checked or an empty square) and a name, and has no input.
 6. The preview is a focusable scroll region with the width of the panel and 1 rem of padding on each side and selectable text.\
-   A table and a code block scroll inside themselves.
+   A table and a code block scroll inside themselves.\
+   An image keeps its element only near the visible part of the preview (`Nearness`): it becomes near within one height of the scroll region above or below, and gives its element back beyond three heights, so that the browser can release its decoded pixels.\
+   The place of a far image keeps the size of the image when it loaded, so the text does not move.
 7. The image viewer fits the view and never enlarges.\
    Its buttons and the keys `+`, `-`, and `0` zoom, and its pixel size shows as data.\
    The wheel with Ctrl, or with Option on macOS, zooms one step for each wheel event around the point under the pointer, with the keys of the image preview of VS Code.\
