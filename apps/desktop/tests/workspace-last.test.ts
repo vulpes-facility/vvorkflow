@@ -239,6 +239,19 @@ const warm = {
 }
 
 describe('the workspace display on a new page', () => {
+  it('fills a missing offline section on demand and keeps live empty answers', async () => {
+    const page = new WorkspaceDisplay()
+    page.open(catalog, true, async (id) =>
+      section(id, id ? { error: 'offline' } : {}),
+    )
+    await Promise.all([page.freshAnswer(null), page.freshAnswer('build')])
+    page.seed(warm)
+    const groups = shownGroups(catalog, page.snapshot())
+    expect(groups[0].entries).toEqual([])
+    expect(groups[1]).toMatchObject({ error: 'offline', retained: true })
+    expect(groups[1].entries[0]).toMatchObject({ key: '/srv/web', drafts: 3 })
+    expect((await page.freshAnswer('build')).entries).toEqual([])
+  })
   it('shows both sections, claims, drafts and sharing before any live read', async () => {
     const page = new WorkspaceDisplay(warm)
     const groups = shownGroups(catalog, page.snapshot())

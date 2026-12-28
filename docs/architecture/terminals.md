@@ -554,7 +554,7 @@ An existing shell keeps its host until the session ends.
 ### Screen state
 
 1. The engine reads the output of each session, also while no client is attached, and keeps the state that the output makes:\
-   the screen and the scrollback of at most 5,000 lines, with the lines that wrap;\
+   the screen and the requested scrollback (5,000 lines by default), with the lines that wrap, within the [shared budget](limits.md#scrollback);\
    the alternate screen, and the normal screen under it;\
    the cursor, its saved copy, and the scroll region;\
    the colors and the styles;\
@@ -616,6 +616,12 @@ An existing shell keeps its host until the session ends.
 ### Attach, output, and input
 
 1. `session.attach` adds the connection to the attached clients of the session, asks for a screen for that client, and answers the session.\
+   The optional `scrollback` field sets the requested number of lines from 500 to 50,000.\
+   The engine MUST reject a value outside this range with `invalidArgument` before it changes the session.\
+   A new session starts with 5,000 lines. The last explicit request applies to all clients and stays in effect while detached and across resets and resizes.\
+   The workbench sends the current setting on attach and asks for a new screen when the setting changes on a visible terminal.\
+   A hidden terminal sends the setting when it shows again. An earlier engine ignores it.\
+   A smaller limit removes the oldest lines immediately. An increase cannot restore removed lines.\
    A client that can draw output without answering queries sets the optional `passiveOutput` field to true.\
    An earlier engine ignores the field.\
    An earlier client always answers, so two such clients or an earlier engine can still give duplicate answers.\
