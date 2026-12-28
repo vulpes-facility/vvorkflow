@@ -1468,8 +1468,15 @@ export function listSessions(): Promise<SessionInfo[]> {
  * Attaches the connection to a session: its screen comes on the stream, then
  * its output. Throws `notFound` for a session that ended.
  */
-export function attachSession(session: string): Promise<SessionInfo> {
-  return request('session.attach', { session, passiveOutput: true })
+export function attachSession(
+  session: string,
+  scrollback?: number,
+): Promise<SessionInfo> {
+  return request('session.attach', {
+    session,
+    passiveOutput: true,
+    ...(scrollback === undefined ? {} : { scrollback }),
+  })
 }
 
 /** Detaches the connection from a session, which continues. */

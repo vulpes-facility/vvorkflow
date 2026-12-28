@@ -434,6 +434,15 @@
             "null"
           ]
         },
+        "scrollback": {
+          "description": "Requested lines of normal screen history. Omit to keep the current limit.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "session": {
           "type": "string"
         }
@@ -5536,6 +5545,15 @@
                     "boolean",
                     "null"
                   ]
+                },
+                "scrollback": {
+                  "description": "Requested lines of normal screen history. Omit to keep the current limit.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "minimum": 0
                 },
                 "session": {
                   "type": "string"

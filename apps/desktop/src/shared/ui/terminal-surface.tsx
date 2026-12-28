@@ -189,6 +189,9 @@ export function TerminalSurface({
     }
     refresh.current?.()
   }, [fontFamily, fontSize, lineHeight, scrollback, cursorStyle])
+  useEffect(() => {
+    session.setScrollback?.(scrollback)
+  }, [session, scrollback])
   const readerMode = useRef(screenReaderMode)
   useEffect(() => {
     readerMode.current = screenReaderMode

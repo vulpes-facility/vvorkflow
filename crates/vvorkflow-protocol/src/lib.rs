@@ -1071,6 +1071,9 @@ pub struct AttachSession {
     /// Accept output frames of kind 2. Older engines ignore this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passive_output: Option<bool>,
+    /// Requested lines of normal screen history. Omit to keep the current limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrollback: Option<u32>,
 }
 
 impl From<SessionRef> for AttachSession {
@@ -1078,6 +1081,7 @@ impl From<SessionRef> for AttachSession {
         Self {
             session: target.session,
             passive_output: None,
+            scrollback: None,
         }
     }
 }

@@ -75,6 +75,24 @@ function pendingRequest() {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('the session hub', () => {
+  it('uses the requested history on attach and updates the running terminal', async () => {
+    const { requests } = recorder()
+    const attach = vi.spyOn(requests, 'attach')
+    const session = new SessionHub(requests).session(info)
+    session.setScrollback?.(50000)
+    const sink = terminal().sink
+    session.subscribe(sink)
+    await flush()
+    expect(attach).toHaveBeenLastCalledWith(info.id, 50000)
+    session.setScrollback?.(500)
+    await flush()
+    expect(attach).toHaveBeenLastCalledWith(info.id, 500)
+    session.setShown?.(sink, false)
+    session.setShown?.(sink, true)
+    await flush()
+    expect(attach).toHaveBeenCalledTimes(3)
+    expect(attach).toHaveBeenLastCalledWith(info.id, 500)
+  })
   it('attaches while a terminal shows the session, and detaches after the last one', async () => {
     const { requests, sent } = recorder()
     const hub = new SessionHub(requests)

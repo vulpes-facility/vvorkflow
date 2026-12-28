@@ -241,6 +241,25 @@ export const protocol = z.object({
           'Accept output frames of kind 2. Older engines ignore this field.',
         )
         .optional(),
+      scrollback: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(0)
+            .describe(
+              'Requested lines of normal screen history. Omit to keep the current limit.',
+            ),
+          z
+            .null()
+            .describe(
+              'Requested lines of normal screen history. Omit to keep the current limit.',
+            ),
+        ])
+        .describe(
+          'Requested lines of normal screen history. Omit to keep the current limit.',
+        )
+        .optional(),
       session: z.string(),
     })
     .describe(
@@ -3534,6 +3553,25 @@ export const protocol = z.object({
                   ])
                   .describe(
                     'Accept output frames of kind 2. Older engines ignore this field.',
+                  )
+                  .optional(),
+                scrollback: z
+                  .union([
+                    z
+                      .number()
+                      .int()
+                      .gte(0)
+                      .describe(
+                        'Requested lines of normal screen history. Omit to keep the current limit.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Requested lines of normal screen history. Omit to keep the current limit.',
+                      ),
+                  ])
+                  .describe(
+                    'Requested lines of normal screen history. Omit to keep the current limit.',
                   )
                   .optional(),
                 session: z.string(),

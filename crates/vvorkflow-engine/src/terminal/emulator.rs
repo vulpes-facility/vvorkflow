@@ -233,6 +233,8 @@ impl Emulator {
         normal.lines.truncate(1);
         normal.lines[0].wrapped = false;
         normal.ybase = 0;
+        normal.history_bytes = 0;
+        normal.lines.shrink_to(self.rows);
         normal.y = 0;
         let blank = CellData::null(Attr::default());
         normal
@@ -403,9 +405,20 @@ impl Emulator {
                             let source = buffer.lines[old_row].clone();
                             buffer.lines[row].copy_cells_from(&source, old_column, 0, old_width);
                         }
+                        // With one row, a wide character can move from the
+                        // line that just entered history onto the new row.
+                        let line = &mut buffer.lines[old_row];
+                        let in_history = old_row < buffer.ybase && old_column < columns;
+                        if in_history {
+                            buffer.history_bytes -= line.bytes();
+                        }
                         while old_column < columns {
-                            buffer.lines[old_row].set_cell_from_codepoint(old_column, 0, 1, cur);
+                            line.set_cell_from_codepoint(old_column, 0, 1, cur);
                             old_column += 1;
+                        }
+                        if in_history {
+                            line.pack();
+                            buffer.history_bytes += line.bytes();
                         }
                     }
                 } else {
@@ -478,6 +491,7 @@ impl Emulator {
         let bottom_row = buffer.ybase + buffer.scroll_bottom;
         if buffer.scroll_top == 0 {
             let will_trim = buffer.is_full();
+            buffer.remember(will_trim);
             if bottom_row + 1 == buffer.lines.len() {
                 if will_trim {
                     buffer.lines.pop_front();
@@ -687,6 +701,8 @@ impl Emulator {
                 let scrollback = buffer.lines.len().saturating_sub(rows);
                 if scrollback > 0 {
                     buffer.lines.drain(..scrollback);
+                    buffer.history_bytes = 0;
+                    buffer.lines.shrink_to_fit();
                     buffer.ybase = buffer.ybase.saturating_sub(scrollback);
                 }
             }
@@ -1180,7 +1196,8 @@ impl Emulator {
     /// A full reset (RIS): new buffers, and the default modes. The options of
     /// xterm.js, the hidden cursor, and the title stay.
     fn full_reset(&mut self) {
-        let fresh = Emulator::new(self.columns, self.rows);
+        let mut fresh = Emulator::new(self.columns, self.rows);
+        fresh.normal.max_length = self.normal.max_length;
         *self = Emulator {
             convert_eol: self.convert_eol,
             cursor_blink: self.cursor_blink,

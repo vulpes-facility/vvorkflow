@@ -29,6 +29,7 @@ use crate::terminal::{COLUMNS, ROWS, Terminal};
 
 #[cfg(windows)]
 mod console_job;
+mod history;
 
 /// The most sessions of an engine.
 pub const MAX_SESSIONS: usize = 64;
@@ -690,7 +691,7 @@ pub struct Session {
     language: SessionShell,
     workspace: Option<String>,
     launched: Option<LaunchOrigin>,
-    state: Turns<State>,
+    state: Arc<Turns<State>>,
     ended: Condvar,
     input: Arc<Input>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -703,6 +704,8 @@ pub struct Session {
     /// session is gone ([`console_job`]).
     #[cfg(windows)]
     job: Option<console_job::ConsoleJob>,
+    // Drop the screen and queues before this lease can release unused pages.
+    history: history::Lease,
 }
 
 fn refused(code: ErrorCode, message: impl Into<String>) -> EngineError {
@@ -847,6 +850,7 @@ impl Session {
                 }
             }
         }
+        self.history.update(&self.state);
     }
 
     /// Adds a client, or asks for a screen again for an attached client.
@@ -867,13 +871,36 @@ impl Session {
         wake: Waker,
         accepts_passive: bool,
     ) -> Result<Info, EngineError> {
+        self.attach_with_history(client, wake, accepts_passive, None)
+    }
+
+    /// The most recent explicit setting also applies while detached.
+    pub fn attach_with_history(
+        &self,
+        client: ClientId,
+        wake: Waker,
+        accepts_passive: bool,
+        scrollback: Option<u32>,
+    ) -> Result<Info, EngineError> {
+        if scrollback.is_some_and(|lines| !(500..=50_000).contains(&lines)) {
+            return Err(refused(
+                ErrorCode::InvalidArgument,
+                "Expected 500 to 50000 scrollback lines.",
+            ));
+        }
         {
             let mut state = self.state.lock();
             if state.ended {
                 return Err(self.gone());
             }
+            if let Some(lines) = scrollback {
+                state.terminal.set_scrollback(lines as usize);
+            }
             // The caller takes the screen after the answer.
             state.attach(client, wake, accepts_passive);
+        }
+        if scrollback.is_some() {
+            self.history.update(&self.state);
         }
         Ok(self.info())
     }
@@ -993,6 +1020,8 @@ impl Session {
             return Err(self.gone());
         }
         state.clear_buffer();
+        drop(state);
+        self.history.update(&self.state);
         Ok(())
     }
 
@@ -1019,6 +1048,8 @@ impl Session {
             });
         }
         state.resize(columns, rows);
+        drop(state);
+        self.history.update(&self.state);
         Ok(())
     }
 
@@ -1174,6 +1205,7 @@ pub struct Sessions {
     cli_dir: std::sync::OnceLock<std::path::PathBuf>,
     mail_profile: std::sync::OnceLock<String>,
     list: Mutex<Vec<Arc<Session>>>,
+    history: Arc<history::Budget>,
     changed: Condvar,
     on_ended: Mutex<Option<Waker>>,
     on_created: Mutex<Option<Created>>,
@@ -1452,7 +1484,8 @@ impl Sessions {
             workspace,
             launched: launch.as_ref().map(|launch| launch.origin.clone()),
             ended: Condvar::new(),
-            state: Turns::new(State {
+            history: self.history.lease(),
+            state: Arc::new(Turns::new(State {
                 terminal: Terminal::new(columns, rows),
                 clients: Vec::new(),
                 titles: 0,
@@ -1460,7 +1493,7 @@ impl Sessions {
                 #[cfg(windows)]
                 shell_output: false,
                 ended: false,
-            }),
+            })),
             input: Arc::new(Input {
                 queue: Mutex::new((VecDeque::new(), false)),
                 ready: Condvar::new(),
@@ -2296,6 +2329,74 @@ mod tests {
     }
 
     /// A state whose only client hid its terminal after 30 numbered lines.
+    #[cfg(unix)]
+    #[test]
+    fn reattach_restores_the_requested_history_and_rejects_invalid_limits() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(Sessions::default());
+        let profile = TerminalProfile {
+            name: "cat".into(),
+            program: "/bin/cat".into(),
+            arguments: vec![],
+            default: false,
+        };
+        let info = sessions
+            .create(root.path(), 80, 24, &profile, None)
+            .unwrap();
+        let session = sessions.get(&info.id).unwrap();
+        let attach = |lines| session.attach_with_history(1, Arc::new(|| {}), true, lines);
+        for limit in [499, 50_001] {
+            assert_eq!(
+                attach(Some(limit)).unwrap_err().code,
+                ErrorCode::InvalidArgument
+            );
+            assert!(session.take(1).is_empty());
+        }
+        attach(Some(50_000)).unwrap();
+        session.detach(1);
+        session.output(b"first\r\n");
+        session.output(&b"row\r\n".repeat(6000));
+        let restored = |limit| {
+            attach(limit).unwrap();
+            let deliveries = session.take(1);
+            let Delivery::Screen { bytes, .. } = &deliveries[0] else {
+                panic!("no screen")
+            };
+            bytes.windows(5).any(|s| s == b"first")
+        };
+        assert!(restored(None));
+        assert!(!restored(Some(500)));
+        assert!(!restored(Some(50_000)));
+        sessions.end_all();
+    }
+
+    #[test]
+    fn the_oldest_history_goes_first_across_sessions_above_the_floor() {
+        let budget = Arc::new(history::Budget::default());
+        let lease = budget.lease();
+        let session = || {
+            let (mut state, _) = attached();
+            state.terminal = Terminal::new(20, 1);
+            Arc::new(Turns::new(state))
+        };
+        let first = session();
+        let second = session();
+        let fill = |state: &Arc<Turns<State>>| {
+            state.lock().terminal.write(b"a\r\nb\r\n");
+            lease.update(state);
+        };
+        fill(&first);
+        fill(&second);
+        fill(&first);
+        let line = second.lock().terminal.history().first_bytes;
+        lease.balance(&first, 3 * line, line);
+        assert_eq!(first.lock().terminal.history().lines, 2);
+        assert_eq!(second.lock().terminal.history().lines, 1);
+        drop(second);
+        lease.balance(&first, 2 * line, line);
+        assert_eq!(first.lock().terminal.history().lines, 2);
+    }
+
     fn hidden() -> State {
         let (mut state, _) = attached();
         let lines: String = (1..=30).map(|n| format!("\r\nline {n:03}")).collect();

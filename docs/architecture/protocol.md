@@ -21,7 +21,7 @@ Each message is a JSON object.\
 The receiver checks each message against the schema, at run time.
 
 ```text
-→ {"id": 7, "method": "session.attach", "params": {"session": "5f0c2a9e41b7d386"}}
+→ {"id": 7, "method": "session.attach", "params": {"session": "5f0c2a9e41b7d386", "scrollback": 5000}}
 ← {"id": 7, "result": {"id": "5f0c2a9e41b7d386", "title": "zsh", "folder": "/code/app", "columns": 120, "rows": 30}}
 ← {"id": 8, "error": {"code": "permissionDenied", "message": "…"}}
 ← (binary frame: the screen of the session, then its output)

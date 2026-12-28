@@ -129,10 +129,11 @@ async fn attach(reader: &mut Reader<'_>, id: u64, target: AttachSession) -> Hand
         .sessions()
         .get(&target.session)
         .and_then(|session| {
-            let info = session.attach_with_options(
+            let info = session.attach_with_history(
                 attached.client,
                 attached.waker(),
                 target.passive_output.unwrap_or(false),
+                target.scrollback,
             )?;
             attached.sessions().insert(target.session, session);
             Ok(Response::Session(vvorkflow_engine::session_info(info)))
