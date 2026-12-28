@@ -120,6 +120,13 @@ pub(super) fn register(
     start(name, native, &encoded, parent)
 }
 
+/// What a Claude Code or Codex agent reads after its registration.
+fn mail_notice(id: Uuid) -> String {
+    format!(
+        "Workspace mail ID {id}. Use the installed workspace mail skill (vpager or legacy vvorkflow-mail) and CLI for mail. Do not poll. Send replies before vv ack."
+    )
+}
+
 fn failure(line: &str) -> String {
     line.trim()
         .strip_prefix("error: ")
@@ -202,6 +209,57 @@ pub(super) async fn own(name: &str, id: &str, _parent: &str, encoded: &str) -> R
 }
 
 const UNAVAILABLE: &str = "The vvorkflow engine is not available.";
+const SLOW: &str = "The vvorkflow engine did not answer the registration in time.";
+
+/// The time for an engine to listen, at the start of the app or during a
+/// release.
+const APPEAR: Duration = Duration::from_secs(4);
+/// The time for an engine that listens to answer a registration on a busy
+/// computer, from the start of the registration. Antigravity gives a
+/// SessionStart hook 30 seconds by default, and Claude Code and Codex give it
+/// 10 minutes, so this leaves room for the start of the owner process. The
+/// retry at the next prompt has the same time: Claude Code gives
+/// UserPromptSubmit 30 seconds, and Antigravity gives PreToolUse 30 seconds.
+const ANSWER: Duration = Duration::from_secs(20);
+
+/// What the agent reads when a busy engine did not answer its registration.
+const LATE: &str = "Workspace mail is not registered yet: the vvorkflow engine did not answer in time. The next prompt registers this conversation again.";
+
+/// A start whose registration a busy engine did not answer: the routing data
+/// of [`register`], which the next prompt hook gives again.
+#[derive(Serialize, Deserialize)]
+struct Pending {
+    cwd: Option<String>,
+    source: Option<String>,
+    parent: u32,
+}
+
+fn pending_file(agent: Agent, native: Uuid) -> Result<std::path::PathBuf, String> {
+    let target = discovery::target()?;
+    registration::pending_path(&target.endpoint, target.profile.as_deref(), agent, native)
+        .map_err(error)
+}
+
+/// Registers the conversation of a start that a busy engine did not answer,
+/// and gives its run, or none. The file stays while the engine stays busy,
+/// and goes after each other answer.
+fn retry_pending(agent: Agent, native: Uuid) -> Option<Uuid> {
+    let file = pending_file(agent, native).ok()?;
+    let pending: Pending = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
+    let registered = register(
+        Some((agent, native)),
+        pending.cwd.as_deref(),
+        None,
+        None,
+        pending.parent,
+        pending.source.as_deref(),
+    );
+    if registered.as_ref().is_err_and(|reason| reason == SLOW) {
+        return None;
+    }
+    let _ = std::fs::remove_file(&file);
+    registered.ok()
+}
 
 fn retry_registration(reason: &str) -> bool {
     // A second upgrade can replace the pointer before we read the
@@ -209,37 +267,70 @@ fn retry_registration(reason: &str) -> bool {
     matches!(reason, CLOSED | handover::BUSY | STALE_PRIMARY)
 }
 
-/// Registration is idempotent for a conversation. A missing endpoint during
-/// startup and a release in progress have one shared deadline.
+/// Registration is idempotent for a conversation.
 async fn start_run(
     agent: Agent,
     native: Uuid,
     scope: &[u8],
     monitor: Option<Uuid>,
 ) -> Result<(Socket, Value), String> {
-    timeout(Duration::from_secs(4), async {
-        loop {
-            let registration = Request::Register {
-                agent,
-                native,
-                monitor,
-                scope: serde_json::from_slice(scope).map_err(error)?,
-            };
-            if let Ok(ep) = discovery::endpoint()
-                && let Ok(mut ws) = request(&ep, registration).await
-            {
-                match read(&mut ws).await {
-                    Ok(Response::Data(joined)) => return Ok((ws, joined)),
-                    Err(e) if !retry_registration(&e) => return Err(e),
-                    Ok(Response::Redirect { .. }) | Err(_) => {}
-                    _ => return Err("Plugin registration failed.".into()),
+    let registration = || {
+        Ok(Request::Register {
+            agent,
+            native,
+            monitor,
+            scope: serde_json::from_slice(scope).map_err(error)?,
+        })
+    };
+    register_within(&discovery::endpoint, &registration, APPEAR, ANSWER).await
+}
+
+/// Sends a registration to the engine that `find` names, until it answers.
+/// A missing endpoint during startup and a release in progress have one
+/// deadline, `appear` from the start ([`UNAVAILABLE`]). An engine that
+/// listens has until `answer` from the start ([`SLOW`]), because a busy
+/// computer can delay its answer for longer.
+async fn register_within(
+    find: &dyn Fn() -> Result<Endpoint, String>,
+    registration: &dyn Fn() -> Result<Request, String>,
+    appear: Duration,
+    answer: Duration,
+) -> Result<(Socket, Value), String> {
+    let started = tokio::time::Instant::now();
+    let mut live = false;
+    loop {
+        let (deadline, late) = if live {
+            (started + answer, SLOW)
+        } else {
+            (started + appear, UNAVAILABLE)
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Err(late.into());
+        }
+        if let Ok(ep) = find() {
+            match tokio::time::timeout_at(deadline, ep.connect()).await {
+                Err(_) => return Err(late.into()),
+                Ok(Err(e)) => live |= crate::endpoint::busy(&e),
+                Ok(Ok(stream)) => {
+                    live = true;
+                    let reply = tokio::time::timeout_at(started + answer, async {
+                        let mut ws = request_on(&ep, stream, registration()?).await?;
+                        let response = read(&mut ws).await;
+                        Ok::<_, String>((ws, response))
+                    })
+                    .await
+                    .map_err(|_| SLOW.to_owned())?;
+                    match reply {
+                        Ok((ws, Ok(Response::Data(joined)))) => return Ok((ws, joined)),
+                        Ok((_, Err(e))) if !retry_registration(&e) => return Err(e),
+                        Ok((_, Ok(Response::Redirect { .. }) | Err(_))) | Err(_) => {}
+                        Ok(_) => return Err("Plugin registration failed.".into()),
+                    }
                 }
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-    })
-    .await
-    .map_err(|_| UNAVAILABLE.to_owned())?
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 pub(in crate::mailbox) async fn own_until_end(
@@ -453,7 +544,23 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
         Err(reason) => return Err(reason),
     };
     if event.as_str() != Some("SessionStart") && registration::key(agent, native).is_err() {
-        return Ok(());
+        // A start that a busy engine did not answer registers at the next
+        // prompt: Antigravity has no prompt hook, so its next command.
+        let prompt = match agent {
+            Agent::Claude | Agent::Codex => event == "UserPromptSubmit",
+            Agent::Agy => event == "PreToolUse",
+        };
+        let Some(id) = prompt.then(|| retry_pending(agent, native)).flatten() else {
+            return Ok(());
+        };
+        // Codex runs its prompt hook in the background, and Antigravity
+        // takes only a decision on a command.
+        if agent == Agent::Claude {
+            println!(
+                "{}",
+                json!({"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":mail_notice(id)}})
+            );
+        }
     }
     if agent == Agent::Agy && event == "PreToolUse" && input["toolCall"]["name"] == "run_command" {
         if let Some(output) = agy_command(&input, native) {
@@ -477,10 +584,39 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 parent,
                 input["source"].as_str(),
             ) {
-                Ok(id) => id,
+                Ok(id) => {
+                    if let Ok(file) = pending_file(agent, native) {
+                        let _ = std::fs::remove_file(file);
+                    }
+                    id
+                }
                 Err(reason)
                     if reason == registration::MISSING || (!workspace && reason == UNAVAILABLE) =>
                 {
+                    return Ok(());
+                }
+                // The engine runs but is busy: the agent starts, knows it,
+                // and the next prompt registers it.
+                Err(reason) if reason == SLOW => {
+                    let pending = Pending {
+                        cwd: input["cwd"].as_str().map(str::to_owned),
+                        source: input["source"].as_str().map(str::to_owned),
+                        parent,
+                    };
+                    if let Ok(file) = pending_file(agent, native) {
+                        let _ = std::fs::write(file, serde_json::to_vec(&pending).map_err(error)?);
+                    }
+                    if agent == Agent::Agy {
+                        println!(
+                            "{}",
+                            json!({"injectSteps":[{"systemMessage":{"systemMessage":LATE}}]})
+                        );
+                    } else {
+                        println!(
+                            "{}",
+                            json!({"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":LATE}})
+                        );
+                    }
                     return Ok(());
                 }
                 Err(reason) => return Err(reason),
@@ -495,12 +631,9 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                     json!({"injectSteps":[{"systemMessage":{"systemMessage":notice}}]})
                 );
             } else {
-                let notice = format!(
-                    "Workspace mail ID {id}. Use the installed workspace mail skill (vpager or legacy vvorkflow-mail) and CLI for mail. Do not poll. Send replies before vv ack."
-                );
                 println!(
                     "{}",
-                    json!({"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":notice}})
+                    json!({"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":mail_notice(id)}})
                 );
             }
         }
@@ -564,6 +697,97 @@ mod tests {
         );
         assert!(!retry_registration(registration::MISSING));
         assert!(!retry_registration(registration::OTHER_TERMINAL));
+    }
+
+    /// A registration of a test conversation.
+    fn registration() -> Result<Request, String> {
+        Ok(Request::Register {
+            agent: Agent::Claude,
+            native: Uuid::new_v4(),
+            monitor: None,
+            scope: registration::Scope {
+                cwd: ".".into(),
+                workspace: None,
+                terminal: None,
+                processes: Vec::new(),
+                cleared: false,
+                resumed: false,
+            },
+        })
+    }
+
+    /// An engine on a new endpoint that takes one registration and answers
+    /// it with a run after `delay`, as a busy computer can delay it.
+    fn busy_engine(delay: Duration) -> (tempfile::TempDir, Endpoint) {
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(dir.path().join("run"));
+        endpoint.prepare().unwrap();
+        let mut listener = endpoint.bind().unwrap();
+        tokio::spawn(async move {
+            let stream = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let _ = ws.next().await;
+            tokio::time::sleep(delay).await;
+            let run = serde_json::to_string(&Response::Data(json!({"id": "run"}))).unwrap();
+            let _ = ws.send(Message::text(run)).await;
+            let _ = ws.next().await;
+        });
+        (dir, endpoint)
+    }
+
+    /// An engine that listens but answers after more than the four seconds
+    /// in which an engine has to appear still registers the conversation.
+    #[tokio::test]
+    async fn a_busy_engine_that_answers_after_four_seconds_registers_the_conversation() {
+        let delay = APPEAR + Duration::from_secs(1);
+        let (_dir, endpoint) = busy_engine(delay);
+        let started = std::time::Instant::now();
+        let find = || Ok(endpoint.clone());
+        let (_, joined) = register_within(&find, &registration, APPEAR, ANSWER)
+            .await
+            .unwrap();
+        assert_eq!(joined["id"], "run");
+        assert!(started.elapsed() >= delay);
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_listens_and_answers_too_late_is_slow_and_none_is_unavailable() {
+        let (appear, answer) = (Duration::from_millis(300), Duration::from_millis(900));
+        let (_dir, endpoint) = busy_engine(Duration::from_secs(5));
+        let find = || Ok(endpoint.clone());
+        let started = std::time::Instant::now();
+        let Err(reason) = register_within(&find, &registration, appear, answer).await else {
+            panic!("registered too late");
+        };
+        assert_eq!(reason, SLOW);
+        assert!(started.elapsed() >= answer);
+
+        // An endpoint with no engine fails at the deadline of an engine
+        // that has to appear.
+        let dir = tempfile::tempdir().unwrap();
+        let missing = Endpoint::in_folder(dir.path().join("run"));
+        missing.prepare().unwrap();
+        let find = || Ok(missing.clone());
+        let started = std::time::Instant::now();
+        let Err(reason) = register_within(&find, &registration, appear, answer).await else {
+            panic!("registered with no engine");
+        };
+        assert_eq!(reason, UNAVAILABLE);
+        assert!(started.elapsed() < answer);
+    }
+
+    #[test]
+    fn the_file_of_a_late_registration_goes_with_the_credentials_at_a_cold_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(dir.path().join("run"));
+        endpoint.prepare().unwrap();
+        let native = Uuid::new_v4();
+        let pending = registration::pending_path(&endpoint, None, Agent::Codex, native).unwrap();
+        let credential = registration::path(&endpoint, None, Agent::Codex, native).unwrap();
+        assert_ne!(pending, credential);
+        std::fs::write(&pending, b"{}").unwrap();
+        registration::clear_stale_credentials(&endpoint, None).unwrap();
+        assert!(!pending.exists());
     }
 
     #[test]

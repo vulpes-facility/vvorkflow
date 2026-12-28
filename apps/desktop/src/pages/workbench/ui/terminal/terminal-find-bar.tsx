@@ -6,7 +6,7 @@ import {
   WholeWord,
   X,
 } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import type { Platform } from '@/shared/lib'
 import {
   ErrorMark,
@@ -22,7 +22,7 @@ import { queryError, terminalFindKey } from '../../model/terminal-find'
 import { FindButton, findFieldClass } from '../find/find-controls'
 
 interface TerminalFindBarProps {
-  find: TerminalFind
+  find: RefObject<TerminalFind | undefined>
   platform: Platform
   /** A new number for each request to open the bar, which selects its query. */
   ask: number
@@ -55,7 +55,7 @@ export function TerminalFindBar({
   const error = queryError(query, options.regex)
   const valid = !!query && !error
 
-  useEffect(() => find.onResults(setResults), [find])
+  useEffect(() => find.current?.onResults(setResults), [find])
   useEffect(() => {
     input.current?.focus()
     input.current?.select()
@@ -64,12 +64,12 @@ export function TerminalFindBar({
   // this effect runs it once for each change, also for a new terminal.
   useEffect(() => {
     if (composing) return
-    if (valid) find.find(query, options)
-    else find.clear()
+    if (valid) find.current?.find(query, options)
+    else find.current?.clear()
   }, [find, query, options, composing, valid])
 
   const step = (direction: 'previous' | 'next') => {
-    if (valid) find.find(query, options, direction)
+    if (valid) find.current?.find(query, options, direction)
   }
   const toggle = (option: keyof TerminalFindOptions) =>
     setOptions((current) => ({ ...current, [option]: !current[option] }))

@@ -705,6 +705,10 @@ An existing shell keeps its host until the session ends.
 9. `session.kill` does what the close of a terminal window does: the engine sends SIGHUP to the shell and to the foreground job, and closes the pseudo-terminal when the shell ends.\
    A condition variable wakes the waiting thread when the session ends.\
    If the session is still running at the 3-second deadline, the engine sends SIGKILL to the shell and the foreground job.\
+   When the user closes a terminal, only that client MUST acknowledge screen frames without restoring them from the time it requests `session.kill`.\
+   If the request fails, the client MUST attach again to recover the screen of an open tab.\
+   When the shell exits on its own, each attached terminal MUST still show the last output, even in a hidden tab.\
+   When the web UI disposes of a terminal, it releases the history of that terminal and its reference to the find controls.\
    On Windows, it closes the ConPTY and continues to read the output on its own thread until the end.\
    If a tab or the engine closes during shell startup, stop the starting process before closing its console.\
    Closing the console first can make Windows report a startup error (`0xc0000142`).\

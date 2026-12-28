@@ -1,3 +1,4 @@
+import { Terminal } from '@xterm/xterm'
 import {
   SessionHub,
   type SessionShell,
@@ -8,6 +9,7 @@ import { childPath } from '../src/shared/lib'
 
 declare global {
   interface Window {
+    onTerminalOpen?: (terminal: Terminal) => void
     /** Each profile that New terminal started, for the tests. */
     startedProfiles?: string[]
     /** The viewed worktree of each start of a terminal, for the tests. */
@@ -27,6 +29,15 @@ declare global {
       rows: number,
       data: string,
     ) => Promise<void>
+  }
+}
+
+// Only the row lifetime test observes xterm instances.
+if (globalThis.window?.onTerminalOpen) {
+  const open = Terminal.prototype.open
+  Terminal.prototype.open = function (parent) {
+    open.call(this, parent)
+    window.onTerminalOpen?.(this)
   }
 }
 
@@ -180,6 +191,7 @@ export const lateSizeTerminal: TerminalSession = (() => {
     detach: async () => {},
     hide: async () => {},
     acknowledge: () => {},
+    kill: async () => {},
     clear: async () => {},
     resize: async () => {},
     write: async (_, data) => {
@@ -233,6 +245,7 @@ export const windowsTerminal: TerminalSession = (() => {
     detach: async () => {},
     hide: async () => {},
     acknowledge: () => {},
+    kill: async () => {},
     clear: async () => {},
     resize: async () => {},
     write: async (_, data) => {

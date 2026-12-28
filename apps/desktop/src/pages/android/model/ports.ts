@@ -102,7 +102,6 @@ export type Engine = Pick<
   | 'terminalProfileFromSettings'
   | 'listSessions'
   | 'createSession'
-  | 'killSession'
 >
 
 export type SettingsStore = ReturnType<typeof createAndroidSettingsStore>

@@ -1,7 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
+import type { Terminal } from '@xterm/xterm'
 
 declare global {
   interface Window {
+    onTerminalOpen?: (terminal: Terminal) => void
+    openedTerminals?: WeakRef<Terminal>[]
+    disposedTerminal?: Terminal
+    closedRows?: WeakRef<object>[]
     terminalInput?: string[]
     openedLinks?: string[]
     sizeRequests?: [number, number, { width: number; height: number }?][]
@@ -988,6 +993,52 @@ test('the terminal draws split SIXEL, Kitty and iTerm2 images and answers capabi
   await expect(page.locator('.xterm-accessibility-tree')).toContainText(
     'text after images',
   )
+})
+
+test('a disposed terminal releases every row of its history', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Force collection in Chromium.')
+  await page.addInitScript(() => {
+    window.openedTerminals = []
+    window.onTerminalOpen = (terminal) =>
+      window.openedTerminals!.push(new WeakRef(terminal))
+  })
+  await openTerminal(page, 'macos')
+  const count = await page.evaluate(async () => {
+    const terminal = window
+      .openedTerminals!.map((ref) => ref.deref())
+      .find((term) => term?.textarea === document.activeElement)!
+    await new Promise<void>((done) =>
+      terminal.write('history\r\n'.repeat(2000) + '\x1b[?1049halternate', done),
+    )
+    // Hold the disposed wrapper as a delayed callback could. The rows
+    // must be collectible even before the wrapper itself is collected.
+    window.disposedTerminal = terminal
+    const { normal, alternate } = terminal.buffer
+    window.closedRows = [normal, alternate].flatMap((buffer) =>
+      Array.from(
+        { length: buffer.length },
+        (_, row) => new WeakRef(buffer.getLine(row)!),
+      ),
+    )
+    return window.closedRows.length
+  })
+  expect(count).toBeGreaterThan(1900)
+  const live = async () => {
+    await page.requestGC()
+    return page.evaluate(
+      () => window.closedRows!.filter((ref) => ref.deref()).length,
+    )
+  }
+  expect(await live()).toBe(count)
+  await page.keyboard.type('exit')
+  await page.keyboard.press('Enter')
+  await expect(
+    page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ }),
+  ).toHaveCount(0)
+  await expect.poll(live).toBe(0)
 })
 
 test('the tab of a terminal closes when its shell ends', async ({ page }) => {

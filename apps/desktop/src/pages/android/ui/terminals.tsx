@@ -188,19 +188,20 @@ const keys = [
 ]
 export function Shell({
   session,
+  kill,
   info,
   back,
   offline,
   confirmLink,
 }: {
   session: TerminalSession
+  kill: () => Promise<void>
   info: SessionInfo
   back: () => void
   offline: boolean
   /** Asks before a web address of the output opens outside the app. */
   confirmLink: (url: string) => void
 }) {
-  const { killSession } = usePorts().engine
   const [confirm, setConfirm] = useState(false)
   const [ending, setEnding] = useState(false)
   // The title that the program of the session sets, as a terminal tab shows it.
@@ -221,7 +222,7 @@ export function Shell({
     if (ending || offline || !confirm) return
     setEnding(true)
     try {
-      await killSession(session.id)
+      await kill()
       back()
     } catch (e) {
       setError(e)

@@ -1,7 +1,6 @@
 import { onBackButtonPress } from '@tauri-apps/api/app'
 import {
   createSession,
-  killSession,
   listDirectory,
   listProjects,
   listRecentWorkspaces,
@@ -58,7 +57,6 @@ export const androidPorts: Ports = {
     terminalProfileFromSettings,
     listSessions,
     createSession,
-    killSession,
   },
   computers: {
     list: computers,
