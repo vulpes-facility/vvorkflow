@@ -41,13 +41,6 @@ import {
 } from '@/shared/lib'
 import type { ZoomStep } from '@/shared/text-size'
 import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-  DialogHeader,
   focusBeforePopups,
   IconButton,
   ResizableHandle,
@@ -77,6 +70,8 @@ import { PagerSection } from './mail/pager-section'
 import { AgentsSection } from './agents/agents-section'
 import { SourceControlSection } from './source-control/source-control-section'
 import { SearchSection } from './search/search-section'
+import { RemoveProjectDialog } from './explorer/remove-project-dialog'
+import { NewWorkspaceDialog } from './workspaces/new-workspace-dialog'
 import type { SaveFolder } from '../model/untitled'
 import {
   openUntitled,
@@ -2026,91 +2021,30 @@ function Page(ports: WorkbenchPorts) {
                                       }
                                     />
                                   )}
-                                  {workspaceList?.create && (
-                                    <NameDialog
-                                      open={newWorkspace?.open ?? false}
-                                      onOpenChange={(open) =>
-                                        setNewWorkspace(
-                                          (last) => last && { ...last, open },
-                                        )
-                                      }
-                                      title={
-                                        newWorkspace
-                                          ? `New workspace on ${nameOfEngine(newWorkspace.group.engine)}`
-                                          : 'New workspace'
-                                      }
-                                      action="Create"
-                                      onSubmit={async (name, signal) => {
-                                        const group = newWorkspace?.group
-                                        if (
-                                          !group ||
-                                          !(await guard.confirmAll())
-                                        )
-                                          return
-                                        const path =
-                                          await workspaceList.create!(
-                                            group,
-                                            name,
-                                          )
-                                        if (!signal.aborted)
-                                          await workspaceList.openFolder?.(
-                                            group,
-                                            path,
-                                          )
-                                      }}
-                                    />
-                                  )}
+                                  <NewWorkspaceDialog
+                                    list={workspaceList}
+                                    request={newWorkspace}
+                                    onOpenChange={(open) =>
+                                      setNewWorkspace(
+                                        (last) => last && { ...last, open },
+                                      )
+                                    }
+                                    engineName={nameOfEngine}
+                                    confirm={() => guard.confirmAll()}
+                                  />
                                   <CommandPalette
                                     key={workspace?.key}
                                     source={paletteSource}
                                     onClose={() => setPalette(undefined)}
                                   />
                                 </TooltipProvider>
-                                <Dialog
-                                  open={removal !== undefined}
-                                  onOpenChange={(open) => {
-                                    if (!open) setRemoval(undefined)
-                                  }}
-                                >
-                                  <DialogContent showCloseButton={false}>
-                                    <DialogHeader>
-                                      <DialogTitle>
-                                        Remove {removal?.name} from the
-                                        workspace?
-                                      </DialogTitle>
-                                      <DialogDescription>
-                                        Keep its terminals running on the
-                                        Welcome tab or end them. Removing the
-                                        project leaves the folder on disk.
-                                      </DialogDescription>
-                                    </DialogHeader>
-                                    <DialogFooter>
-                                      <Button
-                                        variant="ghost"
-                                        onClick={() => setRemoval(undefined)}
-                                      >
-                                        Cancel
-                                      </Button>
-                                      <Button
-                                        variant="destructive"
-                                        onClick={() => {
-                                          if (removal)
-                                            void remove(removal, 'end')
-                                        }}
-                                      >
-                                        End terminals
-                                      </Button>
-                                      <Button
-                                        onClick={() => {
-                                          if (removal)
-                                            void remove(removal, 'keep')
-                                        }}
-                                      >
-                                        Keep running
-                                      </Button>
-                                    </DialogFooter>
-                                  </DialogContent>
-                                </Dialog>
+                                <RemoveProjectDialog
+                                  repository={removal}
+                                  onCancel={() => setRemoval(undefined)}
+                                  onChoose={(repository, choice) =>
+                                    void remove(repository, choice)
+                                  }
+                                />
                                 <CloseDialog
                                   request={closeRequest}
                                   onDone={() => setCloseRequest(undefined)}
