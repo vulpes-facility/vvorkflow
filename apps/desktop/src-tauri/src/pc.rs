@@ -32,6 +32,8 @@ pub struct Computers {
     current: Mutex<Option<Current>>,
     change: tokio::sync::Mutex<()>,
     pending: Mutex<Option<Pending>>,
+    /// The draft counts and the journals of the local backups of the PCs.
+    backups: Arc<crate::drafts::BackupCache>,
 }
 
 fn offline() -> EngineError {
@@ -72,6 +74,7 @@ impl Computers {
             current: Mutex::default(),
             change: Default::default(),
             pending: Mutex::default(),
+            backups: Arc::default(),
         })
     }
 
@@ -125,6 +128,7 @@ impl Computers {
     /// The local backups of the workspaces of a PC.
     fn drafts(&self, id: &str) -> Drafts {
         Drafts::new(self.root.join("peer-workspaces"), id.to_owned())
+            .sharing(Arc::clone(&self.backups))
     }
 
     /// The unsaved drafts that forgetting a PC deletes, for the question
@@ -256,7 +260,14 @@ impl Computers {
         direct.prime(addresses);
         let client = Arc::new(EngineClient::direct(direct.clone()));
         let welcome = check(&client).await?;
-        *self.current.lock().unwrap() = Some((id.to_owned(), client, direct));
+        let previous = self
+            .current
+            .lock()
+            .unwrap()
+            .replace((id.to_owned(), client, direct));
+        if previous.is_some() {
+            self.compact_backups().await;
+        }
         Ok(welcome)
     }
 
@@ -265,7 +276,17 @@ impl Computers {
         let current = self.current.lock().unwrap().take();
         if let Some((_, client, _)) = current {
             client.set_remote_enabled(false).await;
+            self.compact_backups().await;
         }
+    }
+
+    /// Writes the whole local backup of each workspace whose journal has
+    /// records, when the app leaves a PC, so that an app of an earlier
+    /// version reads the last backups (`docs/architecture/workspaces.md`,
+    /// "Workspace backups").
+    async fn compact_backups(&self) {
+        let (backups, folder) = (Arc::clone(&self.backups), self.root.join("peer-workspaces"));
+        let _ = crate::blocking::run(move || backups.compact(&folder)).await;
     }
 
     /// Connects again to the current PC. `permit` works as in [`Self::pair`].

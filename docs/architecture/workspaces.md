@@ -157,6 +157,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
 
 A remote workbench keeps its own backup in the app configuration folder under `peer-workspaces`.\
 The file name is the SHA-256 hash of the peer ID, a zero byte and the workspace key.\
+Each backup has a journal, as each state of a workspace in the engine has, and the app keeps the last backups in memory in the same way.\
 The app MUST NOT give the ID of a remote engine to another engine: a new engine gets a random ID, and an engine of an earlier version keeps its ID, so its backups stay with it.\
 On Android, the ID of a PC is the hash of its certificate.\
 The client MUST use its own state, including when the host grants read access only.\
@@ -169,22 +170,34 @@ If the backups contain one or more unsaved drafts, the question before the remov
 Without drafts, the question stays the same.\
 The app MUST NOT delete anything before the user confirms.\
 **Cancel** keeps the engine and its backups.\
-The app deletes the backups first, and then removes the engine.\
+The app deletes the backups first, each one with its journal, and then removes the engine.\
 If a backup stays, the engine also stays, and the app MUST show how many backups stay.\
 A backup that the app cannot read stays, because the app cannot find its engine.\
 The app MUST NOT delete the backups of an engine that an earlier version removed without a question to the user.
 
 The window starts a backup 750 ms after the first change.\
 It waits for the last write before switching workspaces, closing the window, changing engines or installing an update.\
-If an edit arrives during a write, the window writes the new state before it leaves.\
+If an edit arrives during a write, the next backup starts 750 ms after that write, so the window starts at most one backup in each 750 ms while the user types.\
+Before the window leaves, it writes the new state immediately after that write.\
 Each write is of the workspace that the window shows when the write starts: after a switch during a write, the window writes the new workspace next, and a close waits for that write too.\
 An open IME composition MUST NOT stop a backup: the backup takes the text as the screen shows it, and the change at the end of the composition starts the next backup.\
 A save still waits for the end of the composition.\
 If the engine refuses a write, the window MUST stay open with the edits and show the error as a [notice](../conventions/design.md#shell) in the status bar, with **Retry** and **Dismiss**.\
 An unexpected exit can lose changes since the last successful write.
 
-The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root.\
-It writes a new file with a new name for each write, syncs it to the disk, and replaces the old file by rename; on Unix it then syncs the folder, so that the new name is on the disk too.\
+The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root, and a journal beside it, whose name is the name of the file with `.journal` at the end.\
+A save adds only the changes since the last save to the journal, as one record, and syncs the journal to the disk once.\
+A save of the same state writes nothing.\
+A compaction writes the whole state with a new generation number, and then a new journal with that number.\
+A save compacts after 64 records, when the journal gets larger than the state or 1 MiB, or when its record is larger than half of the state.\
+A record counts only with its end, and only in the journal with the generation of the file.\
+So a stop during a save leaves the state of the last save that returned, and the next save compacts.\
+The engine is the only writer of its state folder, and it keeps the states of its last saves in memory, up to 16 MiB, so that a save compares the new state with the last one and reads no file.\
+An engine of an earlier version reads only the file, so it reads the state of the last compaction.\
+So the engine also compacts each state with records when it stops and when it hands its workspaces over to a newer engine, and before it forgets a state from its memory.\
+The app core compacts a local backup when no window shows its workspace any more and when the app quits, and Android compacts its backups when it leaves a PC.\
+After a normal exit, a reader that knows only the file reads the last state; after an unexpected exit, it can read the state of the last compaction.\
+For a compaction, the engine writes a new file with a new name, syncs it to the disk, and replaces the old file by rename; on Unix it then syncs the folder, so that the new name is on the disk too.\
 A folder that refuses that sync, as some file systems do, does not fail the write, because the file is already on the disk under its new name; the engine logs the first such refusal.\
 So a file that a stopped engine left never stops a later write.\
 The engine writes a workspace file in the same way.\
