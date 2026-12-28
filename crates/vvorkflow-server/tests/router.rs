@@ -245,7 +245,13 @@ async fn each_session_of_an_earlier_engine_names_its_release() {
         .as_str()
         .unwrap()
         .to_owned();
+    let resume = serde_json::from_value(
+        json!({"method":"workspace.resume","params":{"target":{"kind":"last"}}}),
+    )
+    .unwrap();
+    let answer = router.request(resume).await.unwrap();
     let listed = router.request(list()).await.unwrap();
+    assert_eq!(answer["sessions"]["value"], listed);
     assert_eq!(ids(&listed), [old.clone(), new.clone()]);
     assert_eq!(listed[0]["engineVersion"], "0.0.1");
     assert!(listed[1].get("engineVersion").is_none());
@@ -439,6 +445,7 @@ async fn an_engine_that_takes_no_protocol_of_the_app_keeps_its_sessions() {
 /// answers it only after the test sends `true` on the release.
 fn holding_engine(
     endpoint: &Endpoint,
+    hold_list: bool,
     id: &'static str,
 ) -> (
     JoinHandle<()>,
@@ -463,9 +470,15 @@ fn holding_engine(
                     let message: Value = serde_json::from_str(&text).unwrap();
                     let result = match message["method"].as_str() {
                         Some("hello") => json!({"protocol": message["params"]["protocol"]}),
-                        Some("session.list") => json!([{
-                            "id": id, "title": "shell", "folder": "/", "columns": 80, "rows": 24
-                        }]),
+                        Some("session.list") => {
+                            if hold_list && !*released.borrow() {
+                                let _ = taken.send(message.clone());
+                                let _ = released.wait_for(|free| *free).await;
+                            }
+                            json!([{
+                                "id": id, "title": "shell", "folder": "/", "columns": 80, "rows": 24
+                            }])
+                        }
                         _ => {
                             let _ = taken.send(message.clone());
                             let _ = released.wait_for(|free| *free).await;
@@ -630,7 +643,7 @@ fn write(id: &str, data: &str) -> Request {
 async fn an_earlier_engine_that_does_not_answer_holds_no_request_of_this_engine() {
     const OLD: &str = "earlier-session0";
     let place = place();
-    let (earlier, mut held, release) = holding_engine(&own(&place).of_version("0.0.1"), OLD);
+    let (earlier, mut held, release) = holding_engine(&own(&place).of_version("0.0.1"), false, OLD);
     let own_engine = engine(&place, own(&place));
     listening(&own(&place)).await;
     let router = Arc::new(router(&place));
@@ -674,7 +687,7 @@ async fn an_earlier_engine_that_does_not_answer_holds_no_request_of_this_engine(
 async fn many_writes_to_a_stalled_earlier_terminal_keep_the_connection() {
     const OLD: &str = "earlier-session0";
     let place = place();
-    let (earlier, mut held, release) = holding_engine(&own(&place).of_version("0.0.1"), OLD);
+    let (earlier, mut held, release) = holding_engine(&own(&place).of_version("0.0.1"), false, OLD);
     let own_engine = engine(&place, own(&place));
     listening(&own(&place)).await;
     let router = Arc::new(router(&place));
@@ -751,4 +764,68 @@ fn the_endpoints_of_the_other_versions_are_those_of_the_folder() {
         .map(|other| other.name().to_owned())
         .collect();
     assert_eq!(names, ["engine", "engine-0.2.1"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_times_out_only_the_earlier_list_and_keeps_routing() {
+    let place = place();
+    let (earlier, mut held, release) =
+        holding_engine(&own(&place).of_version("0.0.1"), true, "held-list");
+    let primary = engine(&place, own(&place));
+    listening(&own(&place)).await;
+    let router = router(&place);
+    let request = serde_json::from_value(
+        json!({"method":"workspace.resume","params":{"target":{"kind":"path","path":place.root}}}),
+    )
+    .unwrap();
+    let running = router.request(request);
+    tokio::pin!(running);
+    let reply = tokio::time::timeout(Duration::from_secs(6), async {
+        tokio::select! {
+            msg = held.recv() => assert_eq!(msg.unwrap()["method"], "session.list"),
+            r = &mut running => panic!("unexpected early response: {r:?}"),
+        }
+        router
+            .request(Request::ListProjects(vvorkflow_protocol::ListProjects {}))
+            .await
+            .unwrap();
+        running.await.unwrap()
+    })
+    .await
+    .unwrap();
+    assert_eq!(reply["sessions"]["error"]["code"], "unavailable");
+    assert!(reply["opened"]["workspace"]["key"].is_string());
+    release.send(true).unwrap();
+    assert_eq!(ids(&router.request(list()).await.unwrap()), ["held-list"]);
+    earlier.abort();
+    primary.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_drops_the_ordered_wait_when_the_workbench_disconnects() {
+    let place = place();
+    let (earlier, mut held, release) =
+        holding_engine(&own(&place).of_version("0.0.1"), true, "continued");
+    let primary = engine(&place, own(&place));
+    listening(&own(&place)).await;
+    let first = router(&place);
+    let pending = tokio::spawn(async move {
+        let request = serde_json::from_value(
+            json!({"method":"workspace.resume","params":{"target":{"kind":"last"}}}),
+        )
+        .unwrap();
+        first.request(request).await
+    });
+    let request = tokio::time::timeout(Duration::from_secs(5), held.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(request["method"], "session.list");
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
+    release.send(true).unwrap();
+    let next = router(&place);
+    assert_eq!(ids(&next.request(list()).await.unwrap()), ["continued"]);
+    earlier.abort();
+    primary.abort();
 }

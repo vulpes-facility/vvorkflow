@@ -55,6 +55,20 @@ An explicit `MALLOC_ARENA_MAX` or `glibc.malloc.arena_max` setting takes precede
 When the last session releases its state after the total reached 8 MiB, the engine asks the Windows process heap, macOS or glibc on Linux to return unused pages.
 The allocator and the operating system decide how many pages to release.
 
+## Workspace resume limits
+
+One `workspace.resume` takes one open request slot.
+The session list has a two-second deadline that includes time in the ordered terminal queue.
+After the workspace opens, all repository reads share a separate two-second deadline.
+At most four run at a time for a request.
+They use the engine's existing blocking worker pool.
+A read that finishes late keeps its worker permit until it exits and cannot send a second reply.
+The client can read deferred sections separately.
+
+The state limit stays at 16 MiB.
+The engine counts the encoded JSON reply, including the envelope, against 32 MiB.
+It MUST keep saved state whole and apply the [overflow rules](protocol.md#workspace-resume).
+
 ## Desktop display values
 
 The base engine keeps at most 32 MiB of [display values](protocol.md#desktop-display-values) in memory.\

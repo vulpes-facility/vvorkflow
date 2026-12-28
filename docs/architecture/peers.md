@@ -150,6 +150,21 @@ The unit tests in `crates/vvorkflow-server/src/hidden.rs` cover the rules of the
 The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover the row and the dialog of Settings and the menu of the Workspaces view, and the unit tests in `apps/desktop/tests/sharing.test.ts` cover the numbers of the row.\
 The [workspace commands](../../README.md#manage-workspace-visibility-from-the-terminal) run against a disposable engine in `crates/vvorkflow-server/tests/admin.rs`.
 
+### Permissions for workspace resume
+
+A device MUST have Read files for `workspace.resume`.
+The engine uses the same recent list, picker identity, workspace approval, sharing and volume checks as the individual requests.
+It filters the workspace before it assigns project slots.
+A project outside the device's reach has no slot, path or error in the reply.
+A hint cannot add a project or authorize an unregistered worktree.
+The app core MUST replace hints from the WebView and keep the local managed root off remote routes.
+
+Only the terminal permission allows the session section on a paired device.
+A read-only device receives `permissionDenied` in that section and can still open a permitted workspace.
+The engine MUST check the grant and the admission again before delivery.
+It MUST omit saved tab and draft data on a remote route.
+The desktop owns those backups by peer and canonical workspace key.
+
 ### Local administration
 
 The [server CLI](../../README.md#manage-a-headless-engine-on-linux) and the desktop app use the same local access client.\

@@ -237,6 +237,9 @@ pub enum Request {
     /// [`Workspace`], and makes it the first of the recent workspaces.
     #[serde(rename = "workspace.open")]
     OpenWorkspace(OpenWorkspace),
+    /// Opens a workspace and reads repositories and live sessions. Answers [`Resumed`].
+    #[serde(rename = "workspace.resume")]
+    ResumeWorkspace(ResumeWorkspace),
     /// Writes the projects and the settings of a workspace to a workspace
     /// file. Answers the [`Workspace`] of that file.
     #[serde(rename = "workspace.write")]
@@ -344,6 +347,7 @@ pub enum Response {
     Files(FileList),
     FileMatches(FileMatches),
     Workspace(Workspace),
+    Resumed(Resumed),
     RecentWorkspaces(Vec<RecentWorkspace>),
     // Before `LaunchPolicy`, whose fields each have a default.
     LaunchPolicySaved(LaunchPolicySaved),
@@ -1209,6 +1213,80 @@ pub struct SessionLaunch {
     pub depth: u8,
     /// UTC milliseconds.
     pub launched_ms: u64,
+}
+
+/// Resumes one workspace on the current connection, without changing its watch.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResumeWorkspace {
+    pub target: ResumeTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<ProjectApprovals>,
+}
+
+/// The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ResumeTarget {
+    Last,
+    Path {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approve: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        picked_folder_version: Option<String>,
+    },
+}
+
+/// Exact linked worktree approvals for one project of this engine.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectApprovals {
+    pub project: String,
+    pub paths: Vec<String>,
+}
+
+/// The workspace is absent only when there was no accessible recent workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Resumed {
+    pub opened: Option<ResumedWorkspace>,
+    pub sessions: ResumeSessions,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ResumedWorkspace {
+    pub workspace: Workspace,
+    pub projects: ResumeProjects,
+}
+
+/// The list is authoritative only on success.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ResumeSessions {
+    Listed { value: Vec<SessionInfo> },
+    Failed { error: EngineError },
+}
+
+/// One slot per visible project, or a single marker when the list cannot fit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ResumeProjects {
+    Entries { entries: Vec<ResumeProject> },
+    Deferred { deferred: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ResumeProject {
+    Opened { value: Repository },
+    Failed { error: EngineError },
+    Deferred { deferred: bool },
 }
 
 /// Opens a workspace (`docs/architecture.md`, "Workspaces").
@@ -2425,6 +2503,8 @@ pub fn schema() -> schemars::Schema {
         search_files: SearchFiles,
         file_matches: FileMatches,
         open_workspace: OpenWorkspace,
+        resume_workspace: ResumeWorkspace,
+        resumed: Resumed,
         write_workspace: WriteWorkspace,
         workspace_settings: WorkspaceSettings,
         workspace: Workspace,

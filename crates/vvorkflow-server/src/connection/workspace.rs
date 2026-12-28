@@ -21,6 +21,7 @@ pub(super) enum WorkspaceWork {
     Watch(WorktreeRef),
     Unwatch(WorktreeRef),
     Open(OpenWorkspace),
+    Resume(vvorkflow_protocol::ResumeWorkspace),
     Write(WriteWorkspace),
     Forget(ForgetWorkspace),
 }
@@ -32,6 +33,7 @@ impl WorkspaceWork {
         match self {
             WorkspaceWork::Unwatch(_) => false,
             WorkspaceWork::Watch(_)
+            | WorkspaceWork::Resume(_)
             | WorkspaceWork::Open(_)
             | WorkspaceWork::Write(_)
             | WorkspaceWork::Forget(_) => true,
@@ -79,6 +81,7 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: WorkspaceWork
                 })
             })
         }
+        WorkspaceWork::Resume(request) => super::resume::handle(reader, id, request),
         WorkspaceWork::Open(target) if target.watch == Some(true) => {
             reader.watching_workspace = true;
             let workspace = Arc::clone(&reader.workspace);

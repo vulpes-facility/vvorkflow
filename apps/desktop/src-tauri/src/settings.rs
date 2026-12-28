@@ -211,6 +211,33 @@ impl Settings {
         AgentCommands::of_entries(&self.agent_commands, "local:")
     }
 
+    /// Replace all hints from the WebView. The server intersects these
+    /// approvals with the projects that the active engine actually opens.
+    pub fn scope_resume(
+        &self,
+        resume: &mut vvorkflow_protocol::ResumeWorkspace,
+        engine: Option<&str>,
+    ) {
+        let mut projects = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for entry in &self.approved_worktrees {
+            if entry.engine.as_deref() == engine {
+                projects
+                    .entry(entry.project.clone())
+                    .or_default()
+                    .push(entry.path.clone());
+            }
+        }
+        resume.worktree_root = if engine.is_none() {
+            self.worktree_root.clone()
+        } else {
+            None
+        };
+        resume.approvals = projects
+            .into_iter()
+            .map(|(project, paths)| vvorkflow_protocol::ProjectApprovals { project, paths })
+            .collect();
+    }
+
     /// Only app settings can grant access. A repository or workspace file cannot.
     pub fn scope_folder(&self, open: &mut vvorkflow_protocol::OpenFolder, engine: Option<&str>) {
         open.worktree_root = if engine.is_none() {
@@ -1045,6 +1072,16 @@ mod tests {
         changed.scope_folder(&mut open, Some("remote"));
         assert!(open.approved.is_empty());
         assert!(open.worktree_root.is_none());
+        let mut resume = vvorkflow_protocol::ResumeWorkspace {
+            target: vvorkflow_protocol::ResumeTarget::Last,
+            worktree_root: Some("/untrusted".into()),
+            approvals: Vec::new(),
+        };
+        changed.scope_resume(&mut resume, None);
+        assert_eq!(resume.worktree_root, changed.worktree_root);
+        assert_eq!(resume.approvals[0].paths, ["/code/other"]);
+        changed.scope_resume(&mut resume, Some("remote"));
+        assert!(resume.worktree_root.is_none() && resume.approvals.is_empty());
         open.path = "/code/another".into();
         changed.scope_folder(&mut open, None);
         assert!(open.approved.is_empty());
