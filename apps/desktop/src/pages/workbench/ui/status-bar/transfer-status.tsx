@@ -1,4 +1,10 @@
-import { useEffect, useEffectEvent, useState, type ComponentProps } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react'
 import {
   Button,
   Dialog,
@@ -40,14 +46,24 @@ export function TransferStatus({
 }: Props) {
   const [active, show] = useState<TransferProgress | null>(null)
   const [announcement, announce] = useState('')
+  const origin = useRef<HTMLElement | null>(null)
+  const finalFocus = () => (origin.current?.isConnected ? origin.current : null)
   const failed = useEffectEvent(onFailure)
   useEffect(() => {
     if (!source) return
     let last = 0
     let id: string | undefined
+    let asking = false
     return watchTransfers(
       source,
       (next) => {
+        // A native question has no dialog trigger. Remember the user's
+        // current control before the name field takes focus on mount.
+        if (next?.question && !asking) {
+          const focused = document.activeElement
+          origin.current = focused instanceof HTMLElement ? focused : null
+        }
+        asking = !!next?.question
         show(next)
         if (!next || next.id !== id || Date.now() - last >= 3000) {
           announce(next ? progressText(next) : '')
@@ -99,6 +115,7 @@ export function TransferStatus({
         controlledSubmit
         requestId={question?.key}
         onOpenChange={cancel}
+        finalFocus={finalFocus}
         title={`${action} ${question?.name ?? ''} as`}
         description={question?.reason}
         action={action}
@@ -107,7 +124,10 @@ export function TransferStatus({
         onSkip={() => respond({ kind: 'skip' })}
       />
       <Dialog open={!!question?.expired} onOpenChange={cancel}>
-        <DialogContent showCloseButton={false}>
+        <DialogContent
+          showCloseButton={false}
+          finalFocus={() => finalFocus() ?? true}
+        >
           <DialogHeader>
             <DialogTitle className="wrap-anywhere">
               Upload {question?.name} again?

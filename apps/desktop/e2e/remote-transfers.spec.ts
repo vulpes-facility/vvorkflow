@@ -140,6 +140,8 @@ test('an expired upload asks for a new transfer, with Skip and Cancel still avai
   await menu(page, /^apps\b/)
   await item(page, 'Upload files…').click()
   await expect(bar(page)).toContainText('Uploading')
+  const target = row(page, /^apps\b/)
+  await target.focus()
   await page.evaluate(() =>
     (window as unknown as StoryWindow).transfers.ask(true),
   )
@@ -147,13 +149,16 @@ test('an expired upload asks for a new transfer, with Skip and Cancel still avai
   await expect(dialog).toContainText('no longer available')
   await dialog.getByRole('button', { name: 'Retry' }).click()
   await expect(dialog).toBeHidden()
+  await expect(target).toBeFocused()
   await page.evaluate(() => (window as unknown as StoryWindow).transfers.ask())
   await dialog.getByRole('button', { name: 'Skip' }).click()
   await expect(dialog).toBeHidden()
+  await expect(target).toBeFocused()
   await page.evaluate(() => (window as unknown as StoryWindow).transfers.ask())
   await expect(dialog.getByRole('textbox')).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(bar(page)).toContainText('Upload cancelled.')
+  await expect(target).toBeFocused()
   expect(
     await page.evaluate(
       () => (window as unknown as StoryWindow).transfers.answers,
@@ -189,6 +194,7 @@ for (const theme of ['dark', 'light']) {
     ).toBeVisible()
     expect(await editor(page).boundingBox()).toEqual(before)
     await capture('progress')
+    await expect(target).toBeFocused()
     await page.evaluate(() =>
       (window as unknown as StoryWindow).transfers.ask(),
     )
