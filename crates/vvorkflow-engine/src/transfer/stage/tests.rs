@@ -131,6 +131,58 @@ fn a_korean_file_name_on_apfs_can_exceed_255_utf8_bytes() {
 
 #[cfg(unix)]
 #[test]
+fn upload_execute_bits_require_the_matching_destination_read_bits() {
+    use cap_std::fs::PermissionsExt;
+    let (_base, mut storage, target) = setup();
+    // Model different umasks without changing the mask of the test process.
+    for (mode, requested, allowed) in [
+        (0o600, 0o111, 0o700),
+        (0o640, 0o111, 0o750),
+        (0o644, 0o101, 0o745),
+        (0o604, 0o110, 0o704),
+        (0o622, 0o011, 0o622),
+    ] {
+        let mut file = storage.begin(&target, 0, requested).unwrap();
+        file.file
+            .as_ref()
+            .unwrap()
+            .set_permissions(cap_std::fs::Permissions::from_mode(mode))
+            .unwrap();
+        file.seal().unwrap();
+        let mode = file
+            .file
+            .as_ref()
+            .unwrap()
+            .metadata()
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7777, allowed);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_new_file_in_a_shared_folder_keeps_its_group_without_membership() {
+    use std::os::unix::fs::MetadataExt;
+    let (_base, mut storage, _) = setup();
+    let shared = tempfile::tempdir_in("/private/tmp").unwrap();
+    let target = Destination::open(shared.path()).unwrap();
+    fs::write(shared.path().join("ordinary"), b"file").unwrap();
+    let expected = fs::metadata(shared.path().join("ordinary")).unwrap();
+    for name in ["first", "second"] {
+        let mut file = storage.begin(&target, 4, 0).unwrap();
+        file.write(0, b"file").unwrap();
+        file.seal().unwrap();
+        file.publish(&target, name).unwrap();
+        let received = fs::metadata(shared.path().join(name)).unwrap();
+        assert_eq!(received.gid(), expected.gid());
+        assert_eq!(received.mode() & 0o7777, expected.mode() & 0o7777);
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_private_stage_inherits_the_group_and_access_of_a_new_destination_file() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let (_base, mut storage, target) = setup();
@@ -147,9 +199,23 @@ fn a_private_stage_inherits_the_group_and_access_of_a_new_destination_file() {
         assert_eq!(actual.gid(), expected.gid());
         assert_eq!(
             actual.mode() & 0o7777,
-            expected.mode() & 0o666 | u32::from(execute)
+            expected.mode() & 0o666 | (expected.mode() >> 2) & u32::from(execute)
         );
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_private_fallback_keeps_the_setgid_bit_that_the_parent_supplied() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let (_base, mut storage, target) = setup();
+    fs::set_permissions(&target.path, fs::Permissions::from_mode(0o2770)).unwrap();
+    let lease = storage.lease(&target, true).unwrap();
+    let meta = fs::metadata(lease.path()).unwrap();
+    assert_eq!(meta.mode() & 0o2777, 0o2700);
+    let file = storage.begin(&target, 0, 0).unwrap();
+    let part = fs::metadata(file.lease.path().join(&file.name)).unwrap();
+    assert_eq!(part.gid(), fs::metadata(&target.path).unwrap().gid());
 }
 
 #[cfg(target_os = "linux")]

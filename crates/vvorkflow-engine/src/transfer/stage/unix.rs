@@ -45,7 +45,12 @@ pub(super) fn same_mount(_home: &Dir, _target: &Dir) -> bool {
 pub(super) fn prepare(dir: &Dir) -> io::Result<()> {
     let opened = dir.open(".")?;
     acl::clear(&opened)?;
-    fchmod(&opened, Mode::from_raw_mode(0o700))?;
+    // mkdirat with 0700 already excludes the group and others. Even a
+    // redundant chmod can clear an inherited setgid on Linux when the
+    // creator does not belong to this directory's group.
+    if opened.metadata()?.mode() & 0o777 != 0o700 {
+        fchmod(&opened, Mode::from_raw_mode(0o700))?;
+    }
     Ok(())
 }
 
@@ -79,6 +84,11 @@ pub(super) fn access(_parent: &Dir, probe: Option<&File>) -> io::Result<Access> 
         gid,
         inherited: None,
     })
+}
+
+pub(super) fn needs_inheritance(error: &io::Error, file: &File, access: &Access) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied
+        && file.metadata().is_ok_and(|meta| meta.gid() != access.gid)
 }
 
 pub(super) fn apply(file: &File, access: &Access) -> io::Result<()> {
@@ -123,7 +133,8 @@ pub(super) fn move_file(
 
 pub(super) fn permissions(file: &File, execute: u16) -> io::Result<()> {
     let mut permissions = file.metadata()?.permissions();
-    let mode = (permissions.mode() & 0o666) | u32::from(execute & 0o111);
+    let ordinary = permissions.mode() & 0o666;
+    let mode = ordinary | ((ordinary & 0o444) >> 2) & u32::from(execute & 0o111);
     if permissions.mode() & 0o7777 != mode {
         permissions.set_mode(mode);
         file.set_permissions(permissions)?;

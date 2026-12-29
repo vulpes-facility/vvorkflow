@@ -150,25 +150,33 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    A Unix folder with setgid or an access control list that files inherit needs one empty probe file.\
    On Windows, a volume that stores access control lists also needs that probe.\
    The receiver removes the probe and reuses its access rules for consecutive files in that folder.\
-   An upload between Unix systems can also set the three execute bits, masked with `0111`.\
+   An upload between Unix systems can also set execute bits from the source, masked with `0111`.\
+   For the owner, group and others separately, the receiver MUST set an execute bit only if a new file in that folder has the read bit for the same class.\
+   For example, with a mask of `077` and no default access control list, an upload of a file with mode `0755` creates a file with mode `0700`.\
    Downloads MUST have no Unix execute bits.\
    Neither direction copies special mode bits, ownership or source timestamps.
 3. The engine prefers `.vvorkflow/transfer-stages` in the projects root.\
    The app core uses its private storage for downloads.\
    On another volume or Linux mount, the receiver creates a private folder in the chosen destination folder.\
+   It also does this if the user cannot assign the group that a new destination file inherits.\
+   On Linux the private folder keeps the setgid bit from its parent.\
    The Explorer, Quick Open, Search, Git status and worktree watches omit the reserved name `.vvorkflow-copy-` with exactly 32 hexadecimal digits.\
    The same rule applies to a temporary entry of `entry.copy`.\
-   External tools can see the optional empty probe and the temporary folder on another volume.\
+   External tools can see the optional empty probe and a temporary folder in the destination.\
    The app does not change Git ignore rules.
 4. Before the first byte the receiver saves and locks a record of the temporary folder and its parent.\
    Files in the folder use their system identities as part of their names.\
    The receiver reuses the record for files in the same temporary folder.\
    Before it creates a probe it also saves the exact random name and parent identity.\
-   On startup it checks that the lock is free and the recorded identities still match.\
+   At startup a background thread checks that the lock is free and the recorded identities still match.\
+   The app and the engine MUST NOT wait for access to a volume in a record before they start to accept requests.\
    It removes a probe only if the name and parent match and the file is still empty.\
    It removes only matching regular files and an empty matching folder.\
    It MUST NOT remove an entry on the strength of a name prefix.\
-   If a volume is missing, a later start can retry the cleanup.
+   If a volume is missing, a later start can retry the cleanup.\
+   A crash before the first save of a record can leave an empty record and an empty folder.\
+   A crash during `entry.copy` can leave a hidden copy folder.\
+   That operation has no transfer record for its tree, so the receiver cannot identify those entries for cleanup.
 5. The receiver checks the full size and syncs the file before it publishes a new name.\
    It checks the original parent again and uses a rename through handles that cannot replace an existing name.\
    It releases the worktree lock between parts and during the file sync.\

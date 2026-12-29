@@ -370,9 +370,9 @@ fn a_small_batch_obeys_the_limits_and_reports_each_file_in_order() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = |name| fs::metadata(dir.join(name)).unwrap().permissions().mode() & 0o7111;
-        assert_eq!(mode("a"), 0o101);
-        assert_eq!(mode("empty"), 0);
+        let mode = |name| fs::metadata(dir.join(name)).unwrap().permissions().mode();
+        assert_eq!(mode("a") & 0o7111, (mode("empty") >> 2) & 0o101);
+        assert_eq!(mode("empty") & 0o7111, 0);
     }
     for invalid in [
         vec![],
@@ -442,7 +442,11 @@ fn restart_after_exit_retains_only_completed_files_and_prior_entries() {
         .unwrap();
     assert_eq!(stage.path().read_dir().unwrap().count(), 2);
     let _restarted = Engine::new(&root).unwrap();
-    assert_eq!(records.read_dir().unwrap().count(), 0);
+    let limit = Instant::now() + Duration::from_secs(15);
+    while records.read_dir().unwrap().next().is_some() {
+        assert!(Instant::now() < limit, "the recovery worker did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(dir.read_dir().unwrap().count(), 2);
     assert_eq!(fs::read(dir.join("done")).unwrap(), b"file");
     assert_eq!(fs::read(dir.join("conflict")).unwrap(), b"old");

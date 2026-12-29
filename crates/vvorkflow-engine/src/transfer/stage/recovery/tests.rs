@@ -23,6 +23,25 @@ fn abandon(mut lease: Lease) {
 }
 
 #[test]
+fn local_recovery_runs_on_a_worker_with_access_to_the_recorded_folder() {
+    use super::super::Staging;
+    use std::time::{Duration, Instant};
+    let (_base, private, parent) = directories();
+    let storage = Staging::local(&private.path).unwrap();
+    let lease = Lease::new(&storage.home, &parent).unwrap();
+    let file = pending(&lease);
+    abandon(lease);
+    assert!(file.exists());
+    Staging::recover_local(&private.path);
+    let limit = Instant::now() + Duration::from_secs(15);
+    while storage.home.path.read_dir().unwrap().next().is_some() {
+        assert!(Instant::now() < limit, "the recovery worker did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!file.exists());
+}
+
+#[test]
 fn recovery_removes_only_an_empty_probe_with_the_recorded_name_and_parent() {
     let (_base, home, parent) = directories();
     let save = |name: &str| {

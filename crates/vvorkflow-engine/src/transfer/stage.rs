@@ -175,7 +175,9 @@ fn registry(engine: &Engine, create: bool) -> Result<Destination, EngineError> {
 
 pub(crate) fn recover(engine: &Engine) {
     if let Ok(home) = registry(engine, false) {
-        recovery::recover(&home);
+        // A record can name a detached volume or an unresponsive share.
+        // No request or engine startup waits for it to come back.
+        sharing::spawn(move || recovery::recover(&home));
     }
 }
 
@@ -200,9 +202,15 @@ impl Staging {
     }
 
     pub fn recover_local(private: &Path) {
-        if let Ok(home) = Destination::open(private).and_then(|dir| dir.private(REGISTRY, false)) {
-            recovery::recover(&home);
-        }
+        let _reach = sharing::local();
+        let private = private.to_owned();
+        sharing::spawn(move || {
+            if let Ok(home) =
+                Destination::open(&private).and_then(|dir| dir.private(REGISTRY, false))
+            {
+                recovery::recover(&home);
+            }
+        });
     }
 
     /// At most one warm lease per location, in addition to those held by
@@ -240,6 +248,16 @@ impl Staging {
                 .fallback
                 .as_ref()
                 .is_some_and(|lease| lease.parent() == target.id);
+        self.begin_in(target, size, execute, fallback)
+    }
+
+    fn begin_in(
+        &mut self,
+        target: &Destination,
+        size: u64,
+        execute: u16,
+        fallback: bool,
+    ) -> Result<StagedFile, EngineError> {
         let lease = self.lease(target, fallback)?;
         if self
             .access
@@ -276,8 +294,17 @@ impl Staging {
             published: false,
         };
         stage.check()?;
-        system::apply(stage.file.as_ref().ok_or_else(changed)?, access)
-            .map_err(|e| io_error(e, "the destination permissions"))?;
+        let file = stage.file.as_ref().ok_or_else(changed)?;
+        if let Err(error) = system::apply(file, access) {
+            // An ordinary create can inherit a group that this account
+            // cannot assign. Retry once there, before taking any bytes.
+            #[cfg(unix)]
+            if !fallback && system::needs_inheritance(&error, file, access) {
+                drop(stage);
+                return self.begin_in(target, size, execute, true);
+            }
+            return Err(io_error(error, "the destination permissions"));
+        }
         Ok(stage)
     }
 
