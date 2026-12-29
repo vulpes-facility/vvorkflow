@@ -799,11 +799,11 @@ test('Save and Start keep the quotes of the Codex command on cmd.exe', async ({
   await save.click()
   await form.getByRole('button', { name: 'Start Codex' }).click()
   expect(await page.evaluate(() => window.terminalInput)).toEqual([
-    `cmd.exe /d /s /c set KITTY_WINDOW_ID=0^&^&"${program}" --profile "R&D"`,
+    `"${program}" --profile "R&D"`,
   ])
 })
 
-test('Start gives Codex the Kitty hint without a daemon flag or custom profile', async ({
+test('Start runs Codex directly without a graphics hint, daemon flag or custom profile', async ({
   page,
 }) => {
   const start = page.getByRole('button', { name: 'Start Codex', exact: true })
@@ -813,14 +813,12 @@ test('Start gives Codex the Kitty hint without a daemon flag or custom profile',
   await expect(start).toBeVisible()
   expect(await commands()).toEqual([])
   await start.click()
-  expect(await commands()).toEqual([
-    'env KITTY_WINDOW_ID=0 /Users/dev/.local/bin/codex',
-  ])
+  expect(await commands()).toEqual(['/Users/dev/.local/bin/codex'])
   await configureCodex(page)
   await start.click()
   expect(await commands()).toEqual([
-    'env KITTY_WINDOW_ID=0 /Users/dev/.local/bin/codex',
-    'env KITTY_WINDOW_ID=0 /custom/codex',
+    '/Users/dev/.local/bin/codex',
+    '/custom/codex',
   ])
   expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
 })

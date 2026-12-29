@@ -48,7 +48,6 @@ export function harnessCommand(
   program: string,
   args: string | string[],
   shell: string,
-  agent?: string,
 ) {
   const path = shellWord(program, shell)
   const invoke = powershell.test(shell) && path.startsWith("'") ? '& ' : ''
@@ -61,16 +60,5 @@ export function harnessCommand(
   // quoted word of old settings have one rule. A line is cmd text as written.
   const quoted = typeof args === 'string' ? [program] : [program, ...args]
   if (cmd.test(shell) && quoted.some((word) => /["%!]/.test(word))) return
-  if (agent !== 'codex') return line
-
-  // Codex 0.178 checks KITTY_WINDOW_ID before its terminal allowlist.
-  // Limit the hint to this launch and keep the shell's terminal identity.
-  if (cmd.test(shell)) {
-    // Escape && for the terminal so that only the child runs the command.
-    // Outer quotes would expose operators inside the quotes of the line.
-    return `cmd.exe /d /s /c set KITTY_WINDOW_ID=0^&^&${line}`
-  }
-  if (powershell.test(shell))
-    return `& { $previous = $env:KITTY_WINDOW_ID; try { $env:KITTY_WINDOW_ID = '0'; ${line} } finally { $env:KITTY_WINDOW_ID = $previous } }`
-  return 'env KITTY_WINDOW_ID=0 ' + line
+  return line
 }

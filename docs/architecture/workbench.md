@@ -873,13 +873,7 @@ The shell interprets the argument line.\
 Project files and workspace settings cannot supply that line or select the shell for this action.
 
 Codex uses the same **Start** action as the other agents.\
-Until Codex detects vvorkflow directly, **Start** supplies `KITTY_WINDOW_ID=0` to the Codex process and its children for [inline images](terminals.md#inline-images).\
-The shell MUST keep its previous environment after Codex exits.\
-On Windows, **Start** sets the hint in a child `cmd.exe` when the terminal runs `cmd.exe`.\
-**Start** writes `^&^&` after `set KITTY_WINDOW_ID=0` so that only the child reads `&&`.\
-The command after `/c` MUST start with `set`, without outer quotes.
-Both shells then read the same quotes around the path, saved words and text such as `--profile "R&D"` in an edited argument line.\
-Commands that the user types and plugin management commands do not get this hint.\
+**Start** MUST NOT set or clear `KITTY_WINDOW_ID` in the shell or the agent process.\
 The app MUST NOT override the Codex daemon settings.\
 [Pager](mail.md) can register after the first prompt.\
 The engine uses the calling console when available and the conversation's working directory for detached hooks.
@@ -1000,7 +994,8 @@ A peer engine and a remote client never reach them.
    For the same reason, the engine refuses a policy that is on and approves such a profile with models or efforts ([Protocol](protocol.md#ide-actions-of-agents), rule 1).\
    The launch never types into a terminal, and the terminal closes when the agent exits, which frees its place.
 7. A launched agent gets the private `vv` and `VVORKFLOW_CLI` as each workspace terminal does, so its startup hook registers it, and `MailRun.launchedBy` names the agent that launched it.\
-   It never gets the session variables of an agent that started the engine or `CLAUDE_CODE_EFFORT_LEVEL`, and Codex gets `KITTY_WINDOW_ID=0`.\
+   It never gets the session variables of an agent that started the engine or `CLAUDE_CODE_EFFORT_LEVEL`.\
+   The engine MUST NOT set or clear `KITTY_WINDOW_ID` for a launch.\
    The ledger of the agent that launched it keeps a `launch` record.
 8. `agent.catalog` reads the models and the efforts of the programs in the background with no window, each at most 10 seconds, the three at once ([Protocol](protocol.md#ide-actions-of-agents)).\
    Codex answers `model/list` of its app server with its plugins off, at most 10 pages and 256 models, without the hidden ones.\
