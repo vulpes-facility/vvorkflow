@@ -705,6 +705,12 @@ The generic request of the web UI MUST refuse transfer methods.\
 A transfer MUST NOT send a local system path from the page to the file system.\
 The engine reads transfer sources separately from the [copies that other apps open](files.md#copies-of-remote-files).
 
+Each upload uses the [staged writer](files.md#transfer-destinations) of the receiver.\
+If a final name is in use, the client can give a new name in the same folder or abort.\
+If the decision time ends, the client MUST explain that the file needs a new transfer.\
+If the connection ends before the commit answer arrives, the file can be complete at the destination.\
+The client MUST report the result as unconfirmed and MUST NOT retry automatically.
+
 ## Explorer drags
 
 1. The user can drag entries of the Explorer with the mouse, as in VS Code.\

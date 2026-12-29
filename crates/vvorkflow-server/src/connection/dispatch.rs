@@ -16,7 +16,7 @@ use tokio::task::JoinSet;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
-use vvorkflow_engine::transfer::Download;
+use vvorkflow_engine::transfer::{Download, Upload};
 use vvorkflow_protocol::{
     AgentCatalogChanged, AgentUsageChanged, Done, EngineError, Event, Hello, LaunchPolicyChanged,
     MAX_OPEN_REQUESTS, MailChanged, Request, Response, Shutdown, WatchIde,
@@ -27,6 +27,7 @@ use super::files::{FileWork, LooseTab};
 use super::mail::MailWork;
 use super::search::SearchWork;
 use super::sessions::SessionWork;
+use super::transfer;
 use super::workspace::WorkspaceWork;
 use super::{Attached, Read, Shared, answer, close, event, request_of, stopped};
 use super::{agents, display, engine, files, ide, mail, search, sessions, workspace};
@@ -62,7 +63,7 @@ pub(super) enum Work {
     Ide(WatchIde),
     Search(SearchWork),
     Files(FileWork),
-    Transfer(Download),
+    Transfer(transfer::Work),
     Workspace(WorkspaceWork),
     Display(DisplayRequest),
     /// A request that the engine answers by itself.
@@ -128,10 +129,16 @@ pub(super) fn route(request: Request) -> Routed {
         R::WriteLoose(write) => Work::Files(FileWork::Tab(LooseTab::Write(write))),
         R::CreateLoose(create) => Work::Files(FileWork::Tab(LooseTab::Create(create))),
         R::ReadCopyRange(read) => Work::Files(FileWork::CopyRange(read)),
-        R::TransferList(list) => Work::Transfer(Download::List(list)),
-        R::TransferRead(read) => Work::Transfer(Download::Read(read)),
-        R::TransferReadSmall(read) => Work::Transfer(Download::Small(read)),
-        R::TransferAbortRead(abort) => Work::Transfer(Download::Abort(abort)),
+        R::TransferList(list) => Work::Transfer(transfer::Work::Read(Download::List(list))),
+        R::TransferRead(read) => Work::Transfer(transfer::Work::Read(Download::Read(read))),
+        R::TransferReadSmall(read) => Work::Transfer(transfer::Work::Read(Download::Small(read))),
+        R::TransferAbortRead(abort) => Work::Transfer(transfer::Work::Read(Download::Abort(abort))),
+        R::TransferMkdir(arg) => Work::Transfer(transfer::Work::Write(Upload::Mkdir(arg))),
+        R::TransferBegin(arg) => Work::Transfer(transfer::Work::Write(Upload::Begin(arg))),
+        R::TransferWrite(arg) => Work::Transfer(transfer::Work::Write(Upload::Write(arg))),
+        R::TransferCommit(arg) => Work::Transfer(transfer::Work::Write(Upload::Commit(arg))),
+        R::TransferAbort(arg) => Work::Transfer(transfer::Work::Write(Upload::Abort(arg))),
+        R::TransferPutSmall(arg) => Work::Transfer(transfer::Work::Write(Upload::PutSmall(arg))),
         R::WatchWorktree(target) => Work::Workspace(WorkspaceWork::Watch(target)),
         R::UnwatchWorktree(target) => Work::Workspace(WorkspaceWork::Unwatch(target)),
         R::OpenWorkspace(open) => Work::Workspace(WorkspaceWork::Open(open)),

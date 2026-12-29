@@ -1,8 +1,15 @@
-//! Remote Explorer downloads. One connection owns one directory cursor
-//! and one sequential file read. No cursor or revision is a path grant.
+//! Remote Explorer transfers. One connection owns one directory cursor,
+//! one sequential read and at most two staged uploads. No ID grants a path.
 
 mod source;
+mod stage;
+pub(crate) use stage::recover;
+mod upload;
+#[cfg(windows)]
+mod windows;
 pub use source::{Source, link};
+pub use stage::{Destination, StagedFile, Staging, validate_leaf};
+pub use upload::{Publication, TransferWrites, Upload};
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -79,7 +86,7 @@ fn relative(shown: &str) -> Result<&Path, EngineError> {
 }
 
 fn folder(root: &Root, path: &Path, shown: &str) -> Result<Dir, EngineError> {
-    files::refuse_git_name(path, shown)?;
+    files::refuse_reserved_name(path, shown)?;
     root.refuse_nested(path)?;
     let dir = source::folder(&root.dir, path, shown)?;
     root.check_entry(path, shown)?;
@@ -88,11 +95,15 @@ fn folder(root: &Root, path: &Path, shown: &str) -> Result<Dir, EngineError> {
 
 fn parent(root: &Root, shown: &str) -> Result<Dir, EngineError> {
     let path = relative(shown)?;
-    files::refuse_git_name(path, shown)?;
+    files::refuse_reserved_name(path, shown)?;
     root.refuse_nested(path)?;
     let dir = source::folder(&root.dir, path.parent().ok_or_else(stale)?, shown)?;
     let leaf = path.file_name().ok_or_else(stale)?;
-    if link(&dir.symlink_metadata(leaf).map_err(|e| io_error(e, shown))?) {
+    if link(
+        &dir,
+        leaf,
+        &dir.symlink_metadata(leaf).map_err(|e| io_error(e, shown))?,
+    ) {
         return Err(EngineError::denied("The entry is a link."));
     }
     root.check_entry(path, shown)?;
@@ -105,7 +116,7 @@ fn inspect(root: &Root, dir: &Dir, shown: &str, name: String) -> TransferItem {
         let meta = dir
             .symlink_metadata(&name)
             .map_err(|e| io_error(e, shown))?;
-        if link(&meta) {
+        if link(dir, name.as_ref(), &meta) {
             return Err(EngineError::denied("The entry is a link."));
         }
         root.check_entry(path, shown)?;

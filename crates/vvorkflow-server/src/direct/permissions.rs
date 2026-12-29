@@ -52,6 +52,12 @@ impl Permissions {
             | WriteLoose(_)
             | CreateLoose(_)
             | CreateDirectory(_)
+            | TransferMkdir(_)
+            | TransferBegin(_)
+            | TransferWrite(_)
+            | TransferCommit(_)
+            | TransferAbort(_)
+            | TransferPutSmall(_)
             | RenameEntry(_)
             | CopyEntry(_)
             | DeleteEntry(_)
@@ -157,6 +163,59 @@ mod tests {
             assert!(
                 !Permissions([Permission::Terminal, Permission::Write, Permission::Admin].into())
                     .allows(&request)
+            );
+        }
+    }
+
+    #[test]
+    fn all_upload_requests_require_the_write_grant() {
+        use vvorkflow_protocol::{
+            CreateDirectory, TransferAbort, TransferBegin, TransferCommit, TransferPutSmall,
+            TransferWrite,
+        };
+        for request in [
+            Request::TransferMkdir(CreateDirectory {
+                worktree: "t".into(),
+                path: "a".into(),
+            }),
+            Request::TransferBegin(TransferBegin {
+                worktree: "t".into(),
+                path: "a".into(),
+                size: "0".into(),
+                execute: 0,
+            }),
+            Request::TransferWrite(TransferWrite {
+                worktree: "t".into(),
+                upload: "id".into(),
+                offset: "0".into(),
+                data: "YQ==".into(),
+            }),
+            Request::TransferCommit(TransferCommit {
+                worktree: "t".into(),
+                upload: "id".into(),
+                name: None,
+            }),
+            Request::TransferAbort(TransferAbort {
+                worktree: "t".into(),
+                upload: "id".into(),
+            }),
+            Request::TransferPutSmall(TransferPutSmall {
+                worktree: "t".into(),
+                files: vec![],
+            }),
+        ] {
+            assert!(Permissions([Permission::Write].into()).allows(&request));
+            assert!(
+                !Permissions(
+                    [
+                        Permission::Terminal,
+                        Permission::Read,
+                        Permission::Admin,
+                        Permission::Mail
+                    ]
+                    .into()
+                )
+                .allows(&request)
             );
         }
     }

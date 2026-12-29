@@ -266,7 +266,7 @@ impl Root {
         if !is_link {
             return self.check_entry(path, shown);
         }
-        files::refuse_git_name(path, shown)?;
+        files::refuse_reserved_name(path, shown)?;
         self.refuse_nested(path)?;
         self.check_entry(path.parent().unwrap_or(Path::new("")), shown)
     }
@@ -282,13 +282,13 @@ impl Root {
 
     fn shows_git_path(&self, path: &str) -> bool {
         let path = Path::new(path);
-        !self.in_nested_tree(path) && files::refuse_git_name(path, "").is_ok()
+        !self.in_nested_tree(path) && files::refuse_reserved_name(path, "").is_ok()
     }
 
     /// Refuses a path of a git request that a list of git leaves out.
     fn check_git_path(&self, shown: &str) -> Result<(), EngineError> {
         let path = files::file_path(shown)?;
-        files::refuse_git_name(path, shown)?;
+        files::refuse_reserved_name(path, shown)?;
         self.refuse_nested(path)
     }
 
@@ -409,6 +409,7 @@ impl Engine {
             commits: source_control::Commits::default(),
             journals: vvorkflow_protocol::journal::Journals::new(workspaces::MAX_STATE),
         })
+        .inspect(transfer::recover)
         .inspect(Engine::refresh_sharing)
     }
 
@@ -464,6 +465,12 @@ impl Engine {
             | Request::TransferRead(vvorkflow_protocol::TransferRead { worktree, .. })
             | Request::TransferReadSmall(vvorkflow_protocol::TransferReadSmall { worktree, .. })
             | Request::TransferAbortRead(vvorkflow_protocol::TransferAbortRead { worktree, .. })
+            | Request::TransferMkdir(vvorkflow_protocol::CreateDirectory { worktree, .. })
+            | Request::TransferBegin(vvorkflow_protocol::TransferBegin { worktree, .. })
+            | Request::TransferWrite(vvorkflow_protocol::TransferWrite { worktree, .. })
+            | Request::TransferCommit(vvorkflow_protocol::TransferCommit { worktree, .. })
+            | Request::TransferAbort(vvorkflow_protocol::TransferAbort { worktree, .. })
+            | Request::TransferPutSmall(vvorkflow_protocol::TransferPutSmall { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
             | Request::GitHistory(vvorkflow_protocol::GitHistory { worktree, .. })
             | Request::GitCommitFiles(vvorkflow_protocol::GitCommitFiles { worktree, .. })
@@ -880,6 +887,12 @@ impl Engine {
             | Request::TransferRead(_)
             | Request::TransferReadSmall(_)
             | Request::TransferAbortRead(_)
+            | Request::TransferMkdir(_)
+            | Request::TransferBegin(_)
+            | Request::TransferWrite(_)
+            | Request::TransferCommit(_)
+            | Request::TransferAbort(_)
+            | Request::TransferPutSmall(_)
             | Request::ReadCopyRange(_) => {
                 return Err(EngineError::failed("Only the engine process does this request."));
             }
@@ -1099,7 +1112,7 @@ impl Engine {
                 paths::shown(&request.path)
             )));
         }
-        files::refuse_git_name(folder.as_path(), &request.path)?;
+        files::refuse_reserved_name(folder.as_path(), &request.path)?;
         if remote {
             self.remote_project(&folder, &request.path)?;
             // The volume of the folder before git reads it.
@@ -1146,7 +1159,7 @@ impl Engine {
                 for (path, branch) in entries {
                     let shown = path.as_str().to_owned();
                     if (remote && self.remote_project(&path, &request.path).is_err())
-                        || files::refuse_git_name(path.as_path(), &shown).is_err()
+                        || files::refuse_reserved_name(path.as_path(), &shown).is_err()
                         || !path.as_path().is_dir()
                     {
                         continue;
@@ -1267,7 +1280,9 @@ impl Engine {
             // A name that is not UTF-8 has no exact text in the protocol.
             .filter_map(|entry| entry.file_name().into_string().ok())
             .filter(|name| {
-                !names::is_git(name.as_ref()) && !root.in_nested_tree(&relative.join(name))
+                !names::is_git(name.as_ref())
+                    && !names::is_copy_stage(name.as_ref())
+                    && !root.in_nested_tree(&relative.join(name))
             })
             .map(|name| {
                 // A link to a folder in the root opens as a folder, also when
@@ -1864,6 +1879,7 @@ impl Engine {
         let spot = watch::Spot {
             worktree: root.path.as_str().to_owned(),
             root: root.path.as_path().to_path_buf(),
+            private: root.private.clone(),
             dir: root
                 .dir
                 .try_clone()

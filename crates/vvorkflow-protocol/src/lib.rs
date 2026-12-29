@@ -206,6 +206,24 @@ pub enum Request {
     /// Releases a cursor or an unfinished read. Since protocol 22.
     #[serde(rename = "transfer.abortRead")]
     TransferAbortRead(TransferAbortRead),
+    /// Creates one new folder without following links. Since protocol 22.
+    #[serde(rename = "transfer.mkdir")]
+    TransferMkdir(CreateDirectory),
+    /// Reserves one staged file for an upload. Since protocol 22.
+    #[serde(rename = "transfer.begin")]
+    TransferBegin(TransferBegin),
+    /// Appends one acknowledged part to a stage. Since protocol 22.
+    #[serde(rename = "transfer.write")]
+    TransferWrite(TransferWrite),
+    /// Publishes one complete file without replacement. Since protocol 22.
+    #[serde(rename = "transfer.commit")]
+    TransferCommit(TransferCommit),
+    /// Discards an unfinished file. Since protocol 22.
+    #[serde(rename = "transfer.abort")]
+    TransferAbort(TransferAbort),
+    /// Publishes a small batch with one result per file. Since protocol 22.
+    #[serde(rename = "transfer.putSmall")]
+    TransferPutSmall(TransferPutSmall),
     /// Makes a folder. Answers [`Done`].
     #[serde(rename = "directory.create")]
     CreateDirectory(CreateDirectory),
@@ -338,6 +356,8 @@ pub enum Response {
     TransferPage(TransferPage),
     TransferPart(TransferPart),
     TransferFiles(TransferFiles),
+    TransferStarted(TransferStarted),
+    TransferWritten(TransferWritten),
     Entries(Vec<DirectoryEntry>),
     Entry(ResolvedEntry),
     Located(Located),
@@ -2514,6 +2534,13 @@ pub fn schema() -> schemars::Schema {
         transfer_read_small: TransferReadSmall,
         transfer_files: TransferFiles,
         transfer_abort_read: TransferAbortRead,
+        transfer_begin: TransferBegin,
+        transfer_write: TransferWrite,
+        transfer_commit: TransferCommit,
+        transfer_abort: TransferAbort,
+        transfer_put_small: TransferPutSmall,
+        transfer_started: TransferStarted,
+        transfer_written: TransferWritten,
         file_range: FileRange,
         create_directory: CreateDirectory,
         rename_entry: RenameEntry,

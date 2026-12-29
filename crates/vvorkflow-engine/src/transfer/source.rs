@@ -11,8 +11,8 @@ use vvorkflow_protocol::{EngineError, MAX_RANGE};
 
 use crate::{files, io_error, sharing};
 
-/// Refuse every link, including a Windows junction or other reparse point.
-pub fn link(meta: &Metadata) -> bool {
+/// Private stages and recovery records never use a reparse point.
+pub(super) fn indirect(meta: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use cap_fs_ext::OsMetadataExt;
@@ -21,6 +21,29 @@ pub fn link(meta: &Metadata) -> bool {
             return true;
         }
     }
+    meta.is_symlink()
+}
+
+/// Check a source component through its parent. A Windows cloud file can
+/// carry a reparse tag without redirecting to a different name.
+pub fn link(_dir: &Dir, _name: &std::ffi::OsStr, meta: &Metadata) -> bool {
+    #[cfg(windows)]
+    if indirect(meta) {
+        return !super::windows::storage_entry(_dir, _name, meta);
+    }
+    meta.is_symlink()
+}
+
+#[cfg(windows)]
+pub(super) fn opened_link(
+    handle: &impl std::os::windows::io::AsRawHandle,
+    meta: &Metadata,
+) -> bool {
+    indirect(meta) && !super::windows::storage_handle(handle)
+}
+
+#[cfg(unix)]
+pub(super) fn opened_link<T>(_handle: &T, meta: &Metadata) -> bool {
     meta.is_symlink()
 }
 
@@ -34,7 +57,7 @@ pub(super) fn folder(root: &Dir, path: &Path, shown: &str) -> Result<Dir, Engine
     sharing::check_volume(&parent, shown)?;
     for name in path.iter() {
         let before = parent.symlink_metadata(name).map_err(fail)?;
-        if link(&before) || !before.is_dir() {
+        if link(&parent, name, &before) || !before.is_dir() {
             return Err(EngineError::denied(format!(
                 "{shown} must use folders without links."
             )));
@@ -42,7 +65,7 @@ pub(super) fn folder(root: &Dir, path: &Path, shown: &str) -> Result<Dir, Engine
         let child = parent.open_dir_nofollow(name).map_err(fail)?;
         sharing::check_volume(&child, shown)?;
         let after = child.dir_metadata().map_err(fail)?;
-        if link(&after) || files::Entry::of(&before) != files::Entry::of(&after) {
+        if opened_link(&child, &after) || files::Entry::of(&before) != files::Entry::of(&after) {
             return Err(changed(shown));
         }
         parent = child;
@@ -163,7 +186,7 @@ impl Source {
     pub(super) fn open(parent: &Dir, leaf: &Path, shown: &str) -> Result<Self, EngineError> {
         let fail = |e| io_error(e, shown);
         let before = parent.symlink_metadata(leaf).map_err(fail)?;
-        if link(&before) || !before.is_file() {
+        if link(parent, leaf.as_os_str(), &before) || !before.is_file() {
             return Err(EngineError::invalid(format!(
                 "{shown} is a link or a special file."
             )));
@@ -173,7 +196,10 @@ impl Source {
         let file = parent.open_with(leaf, &options).map_err(fail)?;
         sharing::check_volume(&file, shown)?;
         let meta = file.metadata().map_err(fail)?;
-        if link(&meta) || !meta.is_file() || files::Entry::of(&meta) != files::Entry::of(&before) {
+        if opened_link(&file, &meta)
+            || !meta.is_file()
+            || files::Entry::of(&meta) != files::Entry::of(&before)
+        {
             return Err(changed(shown));
         }
         let (stamp, size) = Stamp::read(&file).map_err(fail)?;
@@ -188,7 +214,7 @@ impl Source {
     }
 
     pub(super) fn matches(&self, meta: &Metadata) -> bool {
-        !link(meta)
+        !opened_link(&self.file, meta)
             && files::file_entry(&self.file).is_ok_and(|entry| entry == files::Entry::of(meta))
     }
 

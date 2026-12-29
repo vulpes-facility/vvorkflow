@@ -91,6 +91,68 @@ pub struct TransferAbortRead {
     pub token: String,
 }
 
+/// Create a staged regular file. Only the three Unix execute bits can cross.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct TransferBegin {
+    pub worktree: String,
+    pub path: String,
+    pub size: String,
+    pub execute: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TransferStarted {
+    pub upload: String,
+}
+
+/// Data is Base64. The offset is the next byte in decimal text.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct TransferWrite {
+    pub worktree: String,
+    pub upload: String,
+    pub offset: String,
+    pub data: String,
+}
+
+/// Only a name conflict permits another commit with a new leaf.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct TransferCommit {
+    pub worktree: String,
+    pub upload: String,
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct TransferAbort {
+    pub worktree: String,
+    pub upload: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct TransferPutSmall {
+    pub worktree: String,
+    pub files: Vec<SmallPut>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SmallPut {
+    pub path: String,
+    pub data: String,
+    pub execute: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TransferWritten {
+    pub writes: Vec<SmallWrite>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SmallWrite {
+    Stored,
+    Failed { error: crate::EngineError },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +177,17 @@ mod tests {
                 data: "AA==".into(),
             }),
             Response::TransferFiles(TransferFiles { reads: vec![] }),
+            Response::TransferStarted(TransferStarted {
+                upload: "id".into(),
+            }),
+            Response::TransferWritten(TransferWritten {
+                writes: vec![
+                    SmallWrite::Stored,
+                    SmallWrite::Failed {
+                        error: crate::EngineError::conflict("Name in use."),
+                    },
+                ],
+            }),
             Response::TransferPage(TransferPage {
                 items: vec![TransferItem::Skipped {
                     name: ".git".into(),

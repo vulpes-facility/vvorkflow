@@ -252,6 +252,27 @@ Rule 3 tells the user which side to update.
 4. `transfer.abortRead` releases a cursor or an unfinished read by its token and worktree.\
    A new list or read replaces the old one of its kind.\
    A token from another connection, a changed folder, an expired read or an unexpected offset cannot continue a transfer.
+5. `transfer.mkdir` creates one folder at a new relative path in the given worktree.\
+   A folder that exists already is a conflict.
+6. `transfer.begin` takes the worktree, the relative path, the full size in decimal text and the Unix execute bits.\
+   It gives an opaque `upload` ID for a [staged file](files.md#transfer-destinations).\
+   Each later request MUST give the same worktree and ID on the same connection.
+7. `transfer.write` takes the exact next offset in decimal text and `data` in Base64.\
+   The first offset is `"0"`.\
+   The decoded part MUST have 1 to 1,048,576 bytes and MUST fit in the declared size.\
+   A failed write ends the upload.\
+   An empty file needs no write.
+8. `transfer.commit` checks the byte count, closes the file to more writes and publishes it without replacement.\
+   Only a name conflict keeps the completed file for another commit.\
+   In that case `name` can give one new name in the original folder.\
+   A new conflict does not extend the [decision time](limits.md#transfer-limits).
+9. `transfer.abort` discards the staged file.\
+   It is safe to repeat.
+10. `transfer.putSmall` takes an ordered list of paths, Base64 data and execute bits.\
+    Each result in `writes` is `stored` or `failed` with an engine error.\
+    The client records each answer before it sends the next group of files.\
+    A failure leaves no staged file for another commit.\
+    The client can read a small file again if the user chooses another name.
 
 See [Transfer sources](files.md#transfer-sources), [Transfer connections](peers.md#transfer-connections) and [Transfer limits](limits.md#transfer-limits).
 

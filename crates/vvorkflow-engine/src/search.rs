@@ -198,7 +198,8 @@ impl<'a> PlainFiles<'a> {
             .flatten()
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().ok()?;
-                if crate::names::is_git(name.as_ref()) {
+                if crate::names::is_git(name.as_ref()) || crate::names::is_copy_stage(name.as_ref())
+                {
                     return None;
                 }
                 // The type of the entry itself: a link is neither.

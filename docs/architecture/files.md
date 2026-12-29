@@ -121,7 +121,11 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 
 1. The engine reads an Explorer transfer through the open worktree.\
    It checks the volume and each component from the handle of its parent.\
-   It MUST NOT follow links, junctions or other reparse points.\
+   It MUST NOT follow links, junctions or other redirects to a different name.\
+   On Windows it checks the reparse tag on an open handle.\
+   It accepts the known Cloud, OneDrive, Data Deduplication and Windows Overlay storage tags.\
+   It refuses name surrogates, unknown tags and tags it cannot inspect.\
+   A storage provider can still fail to supply the file content.\
    It reports links, special files, names outside UTF-8, Git data, the private folder and nested worktrees as skipped entries.\
    A skipped name is for display only.
 2. A read keeps one open regular file.\
@@ -132,6 +136,54 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 3. With no reliable change time or on a volume with coarse or unknown timestamps, the source also compares a running SHA-256 digest with a second read through the same handle before it gives the last part.\
    Both passes use bounded buffers.\
    This check cannot give a snapshot against a writer that can repeat the same changes during both passes and preserve the timestamps.
+
+### Transfer destinations
+
+1. The engine checks the worktree, volume, protected folders and each parent component for an upload.\
+   It applies the same link and reparse tag checks as a source.\
+   The receiver MUST check each new name as one component on its own system.\
+   It MUST create a new folder for each folder in the source.\
+   It MUST NOT merge with an existing folder.
+2. The receiver creates each file in a private folder on the destination volume.\
+   It uses the permissions of a new file in the destination folder.\
+   An ordinary Unix folder needs no probe.\
+   A Unix folder with setgid or an access control list that files inherit needs one empty probe file.\
+   On Windows, a volume that stores access control lists also needs that probe.\
+   The receiver removes the probe and reuses its access rules for consecutive files in that folder.\
+   An upload between Unix systems can also set execute bits from the source, masked with `0111`.\
+   For the owner, group and others separately, the receiver MUST set an execute bit only if a new file in that folder has the read bit for the same class.\
+   For example, with a mask of `077` and no default access control list, an upload of a file with mode `0755` creates a file with mode `0700`.\
+   Downloads MUST have no Unix execute bits.\
+   Neither direction copies special mode bits, ownership or source timestamps.
+3. The engine prefers `.vvorkflow/transfer-stages` in the projects root.\
+   The app core uses its private storage for downloads.\
+   On another volume or Linux mount, the receiver creates a private folder in the chosen destination folder.\
+   It also does this if the user cannot assign the group that a new destination file inherits.\
+   On Linux the private folder keeps the setgid bit from its parent.\
+   The Explorer, Quick Open, Search, Git status and worktree watches omit the reserved name `.vvorkflow-copy-` with exactly 32 hexadecimal digits.\
+   The same rule applies to a temporary entry of `entry.copy`.\
+   External tools can see the optional empty probe and a temporary folder in the destination.\
+   The app does not change Git ignore rules.
+4. Before the first byte the receiver saves and locks a record of the temporary folder and its parent.\
+   Files in the folder use their system identities as part of their names.\
+   The receiver reuses the record for files in the same temporary folder.\
+   Before it creates a probe it also saves the exact random name and parent identity.\
+   At startup a background thread checks that the lock is free and the recorded identities still match.\
+   The app and the engine MUST NOT wait for access to a volume in a record before they start to accept requests.\
+   It removes a probe only if the name and parent match and the file is still empty.\
+   It removes only matching regular files and an empty matching folder.\
+   It MUST NOT remove an entry on the strength of a name prefix.\
+   If a volume is missing, a later start can retry the cleanup.\
+   A crash before the first save of a record can leave an empty record and an empty folder.\
+   A crash during `entry.copy` can leave a hidden copy folder.\
+   That operation has no transfer record for its tree, so the receiver cannot identify those entries for cleanup.
+5. The receiver checks the full size and syncs the file before it publishes a new name.\
+   It checks the original parent again and uses a rename through handles that cannot replace an existing name.\
+   It releases the worktree lock between parts and during the file sync.\
+   Cancellation, disconnection or a write error discards incomplete files.\
+   Files that the receiver published stay in place.\
+   The receiver groups directory syncs where the system supports them.\
+   A power loss can remove a recent directory entry.
 
 ### Changes
 

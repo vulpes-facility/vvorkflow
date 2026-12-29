@@ -99,6 +99,59 @@ fn paths(result: &Found) -> Vec<(String, u32)> {
 }
 
 #[test]
+fn temporary_copy_names_are_private_in_plain_folders_and_repositories() {
+    use vvorkflow_protocol::{ListDirectory, ReadStatus};
+    for repository in [false, true] {
+        let base = tempfile::tempdir().unwrap();
+        let worktree = folder(base.path(), repository);
+        let root = Path::new(&worktree);
+        let reserved = ".vvorkflow-copy-f7299aaaa635470b98415fc1206c157f";
+        let ordinary = ".vvorkflow-copy-notes";
+        for name in [reserved, ordinary] {
+            std::fs::create_dir(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join("part-test.txt"), "partial content").unwrap();
+        }
+        let engine = Engine::new(&base.path().canonicalize().unwrap()).unwrap();
+        engine
+            .open_folder(OpenFolder {
+                path: worktree.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let list = |path: &str| {
+            engine.list_directory(ListDirectory {
+                worktree: worktree.clone(),
+                path: path.into(),
+            })
+        };
+        let entries = list("").unwrap();
+        assert!(!entries.iter().any(|v| v.name == reserved));
+        assert!(entries.iter().any(|v| v.name == ordinary));
+        assert!(list(reserved).is_err());
+        let expected = format!("{ordinary}/part-test.txt");
+        assert_eq!(
+            quick_open(&engine, &worktree, "part-test"),
+            std::slice::from_ref(&expected)
+        );
+        assert_eq!(
+            paths(&search(&engine, &worktree, "partial content")),
+            [(expected, 1)]
+        );
+        if repository {
+            let status = engine
+                .read_status(ReadStatus {
+                    worktree: worktree.clone(),
+                })
+                .unwrap();
+            let state = engine.git_state(&worktree).unwrap();
+            assert!(!status.iter().any(|v| v.path.starts_with(reserved)));
+            assert!(!state.changes.iter().any(|v| v.path.starts_with(reserved)));
+            assert!(state.changes.iter().any(|v| v.path.starts_with(ordinary)));
+        }
+    }
+}
+
+#[test]
 fn a_repository_leaves_out_the_ignored_binary_large_and_linked_files() {
     let base = tempfile::tempdir().unwrap();
     let worktree = folder(base.path(), true);

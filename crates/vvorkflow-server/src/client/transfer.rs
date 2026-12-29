@@ -3,6 +3,7 @@
 //! that connection. Neither end can resume the job on another connection.
 
 mod pace;
+mod upload;
 use pace::Pace;
 
 use super::{ANSWER, EngineClient, Flow, Pending, Target, stopped};

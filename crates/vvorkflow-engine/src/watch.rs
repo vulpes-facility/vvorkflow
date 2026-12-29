@@ -122,6 +122,8 @@ pub(crate) struct Spot {
     /// The path of the worktree, as the protocol names it.
     pub(crate) worktree: String,
     pub(crate) root: PathBuf,
+    /// The private folder of the engine, relative to this worktree.
+    pub(crate) private: Option<PathBuf>,
     pub(crate) dir: Dir,
     /// The git directory of the worktree, and the common directory of its
     /// repository, for a worktree of git.
@@ -353,6 +355,15 @@ enum Seen {
 
 impl Sight {
     fn is_ignored(&self, path: &str) -> bool {
+        if crate::names::in_stage(Path::new(path))
+            || self
+                .spot
+                .private
+                .as_ref()
+                .is_some_and(|private| crate::starts_with_any_case(Path::new(path), private))
+        {
+            return true;
+        }
         let mut name = path;
         loop {
             if crate::names::is_git(name.as_ref())

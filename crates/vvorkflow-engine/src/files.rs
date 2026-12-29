@@ -53,12 +53,12 @@ pub(crate) fn file_path(relative: &str) -> Result<&Path, EngineError> {
 /// check fails closed: an entry beside a `.git` entry whose identity the
 /// engine cannot read is refused, because it can be that entry.
 pub(crate) fn refuse_git(dir: &Dir, path: &Path, shown: &str) -> Result<(), EngineError> {
-    refuse_git_name(path, shown)?;
+    refuse_reserved_name(path, shown)?;
     if path.as_os_str().is_empty() {
         return Ok(());
     }
     let real = resolved(dir, path, shown)?;
-    refuse_git_name(&real, shown)?;
+    refuse_reserved_name(&real, shown)?;
     let mut folder = PathBuf::new();
     for part in real.components() {
         let entry = folder.join(part);
@@ -113,7 +113,7 @@ impl<'a> GitChecks<'a> {
     /// opened once. The file takes the real path of its folder, which each
     /// later file of that folder takes too.
     pub(crate) fn open(&mut self, path: &Path, shown: &str) -> Option<File> {
-        refuse_git_name(path, shown).ok()?;
+        refuse_reserved_name(path, shown).ok()?;
         let mut options = options(false);
         options.follow(FollowSymlinks::No);
         let file = self.dir.open_with(path, &options).ok()?;
@@ -169,7 +169,7 @@ impl<'a> GitChecks<'a> {
             }
         };
         let real = folder.join(name);
-        refuse_git_name(&real, shown)?;
+        refuse_reserved_name(&real, shown)?;
         let failed = |error: io::Error| io_error(error, shown);
         if !self.clean(&folder).map_err(failed)? {
             return Err(in_git_data(shown));
@@ -332,10 +332,13 @@ fn identities(dir: &Dir, folders: &[&Path]) -> Result<Vec<(usize, Entry)>, Engin
     Ok(found)
 }
 
-/// Refuses (`permissionDenied`) a path with a `.git` name
+/// Refuses (`permissionDenied`) a path with a copy stage or a `.git` name
 /// ([`crate::names::is_git`]), for a request that reaches no entry of the
 /// worktree, such as `git.show`.
-pub(crate) fn refuse_git_name(path: &Path, shown: &str) -> Result<(), EngineError> {
+pub(crate) fn refuse_reserved_name(path: &Path, shown: &str) -> Result<(), EngineError> {
+    if crate::names::in_stage(path) {
+        return Err(EngineError::denied("A temporary copy is private."));
+    }
     if path
         .components()
         .any(|part| crate::names::is_git(part.as_os_str()))
@@ -363,13 +366,21 @@ fn unchecked(cause: io::Error, shown: &str) -> EngineError {
 /// The identity of an entry of the file system, which does not change with
 /// its name: the device and the inode, or on Windows the volume and the
 /// file index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Entry {
     device: u64,
     inode: u64,
 }
 
 impl Entry {
+    pub(crate) fn same_volume(self, other: Self) -> bool {
+        self.device == other.device
+    }
+
+    pub(crate) fn key(self) -> String {
+        format!("{:x}-{:x}", self.device, self.inode)
+    }
+
     pub(crate) fn of(metadata: &cap_std::fs::Metadata) -> Self {
         use cap_fs_ext::MetadataExt;
         Self {

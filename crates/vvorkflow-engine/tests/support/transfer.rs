@@ -12,7 +12,7 @@ use vvorkflow_protocol::{
     TransferReadSmall,
 };
 
-fn open() -> (Place, String) {
+pub(super) fn open() -> (Place, String) {
     let place = place();
     let tree = place
         .engine
@@ -72,6 +72,7 @@ fn page(engine: &Engine, state: &mut TransferReads, request: Download) -> Transf
 }
 
 pub(super) fn protected(engine: &Engine, tree: &str, paths: &[&str]) {
+    super::uploads::protected(engine, tree, paths);
     let mut state = TransferReads::default();
     for path in paths {
         assert_eq!(

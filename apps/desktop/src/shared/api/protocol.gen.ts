@@ -4259,6 +4259,100 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('transfer.mkdir'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe(
+                    'The new folder, relative to the worktree, with `/` between the names.',
+                  ),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Makes a folder in a worktree.'),
+          })
+          .describe(
+            'Creates one new folder without following links. Since protocol 22.',
+          ),
+        z
+          .object({
+            method: z.literal('transfer.begin'),
+            params: z
+              .object({
+                execute: z.number().int().gte(0).lte(65535),
+                path: z.string(),
+                size: z.string(),
+                worktree: z.string(),
+              })
+              .describe(
+                'Create a staged regular file. Only the three Unix execute bits can cross.',
+              ),
+          })
+          .describe(
+            'Reserves one staged file for an upload. Since protocol 22.',
+          ),
+        z
+          .object({
+            method: z.literal('transfer.write'),
+            params: z
+              .object({
+                data: z.string(),
+                offset: z.string(),
+                upload: z.string(),
+                worktree: z.string(),
+              })
+              .describe(
+                'Data is Base64. The offset is the next byte in decimal text.',
+              ),
+          })
+          .describe(
+            'Appends one acknowledged part to a stage. Since protocol 22.',
+          ),
+        z
+          .object({
+            method: z.literal('transfer.commit'),
+            params: z
+              .object({
+                name: z.union([z.string(), z.null()]).optional(),
+                upload: z.string(),
+                worktree: z.string(),
+              })
+              .describe(
+                'Only a name conflict permits another commit with a new leaf.',
+              ),
+          })
+          .describe(
+            'Publishes one complete file without replacement. Since protocol 22.',
+          ),
+        z
+          .object({
+            method: z.literal('transfer.abort'),
+            params: z.object({ upload: z.string(), worktree: z.string() }),
+          })
+          .describe('Discards an unfinished file. Since protocol 22.'),
+        z
+          .object({
+            method: z.literal('transfer.putSmall'),
+            params: z.object({
+              files: z.array(
+                z.object({
+                  data: z.string(),
+                  execute: z.number().int().gte(0).lte(65535),
+                  path: z.string(),
+                }),
+              ),
+              worktree: z.string(),
+            }),
+          })
+          .describe(
+            'Publishes a small batch with one result per file. Since protocol 22.',
+          ),
+        z
+          .object({
             method: z.literal('directory.create'),
             params: z
               .object({
@@ -5969,9 +6063,27 @@ export const protocol = z.object({
       program: z.string().describe('The absolute path of the program.'),
     })
     .describe('A shell that the engine can start in a terminal session.'),
+  transfer_abort: z.object({ upload: z.string(), worktree: z.string() }),
   transfer_abort_read: z
     .object({ token: z.string(), worktree: z.string() })
     .describe('Stop a directory cursor or a file read before its end.'),
+  transfer_begin: z
+    .object({
+      execute: z.number().int().gte(0).lte(65535),
+      path: z.string(),
+      size: z.string(),
+      worktree: z.string(),
+    })
+    .describe(
+      'Create a staged regular file. Only the three Unix execute bits can cross.',
+    ),
+  transfer_commit: z
+    .object({
+      name: z.union([z.string(), z.null()]).optional(),
+      upload: z.string(),
+      worktree: z.string(),
+    })
+    .describe('Only a name conflict permits another commit with a new leaf.'),
   transfer_files: z.object({
     reads: z.array(
       z.any().superRefine((x, ctx) => {
@@ -6094,6 +6206,16 @@ export const protocol = z.object({
     revision: z.string(),
     size: z.string(),
   }),
+  transfer_put_small: z.object({
+    files: z.array(
+      z.object({
+        data: z.string(),
+        execute: z.number().int().gte(0).lte(65535),
+        path: z.string(),
+      }),
+    ),
+    worktree: z.string(),
+  }),
   transfer_read: z
     .object({
       length: z.number().int().gte(0),
@@ -6119,6 +6241,83 @@ export const protocol = z.object({
     .describe(
       'Results are in request order. A change or an error fails only its file.',
     ),
+  transfer_started: z.object({ upload: z.string() }),
+  transfer_write: z
+    .object({
+      data: z.string(),
+      offset: z.string(),
+      upload: z.string(),
+      worktree: z.string(),
+    })
+    .describe('Data is Base64. The offset is the next byte in decimal text.'),
+  transfer_written: z.object({
+    writes: z.array(
+      z.any().superRefine((x, ctx) => {
+        const schemas = [
+          z.object({ kind: z.literal('stored') }),
+          z.object({
+            error: z
+              .object({
+                code: z
+                  .enum([
+                    'notFound',
+                    'permissionDenied',
+                    'invalidArgument',
+                    'failedPrecondition',
+                    'conflict',
+                    'notText',
+                    'tooLarge',
+                    'unavailable',
+                    'connectionRefused',
+                  ])
+                  .describe(
+                    'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `unavailable`, the client cannot reach the engine, for example\nwhen the network is down or no engine listens, and the same request can\nsucceed later. An engine that answers, also with a refusal such as the\nrefusal of another protocol version, never gives `unavailable`;\n`connectionRefused`, the client of the engine could not open the\nconnection because one side refuses it, for example an engine of another\nprotocol version, a refused token or certificate, or an engine that does\nnot start, and the same request fails again until one side changes. Only\nthe client of the engine gives `unavailable` and `connectionRefused`, and\nan engine passes them on only to a client after `hello`, which has the\nprotocol of the engine (from 21). The variants have no doc comments of\ntheir own, so that the schema keeps them as one plain enum.',
+                  ),
+                message: z.string().describe('A sentence for the user.'),
+              })
+              .describe('A refused or failed request.'),
+            kind: z.literal('failed'),
+          }),
+        ]
+        const { errors, failed } = schemas.reduce<{
+          errors: z.core.$ZodIssue[]
+          failed: number
+        }>(
+          ({ errors, failed }, schema) =>
+            ((result) =>
+              result.error
+                ? {
+                    errors: [...errors, ...result.error.issues],
+                    failed: failed + 1,
+                  }
+                : { errors, failed })(schema.safeParse(x)),
+          { errors: [], failed: 0 },
+        )
+        const passed = schemas.length - failed
+        if (passed !== 1) {
+          ctx.addIssue(
+            errors.length
+              ? {
+                  path: [],
+                  code: 'invalid_union',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                }
+              : {
+                  path: [],
+                  code: 'custom',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                },
+          )
+        }
+      }),
+    ),
+  }),
   watch_ide: z
     .object({ workspace: z.union([z.string(), z.null()]).optional() })
     .describe(

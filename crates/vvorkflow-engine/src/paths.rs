@@ -242,7 +242,7 @@ fn plain_windows_path(text: &str) -> Option<Option<String>> {
 /// Whether a name means the same in a plain path of Windows as in a `\\?\`
 /// path, where Windows takes each name as it is.
 #[cfg(any(windows, test))]
-fn plain_name(name: &str) -> bool {
+pub(crate) fn plain_name(name: &str) -> bool {
     let refused = |c: char| (c as u32) < 32 || r#"<>:"/|?*"#.contains(c);
     if name.is_empty() || name.ends_with(['.', ' ']) || name.chars().any(refused) {
         return false;

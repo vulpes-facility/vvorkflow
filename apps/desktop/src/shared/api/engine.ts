@@ -133,6 +133,18 @@ export const methods = {
     params: types.transfer_abort_read,
     result: types.done,
   },
+  'transfer.mkdir': { params: types.create_directory, result: types.done },
+  'transfer.begin': {
+    params: types.transfer_begin,
+    result: types.transfer_started,
+  },
+  'transfer.write': { params: types.transfer_write, result: types.done },
+  'transfer.commit': { params: types.transfer_commit, result: types.done },
+  'transfer.abort': { params: types.transfer_abort, result: types.done },
+  'transfer.putSmall': {
+    params: types.transfer_put_small,
+    result: types.transfer_written,
+  },
   'directory.create': { params: types.create_directory, result: types.done },
   'entry.copy': { params: types.rename_entry, result: types.done },
   'entry.rename': { params: types.rename_entry, result: types.done },

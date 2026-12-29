@@ -44,7 +44,14 @@ After 60 seconds without use the engine closes the idle cursor or file.\
 A page has at most 128 entries.\
 A list stops after 100,000 entries.\
 A transfer job MUST count skipped entries in its limit of 100,000 entries and descend at most 64 folders.\
-A batch can read up to 64 files of at most 16 KiB each, with at most 64 KiB of path text in all.
+A batch can read or write up to 64 files of at most 16 KiB each, with at most 64 KiB of path text in all.
+
+A connection can hold two open uploads, including a file that waits for a name decision.\
+The engine MUST discard an unfinished upload after 60 seconds without use.\
+After a late name conflict it keeps the sealed file for up to 15 minutes from the first conflict.\
+An expired upload needs a new transfer.\
+The file size and each offset use unsigned 64-bit counts.\
+There is no smaller limit on the full size of a file.
 
 The client starts at 8 KiB and waits for each answer before it sends another part.\
 A part can grow to 1 MiB of file data.\
