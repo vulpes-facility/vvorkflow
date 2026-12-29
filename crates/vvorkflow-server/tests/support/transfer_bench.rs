@@ -356,7 +356,7 @@ async fn small_uploads(client: &mut TransferClient, tree: &str) {
             .collect::<Vec<_>>();
         let mut rest = files.as_slice();
         while !rest.is_empty() {
-            let result = client.put_next(tree, rest).await.unwrap();
+            let result = client.put_next(tree, rest, |_| {}).await.unwrap();
             assert!(!result.writes.is_empty());
             assert!(result.writes.iter().all(|v| *v == SmallWrite::Stored));
             rest = &rest[result.writes.len()..];

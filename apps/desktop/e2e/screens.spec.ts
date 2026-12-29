@@ -74,6 +74,7 @@ const screens = [
   'screens-workbench--open-with-windows',
   'screens-workbench--open-with-unavailable',
   'screens-workbench--remote-explorer',
+  'screens-workbench--read-only-explorer',
   'screens-workbench--explorer-light',
   'screens-workbench--recent-workspaces',
   'screens-workbench--recent-workspaces-light',

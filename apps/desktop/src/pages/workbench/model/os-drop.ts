@@ -22,6 +22,7 @@ export type FileDrag =
   | { type: 'enter'; paths: string[]; x: number; y: number }
   | { type: 'over'; x: number; y: number }
   | { type: 'drop'; paths: string[]; x: number; y: number }
+  | { type: 'transfer'; token: string; x: number; y: number }
   | { type: 'leave' }
 
 /** What the app core does with a drop of the system. */
@@ -31,7 +32,7 @@ export interface FileDropSource {
    *
    * @returns The end of the calls.
    */
-  watch(listener: (drag: FileDrag) => void): () => void
+  watch(listener: (drag: FileDrag) => void, remote?: boolean): () => void
   /** The real path and the kind of each path, only after a drop. */
   inspect(paths: string[], forCopy: boolean): Promise<DroppedItem[]>
   /** Copies the paths into an open worktree, or releases them on Cancel. */
@@ -74,6 +75,8 @@ export type DropPlan =
 export interface DropContext {
   /** Whether the engine of the window runs on this computer. */
   local: boolean
+  /** A remote window with a writable engine can receive a native drop. */
+  upload?: boolean
   /** The real paths of the open worktrees. */
   worktrees: readonly string[]
   /** Whether the window shows a workspace. */
@@ -89,7 +92,7 @@ export interface DropContext {
 export const pastePathsEvent = 'vvorkflow:paste-paths'
 
 export const remoteDropMessage =
-  'Local files cannot be dropped into a remote engine.'
+  'To upload, drop files on a worktree, folder or file row in the Explorer.'
 
 /**
  * The event of each drag of the system over the window, on `window`. A drag
@@ -123,7 +126,11 @@ function folderName(folder: { path: string; worktree: string }): string {
 
 /** The highlight knows only the zone. The system can omit paths until the drop. */
 export function dropHint(zone: DropZone, context: DropContext) {
-  if (!context.local) return
+  if (!context.local) {
+    if (context.upload && zone.kind === 'explorer' && zone.folder)
+      return `Upload into ${folderName(zone.folder)}`
+    return
+  }
   switch (zone.kind) {
     case 'terminal':
       return 'Paste paths'

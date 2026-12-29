@@ -46,11 +46,13 @@ import {
 } from './explorer-tree'
 import { TrashDialog } from './trash-dialog'
 import { useExplorerTransfer } from './use-explorer-transfer'
+import type { RemoteTransfers } from '../../model/remote-transfers'
 import { errorText, useActiveEngine, useClipboardCopy } from '@/shared/lib'
 import { engineKeys } from '../../model/query-keys'
 import { relativeName } from '@/shared/lib'
 
 interface ExplorerViewProps {
+  remoteTransfers?: RemoteTransfers
   platform: Platform
   externalEntryApps?: ExternalEntryApps
   onOpenExternalEntry?: OpenExternalEntry
@@ -124,6 +126,7 @@ function oneName(name: string) {
  */
 export function ExplorerView({
   label,
+  remoteTransfers,
   platform,
   externalEntryApps,
   onOpenExternalEntry,
@@ -264,6 +267,7 @@ export function ExplorerView({
     setAsked({ kind, place })
   const actions: RowActions = {
     ...transfer.actions,
+    remoteTransfers,
     newFile: source.createFile && ask('new-file'),
     newFolder: source.createDirectory && ask('new-folder'),
     copyPath: (places, relative) => {

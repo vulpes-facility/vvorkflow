@@ -255,6 +255,8 @@ Rule 3 tells the user which side to update.
 5. `transfer.mkdir` creates one folder at a new relative path in the given worktree.\
    A folder that exists already is a conflict.
 6. `transfer.begin` takes the worktree, the relative path, the full size in decimal text and the Unix execute bits.\
+   Before it accepts data, the receiver checks write access to the open parent and tests a rename without replacement on the volume.\
+   A later change can still prevent the final rename.\
    It gives an opaque `upload` ID for a [staged file](files.md#transfer-destinations).\
    Each later request MUST give the same worktree and ID on the same connection.
 7. `transfer.write` takes the exact next offset in decimal text and `data` in Base64.\
@@ -269,12 +271,23 @@ Rule 3 tells the user which side to update.
 9. `transfer.abort` discards the staged file.\
    It is safe to repeat.
 10. `transfer.putSmall` takes an ordered list of paths, Base64 data and execute bits.\
+    The desktop first checks the destination of a batch with a zero-length `transfer.begin` and `transfer.abort`.\
+    This check also works with only a write grant.\
     Each result in `writes` is `stored` or `failed` with an engine error.\
-    The client records each answer before it sends the next group of files.\
+    The client counts all completed files in the answer before it asks about a name or sends the next group.\
     A failure leaves no staged file for another commit.\
     The client can read a small file again if the user chooses another name.
 
 See [Transfer sources](files.md#transfer-sources), [Transfer connections](peers.md#transfer-connections) and [Transfer limits](limits.md#transfer-limits).
+
+In a desktop workbench, `start_transfer` accepts a remote selection or destination and the type of system dialog.\
+For a drop, the native event `explorer-transfer-drop` gives the page a position and a single-use token instead of a local path.\
+The command returns the result of that job.\
+The event `explorer-transfer-changed` tells that window to read `transfer_state`.\
+The answer describes the first job and the number of jobs that wait behind it.\
+`cancel_transfer` takes the job ID.\
+`answer_transfer` takes that ID and the current question key.\
+The app core MUST reject an old key, a repeated answer and a token from a different window.
 
 ### Desktop display values
 

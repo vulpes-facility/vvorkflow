@@ -1,7 +1,9 @@
 //! One staged writer for remote uploads and local downloads. Capture the
 //! access of a new file once per destination. Create all parts in private.
 
+mod local;
 mod recovery;
+pub use local::{LocalEntry, LocalItem, LocalRead, Replacement, SkippedEntry};
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -26,6 +28,39 @@ fn changed() -> EngineError {
 
 fn collision(name: &str) -> EngineError {
     EngineError::conflict(format!("{name} is there already."))
+}
+
+fn access_error(error: io::Error) -> EngineError {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            EngineError::denied("The destination folder is not writable. Choose another folder.")
+        }
+        _ => io_error(error, "the destination folder"),
+    }
+}
+
+fn unsupported_rename(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+    ) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        // On Darwin ENOTSUP differs from EOPNOTSUPP. An exFAT volume
+        // reports the former without the standard Unsupported kind.
+        error
+            .raw_os_error()
+            .is_some_and(|code| [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS].contains(&code))
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED};
+        error
+            .raw_os_error()
+            .is_some_and(|code| matches!(code as u32, ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED))
+    }
 }
 
 fn creation(error: io::Error, name: &str) -> EngineError {
@@ -142,6 +177,7 @@ impl Destination {
 
     pub fn mkdir(&self, name: &str) -> Result<Self, EngineError> {
         self.check_free(name)?;
+        system::writable(&self.dir, true).map_err(access_error)?;
         system::directory(&self.dir, name, false).map_err(|e| creation(e, name))?;
         self.child(name)
     }
@@ -242,6 +278,9 @@ impl Staging {
                 "Only Unix execute bits can be transferred.",
             ));
         }
+        // The cached access template describes a new file's mode or ACL.
+        // The permission to create it can change between any two files.
+        system::writable(&target.dir, false).map_err(access_error)?;
         let fallback = !self.home.id.same_volume(target.id)
             || !system::same_mount(&self.home.dir, &target.dir)
             || self
@@ -279,6 +318,11 @@ impl Staging {
         {
             drop(file);
             remove_file(lease.dir(), pending, id);
+            if unsupported_rename(&error) {
+                return Err(EngineError::failed(
+                    "This volume cannot rename a file safely without replacement. Choose another folder.",
+                ));
+            }
             return Err(io_error(error, "the temporary file"));
         }
         let stage = StagedFile {
@@ -302,6 +346,12 @@ impl Staging {
             if !fallback && system::needs_inheritance(&error, file, access) {
                 drop(stage);
                 return self.begin_in(target, size, execute, true);
+            }
+            #[cfg(windows)]
+            if error.kind() == io::ErrorKind::PermissionDenied {
+                return Err(EngineError::denied(
+                    "This volume cannot keep the destination file permissions. Choose another folder.",
+                ));
             }
             return Err(io_error(error, "the destination permissions"));
         }
@@ -455,6 +505,25 @@ impl StagedFile {
     }
 
     pub fn publish(&mut self, target: &Destination, name: &str) -> Result<(), EngineError> {
+        self.finish(target, name, None)
+    }
+
+    /// Only the desktop Save selection supplies a replacement permit.
+    pub fn replace(
+        &mut self,
+        target: &Destination,
+        name: &str,
+        saved: &Replacement,
+    ) -> Result<(), EngineError> {
+        self.finish(target, name, Some(saved))
+    }
+
+    fn finish(
+        &mut self,
+        target: &Destination,
+        name: &str,
+        saved: Option<&Replacement>,
+    ) -> Result<(), EngineError> {
         self.check_parent(target)?;
         if !self.sealed
             || self.published
@@ -462,14 +531,32 @@ impl StagedFile {
         {
             return Err(changed());
         }
-        target.check_free(name)?;
         self.check()?;
         let file = self.file.as_ref().ok_or_else(changed)?;
         if file.metadata().map_err(|_| changed())?.len() != self.size {
             return Err(changed());
         }
-        system::move_file(self.lease.dir(), &self.name, file, &target.dir, name, false)
-            .map_err(|e| creation(e, name))?;
+        match saved {
+            Some(saved) => saved.check(target, name)?,
+            None => target.check_free(name)?,
+        }
+        system::move_file(
+            self.lease.dir(),
+            &self.name,
+            file,
+            &target.dir,
+            name,
+            saved.is_some(),
+        )
+        .map_err(|error| {
+            if saved.is_some() && unsupported_rename(&error) {
+                EngineError::conflict("This volume cannot safely replace the selected file.")
+            } else if saved.is_some() && error.kind() == io::ErrorKind::PermissionDenied {
+                EngineError::denied("Cannot replace the selected file. Save with a different name.")
+            } else {
+                creation(error, name)
+            }
+        })?;
         self.published = true;
         Ok(())
     }

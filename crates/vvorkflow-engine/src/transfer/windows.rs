@@ -188,9 +188,20 @@ pub(super) fn prepare(_: &Dir) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn needs_probe(dir: &Dir) -> io::Result<bool> {
+pub(super) fn writable(dir: &Dir, folder: bool) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY};
+    let access = if folder {
+        FILE_ADD_SUBDIRECTORY
+    } else {
+        FILE_ADD_FILE
+    };
+    // An empty relative name opens the same object. Explicitly request a
+    // directory, so the access bits refer to adding a file or subdirectory.
+    open(dir, "", FILE_DIRECTORY_FILE, FILE_OPEN, access, null_mut()).map(drop)
+}
+
+fn volume_flags(dir: &Dir) -> io::Result<u32> {
     use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
-    use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
     let mut flags = 0;
     // SAFETY: the directory is open and only the flags output is requested.
     if unsafe {
@@ -208,7 +219,17 @@ pub(super) fn needs_probe(dir: &Dir) -> io::Result<bool> {
     {
         return Err(io::Error::last_os_error());
     }
-    Ok(flags & FILE_PERSISTENT_ACLS != 0)
+    Ok(flags)
+}
+
+pub(super) fn needs_probe(dir: &Dir) -> io::Result<bool> {
+    use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
+    Ok(volume_flags(dir)? & FILE_PERSISTENT_ACLS != 0)
+}
+
+pub(super) fn supports_zone(dir: &Dir) -> io::Result<bool> {
+    use windows_sys::Win32::System::SystemServices::FILE_NAMED_STREAMS;
+    Ok(volume_flags(dir)? & FILE_NAMED_STREAMS != 0)
 }
 
 pub(super) fn probe(parent: &Dir, name: &str) -> io::Result<File> {
@@ -321,6 +342,9 @@ pub(super) fn move_file(
     name: &str,
     replace: bool,
 ) -> io::Result<()> {
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS, FileRenameInformationEx,
+    };
     let wide: Vec<_> = name.encode_utf16().collect();
     let bytes = size_of::<FILE_RENAME_INFORMATION>() + wide.len() * 2;
     // A suitably aligned buffer for the variable-length FileName field.
@@ -330,7 +354,16 @@ pub(super) fn move_file(
     // SAFETY: the buffer above holds the header and all UTF-16 units.
     // Both handles stay open and the name is a single validated component.
     unsafe {
-        (*info).Anonymous.ReplaceIfExists = replace;
+        let class = if replace {
+            // Only a checked Save selection gets here. Keep its original
+            // handle alive even across the rename. Do not ignore read-only
+            // attributes or fall back to deleting the target first.
+            (*info).Anonymous.Flags = FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS;
+            FileRenameInformationEx
+        } else {
+            (*info).Anonymous.ReplaceIfExists = false;
+            FileRenameInformation
+        };
         (*info).RootDirectory = to.as_raw_handle();
         (*info).FileNameLength = (wide.len() * 2) as u32;
         std::ptr::copy_nonoverlapping(
@@ -343,7 +376,7 @@ pub(super) fn move_file(
             &mut status,
             info.cast(),
             bytes as u32,
-            FileRenameInformation,
+            class,
         ))
     }
 }
@@ -356,6 +389,45 @@ pub(super) fn permissions(_: &File, _: u16) -> io::Result<()> {
 pub(super) fn sync(_: &Dir) -> io::Result<()> {
     // File::sync_all flushes each file. Windows has no directory fsync.
     Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn deny_file_creation(dir: &Dir) {
+    let handle = open(
+        dir,
+        "",
+        FILE_DIRECTORY_FILE,
+        FILE_OPEN,
+        WRITE_DAC,
+        null_mut(),
+    )
+    .unwrap();
+    // Deny Everyone FILE_ADD_FILE on this test folder only. Leave
+    // FILE_ADD_SUBDIRECTORY and cleanup rights with the owner.
+    let rule: Vec<_> = "D:P(D;;0x2;;;WD)(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)\0"
+        .encode_utf16()
+        .collect();
+    let mut descriptor = null_mut();
+    // SAFETY: the rule is terminated. Only the open test directory gets
+    // the DACL. The allocated descriptor lives until the call returns.
+    unsafe {
+        assert_ne!(
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                rule.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                null_mut()
+            ),
+            0
+        );
+        let status = NtSetSecurityObject(
+            handle.as_raw_handle(),
+            DACL_SECURITY_INFORMATION,
+            descriptor,
+        );
+        LocalFree(descriptor);
+        check(status).unwrap();
+    }
 }
 
 #[cfg(test)]

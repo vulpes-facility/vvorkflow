@@ -14,9 +14,9 @@ use std::time::Duration;
 use tokio::sync::{Semaphore, watch};
 use tokio::time::Instant;
 use vvorkflow_protocol::{
-    Done, EngineError, Hello, PROTOCOL_VERSION, Request, SMALL_FILE, SmallRead, SmallSource,
-    TransferAbortRead, TransferFiles, TransferList, TransferPage, TransferPart, TransferRead,
-    TransferReadSmall, Welcome, locks,
+    Done, EngineError, Hello, PROTOCOL_VERSION, Permission, Request, SMALL_FILE, SmallRead,
+    SmallSource, TransferAbortRead, TransferFiles, TransferList, TransferPage, TransferPart,
+    TransferRead, TransferReadSmall, Welcome, locks,
 };
 
 const QUIET: Duration = Duration::from_secs(2);
@@ -136,6 +136,7 @@ impl TransferTarget {
             socket,
             flow: self.flow,
             pace: Pace::default(),
+            permissions: None,
         };
         transfer.calibrate().await?;
         Ok(transfer)
@@ -150,9 +151,51 @@ pub struct TransferClient {
     socket: Lifetime,
     flow: Weak<Flow>,
     pace: Pace,
+    permissions: Option<Vec<Permission>>,
+}
+
+/// A cancellation check for disk work. It does not keep either connection alive.
+#[derive(Clone)]
+pub struct TransferLifetime {
+    window: Lifetime,
+    socket: Lifetime,
+}
+
+impl TransferLifetime {
+    pub fn is_closed(&self) -> bool {
+        self.window.has_changed().is_err() || self.socket.has_changed().is_err()
+    }
+
+    pub async fn closed(&self) {
+        let mut window = self.window.clone();
+        let mut socket = self.socket.clone();
+        tokio::select! {
+            _ = window.changed() => (),
+            _ = socket.changed() => (),
+        }
+    }
 }
 
 impl TransferClient {
+    pub fn lifetime(&self) -> TransferLifetime {
+        TransferLifetime {
+            window: self.window.clone(),
+            socket: self.socket.clone(),
+        }
+    }
+
+    pub fn allows(&self, permission: Permission) -> bool {
+        self.permissions
+            .as_ref()
+            .is_none_or(|permissions| permissions.contains(&permission))
+    }
+
+    /// A completed or cancelled job promptly releases the remote stage
+    /// handles, even if the interactive window remains connected.
+    pub async fn close(self) {
+        self.client.close().await;
+    }
+
     // Independent small requests distinguish a lasting delay change from
     // a slower link. They never overlap a file part or include TLS setup.
     async fn calibrate(&mut self) -> Result<(), EngineError> {
@@ -171,6 +214,7 @@ impl TransferClient {
             if welcome.protocol != PROTOCOL_VERSION {
                 return Err(EngineError::failed("The transfer protocol changed."));
             }
+            self.permissions = welcome.permissions;
             shortest = shortest.min(start.elapsed());
         }
         self.pace.calibrate(shortest);
@@ -178,16 +222,11 @@ impl TransferClient {
     }
 
     pub fn is_closed(&self) -> bool {
-        self.window.has_changed().is_err() || self.socket.has_changed().is_err()
+        self.lifetime().is_closed()
     }
 
     pub async fn closed(&self) {
-        let mut window = self.window.clone();
-        let mut socket = self.socket.clone();
-        tokio::select! {
-            _ = window.changed() => (),
-            _ = socket.changed() => (),
-        }
+        self.lifetime().closed().await;
     }
 
     async fn issue<T: DeserializeOwned>(&self, request: Request) -> Result<T, EngineError> {
@@ -213,8 +252,19 @@ impl TransferClient {
     pub async fn read(&mut self, mut read: TransferRead) -> Result<TransferPart, EngineError> {
         self.calibrate().await?;
         read.length = read.length.min(self.budget());
+        let length = read.length as usize;
+        let revision = read.revision.clone();
         let start = Instant::now();
         let part: TransferPart = self.issue(Request::TransferRead(read)).await?;
+        let padding = part.data.bytes().rev().take_while(|&b| b == b'=').count();
+        if !part.data.len().is_multiple_of(4)
+            || padding > 2
+            || (part.data.len() / 4 * 3).saturating_sub(padding) > length
+            || part.revision.is_empty()
+            || revision.is_some_and(|previous| previous != part.revision)
+        {
+            return Err(EngineError::failed("The engine sent an invalid file part."));
+        }
         self.pace.measure(part.data.len(), start.elapsed());
         Ok(part)
     }

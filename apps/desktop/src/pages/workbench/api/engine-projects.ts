@@ -16,6 +16,7 @@ import {
   listProjects,
   rememberFacts,
   type EngineList,
+  type Permission,
   type Project,
 } from '@/shared/api'
 import { engineKeys } from '../model/query-keys'
@@ -62,6 +63,7 @@ export function useEngineProjects(engine: string): {
   engineVersion?: string
   engineRelease?: string
   engineProtocol?: number
+  enginePermissions?: Permission[] | null
   createProject?: (name: string) => Promise<Project>
 } {
   const queryClient = useQueryClient()
@@ -84,6 +86,7 @@ export function useEngineProjects(engine: string): {
     engineRelease: live ? (welcome.data.engineVersion ?? undefined) : undefined,
     engineVersion: facts?.buildLabel ?? facts?.engineVersion ?? undefined,
     engineProtocol: facts?.protocol,
+    enginePermissions: live ? (welcome.data.permissions ?? null) : undefined,
     createProject: live
       ? async (name) => {
           const project = await createProject(name)

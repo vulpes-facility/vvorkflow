@@ -112,6 +112,7 @@ export function Workbench({
     engineVersion,
     engineRelease,
     engineProtocol,
+    enginePermissions,
     createProject,
   } = useEngineProjects(engine)
   const { openPath, saveState, continues } = workspaces
@@ -224,8 +225,16 @@ export function Workbench({
       version: engineVersion,
       release: engineRelease,
       protocol: engineProtocol,
+      permissions: enginePermissions,
     }),
-    [native, engineError, engineVersion, engineRelease, engineProtocol],
+    [
+      native,
+      engineError,
+      engineVersion,
+      engineRelease,
+      engineProtocol,
+      enginePermissions,
+    ],
   )
   const { removeProject, openWorkspace, addProject, addFolder, openFolder } =
     workspaces

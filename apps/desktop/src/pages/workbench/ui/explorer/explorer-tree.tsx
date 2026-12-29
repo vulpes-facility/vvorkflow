@@ -1,4 +1,5 @@
 import { shortcutKey } from '../../model/shortcuts'
+import type { RemoteTransfers } from '../../model/remote-transfers'
 import { commandKey, localKey } from '../../model/command-input'
 import { clickOpen, openRowMenu, type RowOpen } from '../../model/row-open'
 import {
@@ -10,7 +11,7 @@ import {
   GitBranch,
   type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { FileTypeIcon } from '@/shared/file-icon'
 import { GitStatusMark, gitStatusLabel, gitStatusTint } from '@/shared/git'
 import {
@@ -30,6 +31,7 @@ import {
 } from '@/shared/ui'
 import {
   entryNodeId,
+  folderOf,
   placeOf,
   revealName,
   visibleRows,
@@ -93,6 +95,7 @@ export interface ExplorerTreeProps {
 
 /** The actions of the menu of a row of the Explorer. */
 export interface RowActions {
+  remoteTransfers?: RemoteTransfers
   newFile?: (place: RowPlace) => void
   newFolder?: (place: RowPlace) => void
   cutIds?: ReadonlySet<string>
@@ -520,6 +523,7 @@ export function ExplorerTree({
     </ul>
   )
   if (
+    !actions.remoteTransfers &&
     !actions.newFile &&
     !actions.newFolder &&
     !actions.copyPath &&
@@ -621,6 +625,13 @@ export function ExplorerTree({
             Copy relative path
           </ContextMenuItem>
         )}
+        {actions.remoteTransfers && target && (
+          <TransferItems
+            transfers={actions.remoteTransfers}
+            entries={entries}
+            target={target}
+          />
+        )}
         {place && place.kind !== 'file' && actions.findInFolder && (
           <ContextMenuItem onClick={() => actions.findInFolder?.(place)}>
             Find in folder…
@@ -665,6 +676,80 @@ export function ExplorerTree({
           )}
       </ContextMenuContent>
     </ContextMenu>
+  )
+}
+
+function TransferItems({
+  transfers,
+  entries,
+  target,
+}: {
+  transfers: RemoteTransfers
+  entries: RowPlace[]
+  target: RowPlace
+}) {
+  const { uploadReason, downloadReason, run } = transfers
+  const uploadId = useId()
+  const downloadId = useId()
+  const destination = { worktree: target.worktree, path: folderOf(target) }
+  const same = uploadReason && uploadReason === downloadReason
+  return (
+    <>
+      <ContextMenuSeparator />
+      {!!entries.length && (
+        <>
+          <ContextMenuItem
+            disabled={!!downloadReason}
+            aria-describedby={
+              downloadReason ? (same ? uploadId : downloadId) : undefined
+            }
+            onClick={() =>
+              run({
+                kind: 'download',
+                singleFile: entries.length === 1 && entries[0]?.kind === 'file',
+                entries: entries.map(({ worktree, path }) => ({
+                  worktree,
+                  path,
+                })),
+              })
+            }
+          >
+            Download…
+          </ContextMenuItem>
+          {downloadReason && !same && (
+            <p
+              id={downloadId}
+              className="max-w-60 px-2 py-1 text-xs text-muted-foreground"
+            >
+              {downloadReason}
+            </p>
+          )}
+        </>
+      )}
+      <ContextMenuItem
+        disabled={!!uploadReason}
+        aria-describedby={uploadReason ? uploadId : undefined}
+        onClick={() => run({ kind: 'uploadFiles', destination })}
+      >
+        Upload files…
+      </ContextMenuItem>
+      <ContextMenuItem
+        disabled={!!uploadReason}
+        aria-describedby={uploadReason ? uploadId : undefined}
+        onClick={() => run({ kind: 'uploadFolder', destination })}
+      >
+        Upload folder…
+      </ContextMenuItem>
+      {uploadReason && (
+        <p
+          id={uploadId}
+          className="max-w-60 px-2 py-1 text-xs text-muted-foreground"
+        >
+          {uploadReason}
+        </p>
+      )}
+      <ContextMenuSeparator />
+    </>
   )
 }
 

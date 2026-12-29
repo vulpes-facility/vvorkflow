@@ -141,7 +141,7 @@ function Entries({
       aria-label="Recent notices"
       className="relative max-h-96 min-h-0 divide-y divide-border overflow-y-auto overscroll-contain"
     >
-      {entries.map(({ id, source, message, tone, time }, index) => {
+      {entries.map(({ id, source, message, tone, time, details }, index) => {
         const info = tone === 'info'
         const Icon = info ? Info : TriangleAlert
         return (
@@ -177,7 +177,11 @@ function Entries({
                   onClick={() => {
                     reset()
                     setAttempt(id)
-                    copy(message)
+                    copy(
+                      details?.length
+                        ? [message, ...details].join('\n')
+                        : message,
+                    )
                   }}
                 >
                   Copy
@@ -192,6 +196,7 @@ function Entries({
             <p className="wrap-anywhere whitespace-pre-wrap select-text">
               {message}
             </p>
+            {details?.length ? <NoticeDetails lines={details} /> : null}
             {id === attempt && failed && (
               <p role="alert" className="text-xs text-destructive">
                 {failed}
@@ -201,5 +206,50 @@ function Entries({
         )
       })}
     </ol>
+  )
+}
+
+// Keep a large folder report out of both the status line and the DOM.
+// Copy still gives every path and reason, across all pages.
+function NoticeDetails({ lines }: { lines: readonly string[] }) {
+  const size = 20
+  const [start, show] = useState(0)
+  const end = Math.min(start + size, lines.length)
+  return (
+    <div className="space-y-1">
+      {lines.length > size && (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!start}
+            onClick={() => show(start - size)}
+          >
+            Previous
+          </Button>
+          <span role="status">
+            {start + 1}–{end} of {lines.length}
+          </span>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={end === lines.length}
+            onClick={() => show(end)}
+          >
+            Next
+          </Button>
+        </div>
+      )}
+      <ul aria-label="Skipped and failed items" className="space-y-1 text-xs">
+        {lines.slice(start, end).map((line, index) => (
+          <li
+            key={start + index}
+            className="wrap-anywhere whitespace-pre-wrap select-text"
+          >
+            {line}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }

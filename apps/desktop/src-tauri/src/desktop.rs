@@ -16,6 +16,7 @@ mod media;
 mod media_listener;
 mod menu;
 mod settings;
+mod transfers;
 mod tray;
 mod workbenches;
 mod workspace_list;
@@ -1077,20 +1078,17 @@ pub fn run() {
         // webview. Only the workbench has the label of its window. A
         // browser tab in that window cannot give it any paths.
         .on_webview_event(|webview, event| {
-            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) =
+                event
                 && webview.label() == webview.window().label()
             {
-                webview
-                    .state::<Workbenches>()
-                    .receive_drop(webview.label(), paths);
+                transfers::received(&webview.window(), paths, position.x, position.y);
             }
         })
         .on_window_event(|window, event| match event {
             // Wry sends the drop here for a window with a single content webview.
-            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
-                window
-                    .state::<Workbenches>()
-                    .receive_drop(window.label(), paths);
+            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) => {
+                transfers::received(window, paths, position.x, position.y);
             }
             tauri::WindowEvent::Destroyed => workbenches::destroyed(window),
             tauri::WindowEvent::Focused(true) => tray::focused(window),
@@ -1116,6 +1114,10 @@ pub fn run() {
             external_entry::external_entry_apps,
             dropped::inspect_dropped_paths,
             dropped::import_dropped_entries,
+            transfers::start_transfer,
+            transfers::transfer_state,
+            transfers::answer_transfer,
+            transfers::cancel_transfer,
             external_terminals,
             open_external_terminal,
             list_engines,
@@ -1229,6 +1231,9 @@ pub fn run() {
             // Start independently of the first window's credential lookup.
             views.base.start(&views.settings);
             app.manage(views);
+            let transfers = app.path().app_local_data_dir()?.join("transfers");
+            vvorkflow_engine::transfer::Staging::recover_local(&transfers);
+            app.manage(transfers::Storage(transfers));
             {
                 use crate::remote_copies::{Limits, RemoteCopies, SystemClock, provenance};
                 app.manage(RemoteCopies::new(

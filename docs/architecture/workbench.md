@@ -674,7 +674,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    On macOS and Linux, Wry gives AppKit points and GTK widget coordinates, respectively.\
    The adapter MUST divide Windows coordinates by the device pixel ratio.\
    For the other systems, it MUST first remove the display scale from that ratio to keep only the page zoom.
-2. The zone under the pointer (`data-drop-zone`) sets the action of the drop:
+2. In a local window, the zone under the pointer (`data-drop-zone`) sets the action of the drop.
 
    | Zone                              | Action                                                                                                                                                                                                                                                                        |
    | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -686,7 +686,8 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 3. While the drag moves, a border on a zone or a ring on a row shows where the drop goes.\
    The words of the highlight depend only on the zone and the workspace, even when the system gives no paths until the drop.\
    The highlight is over the layout and never moves it ([Shell](../conventions/design.md#shell)).
-4. A window of a remote engine takes no drop, because the dropped paths are paths of this computer: a drop shows the notice `Local files cannot be dropped into a remote engine.` in the status bar.
+4. In a remote window, only a row of a worktree, folder or file can accept an [upload](#remote-explorer-transfers).\
+   A drop in the rest of the Explorer, in the editor or on a terminal shows `To upload, drop files on a worktree, folder or file row in the Explorer.`
 5. Only after a native drop does the app core read the paths of that window ([Files](files.md#drops-from-the-system)).\
    The app core copies with `import_dropped_entries` only into a folder that the local engine resolves in an open worktree (`resolveEntry`), and `inspect_dropped_paths` gives the real path and the kind of each dropped path.\
    It checks the whole tree of each dropped path first, and copies nothing when a name exists in the folder, also in another letter case on Windows and macOS, when a folder would go into itself, or when the tree has a link, a special file such as a FIFO, or an entry named `.git` in any letter case.\
@@ -705,9 +706,44 @@ The generic request of the web UI MUST refuse transfer methods.\
 A transfer MUST NOT send a local system path from the page to the file system.\
 The engine reads transfer sources separately from the [copies that other apps open](files.md#copies-of-remote-files).
 
+1. In a remote desktop window, **Download…** on an Explorer row takes the selected files and folders in tree order.\
+   A selected folder includes all its descendants once.\
+   One regular file opens the system **Save** dialog.\
+   The app uses the row type to choose the dialog and checks the type again with the engine when the job starts.\
+   For folders or multiple entries the system asks for the destination folder.
+2. **Upload files…**, **Upload folder…** and a system drop use the folder of the row.\
+   A worktree row uses the root of that worktree.\
+   A file row uses its parent.\
+   A ring and the name of the destination show where a drop will go.\
+   The app MUST disable an action without its grant and show the reason in the menu.\
+   Only a current greeting can enable the actions.\
+   An earlier protocol needs an update ([Explorer transfers](protocol.md#explorer-transfers)).
+3. For a name in use or an invalid name at the top level, the name dialog offers a suggested name, **Skip** and **Cancel**.\
+   The receiver checks each new name again, also after the transfer of the last part.\
+   It MUST NOT merge folders.\
+   It skips a conflicting or invalid name below a selected folder.\
+   This includes two names that differ only in case on a volume that treats them as the same name.\
+   Only the system **Save** dialog can authorize [replacement](files.md#transfer-destinations).
+4. A command MUST open the system picker immediately, also while a transfer runs.\
+   A selection joins the queue after confirmation.\
+   Closing the picker without a selection adds no job and no notice.\
+   The first job in the window runs until it finishes, fails or stops.\
+   Later jobs wait in order.\
+   The status bar shows the direction, completed files and folders, transferred size, waiting jobs, current path and **Cancel**.\
+   For a file it shows how much of that file has moved and its size in decimal units, for example `1.2 GB of 5.0 GB`.\
+   A folder needs no estimate of its total size.\
+   Progress MUST NOT move the editor or add a notification on each change.\
+   A notice about unsaved edits keeps its priority and the user can still cancel the transfer.
+5. The final notice gives the counts of saved, skipped and failed entries.\
+   Its history entry lists each skipped or failed path and the reason.\
+   **Copy** takes every page of the report.\
+   A stop keeps the completed entries.\
+   These controls are for the desktop only.\
+   The app does not drag remote items out of the window or paste dropped paths into a remote terminal.
+
 Each upload uses the [staged writer](files.md#transfer-destinations) of the receiver.\
 If a final name is in use, the client can give a new name in the same folder or abort.\
-If the decision time ends, the client MUST explain that the file needs a new transfer.\
+If the decision time ends, the client MUST explain that the file needs a new transfer and offer **Retry**, **Skip** and **Cancel**.\
 If the connection ends before the commit answer arrives, the file can be complete at the destination.\
 The client MUST report the result as unconfirmed and MUST NOT retry automatically.
 

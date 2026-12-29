@@ -26,6 +26,7 @@ interface ExplorerSectionProps {
   /** The key of the workspace, and the state of the view that it keeps. */
   kept: { key?: string; read: () => KeptSide | undefined }
   platform: ViewProps['platform']
+  remoteTransfers?: ViewProps['remoteTransfers']
   externalEntryApps?: ViewProps['externalEntryApps']
   onOpenExternalEntry?: ViewProps['onOpenExternalEntry']
   /** The folders that the stories expand, in place of the kept state. */

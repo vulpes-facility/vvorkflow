@@ -127,7 +127,13 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    It refuses name surrogates, unknown tags and tags it cannot inspect.\
    A storage provider can still fail to supply the file content.\
    It reports links, special files, names outside UTF-8, Git data, the private folder and nested worktrees as skipped entries.\
-   A skipped name is for display only.
+   A skipped name is for display only.\
+   The app core applies the same source checks to local uploads through a pinned handle of the selected parent.\
+   For a native selection, the app resolves the destination folder or the parent of a selected file or upload once.\
+   It checks the selected and resolved paths for protected folders and keeps the handle of the resolved folder.\
+   This permits links above the selection.\
+   The app MUST still refuse a link as the selected source, as the file to replace or inside the selected tree.\
+   The system picker and a [native drop](#drops-from-the-system) are the only sources of local paths.
 2. A read keeps one open regular file.\
    The engine checks the entry of the path, file identity, size, modification time and change time around each part, including the last.\
    It uses the same range reader as a copy of a remote file.\
@@ -154,7 +160,9 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    For the owner, group and others separately, the receiver MUST set an execute bit only if a new file in that folder has the read bit for the same class.\
    For example, with a mask of `077` and no default access control list, an upload of a file with mode `0755` creates a file with mode `0700`.\
    Downloads MUST have no Unix execute bits.\
-   Neither direction copies special mode bits, ownership or source timestamps.
+   Neither direction copies special mode bits, ownership or source timestamps.\
+   File contents stay byte for byte the same.\
+   The new file has the modification time of the transfer.
 3. The engine prefers `.vvorkflow/transfer-stages` in the projects root.\
    The app core uses its private storage for downloads.\
    On another volume or Linux mount, the receiver creates a private folder in the chosen destination folder.\
@@ -180,10 +188,40 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 5. The receiver checks the full size and syncs the file before it publishes a new name.\
    It checks the original parent again and uses a rename through handles that cannot replace an existing name.\
    It releases the worktree lock between parts and during the file sync.\
+   A [small download batch](limits.md#transfer-limits) can sync and check the origin of several files together.\
+   The receiver MUST publish files and report failures in the order of the batch.\
+   A failed origin check discards only that file.\
    Cancellation, disconnection or a write error discards incomplete files.\
+   A system check that returns after cancellation or disconnection MUST NOT publish the file.\
    Files that the receiver published stay in place.\
    The receiver groups directory syncs where the system supports them.\
    A power loss can remove a recent directory entry.
+6. Before the first file byte, the receiver checks permission to add an entry through the open parent.\
+   On Unix it checks write and search access.\
+   On Windows it requests the right to add a file or a subfolder.\
+   The receiver MUST check access even if it can reuse a permission probe.\
+   If the folder is not writable, the notice tells the user to select another folder.\
+   The first rename of the empty temporary file tests whether the volume can rename without replacement.\
+   If the volume cannot do this, or a Windows server gives back a different access list, the receiver MUST refuse the file before it reads the content.\
+   This can affect removable disks, SMB shares and network storage.\
+   The final rename remains the check that prevents replacement.
+7. Only a single file from the system **Save** dialog can replace an existing regular file.\
+   The app core keeps its handle, parent, name and revision.\
+   It checks them again immediately before the rename.\
+   On Windows only an approved replacement uses `FileRenameInformationEx` with `FILE_RENAME_POSIX_SEMANTICS` to keep that handle open.\
+   If the file system refuses the operation, the app MUST keep the old file.\
+   If the destination changed, the user MUST choose another name, skip the item or cancel.\
+   A new name never gives permission to replace a file.
+8. Before publication the app core marks a completed download with the Internet zone on Windows or quarantine on macOS.\
+   It verifies the mark and checks the identity and size of the staged file again.\
+   On Windows the app MUST call `IAttachmentExecute::Save` even when a policy tells Windows to omit the zone.\
+   After a successful call, the app MAY accept a missing stream only if the user or computer policy sets `SaveZoneInformation` to the DWORD `1` and the other setting is absent or agrees.\
+   A read error, conflicting settings or a stream with the wrong zone cannot authorize an omission.\
+   A Windows volume without named streams cannot keep the zone, so the app refuses that destination before it requests data.\
+   If a required mark fails, the app MUST discard the stage and report the failure.\
+   Linux has no such mark.\
+   A user can download a program.\
+   The app MUST NOT open or run a download.
 
 ### Changes
 
@@ -276,7 +314,7 @@ The `app-macos` job checks a video of one part and a video of more than one part
 
 ### Drops from the system
 
-1. Only a window that uses the local engine can inspect or copy dropped paths.\
+1. Only a window that uses the local engine can call the inspection and copy commands for dropped paths.\
    The app core MUST take paths only from the native `Drop` event of that window or its workbench webview.\
    A browser tab in the window cannot give it paths.\
    A drag over the window shows the action of the zone without a file request ([Drops from the system](workbench.md#drops-from-the-system)).
@@ -289,6 +327,9 @@ The `app-macos` job checks a video of one part and a video of more than one part
    A failed copy permits another try.\
    A successful copy, **Cancel**, or the next accepted drop ends the permission.\
    A change of engine or the close of the window removes both lists.
+4. In a remote window the app core keeps the paths of the last native drop until a new drop, a change of engine or the close of the window.\
+   The first accepted [upload request](protocol.md#explorer-transfers) takes that selection and consumes its token.\
+   The page can choose only a target in a remote worktree.
 
 ### External apps and file managers
 
@@ -414,9 +455,12 @@ The desktop and Android share the classifier, the names, the cache and the check
    The classifier reads a name with no trailing dots and spaces, as Windows runs `evil.exe.` as `evil.exe`.\
    In the part before the extension, the characters that no system allows in a name become `_`, a name of a Windows device and a leading dot get a `_` before them, trailing dots and spaces go, and an empty part becomes `file`.\
    A name whose extension would change, as one with a space or a character out of `[A-Za-z0-9]` in it or one longer than 16 characters, gets no copy, so a copy never opens as another type than the one that the classifier saw.
-4. Each copy MUST get the mark of its origin before it opens, and a mark that fails blocks the launch:
-   - Windows: `IAttachmentExecute::Save`, which writes the Internet zone (`Zone.Identifier`) and can run the virus scanner; the source is `about:internet`, because an engine has no HTTP or HTTPS URL, and a name with no dot maps to the Local intranet zone;
-   - macOS: the quarantine (`NSURLQuarantinePropertiesKey`) of a download, which the app core reads back through a new file URL to verify it;
+4. Before it opens a copy, the app MUST apply the origin checks of the system.\
+   A failed check blocks the launch.
+   - On Windows the app calls `IAttachmentExecute::Save`, which can run the virus scanner.\
+     The source is `about:internet` because an engine has no HTTP or HTTPS URL and a name with no dot maps to the Local intranet zone.\
+     The app checks the Internet zone (`Zone.Identifier`) with the same [policy exception as a download](#transfer-destinations).
+   - On macOS the app applies quarantine (`NSURLQuarantinePropertiesKey`) and reads it back through a new file URL.
    - Linux and Android have no such mark.
 5. The copies are in the cache folder of the app, in a folder for each engine and workspace key, and each copy is in a new private folder of its own, created exclusively, with its file created exclusively in it.\
    On Unix the folders are 0700 and the files 0600; on Windows they keep the access of the local app data folder of the user.\

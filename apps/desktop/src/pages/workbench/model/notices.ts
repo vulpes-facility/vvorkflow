@@ -8,6 +8,8 @@ export type NoticeSource =
 export interface NoticeText {
   source: NoticeSource
   message: string
+  /** A long result stays in the history as plain lines, never actions. */
+  details?: readonly string[]
   /** An error is an alert. Information is a status (WCAG 2.2 SC 4.1.3). */
   tone?: 'error' | 'info'
 }
@@ -18,6 +20,8 @@ export interface NoticeText {
  * it.
  */
 export interface Notice extends NoticeText {
+  /** Progress may change more often than a screen reader should announce. */
+  announcement?: string
   /**
    * The rule of the order: first a notice that can lose edits, then the
    * result of the last action, then the state of a file, the workspace or a
@@ -147,8 +151,15 @@ export class NoticeHistory {
   subscribe = this.changed.subscribe
 
   private record(notice: NoticeText) {
-    const { source, message, tone } = notice
-    const entry = { source, message, tone, id: ++this.id, time: Date.now() }
+    const { source, message, tone, details } = notice
+    const entry = {
+      source,
+      message,
+      tone,
+      ...(details?.length && { details }),
+      id: ++this.id,
+      time: Date.now(),
+    }
     this.ids.set(notice, entry.id)
     this.entries = [entry, ...this.entries.slice(0, 99)]
     this.changed.emit()
