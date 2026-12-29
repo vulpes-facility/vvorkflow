@@ -64,6 +64,7 @@ test('Download keeps the topmost selection in tree order and the queue advances 
   expect(await requests(page)).toEqual([
     {
       kind: 'download',
+      singleFile: false,
       entries: [
         { worktree: tree, path: 'scratch.md' },
         { worktree: tree, path: 'README.md' },
@@ -85,6 +86,28 @@ test('Download keeps the topmost selection in tree order and the queue advances 
     .getByRole('button', { name: /Notifications/ })
     .click()
   await expect(page.getByText(/^Download cancelled\./).first()).toBeVisible()
+})
+
+test('only a single file requests the Save dialog', async ({ page }) => {
+  await open(page)
+  await menu(page, /^scratch\.md/)
+  await item(page, 'Download…').click()
+  await expect(bar(page)).toContainText('Downloading')
+  await menu(page, /^apps\b/)
+  await item(page, 'Download…').click()
+  await expect(bar(page)).toContainText('1 waiting')
+  expect(await requests(page)).toEqual([
+    {
+      kind: 'download',
+      singleFile: true,
+      entries: [{ worktree: tree, path: 'scratch.md' }],
+    },
+    {
+      kind: 'download',
+      singleFile: false,
+      entries: [{ worktree: tree, path: 'apps' }],
+    },
+  ])
 })
 
 test('a read-only device can download and sees the upload reason on a menu and drop', async ({
@@ -189,6 +212,8 @@ for (const theme of ['dark', 'light']) {
     await drag(page, target, true)
     await expect(bar(page)).toContainText('Uploading')
     await expect(bar(page)).toContainText('12 files')
+    await expect(bar(page)).toContainText('1.2 GB of 5.0 GB')
+    await expect(bar(page)).toContainText('2.4 GB total')
     await expect(
       bar(page).getByRole('button', { name: 'Cancel', exact: true }),
     ).toBeVisible()

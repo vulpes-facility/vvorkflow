@@ -109,7 +109,7 @@ impl<'a> Job<'a> {
         Ok(())
     }
 
-    pub fn show(&mut self, path: &str) -> Result<()> {
+    pub fn show(&mut self, path: &str, file: Option<(u64, u64)>) -> Result<()> {
         self.check.check()?;
         if self
             .last
@@ -118,8 +118,13 @@ impl<'a> Job<'a> {
             return Ok(());
         }
         self.last = Some(Instant::now());
-        self.ticket
-            .show(path, self.report.files, self.report.folders, self.bytes)
+        self.ticket.show(
+            path,
+            self.report.files,
+            self.report.folders,
+            self.bytes,
+            file,
+        )
     }
 
     pub fn issue(&mut self, path: &str, reason: impl Into<String>, skipped: bool) {

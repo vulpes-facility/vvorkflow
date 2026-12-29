@@ -129,6 +129,10 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    It reports links, special files, names outside UTF-8, Git data, the private folder and nested worktrees as skipped entries.\
    A skipped name is for display only.\
    The app core applies the same source checks to local uploads through a pinned handle of the selected parent.\
+   For a native selection, the app resolves the destination folder or the parent of a selected file or upload once.\
+   It checks the selected and resolved paths for protected folders and keeps the handle of the resolved folder.\
+   This permits links above the selection.\
+   The app MUST still refuse a link as the selected source, as the file to replace or inside the selected tree.\
    The system picker and a [native drop](#drops-from-the-system) are the only sources of local paths.
 2. A read keeps one open regular file.\
    The engine checks the entry of the path, file identity, size, modification time and change time around each part, including the last.\
@@ -206,8 +210,11 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    A new name never gives permission to replace a file.
 8. Before publication the app core marks a completed download with the Internet zone on Windows or quarantine on macOS.\
    It verifies the mark and checks the identity and size of the staged file again.\
+   On Windows the app MUST call `IAttachmentExecute::Save` even when a policy tells Windows to omit the zone.\
+   After a successful call, the app MAY accept a missing stream only if the user or computer policy sets `SaveZoneInformation` to the DWORD `1` and the other setting is absent or agrees.\
+   A read error, conflicting settings or a stream with the wrong zone cannot authorize an omission.\
    A Windows volume without named streams cannot keep the zone, so the app refuses that destination before it requests data.\
-   If the system cannot store the mark, the app MUST discard the stage and report the failure.\
+   If a required mark fails, the app MUST discard the stage and report the failure.\
    Linux has no such mark.\
    A user can download a program.\
    The app MUST NOT open or run a download.
@@ -444,9 +451,12 @@ The desktop and Android share the classifier, the names, the cache and the check
    The classifier reads a name with no trailing dots and spaces, as Windows runs `evil.exe.` as `evil.exe`.\
    In the part before the extension, the characters that no system allows in a name become `_`, a name of a Windows device and a leading dot get a `_` before them, trailing dots and spaces go, and an empty part becomes `file`.\
    A name whose extension would change, as one with a space or a character out of `[A-Za-z0-9]` in it or one longer than 16 characters, gets no copy, so a copy never opens as another type than the one that the classifier saw.
-4. Each copy MUST get the mark of its origin before it opens, and a mark that fails blocks the launch:
-   - Windows: `IAttachmentExecute::Save`, which writes the Internet zone (`Zone.Identifier`) and can run the virus scanner; the source is `about:internet`, because an engine has no HTTP or HTTPS URL, and a name with no dot maps to the Local intranet zone;
-   - macOS: the quarantine (`NSURLQuarantinePropertiesKey`) of a download, which the app core reads back through a new file URL to verify it;
+4. Before it opens a copy, the app MUST apply the origin checks of the system.\
+   A failed check blocks the launch.
+   - On Windows the app calls `IAttachmentExecute::Save`, which can run the virus scanner.\
+     The source is `about:internet` because an engine has no HTTP or HTTPS URL and a name with no dot maps to the Local intranet zone.\
+     The app checks the Internet zone (`Zone.Identifier`) with the same [policy exception as a download](#transfer-destinations).
+   - On macOS the app applies quarantine (`NSURLQuarantinePropertiesKey`) and reads it back through a new file URL.
    - Linux and Android have no such mark.
 5. The copies are in the cache folder of the app, in a folder for each engine and workspace key, and each copy is in a new private folder of its own, created exclusively, with its file created exclusively in it.\
    On Unix the folders are 0700 and the files 0600; on Windows they keep the access of the local app data folder of the user.\

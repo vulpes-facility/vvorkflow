@@ -709,6 +709,7 @@ The engine reads transfer sources separately from the [copies that other apps op
 1. In a remote desktop window, **Download…** on an Explorer row takes the selected files and folders in tree order.\
    A selected folder includes all its descendants once.\
    One regular file opens the system **Save** dialog.\
+   The app uses the row type to choose the dialog and checks the type again with the engine when the job starts.\
    For folders or multiple entries the system asks for the destination folder.
 2. **Upload files…**, **Upload folder…** and a system drop use the folder of the row.\
    A worktree row uses the root of that worktree.\
@@ -723,9 +724,14 @@ The engine reads transfer sources separately from the [copies that other apps op
    It skips a conflicting or invalid name below a selected folder.\
    This includes two names that differ only in case on a volume that treats them as the same name.\
    Only the system **Save** dialog can authorize [replacement](files.md#transfer-destinations).
-4. The first job in the window runs until it finishes, fails or stops.\
+4. A command MUST open the system picker immediately, also while a transfer runs.\
+   A selection joins the queue after confirmation.\
+   Closing the picker without a selection adds no job and no notice.\
+   The first job in the window runs until it finishes, fails or stops.\
    Later jobs wait in order.\
-   The status bar shows the direction, completed files and folders, bytes, waiting jobs, current path and **Cancel**.\
+   The status bar shows the direction, completed files and folders, transferred size, waiting jobs, current path and **Cancel**.\
+   For a file it shows how much of that file has moved and its size in decimal units, for example `1.2 GB of 5.0 GB`.\
+   A folder needs no estimate of its total size.\
    Progress MUST NOT move the editor or add a notification on each change.\
    A notice about unsaved edits keeps its priority and the user can still cancel the transfer.
 5. The final notice gives the counts of saved, skipped and failed entries.\

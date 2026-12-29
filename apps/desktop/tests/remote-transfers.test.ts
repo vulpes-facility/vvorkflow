@@ -8,6 +8,7 @@ import {
   transferAccess,
   transferResult,
   progressText,
+  transferSize,
   watchTransfers,
   type TransferReport,
 } from '../src/pages/workbench/model/remote-transfers'
@@ -64,20 +65,38 @@ describe('remote Explorer transfers', () => {
     for (const kind of ['explorer', 'terminal', 'editor'] as const)
       expect(dropHint({ kind }, context)).toBeUndefined()
   })
-  it('preserves integer byte counts beyond the number precision limit', () => {
-    const label = progressText({
+  it('uses decimal sizes with no precision loss at a rounding boundary', () => {
+    expect(transferSize('0')).toBe('0 B')
+    expect(transferSize('999')).toBe('999 B')
+    expect(transferSize('1000')).toBe('1.0 kB')
+    expect(transferSize('999950')).toBe('1.0 MB')
+    expect(transferSize('9049999999999999')).toBe('9.0 PB')
+    expect(transferSize('9050000000000000')).toBe('9.1 PB')
+    expect(transferSize('18446744073709551615')).toBe('18.4 EB')
+  })
+  it('distinguishes the current file from bytes of the whole job', () => {
+    const state = {
       id: '1',
-      direction: 'download',
+      direction: 'download' as const,
       files: 1,
       folders: 0,
-      bytes: '9007199254740993',
+      bytes: '2400000000',
+      file: { done: '1200000000', total: '5000000000' },
       name: '그림/파일.png',
       queued: 2,
       question: null,
-    })
-    expect(label).toContain(9007199254740993n.toLocaleString())
+    }
+    const label = progressText(state)
+    expect(label).toContain('1.2 GB of 5.0 GB')
+    expect(label).toContain('2.4 GB total')
     expect(label).toContain('2 waiting')
     expect(label).toContain('그림/파일.png')
+    const folder = progressText({ ...state, file: null, name: '그림' })
+    expect(folder).toContain('2.4 GB')
+    expect(folder).not.toContain(' of ')
+    const single = progressText({ ...state, files: 0, bytes: state.file.done })
+    expect(single).toContain('1.2 GB of 5.0 GB')
+    expect(single).not.toContain('total')
   })
   it('lists all relative paths and reasons independently of a live notice', () => {
     const history = new NoticeHistory()
@@ -108,7 +127,7 @@ describe('remote Explorer transfers', () => {
     expect(cancel.message).toContain('Completed items were kept.')
     expect(cancel.tone).toBe('info')
     const lost = transferResult(
-      { kind: 'download', entries: [] },
+      { kind: 'download', entries: [], singleFile: false },
       { ...report, error: 'The connection closed.' },
     )
     expect(lost.message).toContain('Download stopped.')

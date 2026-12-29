@@ -46,7 +46,8 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
 
 ### Transfer connections
 
-The app core takes the current connection of the remote window when it queues a transfer.\
+The app core records the current connection of the remote window before it opens a transfer dialog or accepts a drop.\
+The selection MUST stay on that connection while the user chooses and while the job waits.\
 Only the first job of that window opens a transfer connection.\
 For that job it opens a second connection to the same listener with the same loopback token or the same device identity and pinned peer certificate.\
 It uses one of the normal client places.\

@@ -706,6 +706,7 @@ function TransferItems({
             onClick={() =>
               run({
                 kind: 'download',
+                singleFile: entries.length === 1 && entries[0]?.kind === 'file',
                 entries: entries.map(({ worktree, path }) => ({
                   worktree,
                   path,

@@ -3,7 +3,6 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::collections::VecDeque;
-use std::path::PathBuf;
 use vvorkflow_engine::transfer::{LocalEntry, LocalItem};
 use vvorkflow_protocol::{
     CreateDirectory, EngineError, ErrorCode, SMALL_BATCH, SMALL_FILE, SmallPut, SmallWrite,
@@ -35,80 +34,75 @@ fn collision(error: &EngineError) -> bool {
 }
 
 impl Job<'_> {
-    pub async fn upload(&mut self, destination: Remote, paths: Vec<PathBuf>) -> Result<()> {
-        self.count(paths.len())?;
-        for group in paths.chunks(SMALL_BATCH) {
-            let paths = group.to_vec();
-            let items =
-                disk(move || Ok(paths.iter().map(|path| LocalEntry::pick(path)).collect())).await?;
-            let mut stack = vec![Frame {
-                destination: destination.clone(),
-                relative: String::new(),
-                depth: 0,
-                items,
-                checked_small: false,
-            }];
-            while let Some(frame) = stack.last_mut() {
-                let Some(next) = frame.items.pop_front() else {
-                    stack.pop();
-                    continue;
-                };
-                let entry = match next {
-                    Ok(entry) => entry,
-                    Err(error) => {
-                        self.issue(&join(&frame.relative, &error.name), error.reason, true);
-                        continue;
-                    }
-                };
-                let path = join(&frame.relative, entry.name());
-                self.show(&path)?;
-                let top = frame.depth == 0;
-                if let Some(size) = entry.size() {
-                    if size <= u64::from(SMALL_FILE) {
-                        self.small_uploads(frame, entry).await?;
-                    } else {
-                        self.upload_file(
-                            &frame.destination,
-                            entry.clone(),
-                            &path,
-                            entry.name().into(),
-                            top,
-                        )
-                        .await?;
-                    }
+    pub async fn upload(&mut self, destination: Remote, entries: Vec<LocalItem>) -> Result<()> {
+        self.count(entries.len())?;
+        let mut stack = vec![Frame {
+            destination,
+            relative: String::new(),
+            depth: 0,
+            items: entries.into(),
+            checked_small: false,
+        }];
+        while let Some(frame) = stack.last_mut() {
+            let Some(next) = frame.items.pop_front() else {
+                stack.pop();
+                continue;
+            };
+            let entry = match next {
+                Ok(entry) => entry,
+                Err(error) => {
+                    self.issue(&join(&frame.relative, &error.name), error.reason, true);
                     continue;
                 }
-                if frame.depth >= TRANSFER_DEPTH {
-                    self.issue(&path, "The folder is deeper than 64 levels.", true);
-                    continue;
+            };
+            let path = join(&frame.relative, entry.name());
+            self.show(&path, entry.size().map(|size| (0, size)))?;
+            let top = frame.depth == 0;
+            if let Some(size) = entry.size() {
+                if size <= u64::from(SMALL_FILE) {
+                    self.small_uploads(frame, entry).await?;
+                } else {
+                    self.upload_file(
+                        &frame.destination,
+                        entry.clone(),
+                        &path,
+                        entry.name().into(),
+                        top,
+                    )
+                    .await?;
                 }
-                let Some(target) = self
-                    .upload_folder(&frame.destination, &path, entry.name(), top)
-                    .await?
-                else {
-                    continue;
-                };
-                let remaining = TRANSFER_ENTRIES - self.entries;
-                let check = self.check.clone();
-                let children = disk(move || entry.children(remaining, || check.active())).await;
-                let items = match children {
-                    Ok(items) => items,
-                    Err(error) if error.code == ErrorCode::TooLarge => return Err(error),
-                    Err(error) => {
-                        self.failed(&path, error)?;
-                        continue;
-                    }
-                };
-                self.count(items.len())?;
-                let depth = frame.depth + 1;
-                stack.push(Frame {
-                    destination: target,
-                    relative: path,
-                    depth,
-                    items: items.into(),
-                    checked_small: false,
-                });
+                continue;
             }
+            if frame.depth >= TRANSFER_DEPTH {
+                self.issue(&path, "The folder is deeper than 64 levels.", true);
+                continue;
+            }
+            let Some(target) = self
+                .upload_folder(&frame.destination, &path, entry.name(), top)
+                .await?
+            else {
+                continue;
+            };
+            let remaining = TRANSFER_ENTRIES - self.entries;
+            let check = self.check.clone();
+            let children = disk(move || entry.children(remaining, || check.active())).await;
+            let items = match children {
+                Ok(items) => items,
+                Err(error) if error.code == ErrorCode::TooLarge => return Err(error),
+                Err(error) => {
+                    self.failed(&path, error)?;
+                    continue;
+                }
+            };
+            self.count(items.len())?;
+            let depth = frame.depth + 1;
+            stack.push(Frame {
+                destination: target,
+                relative: path,
+                depth,
+                items: items.into(),
+                checked_small: false,
+            });
         }
         Ok(())
     }
@@ -287,7 +281,10 @@ impl Job<'_> {
         }
         let mut start = 0;
         while start < files.len() {
-            self.show(&inputs[start].1)?;
+            self.show(
+                &inputs[start].1,
+                inputs[start].0.size().map(|size| (0, size)),
+            )?;
             let pending = &mut self.uncertain;
             let reply = self
                 .client
@@ -376,7 +373,7 @@ impl Job<'_> {
             };
             let mut offset = 0;
             loop {
-                self.show(path)?;
+                self.show(path, Some((offset, size)))?;
                 let length = self.client.budget();
                 let check = self.check.clone();
                 let read = disk(move || {
@@ -404,6 +401,7 @@ impl Job<'_> {
                     break;
                 }
             }
+            self.show(path, Some((offset, size)))?;
             drop(file);
             let mut replacement = None;
             loop {

@@ -93,7 +93,10 @@ impl Test {
     }
 
     fn download(&self, paths: &[&str]) -> Selection {
-        Selection::Download(paths.iter().map(|p| self.remote(p)).collect())
+        Selection::Download(
+            paths.iter().map(|p| self.remote(p)).collect(),
+            paths.len() == 1 && self.folder.join(paths[0]).is_file(),
+        )
     }
 
     async fn start(
@@ -102,21 +105,25 @@ impl Test {
         dialogs: &impl Dialogs,
         mark: impl Provenance + 'static,
     ) -> Report {
-        let direction = match selection {
-            Selection::Download(_) => Direction::Download,
-            Selection::Upload(..) => Direction::Upload,
-        };
+        self.choose(selection, dialogs, mark)
+            .await
+            .unwrap()
+            .expect("the picker closed")
+    }
+
+    async fn choose(
+        &self,
+        selection: Selection,
+        dialogs: &impl Dialogs,
+        mark: impl Provenance + 'static,
+    ) -> Result<Option<Report>> {
         let changes = self.changes.clone();
-        let ticket = self
-            .owner
-            .0
-            .enqueue(direction, Arc::new(move || changes.notify_one()))
-            .unwrap();
         let target = self.client.transfer_target().await.unwrap();
         timeout(
             LIMIT,
             run(
-                &ticket,
+                &self.owner.0,
+                Arc::new(move || changes.notify_one()),
                 target,
                 selection,
                 dialogs,
@@ -126,7 +133,6 @@ impl Test {
         )
         .await
         .expect("job did not finish")
-        .unwrap()
     }
 
     async fn question(&self) -> Progress {
@@ -196,6 +202,159 @@ fn no_dialog(_: Picker) -> Vec<PathBuf> {
 }
 fn no_mark(_: &Path) -> std::result::Result<(), String> {
     panic!("unexpected mark")
+}
+
+#[tokio::test]
+async fn a_cancelled_picker_never_joins_the_queue_even_while_a_job_is_running() {
+    let test = Test::new().await;
+    let jobs = &test.owner.0;
+    let active = jobs.enqueue(Direction::Download, Arc::new(|| {})).unwrap();
+    active.wait().await.unwrap();
+    let id = jobs.snapshot().unwrap().id;
+    let cancel = |_: Picker| {
+        let state = jobs.snapshot().unwrap();
+        assert_eq!(state.id, id);
+        assert_eq!(state.queued, 0);
+        Vec::new()
+    };
+    fs::write(test.folder.join("file"), b"remote").unwrap();
+    for selection in [
+        Selection::Upload(test.remote(""), None, Picker::Files),
+        Selection::Upload(test.remote(""), None, Picker::Folder),
+        test.download(&["file"]),
+        test.download(&["file", "other"]),
+    ] {
+        let result = timeout(
+            Duration::from_secs(2),
+            test.choose(selection, &cancel, no_mark),
+        )
+        .await
+        .expect("the picker waited for the active job")
+        .unwrap();
+        assert!(result.is_none());
+    }
+    assert_eq!(jobs.snapshot().unwrap().queued, 0);
+    assert!(!*active.cancelled.borrow());
+}
+
+#[tokio::test]
+async fn a_picker_can_stay_open_while_another_transfer_finishes() {
+    struct Held {
+        opened: Notify,
+        release: Notify,
+        target: PathBuf,
+    }
+    impl Dialogs for Held {
+        async fn choose(&self, picker: Picker) -> Result<Vec<PathBuf>> {
+            assert!(matches!(picker, Picker::Save(ref name) if name == "file"));
+            self.opened.notify_one();
+            self.release.notified().await;
+            Ok(vec![self.target.clone()])
+        }
+    }
+    let test = Test::new().await;
+    fs::write(test.folder.join("file"), b"first choice").unwrap();
+    let other = test.local.join("other");
+    fs::write(&other, b"first transfer").unwrap();
+    let dialog = Held {
+        opened: Notify::new(),
+        release: Notify::new(),
+        target: test.local.join("save"),
+    };
+    let (download, ()) = tokio::join!(
+        test.start(test.download(&["file"]), &dialog, |_: &Path| Ok(())),
+        async {
+            timeout(LIMIT, dialog.opened.notified()).await.unwrap();
+            assert!(test.owner.0.snapshot().is_none());
+            let upload = test
+                .start(test.upload(vec![other]), &no_dialog, no_mark)
+                .await;
+            assert_eq!(upload.files, 1);
+            assert_eq!(
+                fs::read(test.folder.join("other")).unwrap(),
+                b"first transfer"
+            );
+            assert!(!dialog.target.exists());
+            dialog.release.notify_one();
+        }
+    );
+    assert_eq!(download.files, 1);
+    assert_eq!(fs::read(dialog.target).unwrap(), b"first choice");
+    test.released().await;
+}
+
+#[tokio::test]
+async fn a_queued_save_pins_approval_at_selection_and_checks_it_before_publication() {
+    let test = Test::new().await;
+    let first = test
+        .owner
+        .0
+        .enqueue(Direction::Upload, Arc::new(|| {}))
+        .unwrap();
+    let target = test.local.join("saved");
+    fs::write(&target, b"approved").unwrap();
+    fs::write(test.folder.join("item"), b"download").unwrap();
+    let picker = |_: Picker| vec![target.clone()];
+    let (report, ()) = tokio::join!(
+        test.start(test.download(&["item"]), &picker, |_: &Path| Ok(())),
+        async {
+            timeout(LIMIT, async {
+                while test.owner.0.snapshot().unwrap().queued == 0 {
+                    test.changes.notified().await;
+                }
+            })
+            .await
+            .unwrap();
+            fs::write(&target, b"changed while waiting").unwrap();
+            drop(first);
+            test.answer(Answer::Rename {
+                name: "alternative".into(),
+            })
+            .await;
+        }
+    );
+    assert_eq!(report.files, 1, "{report:?}");
+    assert_eq!(fs::read(&target).unwrap(), b"changed while waiting");
+    assert_eq!(
+        fs::read(test.local.join("alternative")).unwrap(),
+        b"download"
+    );
+    test.released().await;
+}
+
+#[tokio::test]
+async fn the_explorer_hint_never_turns_a_file_into_a_folder_or_approves_an_overwrite() {
+    let test = Test::new().await;
+    fs::create_dir(test.folder.join("folder")).unwrap();
+    fs::write(test.folder.join("file"), b"data").unwrap();
+    let original = test.local.join("original");
+    fs::write(&original, b"keep").unwrap();
+    for (remote, single_file, destination) in [
+        ("folder", true, original.clone()),
+        ("file", false, test.local.clone()),
+    ] {
+        let report = test
+            .start(
+                Selection::Download(vec![test.remote(remote)], single_file),
+                &|_| vec![destination.clone()],
+                no_mark,
+            )
+            .await;
+        assert_eq!((report.files, report.folders), (0, 0));
+        assert!(
+            report
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("selected entry changed")
+        );
+    }
+    assert_eq!(fs::read(&original).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(&test.local).unwrap().count(), 1);
+    let bad = Selection::Download(vec![test.remote("file"), test.remote("folder")], true);
+    assert!(test.choose(bad, &no_dialog, no_mark).await.is_err());
+    assert!(test.owner.0.snapshot().is_none());
+    test.released().await;
 }
 
 #[tokio::test]
@@ -480,8 +639,18 @@ async fn jobs_run_in_order_and_keys_and_drop_permissions_belong_to_one_window() 
     let second = jobs.enqueue(Direction::Download, Arc::new(|| {})).unwrap();
     let third = jobs.enqueue(Direction::Upload, Arc::new(|| {})).unwrap();
     first.wait().await.unwrap();
+    let bytes = u128::from(u64::MAX) + 1;
+    first
+        .show("file", 1, 2, bytes, Some((1_200_000_000, 5_000_000_000)))
+        .unwrap();
     let active = jobs.snapshot().unwrap();
     assert_eq!((active.direction, active.queued), (Direction::Upload, 2));
+    assert_eq!(active.bytes, "18446744073709551616");
+    let file = active.file.unwrap();
+    assert_eq!(file.done, "1200000000");
+    assert_eq!(file.total, "5000000000");
+    first.show("folder", 2, 3, bytes, None).unwrap();
+    assert!(jobs.snapshot().unwrap().file.is_none());
     assert!(
         timeout(Duration::from_millis(5), second.wait())
             .await
@@ -508,8 +677,8 @@ fn the_page_cannot_give_any_local_path_or_permission_to_overwrite() {
     for request in [
         json!({"kind":"drop","destination":remote,"token":"1","paths":["/tmp/a"]}),
         json!({"kind":"uploadFiles","destination":remote,"path":"/tmp/a"}),
-        json!({"kind":"download","entries":[remote],"destination":"/tmp"}),
-        json!({"kind":"download","entries":[{"worktree":"a","path":"b","replace":true}]}),
+        json!({"kind":"download","singleFile":true,"entries":[remote],"destination":"/tmp"}),
+        json!({"kind":"download","singleFile":true,"entries":[{"worktree":"a","path":"b","replace":true}]}),
     ] {
         assert!(from_value::<Request>(request).is_err());
     }
@@ -567,10 +736,6 @@ async fn read_only_folders_refuse_upload_and_download_and_keep_the_save_target()
     test.released().await;
 }
 
-fn system_mark(path: &Path) -> std::result::Result<(), String> {
-    crate::remote_copies::provenance::system().mark(path)
-}
-
 async fn check_volume(volume: &Path, expect_refusal: Option<String>) {
     let test = Test::new().await;
     let target = tempfile::tempdir_in(volume).unwrap();
@@ -580,25 +745,39 @@ async fn check_volume(volume: &Path, expect_refusal: Option<String>) {
         .collect::<Vec<_>>();
     let file = target.path().join("받은파일.bin");
     fs::write(test.folder.join("original.bin"), &bytes).unwrap();
-    let report = test
-        .start(
+    let jobs = test.owner.0.clone();
+    let result = test
+        .choose(
             test.download(&["original.bin"]),
             &|_| vec![file.clone()],
-            system_mark,
+            move |path: &Path| {
+                let progress = jobs.snapshot().unwrap();
+                assert_eq!(progress.name, "original.bin");
+                let file = progress.file.unwrap();
+                assert_eq!(file.total, "1048577");
+                assert_eq!(file.done, progress.bytes);
+                crate::remote_copies::provenance::system().mark(path)
+            },
         )
         .await;
     test.released().await;
     if let Some(message) = expect_refusal {
-        assert_eq!(report.files, 0, "{report:?}");
+        // A volume can fail at picker preflight or when staging starts.
+        let reason = match result {
+            Err(error) => error.message,
+            Ok(Some(report)) => {
+                assert_eq!(report.files, 0, "{report:?}");
+                report.error.expect("the volume must be refused")
+            }
+            Ok(None) => panic!("the picker closed"),
+        };
         assert!(!file.exists());
-        assert!(
-            report.error.as_ref().is_some_and(|v| v.contains(&message)),
-            "{report:?}"
-        );
+        assert!(reason.contains(&message), "{reason}");
         assert_eq!(fs::read_dir(target.path()).unwrap().count(), 0);
-        eprintln!("Refused the test destination before reading the file: {report:?}");
+        eprintln!("Refused the test destination before reading the file: {reason}");
         return;
     }
+    let report = result.unwrap().unwrap();
     assert_eq!(fs::read(&file).unwrap(), bytes);
     assert_eq!(report.failed, 0, "{report:?}");
     #[cfg(target_os = "macos")]
@@ -612,11 +791,7 @@ async fn check_volume(volume: &Path, expect_refusal: Option<String>) {
         assert!(!status.stdout.is_empty());
     }
     #[cfg(windows)]
-    {
-        let mut ads = file.as_os_str().to_owned();
-        ads.push(":Zone.Identifier");
-        assert!(fs::read_to_string(ads).unwrap().contains("ZoneId=3"));
-    }
+    crate::remote_copies::provenance::zone::verify(&file).unwrap();
     let again = test
         .start(test.upload(vec![file]), &no_dialog, no_mark)
         .await;
@@ -640,4 +815,70 @@ async fn round_trip_on_a_second_volume_or_share() {
         std::env::var("VVORKFLOW_TEST_TRANSFER_REFUSAL").ok(),
     )
     .await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(windows),
+    ignore = "measure the system origin service on a local download"
+)]
+async fn a_thousand_downloads_include_local_writes_and_the_system_origin_service() {
+    use std::io::Write;
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    let test = Test::new().await;
+    let source = test.folder.join("small");
+    fs::create_dir(&source).unwrap();
+    for i in 0..1000 {
+        fs::write(source.join(format!("{i}.bin")), [i as u8; 4096]).unwrap();
+    }
+    let times = Arc::new(Mutex::new((0, Duration::ZERO)));
+    let saved = times.clone();
+    let mark = crate::remote_copies::provenance::system();
+    let measured = move |file: &Path| {
+        let started = Instant::now();
+        mark.mark(file)?;
+        let elapsed = started.elapsed();
+        let mut sample = saved.lock().unwrap();
+        sample.0 += 1;
+        sample.1 += elapsed;
+        Ok(())
+    };
+    let picker = |_: Picker| vec![test.local.clone()];
+    let target = test.client.transfer_target().await.unwrap();
+    let started = Instant::now();
+    let report = timeout(
+        Duration::from_secs(600),
+        run(
+            &test.owner.0,
+            Arc::new(|| {}),
+            target,
+            test.download(&["small"]),
+            &picker,
+            test.private.clone(),
+            Arc::new(measured),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    let elapsed = started.elapsed();
+    let (count, marks) = *times.lock().unwrap();
+    writeln!(std::io::stderr().lock(),
+        "Marked download on {}: {count} files of 4096 bytes, total {elapsed:?}, system marks {marks:?}, per file {:?}, per mark {:?}",
+        std::env::consts::OS, elapsed / 1000, marks / 1000).unwrap();
+    assert_eq!(
+        (report.files, report.failed, report.skipped, count),
+        (1000, 0, 0, 1000),
+        "{report:?}"
+    );
+    for i in 0..1000 {
+        let path = test.local.join(format!("small/{i}.bin"));
+        assert_eq!(fs::read(&path).unwrap(), [i as u8; 4096]);
+        #[cfg(windows)]
+        crate::remote_copies::provenance::zone::verify(&path).unwrap();
+    }
+    test.released().await;
 }

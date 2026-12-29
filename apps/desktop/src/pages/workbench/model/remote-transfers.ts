@@ -8,7 +8,7 @@ export interface RemoteEntry {
 }
 
 export type TransferRequest =
-  | { kind: 'download'; entries: RemoteEntry[] }
+  | { kind: 'download'; entries: RemoteEntry[]; singleFile: boolean }
   | { kind: 'uploadFiles' | 'uploadFolder'; destination: RemoteEntry }
   | { kind: 'drop'; destination: RemoteEntry; token: string }
 
@@ -29,6 +29,7 @@ export interface TransferProgress {
   files: number
   folders: number
   bytes: string
+  file: { done: string; total: string } | null
   name: string
   queued: number
   question: TransferQuestion | null
@@ -45,8 +46,8 @@ export interface TransferReport {
 }
 
 export interface TransferSource {
-  /** Each invocation ends with its own report, even if the next job has started. */
-  start(request: TransferRequest): Promise<TransferReport>
+  /** A dismissed native picker has no job and no report. */
+  start(request: TransferRequest): Promise<TransferReport | null>
   /** Subscribe to the current job and its questions. Read again on registration. */
   watch(changed: () => void): () => void
   state(): Promise<TransferProgress | null>
@@ -123,14 +124,33 @@ export function transferResult(
   }
 }
 
+const units = ['B', 'kB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB']
+
+/** Keep the exact byte count through rounding, including values above 2^53. */
+export function transferSize(bytes: string) {
+  const amount = BigInt(bytes)
+  if (amount < 1000n) return `${amount} B`
+  let index = 1
+  let unit = 1000n
+  // Switch units when rounding to one decimal would give 1000.0.
+  while (index < units.length - 1 && amount >= unit * 1000n - unit / 20n) {
+    unit *= 1000n
+    index++
+  }
+  const tenths = (amount * 10n + unit / 2n) / unit
+  return `${tenths / 10n}.${tenths % 10n} ${units[index]}`
+}
+
 export function progressText(progress: TransferProgress) {
-  const { files, folders, bytes, queued, name } = progress
+  const { files, folders, bytes, file, queued, name } = progress
   const parts = [
     progress.direction === 'download' ? 'Downloading' : 'Uploading',
-    counted(files, 'file'),
-    counted(folders, 'folder'),
-    BigInt(bytes).toLocaleString() + ' B',
   ]
+  if (file)
+    parts.push(`${transferSize(file.done)} of ${transferSize(file.total)}`)
+  parts.push(counted(files, 'file'), counted(folders, 'folder'))
+  if (!file) parts.push(transferSize(bytes))
+  else if (bytes !== file.done) parts.push(`${transferSize(bytes)} total`)
   if (queued) parts.push(`${queued} waiting`)
   if (name) parts.push(name)
   return parts.join(' · ')

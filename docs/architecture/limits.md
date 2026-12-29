@@ -47,7 +47,10 @@ A transfer job MUST count skipped entries in its limit of 100,000 entries and de
 A batch can read or write up to 64 files of at most 16 KiB each, with at most 64 KiB of path text in all.
 
 One job runs per remote desktop window.\
-Only the current job can open a system dialog or a transfer connection.\
+The system picker opens at the time of the command, even while a transfer runs.\
+Only a confirmed selection or a native drop joins the queue.\
+Only the current job opens a transfer connection.\
+Selected siblings share the open handle of their parent while they wait.\
 The desktop can prepare at most 64 small files in a batch.\
 For a larger file it keeps a bounded part in memory and stages the destination on disk.\
 The app core reports progress at most once per 120 ms during a file, with immediate updates for questions and queue changes.\

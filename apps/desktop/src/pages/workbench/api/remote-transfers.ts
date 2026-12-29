@@ -3,13 +3,15 @@ import { command, onWindowEvent } from '@/shared/api'
 import type { TransferSource } from '../model/remote-transfers'
 
 const total = z.int().nonnegative()
+const bytes = z.string().regex(/^\d+$/)
 const progress = z.object({
   id: z.string(),
   direction: z.enum(['upload', 'download']),
   files: total,
   folders: total,
   name: z.string(),
-  bytes: z.string().regex(/^\d+$/),
+  bytes,
+  file: z.object({ done: bytes, total: bytes }).nullable(),
   queued: total,
   question: z
     .object({
@@ -38,7 +40,7 @@ const report = z.object({
 })
 
 export const remoteTransfers: TransferSource = {
-  start: (request) => command('start_transfer', { request }, report),
+  start: (request) => command('start_transfer', { request }, report.nullable()),
   watch: (changed) =>
     onWindowEvent('explorer-transfer-changed', changed, changed),
   state: () => command('transfer_state', {}, progress.nullable()),

@@ -76,20 +76,82 @@ fn decode(data: &str, size: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+pub(super) struct Choice {
+    entries: Vec<Remote>,
+    parent: Arc<Destination>,
+    save: Option<Save>,
+}
+
+/// The Explorer supplies a hint for choosing the dialog only. Pin the
+/// destination and any Save approval as soon as the user makes a choice.
+pub(super) async fn choose(
+    entries: Vec<Remote>,
+    single_file: bool,
+    dialogs: &impl Dialogs,
+) -> Result<Option<Choice>> {
+    let picker = if single_file {
+        let [entry] = entries.as_slice() else {
+            return Err(EngineError::invalid("Save needs one file."));
+        };
+        let leaf = entry.path.rsplit('/').next().ok_or_else(invalid)?;
+        component(leaf)?;
+        let name = if validate_leaf(leaf).is_ok() {
+            leaf.to_owned()
+        } else {
+            suggestions(leaf, false)
+                .find(|s| validate_leaf(s).is_ok())
+                .ok_or_else(invalid)?
+        };
+        Picker::Save(name)
+    } else {
+        Picker::Destination
+    };
+    let Some(selected) = dialogs.choose(picker).await?.pop() else {
+        return Ok(None);
+    };
+    disk(move || {
+        let (parent, save) = if single_file {
+            let name = selected
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| EngineError::invalid("Choose a valid file name."))?
+                .to_owned();
+            let parent = Destination::selected(selected.parent().ok_or_else(invalid)?)?;
+            let approved = parent.confirmed_save(&name)?;
+            (parent, Some(Save { name, approved }))
+        } else {
+            (Destination::selected(&selected)?, None)
+        };
+        parent.check_download_volume()?;
+        Ok(Some(Choice {
+            entries,
+            parent: Arc::new(parent),
+            save,
+        }))
+    })
+    .await
+}
+
 impl Job<'_> {
     pub async fn download(
         &mut self,
-        entries: Vec<Remote>,
-        dialogs: &impl Dialogs,
+        choice: Choice,
         storage: PathBuf,
         mark: Arc<dyn Provenance>,
     ) -> Result<()> {
+        let Choice {
+            entries,
+            parent,
+            save,
+        } = choice;
         self.count(entries.len())?;
         let mut roots = VecDeque::new();
         for remote in entries {
             let leaf = remote.path.rsplit('/').next().ok_or_else(invalid)?;
             component(leaf)?;
-            self.show(leaf)?;
+            if self.entries > 1 {
+                self.show(leaf, None)?;
+            }
             let result = self
                 .client
                 .list(TransferList {
@@ -125,51 +187,11 @@ impl Job<'_> {
         let Some(first) = roots.front() else {
             return Ok(());
         };
-        let save = self.entries == 1 && matches!(first.item, TransferItem::File { .. });
-        let picker = if save {
-            let mut name = first.name().to_owned();
-            while let Err(error) = validate_leaf(&name) {
-                match self
-                    .ask(
-                        first.name(),
-                        suggestions(&name, false).next().ok_or_else(invalid)?,
-                        error.message,
-                        false,
-                    )
-                    .await?
-                {
-                    Answer::Rename { name: next } => name = next,
-                    _ => {
-                        self.issue(first.name(), "Skipped in Save.", true);
-                        return Ok(());
-                    }
-                }
-            }
-            Picker::Save(name)
-        } else {
-            Picker::Destination
-        };
-        let Some(selected) = dialogs.choose(picker).await?.pop() else {
-            self.report.cancelled = true;
-            return Ok(());
-        };
-        let (parent, save) = disk(move || {
-            if !save {
-                let parent = Destination::selected(&selected)?;
-                parent.check_download_volume()?;
-                return Ok((Arc::new(parent), None));
-            }
-            let name = selected
-                .file_name()
-                .and_then(|s| s.to_str())
-                .ok_or_else(|| EngineError::invalid("Choose a valid file name."))?
-                .to_owned();
-            let parent = Destination::selected(selected.parent().ok_or_else(invalid)?)?;
-            parent.check_download_volume()?;
-            let approved = parent.confirmed_save(&name)?;
-            Ok((Arc::new(parent), Some(Save { name, approved })))
-        })
-        .await?;
+        if self.entries == 1 && matches!(first.item, TransferItem::File { .. }) != save.is_some() {
+            return Err(EngineError::conflict(
+                "The selected entry changed. Choose Download again.",
+            ));
+        }
         let receiver = Receiver::new(storage, mark, self.check.clone()).await?;
         let mut stack = vec![Frame {
             parent,
@@ -184,7 +206,9 @@ impl Job<'_> {
                 continue;
             };
             let path = join(&frame.relative, entry.name());
-            self.show(&path)?;
+            if !matches!(entry.item, TransferItem::File { .. }) {
+                self.show(&path, None)?;
+            }
             match entry.item {
                 TransferItem::Skipped { reason, .. } => self.issue(&path, reason, true),
                 TransferItem::Folder { name } => {
@@ -342,6 +366,7 @@ impl Job<'_> {
             return Err(invalid());
         };
         let size = size.parse::<u64>().map_err(|_| invalid())?;
+        self.show(&path, Some((0, size)))?;
         let Save { mut name, approved } = frame.save.take().unwrap_or(Save {
             name,
             approved: None,
@@ -421,7 +446,7 @@ impl Job<'_> {
             return Err(invalid());
         }
         for (mut file, answer) in files.into_iter().zip(batch.reads) {
-            self.show(&file.path)?;
+            self.check.check()?;
             match answer {
                 SmallRead::Failed { reason } => self.issue(&file.path, reason, false),
                 SmallRead::File { data } => {
@@ -434,6 +459,7 @@ impl Job<'_> {
                         }
                     };
                     self.bytes += u128::from(file.size);
+                    self.show(&file.path, Some((file.size, file.size)))?;
                     self.publish(receiver, frame, file).await?;
                 }
             }
@@ -450,7 +476,7 @@ impl Job<'_> {
         let mut offset = 0;
         let mut revision = None;
         while offset < file.size {
-            self.show(&file.path)?;
+            self.show(&file.path, Some((offset, file.size)))?;
             let read = TransferRead {
                 worktree: file.remote.worktree.clone(),
                 path: file.remote.path.clone(),
@@ -500,6 +526,7 @@ impl Job<'_> {
             self.bytes += u128::from(count);
             offset += count;
         }
+        self.show(&file.path, Some((offset, file.size)))?;
         self.publish(receiver, frame, file).await
     }
 

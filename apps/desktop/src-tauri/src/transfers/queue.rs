@@ -1,5 +1,5 @@
 //! Each workbench generation has its own FIFO. A ticket lives for one
-//! command future, including while its native picker or question is open.
+//! confirmed selection, including while its name question is open.
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -27,8 +27,15 @@ pub(crate) struct Progress {
     pub files: usize,
     pub folders: usize,
     pub bytes: String,
+    pub file: Option<FileProgress>,
     pub queued: usize,
     pub question: Option<Question>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct FileProgress {
+    pub done: String,
+    pub total: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -123,6 +130,7 @@ impl Jobs {
                 folders: 0,
                 queued: 0,
                 bytes: "0".into(),
+                file: None,
                 name: String::new(),
                 question: None,
             },
@@ -220,12 +228,23 @@ impl Ticket {
         Ok(())
     }
 
-    pub fn show(&self, name: &str, files: usize, folders: usize, bytes: u128) -> Result<()> {
+    pub fn show(
+        &self,
+        name: &str,
+        files: usize,
+        folders: usize,
+        bytes: u128,
+        file: Option<(u64, u64)>,
+    ) -> Result<()> {
         self.update(|job| {
             job.progress.name = name.into();
             job.progress.files = files;
             job.progress.folders = folders;
             job.progress.bytes = bytes.to_string();
+            job.progress.file = file.map(|(done, total)| FileProgress {
+                done: done.to_string(),
+                total: total.to_string(),
+            });
         })
     }
 

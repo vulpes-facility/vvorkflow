@@ -13,6 +13,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  LastFocus,
 } from '@/shared/ui'
 import type { Notice } from '../../model/notices'
 import {
@@ -46,8 +47,11 @@ export function TransferStatus({
 }: Props) {
   const [active, show] = useState<TransferProgress | null>(null)
   const [announcement, announce] = useState('')
-  const origin = useRef<HTMLElement | null>(null)
-  const finalFocus = () => (origin.current?.isConnected ? origin.current : null)
+  const origin = useRef(new LastFocus<HTMLElement>())
+  const finalFocus = () => {
+    const control = origin.current.recall()
+    return control?.isConnected ? control : null
+  }
   const failed = useEffectEvent(onFailure)
   useEffect(() => {
     if (!source) return
@@ -61,7 +65,8 @@ export function TransferStatus({
         // current control before the name field takes focus on mount.
         if (next?.question && !asking) {
           const focused = document.activeElement
-          origin.current = focused instanceof HTMLElement ? focused : null
+          if (focused instanceof HTMLElement) origin.current.remember(focused)
+          else origin.current.forget()
         }
         asking = !!next?.question
         show(next)

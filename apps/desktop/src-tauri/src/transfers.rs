@@ -61,15 +61,64 @@ impl Remote {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
-    Download { entries: Vec<Remote> },
-    UploadFiles { destination: Remote },
-    UploadFolder { destination: Remote },
-    Drop { destination: Remote, token: String },
+    Download {
+        entries: Vec<Remote>,
+        #[serde(rename = "singleFile")]
+        single_file: bool,
+    },
+    UploadFiles {
+        destination: Remote,
+    },
+    UploadFolder {
+        destination: Remote,
+    },
+    Drop {
+        destination: Remote,
+        token: String,
+    },
 }
 
 enum Selection {
-    Download(Vec<Remote>),
+    Download(Vec<Remote>, bool),
     Upload(Remote, Option<Vec<PathBuf>>, Picker),
+}
+
+enum Picked {
+    Download(download::Choice),
+    Upload(Remote, Vec<vvorkflow_engine::transfer::LocalItem>),
+}
+
+impl Selection {
+    async fn choose(self, dialogs: &impl Dialogs) -> Result<Option<Picked>> {
+        match self {
+            Self::Download(entries, single_file) => {
+                Ok(download::choose(entries, single_file, dialogs)
+                    .await?
+                    .map(Picked::Download))
+            }
+            Self::Upload(destination, paths, picker) => {
+                let paths = match paths {
+                    Some(dropped) => dropped,
+                    None => dialogs.choose(picker).await?,
+                };
+                if paths.is_empty() {
+                    return Ok(None);
+                }
+                if paths.len() > TRANSFER_ENTRIES {
+                    return Err(EngineError::too_large(
+                        "The transfer exceeds 100,000 entries.",
+                    ));
+                }
+                let entries = disk(move || {
+                    Ok(vvorkflow_engine::transfer::LocalEntry::pick_many(
+                        paths.iter().map(PathBuf::as_path),
+                    ))
+                })
+                .await?;
+                Ok(Some(Picked::Upload(destination, entries)))
+            }
+        }
+    }
 }
 
 enum Picker {
@@ -176,14 +225,17 @@ pub(crate) async fn start_transfer(
     views: State<'_, Workbenches>,
     storage: State<'_, Storage>,
     request: Request,
-) -> Result<Report> {
+) -> Result<Option<Report>> {
     let (router, jobs) = views.transfers(window.label())?;
     let selection = match request {
-        Request::Download { entries } => {
+        Request::Download {
+            entries,
+            single_file,
+        } => {
             if entries.is_empty() || entries.len() > TRANSFER_ENTRIES {
                 return Err(EngineError::invalid("Select 1 to 100,000 entries."));
             }
-            Selection::Download(entries)
+            Selection::Download(entries, single_file)
         }
         Request::UploadFiles { destination } => Selection::Upload(destination, None, Picker::Files),
         Request::UploadFolder { destination } => {
@@ -193,20 +245,13 @@ pub(crate) async fn start_transfer(
             Selection::Upload(destination, Some(jobs.take_drop(&token)?), Picker::Files)
         }
     };
-    let direction = match selection {
-        Selection::Download(_) => Direction::Download,
-        Selection::Upload(..) => Direction::Upload,
-    };
     let tell = window.clone();
-    let ticket = jobs.enqueue(
-        direction,
+    let target = router.transfer_target().await?;
+    run(
+        &jobs,
         Arc::new(move || {
             let _ = tell.emit_to(tell.label(), "explorer-transfer-changed", ());
         }),
-    )?;
-    let target = router.transfer_target().await?;
-    run(
-        &ticket,
         target,
         selection,
         &Native(window),
@@ -217,45 +262,58 @@ pub(crate) async fn start_transfer(
 }
 
 async fn run(
-    ticket: &Ticket,
+    jobs: &Arc<Jobs>,
+    signal: queue::Signal,
     target: TransferTarget,
     selection: Selection,
     dialogs: &impl Dialogs,
     storage: PathBuf,
     mark: Arc<dyn crate::remote_copies::provenance::Provenance>,
-) -> Result<Report> {
+) -> Result<Option<Report>> {
+    // Bind the choice to the original connection, but show the picker
+    // immediately. A dismissal does not touch the queue or the history.
+    let Some(picked) = (tokio::select! {
+        biased;
+        () = target.closed() => return Err(disconnected()),
+        result = selection.choose(dialogs) => result?,
+    }) else {
+        return Ok(None);
+    };
+    let direction = match picked {
+        Picked::Upload(..) => Direction::Upload,
+        Picked::Download(_) => Direction::Download,
+    };
+    let ticket = jobs.enqueue(direction, signal)?;
     tokio::select! {
         biased;
-        ()=target.closed()=>return Err(disconnected()),
-        ready=ticket.wait()=>ready?,
+        () = target.closed() => return Err(disconnected()),
+        ready = ticket.wait() => ready?,
     }
     let mut client = tokio::select! {
         biased;
-        ()=ticket.stopped()=>return Ok(Report::cancelled()),
+        ()=ticket.stopped()=>return Ok(Some(Report::cancelled())),
         result=target.connect()=>result?,
     };
     let lifetime = client.lifetime();
-    let mut job = Job::new(ticket, &mut client);
+    let mut job = Job::new(&ticket, &mut client);
     let result = tokio::select! {
         biased;
         ()=ticket.stopped()=> { job.report.cancelled=true; Ok(()) },
         ()=lifetime.closed()=>Err(disconnected()),
         result=async {
-            match selection {
-                Selection::Upload(destination,paths,dialog) => {
+            match picked {
+                Picked::Upload(destination, entries) => {
                     job.require(Permission::Write)?;
-                    let paths=match paths {Some(paths)=>paths,None=>dialogs.choose(dialog).await?};
-                    if paths.is_empty() {job.report.cancelled=true;return Ok(());}
-                    job.upload(destination,paths).await
+                    job.upload(destination,entries).await
                 }
-                Selection::Download(entries) => {
+                Picked::Download(choice) => {
                     job.require(Permission::Read)?;
-                    job.download(entries,dialogs,storage,mark).await
+                    job.download(choice,storage,mark).await
                 }
             }
         }=>result,
     };
     let report = job.finish(result);
     client.close().await;
-    Ok(report)
+    Ok(Some(report))
 }

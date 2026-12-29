@@ -27,10 +27,19 @@ fn allowed(path: &Path) -> Result<(), EngineError> {
 }
 
 impl Destination {
-    /// Only for a path returned by a native folder or Save dialog.
+    /// Resolve the folder chosen by a native picker, or the parent of
+    /// a chosen entry. A link above the selection can point to another
+    /// volume. Never resolve a source or Save leaf or any descendant.
     pub fn selected(path: &Path) -> Result<Self, EngineError> {
+        if !path.is_absolute() {
+            return Err(changed());
+        }
         allowed(path)?;
-        Self::open(path)
+        let real = path
+            .canonicalize()
+            .map_err(|e| io_error(e, "the selected folder"))?;
+        allowed(&real)?;
+        Self::open(&real)
     }
 
     pub fn check_download(&self, name: &str) -> Result<(), EngineError> {
@@ -76,16 +85,33 @@ pub struct SkippedEntry {
 pub type LocalItem = Result<LocalEntry, SkippedEntry>;
 
 impl LocalEntry {
-    pub fn pick(path: &Path) -> LocalItem {
-        let leaf = path.file_name().unwrap_or_default();
-        let select = || {
-            let parent = Destination::selected(path.parent().ok_or_else(changed)?)?;
-            Self::inspect(Arc::new(parent), leaf)
-        };
-        select().map_err(|e| SkippedEntry {
-            name: leaf.to_string_lossy().into_owned(),
-            reason: e.message,
-        })
+    /// Each distinct parent in a picker or drop is resolved and pinned
+    /// once. Siblings share a handle while they wait for the transfer.
+    pub fn pick_many<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<LocalItem> {
+        let mut parents = std::collections::HashMap::new();
+        paths
+            .into_iter()
+            .map(|path| {
+                let leaf = path.file_name().unwrap_or_default();
+                let mut select = || {
+                    let container = path.parent().ok_or_else(changed)?;
+                    let parent = parents
+                        .entry(container)
+                        .or_insert_with(|| Destination::selected(container).map(Arc::new))
+                        .clone()?;
+                    Self::inspect(parent, leaf)
+                };
+                select().map_err(|e| SkippedEntry {
+                    name: leaf.to_string_lossy().into_owned(),
+                    reason: e.message,
+                })
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    fn pick(path: &Path) -> LocalItem {
+        Self::pick_many([path]).pop().unwrap()
     }
 
     fn inspect(parent: Arc<Destination>, leaf: &std::ffi::OsStr) -> Result<Self, EngineError> {
@@ -287,6 +313,62 @@ mod tests {
     use crate::transfer::Staging;
     use std::fs;
     use vvorkflow_protocol::ErrorCode;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_native_selection_resolves_only_the_picked_directory_once() {
+        use std::os::unix::fs::symlink;
+
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().canonicalize().unwrap();
+        let real = root.join("real");
+        let other = root.join("other");
+        let home = root.join("home");
+        for dir in [&real, &other] {
+            fs::create_dir_all(dir.join("code")).unwrap();
+            fs::create_dir(dir.join(".git")).unwrap();
+            fs::write(dir.join(".git/config"), b"protected").unwrap();
+        }
+        fs::write(real.join("code/file"), b"picked").unwrap();
+        fs::write(other.join("code/file"), b"wrong").unwrap();
+        symlink(&real, &home).unwrap();
+        symlink(real.join(".git"), root.join("hidden")).unwrap();
+        symlink("file", real.join("code/link")).unwrap();
+
+        let chosen = home.join("code");
+        let destination = Destination::selected(&chosen).unwrap();
+        let file = LocalEntry::pick(&chosen.join("file"))
+            .map_err(|e| e.reason)
+            .unwrap();
+        let folder = LocalEntry::pick(&chosen).map_err(|e| e.reason).unwrap();
+        let siblings = LocalEntry::pick_many([chosen.as_path(), chosen.as_path()]);
+        assert!(matches!(&siblings[..], [Ok(a), Ok(b)] if Arc::ptr_eq(&a.parent, &b.parent)));
+        assert_eq!(Destination::selected(&home).unwrap().path, real);
+        assert!(Destination::open(&chosen).is_err());
+        assert!(Destination::selected(&root.join("hidden")).is_err());
+        assert!(LocalEntry::pick(&root.join("hidden/config")).is_err());
+        assert!(LocalEntry::pick(&home).is_err());
+        assert!(LocalEntry::pick(&chosen.join("link")).is_err());
+        assert!(destination.confirmed_save("link").is_err());
+        fs::remove_file(&home).unwrap();
+        symlink(&other, &home).unwrap();
+
+        let children = folder.children(10, || true).unwrap();
+        assert_eq!(children.iter().filter(|item| item.is_ok()).count(), 1);
+        assert!(
+            children
+                .iter()
+                .any(|item| matches!(item, Err(skip) if skip.name == "link"))
+        );
+        assert_eq!(file.open().unwrap().part(6, || true).unwrap(), b"picked");
+        let mut stage = Staging::local(&root).unwrap();
+        let mut out = stage.begin(&destination, 3, 0).unwrap();
+        out.write(0, b"new").unwrap();
+        out.seal().unwrap();
+        out.publish(&destination, "new").unwrap();
+        assert_eq!(fs::read(real.join("code/new")).unwrap(), b"new");
+        assert!(!other.join("code/new").exists());
+    }
 
     #[test]
     fn native_entries_skip_git_and_links_and_stop_on_a_change() {

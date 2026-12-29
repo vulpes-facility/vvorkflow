@@ -307,6 +307,7 @@ function Page(ports: WorkbenchPorts) {
     ...transferAccess(ports.engines.protocol, ports.engines.permissions),
     run(request) {
       void transferSource.start(request).then((report) => {
+        if (!report) return
         if (request.kind !== 'download')
           refreshExplorer(request.destination.worktree)
         reportDrop({
