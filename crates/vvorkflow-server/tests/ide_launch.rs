@@ -412,7 +412,7 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         "child-env.txt ({} bytes) has no VVORKFLOW_SESSION of the child",
         env.len()
     );
-    assert!(!env.contains("KITTY_WINDOW_ID=") && !env.contains("CLAUDE_CODE_EFFORT_LEVEL="));
+    assert!(!env.contains("CLAUDE_CODE_EFFORT_LEVEL="));
     assert!(!env.contains("VVORKFLOW_LAUNCH") && !env.contains(prompt));
     let args = text(&root.join("child-args.txt")).unwrap();
     assert!(
@@ -605,6 +605,17 @@ async fn check_arguments(
         assert!(session.watch_end(u64::MAX, Arc::new(|| {})), "{launch}");
         let result = bin.join("argv.bin");
         let bytes = until(root, &launch, || std::fs::read(&result).ok()).await;
+        // Every agent, including Codex, inherits the engine's window ID.
+        let kitty = bin.join("argv.kitty");
+        if let Some(id) = std::env::var_os("KITTY_WINDOW_ID") {
+            assert!(
+                std::fs::read(&kitty).unwrap() == id.as_encoded_bytes(),
+                "{launch} changed KITTY_WINDOW_ID"
+            );
+            std::fs::remove_file(kitty).unwrap();
+        } else {
+            assert!(!kitty.try_exists().unwrap(), "{launch} set KITTY_WINDOW_ID");
+        }
         let flag = if agent == "agy" {
             "--prompt-interactive"
         } else {

@@ -486,10 +486,6 @@ async fn launch(
                     .into_iter()
                     .map(|(name, value)| (name, Some(value))),
             );
-            // Codex checks this before its list of terminals.
-            if agent == MailAgent::Codex {
-                env.push(("KITTY_WINDOW_ID".into(), Some("0".into())));
-            }
             terminal
         }
     };

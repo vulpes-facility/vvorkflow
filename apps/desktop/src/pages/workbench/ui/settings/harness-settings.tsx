@@ -36,9 +36,7 @@ export function HarnessSettings({
   }
   const program = value?.program || path || (value && command)
   const line =
-    shell &&
-    program &&
-    harnessCommand(program, value?.args ?? '', shell, command)
+    shell && program && harnessCommand(program, value?.args ?? '', shell)
   // The words of old settings keep their checks until the user edits them.
   const next = draft && draftLaunch(draft, value)
   const current = draft ? next : value
@@ -47,7 +45,6 @@ export function HarnessSettings({
       current?.program || path || command,
       current?.args ?? '',
       shell,
-      command,
     ) !== undefined
   function discard() {
     setDraft(undefined)

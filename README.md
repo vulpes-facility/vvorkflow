@@ -57,15 +57,15 @@ If you move the Windows engine to another computer, keep `conpty.dll`, `OpenCons
 The console host that comes with Windows can discard SIXEL data.\
 When a program offers iTerm2 inline PNG output, you can also use it in PowerShell and cmd.
 
-For Codex image previews, select **Settings > Agents > Codex > Start**.\
-The app sets `KITTY_WINDOW_ID=0` for this launch because [Codex CLI 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/tui/src/terminal_capabilities/images.rs#L102-L125) uses this hint to send Kitty graphics.\
-The shell keeps its original `TERM` and `TERM_PROGRAM` values.
-
-If you start Codex yourself in a macOS or Linux shell, you can use the same hint for one command.
+**Settings > Agents > Codex > Start** and `vv ide launch codex` do not enable image previews.\
+On macOS and Linux, you can ask [Codex CLI 0.180.0](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/terminal_capabilities/images.rs#L136-L138) to send Kitty graphics for one session.
 
 ```sh
 env KITTY_WINDOW_ID=0 codex
 ```
+
+Child processes of Codex inherit `KITTY_WINDOW_ID`.\
+If a program sends images through shared memory, the terminal cannot display them.
 
 ## Android preview
 

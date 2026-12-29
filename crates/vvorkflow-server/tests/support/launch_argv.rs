@@ -45,6 +45,9 @@ fn main() {
     #[cfg(windows)]
     assert_ne!(unsafe { SetConsoleCtrlHandler(Some(interrupted), 1) }, 0);
     let args = std::env::args().skip(1).collect::<Vec<_>>().join("\0");
+    if let Some(id) = std::env::var_os("KITTY_WINDOW_ID") {
+        std::fs::write(dir.join("argv.kitty"), id.as_encoded_bytes()).unwrap();
+    }
     let result = dir.join("argv.bin");
     std::fs::write(&result, args).unwrap();
     for _ in 0..600 {
