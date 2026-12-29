@@ -127,7 +127,9 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    It refuses name surrogates, unknown tags and tags it cannot inspect.\
    A storage provider can still fail to supply the file content.\
    It reports links, special files, names outside UTF-8, Git data, the private folder and nested worktrees as skipped entries.\
-   A skipped name is for display only.
+   A skipped name is for display only.\
+   The app core applies the same source checks to local uploads through a pinned handle of the selected parent.\
+   The system picker and a [native drop](#drops-from-the-system) are the only sources of local paths.
 2. A read keeps one open regular file.\
    The engine checks the entry of the path, file identity, size, modification time and change time around each part, including the last.\
    It uses the same range reader as a copy of a remote file.\
@@ -154,7 +156,9 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    For the owner, group and others separately, the receiver MUST set an execute bit only if a new file in that folder has the read bit for the same class.\
    For example, with a mask of `077` and no default access control list, an upload of a file with mode `0755` creates a file with mode `0700`.\
    Downloads MUST have no Unix execute bits.\
-   Neither direction copies special mode bits, ownership or source timestamps.
+   Neither direction copies special mode bits, ownership or source timestamps.\
+   File contents stay byte for byte the same.\
+   The new file has the modification time of the transfer.
 3. The engine prefers `.vvorkflow/transfer-stages` in the projects root.\
    The app core uses its private storage for downloads.\
    On another volume or Linux mount, the receiver creates a private folder in the chosen destination folder.\
@@ -184,6 +188,27 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    Files that the receiver published stay in place.\
    The receiver groups directory syncs where the system supports them.\
    A power loss can remove a recent directory entry.
+6. Before the first file byte, the receiver checks permission to add an entry through the open parent.\
+   On Unix it checks write and search access.\
+   On Windows it requests the right to add a file or a subfolder.\
+   The receiver MUST check access even if it can reuse a permission probe.\
+   If the folder is not writable, the notice tells the user to select another folder.\
+   The first rename of the empty temporary file tests whether the volume can rename without replacement.\
+   If the volume cannot do this, or a Windows server gives back a different access list, the receiver MUST refuse the file before it reads the content.\
+   This can affect removable disks, SMB shares and network storage.\
+   The final rename remains the check that prevents replacement.
+7. Only a single file from the system **Save** dialog can replace an existing regular file.\
+   The app core keeps its handle, parent, name and revision.\
+   It checks them again immediately before the rename.\
+   If the destination changed, the user MUST choose another name, skip the item or cancel.\
+   A new name never gives permission to replace a file.
+8. Before publication the app core marks a completed download with the Internet zone on Windows or quarantine on macOS.\
+   It verifies the mark and checks the identity and size of the staged file again.\
+   A Windows volume without named streams cannot keep the zone, so the app refuses that destination before it requests data.\
+   If the system cannot store the mark, the app MUST discard the stage and report the failure.\
+   Linux has no such mark.\
+   A user can download a program.\
+   The app MUST NOT open or run a download.
 
 ### Changes
 
@@ -276,7 +301,7 @@ The `app-macos` job checks a video of one part and a video of more than one part
 
 ### Drops from the system
 
-1. Only a window that uses the local engine can inspect or copy dropped paths.\
+1. Only a window that uses the local engine can call the inspection and copy commands for dropped paths.\
    The app core MUST take paths only from the native `Drop` event of that window or its workbench webview.\
    A browser tab in the window cannot give it paths.\
    A drag over the window shows the action of the zone without a file request ([Drops from the system](workbench.md#drops-from-the-system)).
@@ -289,6 +314,9 @@ The `app-macos` job checks a video of one part and a video of more than one part
    A failed copy permits another try.\
    A successful copy, **Cancel**, or the next accepted drop ends the permission.\
    A change of engine or the close of the window removes both lists.
+4. In a remote window the app core keeps the paths of the last native drop until a new drop, a change of engine or the close of the window.\
+   The first accepted [upload request](protocol.md#explorer-transfers) takes that selection and consumes its token.\
+   The page can choose only a target in a remote worktree.
 
 ### External apps and file managers
 

@@ -2,6 +2,7 @@ import { createContext } from 'react'
 import type {
   agentHome,
   ExternalTarget,
+  Permission,
   listAgents,
   RemoteFileClass,
   TerminalSession,
@@ -25,6 +26,7 @@ import type { MailSource } from '../model/mail'
 import type { TerminalFileHost } from '../model/terminal-files'
 import type { FileSource, LooseFileSource } from '../model/files'
 import type { FileDropSource } from '../model/os-drop'
+import type { TransferSource } from '../model/remote-transfers'
 import type { MenuBarSource } from '../model/menus'
 import type { ConnectionState } from '../model/notices'
 import type { PluginNotices } from '../model/plugin-notices'
@@ -116,6 +118,8 @@ export interface EnginePort {
   release?: string
   /** The protocol of the active engine, once it answered hello. */
   protocol?: number
+  /** Current hello grants. A token connection has no grant list. */
+  permissions?: Permission[] | null
 }
 
 /** The projects and the workspaces of the active engine. */
@@ -206,6 +210,7 @@ export interface FilePort {
   expandedPaths?: string[]
   /** The files and folders that the user drops from the system. */
   drops?: FileDropSource
+  transfers?: TransferSource
   externalApps?: TerminalFileHost['apps']
   /**
    * Opens a file or a folder in another app. The Explorer offers it only

@@ -258,6 +258,7 @@
         "e2e/files.spec.ts",
         "e2e/linked-worktree.spec.ts",
         "e2e/os-drop.spec.ts",
+        "e2e/remote-transfers.spec.ts",
         "e2e/workbench.spec.ts"
       ]
     },
@@ -275,6 +276,9 @@
       "sources": [
         "src/pages/workbench/ui/file-drop/**",
         "src/pages/workbench/model/os-drop.ts",
+        "src/pages/workbench/model/remote-transfers.ts",
+        "src/pages/workbench/api/remote-transfers.ts",
+        "fixtures/transfers.ts",
         "src/pages/workbench/model/paste-paths.ts",
         "src/pages/workbench/api/file-drops.ts",
         "fixtures/file-drops.ts"
@@ -282,6 +286,7 @@
       "specs": [
         "e2e/explorer-drag.spec.ts",
         "e2e/os-drop.spec.ts",
+        "e2e/remote-transfers.spec.ts",
         "e2e/terminal-paste-rules.spec.ts"
       ]
     },

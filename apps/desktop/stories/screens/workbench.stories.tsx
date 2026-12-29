@@ -15,6 +15,7 @@ import {
 } from '../../src/pages/workbench/model/switch-progress'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import { workbenchPorts } from '../../fixtures/workbench-ports'
+import { sampleTransfers } from '../../fixtures/transfers'
 import {
   expandedPaths,
   largeExpandedPaths,
@@ -542,15 +543,26 @@ export const LinkedWorktree: Story = {
   },
 }
 
-/** The same tree on another computer, with no local actions. */
+/** The same tree on another computer, with its native transfer controls. */
 export const RemoteExplorer: Story = {
   args: {
     repositories,
     expandedPaths,
+    engineProtocol: 22,
+    enginePermissions: ['files.read', 'files.write'],
     engines: sampleEngines({ ...sampleEngineList, current: '1' }),
     settings: sampleSettings(),
     onOpenSettings: undefined,
   },
+  render: function Render(args) {
+    const [transfers] = useState(sampleTransfers)
+    return <SampleWorkbench {...args} transfers={transfers} />
+  },
+}
+
+export const ReadOnlyExplorer: Story = {
+  ...RemoteExplorer,
+  args: { ...RemoteExplorer.args, enginePermissions: ['files.read'] },
 }
 
 /**

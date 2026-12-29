@@ -110,7 +110,12 @@ import {
 } from '../model/workspace-list'
 import { FolderPicker } from './workspaces/folder-picker'
 import { CloseDialog } from './editor-area/close-dialog'
-import { StatusBar } from './status-bar/status-bar'
+import { TransferStatus } from './status-bar/transfer-status'
+import {
+  transferAccess,
+  transferResult,
+  type RemoteTransfers,
+} from '../model/remote-transfers'
 import {
   firstNotice,
   PanelNotices,
@@ -292,6 +297,25 @@ function Page(ports: WorkbenchPorts) {
   // a tab (docs/architecture/files.md, "Files outside the worktrees").
   const looseFiles = local ? ports.files.loose : undefined
   const engine = useActiveEngine()
+  const refreshExplorer = (worktree: string) =>
+    void queryCache.invalidateQueries({
+      predicate: ({ queryKey }) => inExplorer(engine, worktree, queryKey),
+    })
+  const transferSource = remote ? ports.files.transfers : undefined
+  const transferFailure = (reason: unknown) => reportError('Files', reason)
+  const transfers: RemoteTransfers | undefined = transferSource && {
+    ...transferAccess(ports.engines.protocol, ports.engines.permissions),
+    run(request) {
+      void transferSource.start(request).then((report) => {
+        if (request.kind !== 'download')
+          refreshExplorer(request.destination.worktree)
+        reportDrop({
+          ...transferResult(request, report),
+          dismiss: () => reportDrop(),
+        })
+      }, transferFailure)
+    },
+  }
   const pluginStatus = usePluginNotices(
     engine,
     local ? ports.agents.home : undefined,
@@ -1048,6 +1072,7 @@ function Page(ports: WorkbenchPorts) {
       {view === 'explorer' && (
         <ExplorerSection
           errors={projectErrors}
+          remoteTransfers={transfers}
           explorer={explorer}
           repositories={repositories ?? []}
           kept={{ key: workspace?.key, read: readKeptState }}
@@ -1401,9 +1426,12 @@ function Page(ports: WorkbenchPorts) {
             </PagerContext>
           }
           statusBar={
-            <StatusBar
+            <TransferStatus
+              source={transferSource}
+              onFailure={transferFailure}
               history={history}
-              notice={chordNotice ?? notice}
+              notice={notice}
+              chord={chordNotice}
               start={statusBar.start.map(withStatusIcon)}
               end={statusBar.end.map(withStatusIcon)}
             />
@@ -1520,8 +1548,10 @@ function Page(ports: WorkbenchPorts) {
       {ports.files.drops && (
         <FileDrop
           source={ports.files.drops}
+          transfers={transfers}
           context={{
             local,
+            upload: !!transfers && !transfers.uploadReason,
             worktrees,
             workspace: workspace !== undefined,
             platform,
@@ -1538,12 +1568,7 @@ function Page(ports: WorkbenchPorts) {
           }
           onOpenFolder={onOpenPath}
           onAddFolder={onAddFolder}
-          onCopied={(worktree) =>
-            void queryCache.invalidateQueries({
-              predicate: ({ queryKey }) =>
-                inExplorer(engine, worktree, queryKey),
-            })
-          }
+          onCopied={refreshExplorer}
           onNotice={reportDrop}
         />
       )}

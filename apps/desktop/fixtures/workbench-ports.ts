@@ -36,6 +36,7 @@ export interface WorkbenchArgs {
   engineVersion?: EnginePort['version']
   engineRelease?: EnginePort['release']
   engineProtocol?: EnginePort['protocol']
+  enginePermissions?: EnginePort['permissions']
   journal?: WorkspacePort['journal']
   projects: WorkspacePort['projects']
   workspace?: WorkspacePort['current']
@@ -61,6 +62,7 @@ export interface WorkbenchArgs {
   repositories?: FilePort['repositories']
   expandedPaths?: FilePort['expandedPaths']
   fileDrops?: FilePort['drops']
+  transfers?: FilePort['transfers']
   externalEntryApps?: FilePort['externalApps']
   onOpenExternalEntry?: FilePort['openExternal']
   onRemoteFileClass?: FilePort['remoteClass']
@@ -116,6 +118,7 @@ export function workbenchPorts(args: WorkbenchArgs): WorkbenchPorts {
       version: args.engineVersion,
       release: args.engineRelease,
       protocol: args.engineProtocol,
+      permissions: args.enginePermissions,
     },
     workspaces: {
       journal: args.journal,
@@ -145,6 +148,7 @@ export function workbenchPorts(args: WorkbenchArgs): WorkbenchPorts {
       repositories: args.repositories,
       expandedPaths: args.expandedPaths,
       drops: args.fileDrops,
+      transfers: args.transfers,
       externalApps: args.externalEntryApps,
       openExternal: args.onOpenExternalEntry,
       remoteClass: args.onRemoteFileClass,

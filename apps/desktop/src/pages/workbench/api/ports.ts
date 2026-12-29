@@ -31,6 +31,7 @@ import {
   worktreeWatch,
 } from './engine-stream'
 import { fileDrops } from './file-drops'
+import { remoteTransfers } from './remote-transfers'
 import { systemMenuBar } from './menu-bar'
 import { chooseSavePath } from './save-dialog'
 
@@ -69,6 +70,7 @@ export function nativePorts(platform: Platform): NativePorts | undefined {
       git: gitSource,
       changes: worktreeWatch,
       drops: fileDrops,
+      transfers: remoteTransfers,
       externalApps: externalEntryApps,
       openExternal: openExternalEntry,
       remoteClass: remoteFileClass,

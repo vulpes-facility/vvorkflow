@@ -55,6 +55,7 @@ export interface WindowControls {
 export function onWindowEvent(
   name: string,
   listener: (payload: unknown) => void,
+  ready?: () => void,
 ): () => void {
   let ended = false
   let stop: (() => void) | undefined
@@ -66,7 +67,10 @@ export function onWindowEvent(
     })
     .then((unlisten) => {
       if (ended) unlisten()
-      else stop = unlisten
+      else {
+        stop = unlisten
+        ready?.()
+      }
     })
   return () => {
     ended = true
@@ -192,6 +196,7 @@ export type SystemFileDrag =
   | { type: 'enter'; paths: string[]; x: number; y: number }
   | { type: 'over'; x: number; y: number }
   | { type: 'drop'; paths: string[]; x: number; y: number }
+  | { type: 'transfer'; token: string; x: number; y: number }
   | { type: 'leave' }
 
 /**
@@ -217,6 +222,7 @@ export function fileDropPoint(
  */
 export function watchFileDrop(
   listener: (drag: SystemFileDrag) => void,
+  remote = false,
 ): () => void {
   let ended = false
   let stop: (() => void) | undefined
@@ -240,21 +246,31 @@ export function watchFileDrop(
       .catch(() => {
         // The window can close during either request.
       })
+  const point = (position: { x: number; y: number }) => {
+    const ratio = window.devicePixelRatio || 1
+    return fileDropPoint(position, platform, scale ?? ratio, ratio)
+  }
+  const stopRemote = remote
+    ? onWindowEvent('explorer-transfer-drop', (payload) => {
+        const result = transferDrop.safeParse(payload)
+        if (!result.success) return
+        listener({
+          type: 'transfer',
+          token: result.data.token,
+          ...point(result.data),
+        })
+      })
+    : undefined
   void getCurrentWebview()
     .onDragDropEvent(({ payload }) => {
       if (ended) return
       if (payload.type === 'leave') return listener({ type: 'leave' })
-      const ratio = window.devicePixelRatio || 1
-      const { x, y } = fileDropPoint(
-        payload.position,
-        platform,
-        scale ?? ratio,
-        ratio,
-      )
+      if (remote && payload.type === 'drop') return
+      const { x, y } = point(payload.position)
       listener(
         payload.type === 'over'
           ? { type: 'over', x, y }
-          : { type: payload.type, paths: payload.paths, x, y },
+          : { type: payload.type, paths: remote ? [] : payload.paths, x, y },
       )
     })
     .then((unlisten) => {
@@ -265,8 +281,15 @@ export function watchFileDrop(
     ended = true
     stop?.()
     stopScale?.()
+    stopRemote?.()
   }
 }
+
+const transferDrop = z.object({
+  token: z.string(),
+  x: z.number(),
+  y: z.number(),
+})
 
 const droppedPath = z.object({
   path: z.string(),
