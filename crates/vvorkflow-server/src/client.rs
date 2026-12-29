@@ -37,9 +37,13 @@ use vvorkflow_protocol::{
 #[cfg(feature = "host")]
 mod local;
 #[cfg(feature = "host")]
+mod transfer;
+#[cfg(feature = "host")]
 use crate::{Endpoint, Token};
 #[cfg(feature = "host")]
 use std::process::Command;
+#[cfg(feature = "host")]
+pub use transfer::{TransferClient, TransferTarget};
 #[cfg(feature = "host")]
 use vvorkflow_protocol::{FIRST_SESSION_PROTOCOL, Shutdown};
 
@@ -214,6 +218,8 @@ pub(crate) struct Flow {
     sink: Mutex<Option<Sink>>,
     unread: AtomicUsize,
     room: Notify,
+    #[cfg(feature = "host")]
+    terminal: Mutex<Option<tokio::time::Instant>>,
 }
 
 impl Flow {
@@ -317,7 +323,17 @@ impl Relay {
 #[derive(Default)]
 struct Waiting {
     gone: bool,
+    #[cfg(feature = "host")]
+    until_end: Option<tokio::sync::watch::Sender<()>>,
     answers: HashMap<u64, Open>,
+}
+
+impl Waiting {
+    fn stop(&mut self) {
+        self.gone = true;
+        #[cfg(feature = "host")]
+        self.until_end.take();
+    }
 }
 
 /// One open request: where its answer goes, and its place in the open
@@ -698,7 +714,18 @@ impl EngineClient {
         request: Request,
         queued: Option<oneshot::Receiver<()>>,
     ) -> Result<Value, EngineError> {
-        let result = self.issue(request, queued);
+        // No generic WebView request can run a transfer on a terminal
+        // connection. Only a native transfer client sends these requests.
+        if matches!(
+            request,
+            Request::TransferList(_)
+                | Request::TransferRead(_)
+                | Request::TransferReadSmall(_)
+                | Request::TransferAbortRead(_)
+        ) {
+            return Err(EngineError::denied("Use a transfer connection."));
+        }
+        let result = self.issue(request, queued, true);
         #[cfg(feature = "host")]
         if matches!(self.target, Target::Other { .. }) {
             return match tokio::time::timeout(ANSWER, result).await {
@@ -718,7 +745,12 @@ impl EngineClient {
         &self,
         request: Request,
         queued: Option<oneshot::Receiver<()>>,
+        can_open: bool,
     ) -> Result<Value, EngineError> {
+        #[cfg(feature = "host")]
+        if matches!(request, Request::WriteSession(_)) {
+            self.flow.terminal_activity();
+        }
         let places = if keeps_order(&request) {
             &self.ordered
         } else {
@@ -735,6 +767,9 @@ impl EngineClient {
                 return Err(EngineError::unavailable("Remote connections are off."));
             }
             if slot.current.as_ref().is_none_or(Connection::is_gone) {
+                if !can_open {
+                    return Err(stopped());
+                }
                 slot.current = Some(self.establish().await?);
             }
             let open = slot.current.as_ref().expect("the slot holds a connection");
@@ -770,7 +805,7 @@ impl EngineClient {
                 // The engine closes this connection now: the next request
                 // opens a new one at once.
                 if stops {
-                    locks::lock(&pending).gone = true;
+                    locks::lock(&pending).stop();
                 }
                 Ok(result)
             }
@@ -1096,6 +1131,8 @@ impl Connection {
                         if Frame::decode(&bytes).is_none() {
                             break;
                         }
+                        #[cfg(feature = "host")]
+                        flow.terminal_activity();
                         ending.pass(bytes.to_vec());
                         continue;
                     }
@@ -1154,7 +1191,7 @@ impl Drop for Connection {
 /// opens a new connection.
 fn end(pending: &Pending) {
     let mut waiting = locks::lock(pending);
-    waiting.gone = true;
+    waiting.stop();
     waiting.answers.clear();
 }
 

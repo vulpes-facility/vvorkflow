@@ -4195,6 +4195,70 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('transfer.list'),
+            params: z
+              .object({
+                children: z.boolean(),
+                cursor: z.union([z.string(), z.null()]).optional(),
+                path: z.string(),
+                worktree: z.string(),
+              })
+              .describe(
+                'Inspect the entry itself, or a page of its children. The cursor belongs\nto this connection and this folder, and each page consumes its cursor.',
+              ),
+          })
+          .describe(
+            'Inspects a transfer source without following links. Since protocol 22.',
+          ),
+        z
+          .object({
+            method: z.literal('transfer.read'),
+            params: z
+              .object({
+                length: z.number().int().gte(0),
+                offset: z.string(),
+                path: z.string(),
+                revision: z.union([z.string(), z.null()]).optional(),
+                worktree: z.string(),
+              })
+              .describe(
+                'The first read starts at zero with no revision. Further reads must use\nthe returned revision and the next byte, on the same connection.',
+              ),
+          })
+          .describe('Reads one part of a transfer source. Since protocol 22.'),
+        z
+          .object({
+            method: z.literal('transfer.readSmall'),
+            params: z
+              .object({
+                sources: z.array(
+                  z
+                    .object({ path: z.string(), size: z.number().int().gte(0) })
+                    .describe(
+                      'A listing supplies the length. A file that grew cannot expand the batch.',
+                    ),
+                ),
+                worktree: z.string(),
+              })
+              .describe(
+                'Results are in request order. A change or an error fails only its file.',
+              ),
+          })
+          .describe('Reads a bounded batch of small files. Since protocol 22.'),
+        z
+          .object({
+            method: z.literal('transfer.abortRead'),
+            params: z
+              .object({ token: z.string(), worktree: z.string() })
+              .describe(
+                'Stop a directory cursor or a file read before its end.',
+              ),
+          })
+          .describe(
+            'Releases a cursor or an unfinished read. Since protocol 22.',
+          ),
+        z
+          .object({
             method: z.literal('directory.create'),
             params: z
               .object({
@@ -5905,6 +5969,156 @@ export const protocol = z.object({
       program: z.string().describe('The absolute path of the program.'),
     })
     .describe('A shell that the engine can start in a terminal session.'),
+  transfer_abort_read: z
+    .object({ token: z.string(), worktree: z.string() })
+    .describe('Stop a directory cursor or a file read before its end.'),
+  transfer_files: z.object({
+    reads: z.array(
+      z.any().superRefine((x, ctx) => {
+        const schemas = [
+          z.object({ data: z.string(), kind: z.literal('file') }),
+          z.object({ kind: z.literal('failed'), reason: z.string() }),
+        ]
+        const { errors, failed } = schemas.reduce<{
+          errors: z.core.$ZodIssue[]
+          failed: number
+        }>(
+          ({ errors, failed }, schema) =>
+            ((result) =>
+              result.error
+                ? {
+                    errors: [...errors, ...result.error.issues],
+                    failed: failed + 1,
+                  }
+                : { errors, failed })(schema.safeParse(x)),
+          { errors: [], failed: 0 },
+        )
+        const passed = schemas.length - failed
+        if (passed !== 1) {
+          ctx.addIssue(
+            errors.length
+              ? {
+                  path: [],
+                  code: 'invalid_union',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                }
+              : {
+                  path: [],
+                  code: 'custom',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                },
+          )
+        }
+      }),
+    ),
+  }),
+  transfer_list: z
+    .object({
+      children: z.boolean(),
+      cursor: z.union([z.string(), z.null()]).optional(),
+      path: z.string(),
+      worktree: z.string(),
+    })
+    .describe(
+      'Inspect the entry itself, or a page of its children. The cursor belongs\nto this connection and this folder, and each page consumes its cursor.',
+    ),
+  transfer_page: z.object({
+    cursor: z.union([z.string(), z.null()]).optional(),
+    items: z.array(
+      z
+        .any()
+        .superRefine((x, ctx) => {
+          const schemas = [
+            z.object({
+              kind: z.literal('file'),
+              name: z.string(),
+              size: z.string(),
+            }),
+            z.object({ kind: z.literal('folder'), name: z.string() }),
+            z.object({
+              kind: z.literal('skipped'),
+              name: z.string(),
+              reason: z.string(),
+            }),
+          ]
+          const { errors, failed } = schemas.reduce<{
+            errors: z.core.$ZodIssue[]
+            failed: number
+          }>(
+            ({ errors, failed }, schema) =>
+              ((result) =>
+                result.error
+                  ? {
+                      errors: [...errors, ...result.error.issues],
+                      failed: failed + 1,
+                    }
+                  : { errors, failed })(schema.safeParse(x)),
+            { errors: [], failed: 0 },
+          )
+          const passed = schemas.length - failed
+          if (passed !== 1) {
+            ctx.addIssue(
+              errors.length
+                ? {
+                    path: [],
+                    code: 'invalid_union',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  }
+                : {
+                    path: [],
+                    code: 'custom',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  },
+            )
+          }
+        })
+        .describe(
+          'A name is one component. The client never uses a skipped name as a path.',
+        ),
+    ),
+  }),
+  transfer_part: z.object({
+    data: z.string(),
+    revision: z.string(),
+    size: z.string(),
+  }),
+  transfer_read: z
+    .object({
+      length: z.number().int().gte(0),
+      offset: z.string(),
+      path: z.string(),
+      revision: z.union([z.string(), z.null()]).optional(),
+      worktree: z.string(),
+    })
+    .describe(
+      'The first read starts at zero with no revision. Further reads must use\nthe returned revision and the next byte, on the same connection.',
+    ),
+  transfer_read_small: z
+    .object({
+      sources: z.array(
+        z
+          .object({ path: z.string(), size: z.number().int().gte(0) })
+          .describe(
+            'A listing supplies the length. A file that grew cannot expand the batch.',
+          ),
+      ),
+      worktree: z.string(),
+    })
+    .describe(
+      'Results are in request order. A change or an error fails only its file.',
+    ),
   watch_ide: z
     .object({ workspace: z.union([z.string(), z.null()]).optional() })
     .describe(

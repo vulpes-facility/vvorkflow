@@ -44,6 +44,18 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    A device with no terminal can open only a folder that it can open today, and its open never shares; a workspace that the owner hid does not open from the picker, for each device.
 6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
 
+### Transfer connections
+
+The app core takes the current connection of the remote window when it queues a transfer.\
+For that job it opens a second connection to the same listener with the same loopback token or the same device identity and pinned peer certificate.\
+It uses one of the normal client places.\
+The engine checks the grant and the reach of the worktree on each request.\
+A list, a read or a request to stop a read needs `files.read`.
+
+The transfer MUST stop when either connection ends, including when the owner removes a grant or disables remote access.\
+A new connection of the window MUST NOT resume a queued or active job.\
+The transfer has no terminal sessions, events for the web UI or new listening port.
+
 ### Shared workspaces
 
 The owner decides which workspaces the other devices see, and which projects outside the projects root they reach.

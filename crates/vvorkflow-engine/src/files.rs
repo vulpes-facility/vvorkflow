@@ -370,7 +370,7 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    fn of(metadata: &cap_std::fs::Metadata) -> Self {
+    pub(crate) fn of(metadata: &cap_std::fs::Metadata) -> Self {
         use cap_fs_ext::MetadataExt;
         Self {
             device: metadata.dev(),
@@ -395,7 +395,7 @@ fn identity(dir: &Dir, path: &Path) -> io::Result<Entry> {
 
 /// The options that open a file to read, or to read and write. On Unix, the
 /// open does not wait for a pipe or a device, which the engine then refuses.
-fn options(write: bool) -> OpenOptions {
+pub(crate) fn options(write: bool) -> OpenOptions {
     let mut options = OpenOptions::new();
     options.read(true).write(write);
     #[cfg(unix)]

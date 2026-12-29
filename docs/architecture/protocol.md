@@ -227,6 +227,34 @@ The phone sends no `folder.browse` and no `pickedFolderVersion` ([Android](andro
 A client MUST greet an engine of protocol 21 with protocol 21.\
 The primary engine does not send `folder.browse` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 
+### Explorer transfers
+
+Protocol 22 adds the transfer requests.\
+The client and engine MUST both use protocol 22.\
+The client MUST NOT fall back to `directory.list` or `file.readCopyRange` on protocol 21.\
+Those requests can follow links and omit protected entries.\
+Rule 3 tells the user which side to update.
+
+1. `transfer.list` takes an open `worktree` and a relative `path` with `/` between names.\
+   With `children` false, it inspects one entry.\
+   With `children` true, it reads one page of a folder, or of the worktree when `path` is empty.\
+   Each item gives one name and the kind `file` with its size, `folder`, or `skipped` with its reason.\
+   The next request for that folder MUST use the returned `cursor` once.\
+   A null cursor ends the list.
+2. `transfer.read` starts at offset `"0"` with no revision.\
+   It gives `data` in Base64, the full `size`, and an opaque `revision`.\
+   The client MUST give that revision, the same path and the exact next offset until the count of bytes equals the size.\
+   Each size and offset of a file that can exceed 16 KiB is an unsigned 64-bit integer in decimal text.\
+   The length of a part is a number from 1 to 1,048,576.
+3. `transfer.readSmall` takes an ordered list of paths and their listed sizes in bytes.\
+   Each result in `reads` gives the data of one file or the reason that it failed.\
+   The engine MUST fail a file whose size changed.
+4. `transfer.abortRead` releases a cursor or an unfinished read by its token and worktree.\
+   A new list or read replaces the old one of its kind.\
+   A token from another connection, a changed folder, an expired read or an unexpected offset cannot continue a transfer.
+
+See [Transfer sources](files.md#transfer-sources), [Transfer connections](peers.md#transfer-connections) and [Transfer limits](limits.md#transfer-limits).
+
 ### Desktop display values
 
 The base engine is the local engine of the version of the desktop app.\

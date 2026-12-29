@@ -352,7 +352,7 @@ export class FakeEngine {
                     data: {
                       engineVersion: '1.0.0',
                       buildLabel: 'warm',
-                      protocol: 21,
+                      protocol: 22,
                     },
                   },
                   {

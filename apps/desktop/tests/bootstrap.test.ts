@@ -112,7 +112,7 @@ it('keeps the retirement notice if the bootstrap reply fails', async () => {
   expect(layout.setState).not.toHaveBeenCalled()
 })
 
-const facts = { engineVersion: '1.0.0', buildLabel: 'build', protocol: 21 }
+const facts = { engineVersion: '1.0.0', buildLabel: 'build', protocol: 22 }
 const access = { enabled: true, managed: true, peers: true }
 const profiles = [{ name: 'sh', default: true }]
 const programs = [{ command: 'claude', path: '/opt/claude' }]

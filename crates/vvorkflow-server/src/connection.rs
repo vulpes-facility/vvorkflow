@@ -57,6 +57,7 @@ mod mail;
 mod resume;
 mod search;
 mod sessions;
+mod transfer;
 mod workspace;
 
 use dispatch::{Handled, Next, Reader, Routed, route};
@@ -172,6 +173,7 @@ struct Attached {
     wake: Arc<Notify>,
     /// The loose files that `entry.locate` found for this connection.
     loose: Arc<crate::loose::LooseFiles>,
+    transfers: Arc<transfer::Transfers>,
     /// The generation of the connection, which `file.readCopyRange` gives.
     generation: String,
 }
@@ -692,6 +694,7 @@ where
         sessions: Mutex::default(),
         wake,
         loose: Arc::default(),
+        transfers: Arc::default(),
         generation: uuid::Uuid::new_v4().simple().to_string(),
     });
     let mut writer = tokio::spawn(write(sink, outbox, Arc::clone(&attached), progress));
@@ -720,6 +723,7 @@ where
         }
         () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared, &attached) => Writer::Running,
         () = hello_expires(&greeted, deadline) => Writer::Running,
+        () = attached.transfers.expire() => unreachable!(),
         // A network client that answers no ping is gone: nothing more goes
         // to it.
         () = silent(&heard, &send, shared.silent), if remote => { writer.abort(); Writer::Aborted },

@@ -19,6 +19,8 @@ mod display;
 pub use display::*;
 pub mod journal;
 pub mod locks;
+mod transfer;
+pub use transfer::*;
 pub mod windows_names;
 
 /// The permission presets that the desktop and the pairing CLI share.
@@ -26,7 +28,7 @@ pub const PAIRING_PRESETS: &str = include_str!("../pairing-presets.json");
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 21;
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -192,6 +194,18 @@ pub enum Request {
     /// of the client. Since protocol 19.
     #[serde(rename = "file.readCopyRange")]
     ReadCopyRange(ReadCopyRange),
+    /// Inspects a transfer source without following links. Since protocol 22.
+    #[serde(rename = "transfer.list")]
+    TransferList(TransferList),
+    /// Reads one part of a transfer source. Since protocol 22.
+    #[serde(rename = "transfer.read")]
+    TransferRead(TransferRead),
+    /// Reads a bounded batch of small files. Since protocol 22.
+    #[serde(rename = "transfer.readSmall")]
+    TransferReadSmall(TransferReadSmall),
+    /// Releases a cursor or an unfinished read. Since protocol 22.
+    #[serde(rename = "transfer.abortRead")]
+    TransferAbortRead(TransferAbortRead),
     /// Makes a folder. Answers [`Done`].
     #[serde(rename = "directory.create")]
     CreateDirectory(CreateDirectory),
@@ -321,6 +335,9 @@ pub enum Response {
     Repository(Repository),
     // Each of its fields but two is required, and no other answer has them.
     FolderListing(FolderListing),
+    TransferPage(TransferPage),
+    TransferPart(TransferPart),
+    TransferFiles(TransferFiles),
     Entries(Vec<DirectoryEntry>),
     Entry(ResolvedEntry),
     Located(Located),
@@ -2490,6 +2507,13 @@ pub fn schema() -> schemars::Schema {
         read_range: ReadRange,
         read_copy_range: ReadCopyRange,
         copy_range: CopyRange,
+        transfer_list: TransferList,
+        transfer_page: TransferPage,
+        transfer_read: TransferRead,
+        transfer_part: TransferPart,
+        transfer_read_small: TransferReadSmall,
+        transfer_files: TransferFiles,
+        transfer_abort_read: TransferAbortRead,
         file_range: FileRange,
         create_directory: CreateDirectory,
         rename_entry: RenameEntry,

@@ -117,6 +117,22 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    On a webview that cannot do it, the app core gives the same answers from a listener on `127.0.0.1` with a random port and a random secret in each URL; the protocol of the engine stays the same.\
    WebKitGTK plays no video from the scheme, also a video of one part, and shows its images: on Linux, the web UI gets each image, video, and sound from the listener, with the secret of the start of the app as the path of the URL, and the content security policy of Linux lets in `http://127.0.0.1:*` only for images and media.
 
+### Transfer sources
+
+1. The engine reads an Explorer transfer through the open worktree.\
+   It checks the volume and each component from the handle of its parent.\
+   It MUST NOT follow links, junctions or other reparse points.\
+   It reports links, special files, names outside UTF-8, Git data, the private folder and nested worktrees as skipped entries.\
+   A skipped name is for display only.
+2. A read keeps one open regular file.\
+   The engine checks the entry of the path, file identity, size, modification time and change time around each part, including the last.\
+   It uses the same range reader as a copy of a remote file.\
+   A change fails the file, and the client MUST discard the incomplete copy.\
+   The engine releases the lock on worktree changes between checks.
+3. With no reliable change time or on a volume with coarse or unknown timestamps, the source also compares a running SHA-256 digest with a second read through the same handle before it gives the last part.\
+   Both passes use bounded buffers.\
+   This check cannot give a snapshot against a writer that can repeat the same changes during both passes and preserve the timestamps.
+
 ### Changes
 
 1. `worktree.watch` tells the engine that this connection watches an open worktree, and `worktree.unwatch` ends that; each one is safe to repeat.\

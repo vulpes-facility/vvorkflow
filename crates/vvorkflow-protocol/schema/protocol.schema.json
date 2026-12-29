@@ -6378,6 +6378,170 @@
           ]
         },
         {
+          "description": "Inspects a transfer source without following links. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.list"
+            },
+            "params": {
+              "description": "Inspect the entry itself, or a page of its children. The cursor belongs\nto this connection and this folder, and each page consumes its cursor.",
+              "type": "object",
+              "properties": {
+                "children": {
+                  "type": "boolean"
+                },
+                "cursor": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "children"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Reads one part of a transfer source. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.read"
+            },
+            "params": {
+              "description": "The first read starts at zero with no revision. Further reads must use\nthe returned revision and the next byte, on the same connection.",
+              "type": "object",
+              "properties": {
+                "length": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "offset": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "offset",
+                "length"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Reads a bounded batch of small files. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.readSmall"
+            },
+            "params": {
+              "description": "Results are in request order. A change or an error fails only its file.",
+              "type": "object",
+              "properties": {
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "description": "A listing supplies the length. A file that grew cannot expand the batch.",
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "size": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "size"
+                    ]
+                  }
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "sources"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Releases a cursor or an unfinished read. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.abortRead"
+            },
+            "params": {
+              "description": "Stop a directory cursor or a file read before its end.",
+              "type": "object",
+              "properties": {
+                "token": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "token"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Makes a folder. Answers [`Done`].",
           "type": "object",
           "properties": {
@@ -8599,6 +8763,258 @@
         "default"
       ]
     },
+    "transfer_abort_read": {
+      "description": "Stop a directory cursor or a file read before its end.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "token"
+      ]
+    },
+    "transfer_files": {
+      "type": "object",
+      "properties": {
+        "reads": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "data": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "file"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "data"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "failed"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "reads"
+      ]
+    },
+    "transfer_list": {
+      "description": "Inspect the entry itself, or a page of its children. The cursor belongs\nto this connection and this folder, and each page consumes its cursor.",
+      "type": "object",
+      "properties": {
+        "children": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "children"
+      ]
+    },
+    "transfer_page": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "description": "A name is one component. The client never uses a skipped name as a path.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "file"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name",
+                  "size"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "folder"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "skipped"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name",
+                  "reason"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "transfer_part": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "size": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "size",
+        "revision",
+        "data"
+      ]
+    },
+    "transfer_read": {
+      "description": "The first read starts at zero with no revision. Further reads must use\nthe returned revision and the next byte, on the same connection.",
+      "type": "object",
+      "properties": {
+        "length": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "offset": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "offset",
+        "length"
+      ]
+    },
+    "transfer_read_small": {
+      "description": "Results are in request order. A change or an error fails only its file.",
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "description": "A listing supplies the length. A file that grew cannot expand the batch.",
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "path",
+              "size"
+            ]
+          }
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "sources"
+      ]
+    },
     "watch_ide": {
       "description": "Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.",
       "type": "object",
@@ -9017,6 +9433,13 @@
     "read_range",
     "read_copy_range",
     "copy_range",
+    "transfer_list",
+    "transfer_page",
+    "transfer_read",
+    "transfer_part",
+    "transfer_read_small",
+    "transfer_files",
+    "transfer_abort_read",
     "file_range",
     "create_directory",
     "rename_entry",
@@ -9048,5 +9471,5 @@
     "watch_ide",
     "engine_error"
   ],
-  "x-protocol-version": 21
+  "x-protocol-version": 22
 }

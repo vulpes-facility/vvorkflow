@@ -18,6 +18,9 @@ use vvorkflow_protocol::{
 
 const PEER: &[u8; 32] = &[7; 32];
 
+#[path = "support/transfer.rs"]
+mod transfer;
+
 /// A projects root and a folder outside it, in a temporary folder that the
 /// test keeps until it ends.
 struct Place {
@@ -200,6 +203,11 @@ fn a_projects_root_repository_keeps_private_data_and_nested_worktrees_out_of_git
         })
         .unwrap();
     let draft = ".vvorkflow/state/draft.json";
+    transfer::protected(
+        engine,
+        &worktree,
+        &[draft, ".worktrees/feature/new.txt", ".git/HEAD"],
+    );
     let run = |request| code(engine.handle_remote(request, PEER));
     let stage = run(Request::GitUpdate(GitUpdate {
         rows: None,

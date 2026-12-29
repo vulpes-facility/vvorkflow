@@ -16,7 +16,7 @@ afterEach(() => {
 
 const pc = { name: 'Studio', address: 'studio.local:7000', id: 'pc' }
 const welcome = {
-  protocol: 21,
+  protocol: 22,
   root: '/code',
   permissions: ['files.read', 'terminal'],
 }

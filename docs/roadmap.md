@@ -3,6 +3,12 @@
 See the [architecture](architecture.md) for the design and [core values](core-values.md) for owner decisions.\
 A feature stays in testing until the checks for its target platforms finish.
 
+## In testing
+
+The engine and the native client can [list and read remote Explorer entries](architecture/protocol.md#explorer-transfers) over a second authenticated connection.\
+Protocol 22 still needs transfer writes before release.\
+The desktop controls will follow the engine changes.
+
 ## Version 0.21
 
 Version 0.21 adds these changes to [version 0.20](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.20.0):
