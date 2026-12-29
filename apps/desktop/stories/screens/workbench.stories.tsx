@@ -1809,6 +1809,9 @@ export const NotificationsLight: Story = {
 }
 export const NotificationsReflow320: Story = { ...Notifications }
 
+/** Clear all leaves the live connection notice on the status bar. */
+export const NotificationsCleared: Story = { ...Notifications }
+
 /**
  * The notice while the window restores its connection to the engine, after
  * a probe that did not reach it. It has no action: it goes when the engine

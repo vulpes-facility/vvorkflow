@@ -395,6 +395,8 @@ const bell = (page: Page) =>
   page.getByRole('button', { name: /^Notifications/ })
 const recent = (page: Page) =>
   page.getByRole('list', { name: 'Recent notices' })
+const clearAll = (page: Page) =>
+  page.getByRole('button', { name: 'Clear all', exact: true })
 
 test('notifications keep the full text in order and copy one message at a time', async ({
   page,
@@ -442,6 +444,91 @@ test('notifications keep the full text in order and copy one message at a time',
   await expect(recent(page)).toBeHidden()
   await expect(bell(page)).toHaveAccessibleName('Notifications')
   await expect(notice(page).getByRole('status')).toHaveText('Reconnecting…')
+  expect(await layout(page)).toEqual(before)
+})
+
+test('removing one notice keeps focus on the next entry, the previous entry or the empty list', async ({
+  page,
+}) => {
+  await page.goto(story('notifications'))
+  await expect(readme(page)).toBeVisible()
+  const before = await layout(page)
+  await bell(page).press('Enter')
+  await expect(
+    page.getByRole('button', { name: 'Close notifications' }),
+  ).toBeFocused()
+  const entries = recent(page).getByRole('listitem')
+  await entries
+    .nth(1)
+    .getByRole('button', { name: 'Remove Workspace notification (2 of 3)' })
+    .press('Enter')
+  await expect(entries).toContainText(['Terminal', 'Engine'])
+  await expect(entries.last()).toBeFocused()
+  await tabToControl(page)
+  await expect(
+    entries.last().getByRole('button', { name: 'Copy' }),
+  ).toBeFocused()
+  await tabToControl(page)
+  await expect(
+    entries
+      .last()
+      .getByRole('button', { name: 'Remove Engine notification (2 of 2)' }),
+  ).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(entries).toHaveCount(1)
+  await expect(entries).toBeFocused()
+  await entries
+    .getByRole('button', { name: 'Remove Terminal notification (1 of 1)' })
+    .click()
+  await expect(page.getByText('No notifications yet.')).toBeFocused()
+  await expect(clearAll(page)).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(bell(page)).toBeFocused()
+  await expect(bell(page)).toHaveAccessibleName('Notifications')
+  expect(await layout(page)).toEqual(before)
+
+  // A redraw leaves the list empty. Selecting the live notice opens it again.
+  await bell(page).press('Enter')
+  await expect(page.getByText('No notifications yet.')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await notice(page)
+    .getByRole('button', { name: 'Reconnecting…' })
+    .press('Enter')
+  await expect(entries).toHaveCount(1)
+  await expect(entries).toContainText('Reconnecting…')
+  await expect(entries).toBeFocused()
+  expect(await layout(page)).toEqual(before)
+})
+
+test('Clear all keeps live actions and the next identical failure counts as unseen', async ({
+  page,
+}) => {
+  await openReadme(page)
+  const before = await layout(page)
+  await failBackup(page, 'Keep this edit.')
+  const retry = notice(page).getByRole('button', { name: 'Retry' })
+  await retry.click()
+  await expect(bell(page)).toHaveAccessibleName(
+    'Notifications, 2 unseen errors',
+  )
+  await bell(page).click()
+  const entries = recent(page).getByRole('listitem')
+  await expect(entries).toContainText([refused, refused])
+  await clearAll(page).press('Enter')
+  await expect(page.getByText('No notifications yet.')).toBeFocused()
+  await expect(clearAll(page)).toHaveCount(0)
+  await expect(recent(page)).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(bell(page)).toHaveAccessibleName('Notifications')
+  await expect(notice(page).getByRole('alert')).toHaveText(refused)
+  await expect(
+    notice(page).getByRole('button', { name: 'Dismiss' }),
+  ).toBeVisible()
+  await retry.click()
+  await expect(bell(page)).toHaveAccessibleName('Notifications, 1 unseen error')
+  await bell(page).click()
+  await expect(entries).toHaveCount(1)
+  await expect(entries).toContainText(refused)
   expect(await layout(page)).toEqual(before)
 })
 
