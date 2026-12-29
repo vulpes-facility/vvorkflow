@@ -219,7 +219,7 @@ pub(crate) struct Flow {
     unread: AtomicUsize,
     room: Notify,
     #[cfg(feature = "host")]
-    terminal: Mutex<Option<tokio::time::Instant>>,
+    last_input: Mutex<Option<tokio::time::Instant>>,
 }
 
 impl Flow {
@@ -748,8 +748,8 @@ impl EngineClient {
         can_open: bool,
     ) -> Result<Value, EngineError> {
         #[cfg(feature = "host")]
-        if matches!(request, Request::WriteSession(_)) {
-            self.flow.terminal_activity();
+        if let Request::WriteSession(input) = &request {
+            self.flow.terminal_input(&input.data);
         }
         let places = if keeps_order(&request) {
             &self.ordered
@@ -1131,8 +1131,6 @@ impl Connection {
                         if Frame::decode(&bytes).is_none() {
                             break;
                         }
-                        #[cfg(feature = "host")]
-                        flow.terminal_activity();
                         ending.pass(bytes.to_vec());
                         continue;
                     }

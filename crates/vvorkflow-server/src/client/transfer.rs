@@ -2,6 +2,9 @@
 //! for a file or queuing a job. The transfer opens a second socket only for
 //! that connection. Neither end can resume the job on another connection.
 
+mod pace;
+use pace::Pace;
+
 use super::{ANSWER, EngineClient, Flow, Pending, Target, stopped};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::de::DeserializeOwned;
@@ -10,13 +13,12 @@ use std::time::Duration;
 use tokio::sync::{Semaphore, watch};
 use tokio::time::Instant;
 use vvorkflow_protocol::{
-    Done, EngineError, Hello, MAX_RANGE, PROTOCOL_VERSION, Request, SMALL_FILE, SmallRead,
-    SmallSource, TransferAbortRead, TransferFiles, TransferList, TransferPage, TransferPart,
-    TransferRead, TransferReadSmall, Welcome, locks,
+    Done, EngineError, Hello, PROTOCOL_VERSION, Request, SMALL_FILE, SmallRead, SmallSource,
+    TransferAbortRead, TransferFiles, TransferList, TransferPage, TransferPart, TransferRead,
+    TransferReadSmall, Welcome, locks,
 };
 
 const QUIET: Duration = Duration::from_secs(2);
-const FIRST: u32 = 8 * 1024;
 
 /// The sender lives only while the socket can take another request. A
 /// receiver cannot keep a window, a stream or a connection alive.
@@ -33,13 +35,42 @@ fn lifetime(pending: &Pending) -> Result<Lifetime, EngineError> {
         .subscribe())
 }
 
+// The protocol carries bytes, with no indication of their origin. Recognize
+// only complete focus and cursor position reports. Never change the input.
+fn automatic(encoded: &str) -> bool {
+    if encoded.len() > 64 {
+        return false;
+    }
+    let mut bytes = [0; 48];
+    let Ok(length) = STANDARD.decode_slice(encoded, &mut bytes) else {
+        return false;
+    };
+    let Some(report) = bytes[..length].strip_prefix(b"\x1b[") else {
+        return false;
+    };
+    if matches!(report, b"I" | b"O") {
+        return true;
+    }
+    let Some(position) = report.strip_suffix(b"R") else {
+        return false;
+    };
+    let mut parts = position
+        .strip_prefix(b"?")
+        .unwrap_or(position)
+        .split(|&b| b == b';');
+    let number = |v: &[u8]| !v.is_empty() && v.iter().all(u8::is_ascii_digit);
+    parts.next().is_some_and(number) && parts.next().is_some_and(number) && parts.next().is_none()
+}
+
 impl Flow {
-    pub(super) fn terminal_activity(&self) {
-        *locks::lock(&self.terminal) = Some(Instant::now());
+    pub(super) fn terminal_input(&self, encoded: &str) {
+        if !encoded.is_empty() && !automatic(encoded) {
+            *locks::lock(&self.last_input) = Some(Instant::now());
+        }
     }
 
     fn active(&self) -> bool {
-        locks::lock(&self.terminal).is_some_and(|last| last.elapsed() < QUIET)
+        locks::lock(&self.last_input).is_some_and(|last| last.elapsed() < QUIET)
     }
 }
 
@@ -105,21 +136,7 @@ impl TransferTarget {
             flow: self.flow,
             pace: Pace::default(),
         };
-        // A small request on the established connection measures the round
-        // trip without TLS setup, disk access or a large part.
-        for _ in 0..3 {
-            let start = Instant::now();
-            let hello = transfer.issue::<Welcome>(Request::Hello(Hello {
-                protocol: PROTOCOL_VERSION,
-            }));
-            let welcome = tokio::time::timeout(ANSWER, hello)
-                .await
-                .map_err(|_| stopped())??;
-            if welcome.protocol != PROTOCOL_VERSION {
-                return Err(EngineError::failed("The transfer protocol changed."));
-            }
-            transfer.pace.base = transfer.pace.base.min(start.elapsed());
-        }
+        transfer.calibrate().await?;
         Ok(transfer)
     }
 }
@@ -135,6 +152,30 @@ pub struct TransferClient {
 }
 
 impl TransferClient {
+    // Independent small requests distinguish a lasting delay change from
+    // a slower link. They never overlap a file part or include TLS setup.
+    async fn calibrate(&mut self) -> Result<(), EngineError> {
+        if !self.pace.needs_probe() {
+            return Ok(());
+        }
+        let mut shortest = Duration::MAX;
+        for _ in 0..3 {
+            let start = Instant::now();
+            let hello = self.issue::<Welcome>(Request::Hello(Hello {
+                protocol: PROTOCOL_VERSION,
+            }));
+            let welcome = tokio::time::timeout(ANSWER, hello)
+                .await
+                .map_err(|_| stopped())??;
+            if welcome.protocol != PROTOCOL_VERSION {
+                return Err(EngineError::failed("The transfer protocol changed."));
+            }
+            shortest = shortest.min(start.elapsed());
+        }
+        self.pace.calibrate(shortest);
+        Ok(())
+    }
+
     pub fn is_closed(&self) -> bool {
         self.window.has_changed().is_err() || self.socket.has_changed().is_err()
     }
@@ -169,6 +210,7 @@ impl TransferClient {
     }
 
     pub async fn read(&mut self, mut read: TransferRead) -> Result<TransferPart, EngineError> {
+        self.calibrate().await?;
         read.length = read.length.min(self.budget());
         let start = Instant::now();
         let part: TransferPart = self.issue(Request::TransferRead(read)).await?;
@@ -188,6 +230,7 @@ impl TransferClient {
         let mut reads = Vec::with_capacity(read.sources.len());
         let mut rest = read.sources.as_slice();
         while !rest.is_empty() {
+            self.calibrate().await?;
             let mut budget = self.budget();
             let count = rest
                 .iter()
@@ -283,103 +326,39 @@ impl TransferClient {
     }
 }
 
-/// Estimate the time on the wire from the round trip less the base latency.
-/// Use encoded bytes so the estimate includes Base64. Keep one estimate for
-/// both budgets. The very next send after a key uses the short budget.
-struct Pace {
-    base: Duration,
-    bytes_per_ms: Option<f64>,
-    growth: u32,
-}
-
-impl Default for Pace {
-    fn default() -> Self {
-        Self {
-            base: Duration::MAX,
-            bytes_per_ms: None,
-            growth: FIRST,
-        }
-    }
-}
-
-impl Pace {
-    fn budget(&self, active: bool) -> u32 {
-        let Some(rate) = self.bytes_per_ms else {
-            return FIRST;
-        };
-        let millis = if active { 12.0 } else { 94.0 };
-        ((rate * millis * 0.75) as u32).clamp(FIRST, self.growth)
-    }
-
-    fn measure(&mut self, encoded: usize, elapsed: Duration) {
-        if encoded < FIRST as usize {
-            return;
-        }
-        self.base = self.base.min(elapsed);
-        // Even a probe with an unusually long RTT cannot make the next
-        // part more than four times the last payload (3/4 of Base64).
-        self.growth = ((encoded * 3).min(MAX_RANGE as usize)) as u32;
-        let millis = elapsed.saturating_sub(self.base).as_secs_f64() * 1000.0;
-        let sample = encoded as f64 / millis.max(1.0);
-        self.bytes_per_ms = Some(match self.bytes_per_ms {
-            // Reduce the part at once after a large delay. Smooth small
-            // fluctuations of either sign from scheduling and disk I/O.
-            Some(previous) if (0.70..=1.30).contains(&(sample / previous)) => {
-                0.75 * previous + 0.25 * sample
-            }
-            Some(previous) if sample > previous => sample.min(previous * 4.0),
-            _ => sample,
-        });
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_key_changes_the_next_part_even_when_the_last_one_was_large() {
-        let base = Duration::from_millis(50);
-        let mut pace = Pace {
-            base,
-            ..Pace::default()
-        };
-        assert_eq!(pace.budget(false), FIRST);
-        pace.measure(12_000, base + Duration::from_millis(12));
-        assert_eq!(pace.budget(false), 36_000);
-        pace.measure(48_000, base + Duration::from_millis(48));
-        let quiet = pace.budget(false);
-        assert_eq!(quiet, 70_500);
-        assert!(f64::from(quiet) / 0.75 / 144_000.0 >= 0.60);
-        assert_eq!(pace.budget(true), 9_000);
-        pace.measure(12_000, base + Duration::from_millis(25));
-        assert_eq!(pace.budget(true), FIRST);
-        assert!(pace.budget(false) < quiet / 2);
-    }
-
-    #[test]
-    fn a_fast_link_grows_to_the_range_limit_and_an_empty_file_is_no_sample() {
-        let mut pace = Pace {
-            base: Duration::from_millis(50),
-            ..Pace::default()
-        };
-        for _ in 0..10 {
-            let encoded = pace.budget(true).div_ceil(3) * 4;
-            pace.measure(encoded as usize, pace.base);
-        }
-        pace.measure(0, Duration::from_secs(5));
-        assert_eq!(pace.budget(true), MAX_RANGE);
-        assert_eq!(pace.budget(false), MAX_RANGE);
-    }
-
     #[tokio::test(start_paused = true)]
-    async fn a_terminal_is_quiet_after_two_seconds() {
+    async fn only_input_starts_the_short_budget_and_reports_do_not_extend_it() {
         let flow = Flow::default();
-        assert!(!flow.active());
-        flow.terminal_activity();
-        tokio::time::advance(QUIET - Duration::from_millis(1)).await;
-        assert!(flow.active());
-        tokio::time::advance(Duration::from_millis(1)).await;
-        assert!(!flow.active());
+        for data in [
+            b"".as_slice(),
+            b"\x1b[I",
+            b"\x1b[O",
+            b"\x1b[10;5R",
+            b"\x1b[?10;5R",
+        ] {
+            flow.terminal_input(&STANDARD.encode(data));
+            assert!(!flow.active());
+        }
+        for data in [
+            b"q".as_slice(),
+            b"\x1b[A",
+            b"\x1b[1;5C",
+            b"\x1b[Ia",
+            b"\x1b[1;R",
+            b"\x1b[1;2;3R",
+            b"\x1b[1;2Rx",
+            &[0; 4096],
+        ] {
+            flow.terminal_input(&STANDARD.encode(data));
+            tokio::time::advance(QUIET - Duration::from_millis(1)).await;
+            assert!(flow.active());
+            flow.terminal_input(&STANDARD.encode(b"\x1b[4;3R"));
+            tokio::time::advance(Duration::from_millis(1)).await;
+            assert!(!flow.active());
+        }
     }
 }

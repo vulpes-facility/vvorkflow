@@ -47,10 +47,20 @@ A transfer job MUST count skipped entries in its limit of 100,000 entries and de
 A batch can read up to 64 files of at most 16 KiB each, with at most 64 KiB of path text in all.
 
 The client starts at 8 KiB and waits for each answer before it sends another part.\
-It estimates the rate in Base64 bytes from the time above the shortest small round trip.\
 A part can grow to 1 MiB of file data.\
-For two seconds after terminal input or output, the client aims for 12 ms on the wire.\
+Three small requests give the shortest round trip on the open connection.\
+The client estimates the rate in Base64 bytes from the time above that delay.\
+It uses the second highest rate of the last 16 samples to tolerate jitter.\
+A long delay can limit the next part even before older samples leave the window.\
+After six consecutive answers more than 12 ms late, or an answer faster than the measured round trip, the client measures the delay again.
+
+For two seconds after terminal input through `session.write`, the client aims for 12 ms on the wire.\
 After two seconds of quiet, it aims for 94 ms to use more of a slow link.\
+Terminal output alone MUST NOT start or extend the short budget.\
+The client ignores a single focus or cursor position report for this decision.\
+The request gives only the bytes, so an identical paste or key sequence looks like a report.\
+Other automatic replies and combined writes count as input.\
+The terminal receives the same bytes in all cases.\
 A key changes the next budget at once.\
 It cannot interrupt a part already on the wire.\
 A change of rate, scheduling or network delay can make the actual time longer.

@@ -134,7 +134,7 @@ struct Echo<'a> {
 }
 
 impl<'a> Echo<'a> {
-    async fn start(client: &'a EngineClient) -> Self {
+    async fn start(client: &'a EngineClient, redraw: bool) -> Self {
         let (sink, stream) = mpsc::unbounded_channel();
         client.stream(move |bytes: Vec<u8>| {
             let _ = sink.send((Instant::now(), bytes));
@@ -147,12 +147,40 @@ impl<'a> Echo<'a> {
             .unwrap();
         let mut echo = Self { client, id, stream };
         // The literal marker does not occur in the command that the shell echoes.
-        echo.send(
-            b"stty raw -echo && printf '\\101\\103\\113\\041' && exec /bin/cat\r",
-            b"ACK!",
-        )
-        .await;
+        let command: &[u8] = if redraw {
+            b"stty raw -echo && printf '\\101\\103\\113\\041' && exec /bin/sh -c 'while :; do printf \"\\rWorking ... %200s\" .; sleep 0.1; done'\r"
+        } else {
+            b"stty raw -echo && printf '\\101\\103\\113\\041' && exec /bin/cat\r"
+        };
+        echo.send(command, b"ACK!").await;
         echo
+    }
+
+    async fn redraws(&mut self, work: impl std::future::Future<Output = ()>) {
+        // Discard the command and its input budget before the measurement.
+        sleep(Duration::from_millis(2100)).await;
+        while let Ok((_, frame)) = self.stream.try_recv() {
+            self.client.ack(frame.len());
+        }
+        let mut frames = 0;
+        let start = Instant::now();
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                () = &mut work => break,
+                Some((_, frame)) = self.stream.recv() => {
+                    self.client.ack(frame.len());
+                    if let Some(Frame::Output { .. }) = Frame::decode(&frame) {
+                        frames += 1;
+                    }
+                }
+            }
+        }
+        assert!(frames > 0);
+        eprintln!(
+            "no keys, {frames} redraw frames, {:.2} frames/s",
+            f64::from(frames) / start.elapsed().as_secs_f64()
+        );
     }
 
     async fn send(&mut self, input: &[u8], marker: &[u8]) -> Duration {
@@ -342,7 +370,17 @@ async fn measure_transfer() {
             small(&mut transfer, tree).await;
         }
 
-        let mut echo = Echo::start(&client).await;
+        let mut agent = Echo::start(&client, true).await;
+        eprintln!("agent-like output, no keys");
+        agent
+            .redraws(download(&mut transfer, tree, size, &stop, &wire))
+            .await;
+        client
+            .request(Request::KillSession(session(&agent.id)))
+            .await
+            .unwrap();
+        drop(agent);
+        let mut echo = Echo::start(&client, false).await;
         echo.samples("idle").await;
         sleep(Duration::from_millis(2100)).await;
         let writing = wire.sending.notified();
