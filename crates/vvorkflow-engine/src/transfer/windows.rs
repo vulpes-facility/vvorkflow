@@ -342,6 +342,9 @@ pub(super) fn move_file(
     name: &str,
     replace: bool,
 ) -> io::Result<()> {
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS, FileRenameInformationEx,
+    };
     let wide: Vec<_> = name.encode_utf16().collect();
     let bytes = size_of::<FILE_RENAME_INFORMATION>() + wide.len() * 2;
     // A suitably aligned buffer for the variable-length FileName field.
@@ -351,7 +354,16 @@ pub(super) fn move_file(
     // SAFETY: the buffer above holds the header and all UTF-16 units.
     // Both handles stay open and the name is a single validated component.
     unsafe {
-        (*info).Anonymous.ReplaceIfExists = replace;
+        let class = if replace {
+            // Only a checked Save selection gets here. Keep its original
+            // handle alive even across the rename. Do not ignore read-only
+            // attributes or fall back to deleting the target first.
+            (*info).Anonymous.Flags = FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS;
+            FileRenameInformationEx
+        } else {
+            (*info).Anonymous.ReplaceIfExists = false;
+            FileRenameInformation
+        };
         (*info).RootDirectory = to.as_raw_handle();
         (*info).FileNameLength = (wide.len() * 2) as u32;
         std::ptr::copy_nonoverlapping(
@@ -364,7 +376,7 @@ pub(super) fn move_file(
             &mut status,
             info.cast(),
             bytes as u32,
-            FileRenameInformation,
+            class,
         ))
     }
 }

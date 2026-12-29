@@ -317,6 +317,8 @@ mod tests {
 
     #[test]
     fn only_the_unchanged_file_approved_by_save_can_be_replaced() {
+        use std::io::Read;
+
         let base = tempfile::tempdir().unwrap();
         let path = base.path().canonicalize().unwrap();
         let dir = Destination::selected(&path).unwrap();
@@ -340,6 +342,10 @@ mod tests {
         assert_eq!(fs::read(&original).unwrap(), b"mine");
         let again = dir.confirmed_save(name).unwrap().unwrap();
         file.replace(&dir, name, &again).unwrap();
+        // The checked handle must still refer to the previous file.
+        let mut old = Vec::new();
+        (&again.file).read_to_end(&mut old).unwrap();
+        assert_eq!(old, b"mine");
         assert_eq!(fs::read(&original).unwrap(), b"new");
         assert_eq!(fs::read(path.join("prior")).unwrap(), b"before");
         fs::create_dir(path.join("folder")).unwrap();
@@ -349,5 +355,30 @@ mod tests {
             std::os::unix::fs::symlink(name, path.join("link")).unwrap();
             assert!(dir.confirmed_save("link").is_err());
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_does_not_override_the_windows_read_only_attribute() {
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().canonicalize().unwrap();
+        let dir = Destination::selected(&path).unwrap();
+        let original = path.join("read-only");
+        fs::write(&original, b"keep").unwrap();
+        let writable = fs::metadata(&original).unwrap().permissions();
+        let mut readonly = writable.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&original, readonly).unwrap();
+        let saved = dir.confirmed_save("read-only").unwrap().unwrap();
+        let mut stage = Staging::local(&path).unwrap();
+        let mut file = stage.begin(&dir, 3, 0).unwrap();
+        file.write(0, b"new").unwrap();
+        file.seal().unwrap();
+        let result = file.replace(&dir, "read-only", &saved);
+        fs::set_permissions(&original, writable).unwrap();
+        assert!(result.is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"keep");
+        file.publish(&dir, "elsewhere").unwrap();
+        assert_eq!(fs::read(path.join("elsewhere")).unwrap(), b"new");
     }
 }

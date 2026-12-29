@@ -200,6 +200,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 7. Only a single file from the system **Save** dialog can replace an existing regular file.\
    The app core keeps its handle, parent, name and revision.\
    It checks them again immediately before the rename.\
+   On Windows only an approved replacement uses `FileRenameInformationEx` with `FILE_RENAME_POSIX_SEMANTICS` to keep that handle open.\
+   If the file system refuses the operation, the app MUST keep the old file.\
    If the destination changed, the user MUST choose another name, skip the item or cancel.\
    A new name never gives permission to replace a file.
 8. Before publication the app core marks a completed download with the Internet zone on Windows or quarantine on macOS.\

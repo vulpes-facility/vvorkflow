@@ -548,7 +548,15 @@ impl StagedFile {
             name,
             saved.is_some(),
         )
-        .map_err(|e| creation(e, name))?;
+        .map_err(|error| {
+            if saved.is_some() && unsupported_rename(&error) {
+                EngineError::conflict("This volume cannot safely replace the selected file.")
+            } else if saved.is_some() && error.kind() == io::ErrorKind::PermissionDenied {
+                EngineError::denied("Cannot replace the selected file. Save with a different name.")
+            } else {
+                creation(error, name)
+            }
+        })?;
         self.published = true;
         Ok(())
     }
