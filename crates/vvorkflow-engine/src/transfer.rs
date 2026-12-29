@@ -8,7 +8,10 @@ mod upload;
 #[cfg(windows)]
 mod windows;
 pub use source::{Source, link};
-pub use stage::{Destination, StagedFile, Staging, validate_leaf};
+pub use stage::{
+    Destination, LocalEntry, LocalItem, LocalRead, Replacement, SkippedEntry, StagedFile, Staging,
+    validate_leaf,
+};
 pub use upload::{Publication, TransferWrites, Upload};
 
 use std::path::Path;

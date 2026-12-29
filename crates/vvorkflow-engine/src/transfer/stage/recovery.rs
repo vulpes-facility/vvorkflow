@@ -108,7 +108,7 @@ pub(super) fn access(
         Ok(file) => file,
         Err(e) => {
             record.remove();
-            return Err(fail(e));
+            return Err(super::access_error(e));
         }
     };
     let id = crate::files::file_entry(&file).map_err(fail)?;

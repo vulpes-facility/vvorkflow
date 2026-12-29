@@ -43,7 +43,7 @@ use crate::{Endpoint, Token};
 #[cfg(feature = "host")]
 use std::process::Command;
 #[cfg(feature = "host")]
-pub use transfer::{TransferClient, TransferTarget};
+pub use transfer::{TransferClient, TransferLifetime, TransferTarget};
 #[cfg(feature = "host")]
 use vvorkflow_protocol::{FIRST_SESSION_PROTOCOL, Shutdown};
 

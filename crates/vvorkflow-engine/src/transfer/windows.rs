@@ -188,9 +188,36 @@ pub(super) fn prepare(_: &Dir) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn needs_probe(dir: &Dir) -> io::Result<bool> {
+pub(super) fn writable(dir: &Dir, folder: bool) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS, ReOpenFile,
+    };
+    let access = if folder {
+        FILE_ADD_SUBDIRECTORY
+    } else {
+        FILE_ADD_FILE
+    };
+    // SAFETY: the original directory stays open. Reopen the very same
+    // object with the right required for this entry, without a path lookup.
+    let handle = unsafe {
+        ReOpenFile(
+            dir.as_raw_handle(),
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_FLAG_BACKUP_SEMANTICS,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: ReOpenFile returned a new owned handle.
+    drop(unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(handle) });
+    Ok(())
+}
+
+fn volume_flags(dir: &Dir) -> io::Result<u32> {
     use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
-    use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
     let mut flags = 0;
     // SAFETY: the directory is open and only the flags output is requested.
     if unsafe {
@@ -208,7 +235,17 @@ pub(super) fn needs_probe(dir: &Dir) -> io::Result<bool> {
     {
         return Err(io::Error::last_os_error());
     }
-    Ok(flags & FILE_PERSISTENT_ACLS != 0)
+    Ok(flags)
+}
+
+pub(super) fn needs_probe(dir: &Dir) -> io::Result<bool> {
+    use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
+    Ok(volume_flags(dir)? & FILE_PERSISTENT_ACLS != 0)
+}
+
+pub(super) fn supports_zone(dir: &Dir) -> io::Result<bool> {
+    use windows_sys::Win32::System::SystemServices::FILE_NAMED_STREAMS;
+    Ok(volume_flags(dir)? & FILE_NAMED_STREAMS != 0)
 }
 
 pub(super) fn probe(parent: &Dir, name: &str) -> io::Result<File> {

@@ -24,6 +24,18 @@ use cap_std::fs::{Dir, File, MetadataExt, OpenOptions, PermissionsExt};
 use rustix::fs::{Gid, Mode, fchmod, fchown};
 use std::io;
 
+// Ask the filesystem about the effective user and its ACLs. Do not infer
+// access from the mode or create a visible probe in an ordinary folder.
+pub(super) fn writable(dir: &Dir, _folder: bool) -> io::Result<()> {
+    use rustix::fs::{Access, AtFlags, accessat};
+    #[cfg(not(target_os = "android"))]
+    let flags = AtFlags::EACCESS;
+    #[cfg(target_os = "android")]
+    let flags = AtFlags::empty();
+    accessat(dir, ".", Access::WRITE_OK | Access::EXEC_OK, flags)?;
+    Ok(())
+}
+
 pub(super) fn same_mount(_home: &Dir, _target: &Dir) -> bool {
     #[cfg(target_os = "linux")]
     {

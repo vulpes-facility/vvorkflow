@@ -1,0 +1,353 @@
+//! Native selections. The page never supplies a path on this computer.
+//! Siblings share a pinned parent. Only a current file has a read handle.
+
+use super::{Destination, Entry, changed, names, source, validate_leaf};
+use crate::{files, io_error, sharing};
+use cap_std::fs::Metadata;
+use std::path::Path;
+use std::sync::Arc;
+use vvorkflow_protocol::EngineError;
+
+fn allowed(path: &Path) -> Result<(), EngineError> {
+    if path.iter().any(names::is_git) || names::in_stage(path) {
+        return Err(EngineError::denied(
+            "Git data and temporary copies are protected.",
+        ));
+    }
+    if path.iter().any(names::is_private) {
+        let root = crate::projects_root_from_env()?;
+        let root = root.canonicalize().unwrap_or(root);
+        if crate::starts_with_any_case(path, &root.join(names::PRIVATE)) {
+            return Err(EngineError::denied(
+                "The private engine folder is protected.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl Destination {
+    /// Only for a path returned by a native folder or Save dialog.
+    pub fn selected(path: &Path) -> Result<Self, EngineError> {
+        allowed(path)?;
+        Self::open(path)
+    }
+
+    pub fn check_download(&self, name: &str) -> Result<(), EngineError> {
+        validate_leaf(name)?;
+        allowed(&self.path.join(name))?;
+        self.check_free(name)
+    }
+
+    /// Windows stores the origin in a named stream. Reject volumes that
+    /// lack this capability before asking the engine for any file bytes.
+    pub fn check_download_volume(&self) -> Result<(), EngineError> {
+        self.current()?;
+        #[cfg(windows)]
+        if !super::system::supports_zone(&self.dir).map_err(|_| {
+            EngineError::failed("Cannot check if this drive can store the Windows Internet zone. Choose another drive.")
+        })? {
+            return Err(EngineError::failed("This drive cannot store the Windows Internet zone. Choose a drive that supports named streams, such as NTFS."));
+        }
+        Ok(())
+    }
+
+    fn current(&self) -> Result<(), EngineError> {
+        if !crate::same_folder(&self.dir, &self.path) {
+            return Err(changed());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub struct LocalEntry {
+    parent: Arc<Destination>,
+    name: String,
+    id: Entry,
+    size: Option<u64>,
+}
+
+pub struct SkippedEntry {
+    pub name: String,
+    pub reason: String,
+}
+
+pub type LocalItem = Result<LocalEntry, SkippedEntry>;
+
+impl LocalEntry {
+    pub fn pick(path: &Path) -> LocalItem {
+        let leaf = path.file_name().unwrap_or_default();
+        let select = || {
+            let parent = Destination::selected(path.parent().ok_or_else(changed)?)?;
+            Self::inspect(Arc::new(parent), leaf)
+        };
+        select().map_err(|e| SkippedEntry {
+            name: leaf.to_string_lossy().into_owned(),
+            reason: e.message,
+        })
+    }
+
+    fn inspect(parent: Arc<Destination>, leaf: &std::ffi::OsStr) -> Result<Self, EngineError> {
+        let name = leaf
+            .to_str()
+            .ok_or_else(|| EngineError::invalid("The name is not UTF-8."))?;
+        allowed(&parent.path.join(leaf))?;
+        validate_leaf(name)?;
+        let meta = parent
+            .dir
+            .symlink_metadata(leaf)
+            .map_err(|e| io_error(e, name))?;
+        if source::link(&parent.dir, leaf, &meta) {
+            return Err(EngineError::denied("The entry is a link."));
+        }
+        if !meta.is_file() && !meta.is_dir() {
+            return Err(EngineError::invalid("The entry is a special file."));
+        }
+        Ok(Self {
+            parent,
+            name: name.to_owned(),
+            id: Entry::of(&meta),
+            size: meta.is_file().then(|| meta.len()),
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// A folder has no file length. An empty file has length zero.
+    pub fn size(&self) -> Option<u64> {
+        self.size
+    }
+
+    fn current(&self) -> Result<Metadata, EngineError> {
+        self.parent.current()?;
+        let meta = self
+            .parent
+            .dir
+            .symlink_metadata(&self.name)
+            .map_err(|e| io_error(e, &self.name))?;
+        if source::link(&self.parent.dir, self.name.as_ref(), &meta)
+            || Entry::of(&meta) != self.id
+            || self.size != meta.is_file().then(|| meta.len())
+        {
+            return Err(EngineError::conflict(
+                "The source changed during the transfer.",
+            ));
+        }
+        Ok(meta)
+    }
+
+    /// Enumerate just one directory. The caller counts skipped names and
+    /// limits depth before opening a subdirectory.
+    pub fn children(
+        &self,
+        remaining: usize,
+        active: impl Fn() -> bool,
+    ) -> Result<Vec<LocalItem>, EngineError> {
+        let _reach = sharing::local();
+        self.current()?;
+        let parent = Arc::new(self.parent.child(&self.name)?);
+        if parent.id != self.id {
+            return Err(changed());
+        }
+        let mut result = Vec::new();
+        let fail = |e| io_error(e, &self.name);
+        for entry in parent.dir.entries().map_err(fail)? {
+            if !active() {
+                return Err(EngineError::unavailable("The transfer stopped."));
+            }
+            if result.len() >= remaining {
+                return Err(EngineError::too_large(
+                    "The transfer exceeds 100,000 entries.",
+                ));
+            }
+            let name = entry.map_err(fail)?.file_name();
+            result.push(
+                Self::inspect(Arc::clone(&parent), &name).map_err(|error| SkippedEntry {
+                    name: name.to_string_lossy().into_owned(),
+                    reason: error.message,
+                }),
+            );
+        }
+        self.current()?;
+        Ok(result)
+    }
+
+    pub fn open(&self) -> Result<LocalRead, EngineError> {
+        let _reach = sharing::local();
+        let meta = self.current()?;
+        let source = source::Source::open(&self.parent.dir, Path::new(&self.name), &self.name)?;
+        if !source.matches(&meta) || Some(source.size()) != self.size {
+            return Err(changed());
+        }
+        #[cfg(unix)]
+        let execute = {
+            use cap_std::fs::MetadataExt;
+            (meta.mode() & 0o111) as u16
+        };
+        #[cfg(windows)]
+        let execute = 0;
+        Ok(LocalRead {
+            entry: self.clone(),
+            source,
+            execute,
+        })
+    }
+}
+
+pub struct LocalRead {
+    entry: LocalEntry,
+    source: source::Source,
+    execute: u16,
+}
+
+impl LocalRead {
+    pub fn execute(&self) -> u16 {
+        self.execute
+    }
+
+    pub fn part(&mut self, length: u32, active: impl Fn() -> bool) -> Result<Vec<u8>, EngineError> {
+        let _reach = sharing::local();
+        self.entry.current()?;
+        let bytes = self.source.part(length, &self.entry.name, &active)?;
+        if !self.source.matches(&self.entry.current()?) {
+            return Err(changed());
+        }
+        Ok(bytes)
+    }
+}
+
+/// An existing regular file that a native Save dialog approved. The open
+/// handle prevents reuse of its identity while the file is in flight.
+pub struct Replacement {
+    parent: Entry,
+    name: String,
+    file: cap_std::fs::File,
+    revision: String,
+}
+
+impl Destination {
+    pub fn confirmed_save(&self, name: &str) -> Result<Option<Replacement>, EngineError> {
+        use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+        validate_leaf(name)?;
+        allowed(&self.path.join(name))?;
+        self.current()?;
+        let meta = match self.dir.symlink_metadata(name) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(io_error(e, name)),
+            Ok(meta) => meta,
+        };
+        if !meta.is_file() || source::link(&self.dir, name.as_ref(), &meta) {
+            return Err(EngineError::denied("Save can replace only a regular file."));
+        }
+        let mut options = files::options(false);
+        options.follow(FollowSymlinks::No);
+        let file = self
+            .dir
+            .open_with(name, &options)
+            .map_err(|e| io_error(e, name))?;
+        if files::file_entry(&file).map_err(|_| changed())? != Entry::of(&meta) {
+            return Err(changed());
+        }
+        let revision = files::revision(&file).map_err(|_| changed())?.0;
+        Ok(Some(Replacement {
+            parent: self.id,
+            name: name.to_owned(),
+            file,
+            revision,
+        }))
+    }
+}
+
+impl Replacement {
+    pub(super) fn check(&self, target: &Destination, name: &str) -> Result<(), EngineError> {
+        if self.parent != target.id || self.name != name {
+            return Err(changed());
+        }
+        let meta = target
+            .dir
+            .symlink_metadata(name)
+            .map_err(|_| super::collision(name))?;
+        if !meta.is_file()
+            || source::link(&target.dir, name.as_ref(), &meta)
+            || files::file_entry(&self.file).map_err(|_| changed())? != Entry::of(&meta)
+            || files::revision(&self.file).map_err(|_| changed())?.0 != self.revision
+        {
+            return Err(EngineError::conflict("The file selected in Save changed."));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transfer::Staging;
+    use std::fs;
+    use vvorkflow_protocol::ErrorCode;
+
+    #[test]
+    fn native_entries_skip_git_and_links_and_stop_on_a_change() {
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().canonicalize().unwrap();
+        let dir = path.join("그림");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("파일.png"), b"abc").unwrap();
+        fs::create_dir(dir.join(".git")).unwrap();
+        fs::write(dir.join(".git/config"), b"private").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("파일.png", dir.join("link")).unwrap();
+        assert!(LocalEntry::pick(&dir.join(".git/config")).is_err());
+        let folder = LocalEntry::pick(&dir).ok().unwrap();
+        assert!(folder.children(1, || true).is_err());
+        assert!(folder.children(10, || false).is_err());
+        let children = folder.children(10, || true).unwrap();
+        assert_eq!(children.iter().filter(|item| item.is_ok()).count(), 1);
+        let input = children.into_iter().find_map(Result::ok).unwrap();
+        assert_eq!(input.name(), "파일.png");
+        let mut file = input.open().unwrap();
+        assert_eq!(file.part(1, || true).unwrap(), b"a");
+        fs::rename(dir.join("파일.png"), dir.join("old")).unwrap();
+        fs::write(dir.join("파일.png"), b"xyz").unwrap();
+        assert!(file.part(2, || true).is_err());
+        assert!(input.open().is_err());
+    }
+
+    #[test]
+    fn only_the_unchanged_file_approved_by_save_can_be_replaced() {
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().canonicalize().unwrap();
+        let dir = Destination::selected(&path).unwrap();
+        let mut stage = Staging::local(&path).unwrap();
+        let name = "existing";
+        let original = path.join(name);
+        assert!(dir.confirmed_save(name).unwrap().is_none());
+        fs::write(&original, b"before").unwrap();
+        let saved = dir.confirmed_save(name).unwrap().unwrap();
+        let mut file = stage.begin(&dir, 3, 0).unwrap();
+        file.write(0, b"new").unwrap();
+        file.seal().unwrap();
+        assert!(file.replace(&dir, "other", &saved).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"before");
+        fs::rename(&original, path.join("prior")).unwrap();
+        fs::write(&original, b"mine").unwrap();
+        assert_eq!(
+            file.replace(&dir, name, &saved).unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        assert_eq!(fs::read(&original).unwrap(), b"mine");
+        let again = dir.confirmed_save(name).unwrap().unwrap();
+        file.replace(&dir, name, &again).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), b"new");
+        assert_eq!(fs::read(path.join("prior")).unwrap(), b"before");
+        fs::create_dir(path.join("folder")).unwrap();
+        assert!(dir.confirmed_save("folder").is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(name, path.join("link")).unwrap();
+            assert!(dir.confirmed_save("link").is_err());
+        }
+    }
+}

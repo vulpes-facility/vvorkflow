@@ -46,6 +46,8 @@ impl Provenance for AttachmentServices {
         /// The client of the attachment services, which keeps the choices of
         /// the user for vvorkflow apart from those of other apps.
         const CLIENT: GUID = GUID::from_u128(0xd693e6bf_de51_4c66_b354_c3749b369519);
+        let mut zone = file.as_os_str().to_os_string();
+        zone.push(":Zone.Identifier");
         let file = HSTRING::from(file.as_os_str());
         // The attachment services run on a thread of their own with COM in a
         // single thread apartment, as the chooser of an app does.
@@ -70,7 +72,21 @@ impl Provenance for AttachmentServices {
             }
         })
         .join()
-        .map_err(|_| "The mark of the copy stopped.".to_owned())?
+        .map_err(|_| "The mark of the copy stopped.".to_owned())??;
+        // Attachment Services can return success on a system that does
+        // not save zone information. Check the actual file before use.
+        use std::io::Read;
+        let mut data = Vec::new();
+        std::fs::File::open(zone)
+            .and_then(|stream| stream.take(4096).read_to_end(&mut data))
+            .map_err(|_| "Cannot verify the Windows Internet zone.".to_owned())?;
+        if !String::from_utf8_lossy(&data)
+            .lines()
+            .any(|line| line.trim() == "ZoneId=3")
+        {
+            return Err("Windows did not store the Internet zone.".into());
+        }
+        Ok(())
     }
 }
 

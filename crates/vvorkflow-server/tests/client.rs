@@ -1076,10 +1076,16 @@ async fn a_transfer_publishes_on_its_own_socket_and_discards_stages_on_window_cl
         item("first", b"wrong"),
         item("last", b""),
     ];
-    let first = channel.put_next(tree, &files).await.unwrap();
+    let first = channel
+        .put_next(tree, &files, |count| assert_eq!(count, 1))
+        .await
+        .unwrap();
     assert_eq!(first.writes, [SmallWrite::Stored]);
     assert!(!folder.join("target/last").exists());
-    let next = channel.put_next(tree, &files[1..]).await.unwrap();
+    let next = channel
+        .put_next(tree, &files[1..], |count| assert_eq!(count, 2))
+        .await
+        .unwrap();
     assert!(matches!(next.writes.as_slice(), [
         SmallWrite::Failed { error }, SmallWrite::Stored,
     ] if error.code == ErrorCode::Conflict));

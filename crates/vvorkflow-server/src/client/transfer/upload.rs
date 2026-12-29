@@ -70,6 +70,7 @@ impl TransferClient {
         &mut self,
         worktree: &str,
         files: &[SmallPut],
+        publishing: impl FnOnce(usize),
     ) -> Result<TransferWritten, EngineError> {
         if files.is_empty()
             || files.len() > SMALL_BATCH
@@ -97,7 +98,7 @@ impl TransferClient {
             .count();
         if count == 0 {
             // A small file can exceed the current budget on a slow link.
-            let write = match self.put_one(worktree, &files[0]).await {
+            let write = match self.put_one(worktree, &files[0], publishing).await {
                 Ok(()) => SmallWrite::Stored,
                 Err(error) if self.is_closed() => return Err(error),
                 Err(error) => SmallWrite::Failed { error },
@@ -110,6 +111,7 @@ impl TransferClient {
             worktree: worktree.into(),
             files: files[..count].to_vec(),
         };
+        publishing(count);
         let start = Instant::now();
         let batch: TransferWritten = self.issue(Request::TransferPutSmall(request)).await?;
         if batch.writes.len() != count {
@@ -121,7 +123,12 @@ impl TransferClient {
         Ok(batch)
     }
 
-    async fn put_one(&mut self, tree: &str, item: &SmallPut) -> Result<(), EngineError> {
+    async fn put_one(
+        &mut self,
+        tree: &str,
+        item: &SmallPut,
+        publishing: impl FnOnce(usize),
+    ) -> Result<(), EngineError> {
         if item.data.len() > (SMALL_FILE as usize).div_ceil(3) * 4 {
             return Err(EngineError::too_large("The file exceeds 16 KiB."));
         }
@@ -141,6 +148,7 @@ impl TransferClient {
             .await?;
         let result = async {
             self.write(tree, &upload, 0, &bytes).await?;
+            publishing(1);
             self.commit(TransferCommit {
                 worktree: tree.into(),
                 upload: upload.clone(),

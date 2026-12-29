@@ -17,7 +17,7 @@ mod secret;
 
 pub use client::{EngineClient, STREAM_LIMIT, StreamSink};
 #[cfg(feature = "host")]
-pub use client::{TransferClient, TransferTarget};
+pub use client::{TransferClient, TransferLifetime, TransferTarget};
 pub use direct::{
     Device, DirectAddress, DirectClient, Pair, Prompt, direct_address, listen_address,
     validate_certificate,

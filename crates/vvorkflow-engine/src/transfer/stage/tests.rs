@@ -369,3 +369,33 @@ fn a_private_windows_stage_keeps_the_destination_acl() {
         acl(&target.path.join("baseline"))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn begin_refuses_a_non_writable_folder_before_any_byte_even_after_a_successful_begin() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let (_base, mut storage, target) = setup();
+    fs::write(target.path.join("existing"), b"unchanged").unwrap();
+    let warm = storage.begin(&target, 0, 0).unwrap();
+    drop(warm);
+    fs::set_permissions(&target.path, fs::Permissions::from_mode(0o555)).unwrap();
+    let denied = storage.begin(&target, 1024 * 1024, 0).err();
+    let fresh = Staging::local(&storage.home.path)
+        .unwrap()
+        .begin(&target, 1, 0)
+        .err();
+    fs::set_permissions(&target.path, fs::Permissions::from_mode(0o755)).unwrap();
+    for refusal in [denied, fresh] {
+        let error = refusal.expect("begin must fail before staging bytes");
+        assert_eq!(error.code, vvorkflow_protocol::ErrorCode::PermissionDenied);
+        assert!(error.message.contains("not writable"), "{error:?}");
+    }
+    assert_eq!(
+        fs::read(target.path.join("existing")).unwrap(),
+        b"unchanged"
+    );
+    assert_eq!(fs::read_dir(target.path).unwrap().count(), 1);
+}

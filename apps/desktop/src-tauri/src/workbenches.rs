@@ -42,6 +42,7 @@ pub struct Workbench {
     pub(crate) startup: Option<Vec<String>>,
     layout: Option<Layout>,
     dropped: DroppedPaths,
+    transfers: super::transfers::Owner,
     media: Option<media_listener::MediaListener>,
 }
 
@@ -62,6 +63,7 @@ impl Workbench {
             media,
             layout: None,
             dropped: DroppedPaths::default(),
+            transfers: super::transfers::Owner::default(),
             workspaces: Vec::new(),
             startup: None,
         })
@@ -101,6 +103,15 @@ impl Workbenches {
 
     pub fn router(&self, label: &str) -> EngineState {
         self.route(label).map(|(router, _)| router)
+    }
+    pub(crate) fn transfers(&self, label: &str) -> Result<super::transfers::Route, EngineError> {
+        let views = self.views.lock().unwrap();
+        let view = views.get(label).ok_or_else(closed)?;
+        let router = view.engine.clone()?;
+        if router.is_local() {
+            return Err(EngineError::invalid("Transfers need a remote window."));
+        }
+        Ok((router, view.transfers.0.clone()))
     }
     pub fn route(&self, label: &str) -> Result<Route, EngineError> {
         let views = self.views.lock().unwrap();
@@ -695,6 +706,7 @@ mod tests {
                     engine: Err(closed()),
                     layout: None,
                     dropped: DroppedPaths::default(),
+                    transfers: Default::default(),
                     workspaces: Vec::new(),
                     startup: None,
                     media: None,
