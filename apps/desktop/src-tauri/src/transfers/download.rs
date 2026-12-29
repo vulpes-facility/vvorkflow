@@ -10,6 +10,7 @@ use super::{
 };
 use crate::remote_copies::provenance::Provenance;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use futures_util::future::join_all;
 use receiver::{Part, Receiver};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -55,9 +56,8 @@ struct Frame {
 struct File {
     remote: Remote,
     path: String,
-    name: String,
     size: u64,
-    approved: Option<Replacement>,
+    save: Save,
     part: Part,
 }
 
@@ -133,7 +133,7 @@ pub(super) async fn choose(
 }
 
 impl Job<'_> {
-    pub async fn download(
+    pub async fn download<const SEALS: usize>(
         &mut self,
         choice: Choice,
         storage: PathBuf,
@@ -258,7 +258,8 @@ impl Job<'_> {
                         continue;
                     };
                     if small {
-                        self.small_downloads(&receiver, frame, file).await?;
+                        self.small_downloads::<SEALS>(&receiver, frame, file)
+                            .await?;
                     } else {
                         self.stream_download(&receiver, frame, file).await?;
                     }
@@ -399,19 +400,19 @@ impl Job<'_> {
         Ok(Some(File {
             remote: entry.remote,
             path,
-            name,
             size,
-            approved,
+            save: Save { name, approved },
             part,
         }))
     }
 
-    async fn small_downloads(
+    async fn small_downloads<const SEALS: usize>(
         &mut self,
         receiver: &Receiver,
         frame: &mut Frame,
         first: File,
     ) -> Result<()> {
+        const { assert!(SEALS > 0 && SEALS <= super::SMALL_SEALS) }
         let worktree = first.remote.worktree.clone();
         let mut paths = first.remote.path.len();
         let mut files = vec![first];
@@ -445,23 +446,36 @@ impl Job<'_> {
         if files.len() != batch.reads.len() {
             return Err(invalid());
         }
-        for (mut file, answer) in files.into_iter().zip(batch.reads) {
-            self.check.check()?;
-            match answer {
-                SmallRead::Failed { reason } => self.issue(&file.path, reason, false),
-                SmallRead::File { data } => {
-                    let bytes = decode(&data, file.size as usize)?;
-                    file.part = match file.part.write(0, bytes).await {
-                        Ok(part) => part,
-                        Err(error) => {
-                            self.failed(&file.path, error)?;
-                            continue;
-                        }
-                    };
+        let mut reads = files.into_iter().zip(batch.reads);
+        while reads.len() > 0 {
+            // Keep writes and accounting in source order. Only the sync
+            // and the origin service for independent files can overlap.
+            let mut group = Vec::with_capacity(SEALS);
+            for (file, answer) in reads.by_ref().take(SEALS) {
+                self.check.check()?;
+                let written = match answer {
+                    SmallRead::Failed { reason } => Err(EngineError::failed(reason)),
+                    SmallRead::File { data } => {
+                        let bytes = decode(&data, file.size as usize)?;
+                        file.part.write(0, bytes).await
+                    }
+                };
+                if written.is_ok() {
                     self.bytes += u128::from(file.size);
                     self.show(&file.path, Some((file.size, file.size)))?;
-                    self.publish(receiver, frame, file).await?;
                 }
+                group.push(async move {
+                    let result = match written {
+                        Ok(part) => receiver.seal(part).await,
+                        Err(error) => Err(error),
+                    };
+                    (file.path, file.save, result)
+                });
+            }
+            // join_all preserves input order. A failed check stays in its
+            // slot so it cannot reorder the report or discard a sibling.
+            for (path, save, result) in join_all(group).await {
+                self.publish(receiver, frame, &path, save, result).await?;
             }
         }
         Ok(())
@@ -527,20 +541,27 @@ impl Job<'_> {
             offset += count;
         }
         self.show(&file.path, Some((offset, file.size)))?;
-        self.publish(receiver, frame, file).await
+        let result = receiver.seal(file.part).await;
+        self.publish(receiver, frame, &file.path, file.save, result)
+            .await
     }
 
-    async fn publish(&mut self, receiver: &Receiver, frame: &Frame, file: File) -> Result<()> {
-        let File {
+    async fn publish(
+        &mut self,
+        receiver: &Receiver,
+        frame: &Frame,
+        path: &str,
+        save: Save,
+        sealed: Result<Part>,
+    ) -> Result<()> {
+        self.check.check()?;
+        let Save {
             mut name,
             mut approved,
-            path,
-            part,
-            ..
-        } = file;
-        let mut ready = match receiver.seal(part).await {
+        } = save;
+        let mut ready = match sealed {
             Ok(part) => part,
-            Err(error) => return self.failed(&path, error),
+            Err(error) => return self.failed(path, error),
         };
         loop {
             let (part, result) = receiver
@@ -552,7 +573,7 @@ impl Job<'_> {
                     return Ok(());
                 }
                 Err(error) => {
-                    let Some(next) = self.local_name(frame, &path, &name, false, error).await?
+                    let Some(next) = self.local_name(frame, path, &name, false, error).await?
                     else {
                         return Ok(());
                     };

@@ -52,7 +52,9 @@ Only a confirmed selection or a native drop joins the queue.\
 Only the current job opens a transfer connection.\
 Selected siblings share the open handle of their parent while they wait.\
 The desktop can prepare at most 64 small files in a batch.\
-For a larger file it keeps a bounded part in memory and stages the destination on disk.\
+Within a download batch, it syncs and checks the origin of at most four files at once.\
+It publishes the results and reports errors in batch order.\
+A larger file runs alone. The desktop keeps a bounded part in memory and stages the destination on disk.\
 The app core reports progress at most once per 120 ms during a file, with immediate updates for questions and queue changes.\
 The notification list shows up to 20 issues per page.
 

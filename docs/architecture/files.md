@@ -188,7 +188,11 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 5. The receiver checks the full size and syncs the file before it publishes a new name.\
    It checks the original parent again and uses a rename through handles that cannot replace an existing name.\
    It releases the worktree lock between parts and during the file sync.\
+   A [small download batch](limits.md#transfer-limits) can sync and check the origin of several files together.\
+   The receiver MUST publish files and report failures in the order of the batch.\
+   A failed origin check discards only that file.\
    Cancellation, disconnection or a write error discards incomplete files.\
+   A system check that returns after cancellation or disconnection MUST NOT publish the file.\
    Files that the receiver published stay in place.\
    The receiver groups directory syncs where the system supports them.\
    A power loss can remove a recent directory entry.

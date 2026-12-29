@@ -20,6 +20,9 @@ use tauri_plugin_dialog::DialogExt;
 use vvorkflow_protocol::{EngineError, Permission, TRANSFER_ENTRIES};
 use vvorkflow_server::{EngineRouter, TransferTarget};
 
+/// Maximum concurrent sync and origin checks for a small download batch.
+const SMALL_SEALS: usize = 4;
+
 type Result<T> = std::result::Result<T, EngineError>;
 async fn disk<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     crate::blocking::run(work).await?
@@ -247,7 +250,7 @@ pub(crate) async fn start_transfer(
     };
     let tell = window.clone();
     let target = router.transfer_target().await?;
-    run(
+    run::<SMALL_SEALS>(
         &jobs,
         Arc::new(move || {
             let _ = tell.emit_to(tell.label(), "explorer-transfer-changed", ());
@@ -261,7 +264,7 @@ pub(crate) async fn start_transfer(
     .await
 }
 
-async fn run(
+async fn run<const SEALS: usize>(
     jobs: &Arc<Jobs>,
     signal: queue::Signal,
     target: TransferTarget,
@@ -308,7 +311,7 @@ async fn run(
                 }
                 Picked::Download(choice) => {
                     job.require(Permission::Read)?;
-                    job.download(choice,storage,mark).await
+                    job.download::<SEALS>(choice,storage,mark).await
                 }
             }
         }=>result,

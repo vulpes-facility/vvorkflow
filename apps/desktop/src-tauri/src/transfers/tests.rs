@@ -1,6 +1,8 @@
 //! Exercise the native coordinator without a window. Only the picker and
 //! the system mark are ports. Both engine connections and all files are real.
 
+mod seals;
+
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -121,7 +123,7 @@ impl Test {
         let target = self.client.transfer_target().await.unwrap();
         timeout(
             LIMIT,
-            run(
+            run::<SMALL_SEALS>(
                 &self.owner.0,
                 Arc::new(move || changes.notify_one()),
                 target,
@@ -161,6 +163,11 @@ impl Test {
     }
 
     async fn released(&self) {
+        self.stages_released().await;
+        assert!(self.client.transfer_target().await.is_ok());
+    }
+
+    async fn stages_released(&self) {
         let stages = self
             .folder
             .parent()
@@ -175,7 +182,6 @@ impl Test {
             .await
             .unwrap();
         }
-        assert!(self.client.transfer_target().await.is_ok());
     }
 }
 
@@ -596,9 +602,10 @@ async fn losing_the_window_connection_cancels_an_open_question_and_does_not_resu
 #[tokio::test]
 async fn cancel_during_the_origin_check_removes_the_stage_and_keeps_the_completed_file() {
     let test = Test::new().await;
-    for file in ["first", "second"] {
-        fs::write(test.folder.join(file), file).unwrap();
-    }
+    // A stream is published before the next small batch starts.
+    let first = vec![1; vvorkflow_protocol::SMALL_FILE as usize + 1];
+    fs::write(test.folder.join("first"), &first).unwrap();
+    fs::write(test.folder.join("second"), b"second").unwrap();
     let jobs = test.owner.0.clone();
     let report = test
         .start(
@@ -618,7 +625,7 @@ async fn cancel_during_the_origin_check_removes_the_stage_and_keeps_the_complete
         .await;
     assert!(report.cancelled, "{report:?}");
     assert_eq!(report.files, 1);
-    assert_eq!(fs::read(test.local.join("first")).unwrap(), b"first");
+    assert_eq!(fs::read(test.local.join("first")).unwrap(), first);
     assert!(!test.local.join("second").exists());
     test.released().await;
 }
@@ -823,6 +830,13 @@ async fn round_trip_on_a_second_volume_or_share() {
     ignore = "measure the system origin service on a local download"
 )]
 async fn a_thousand_downloads_include_local_writes_and_the_system_origin_service() {
+    // Compare against serial checks on the very same runner. The service
+    // depends on local policy, scanner load and storage, so time is not a gate.
+    measure_download::<1>().await;
+    measure_download::<SMALL_SEALS>().await;
+}
+
+async fn measure_download<const SEALS: usize>() {
     use std::io::Write;
     use std::sync::Mutex;
     use std::time::Instant;
@@ -850,7 +864,7 @@ async fn a_thousand_downloads_include_local_writes_and_the_system_origin_service
     let started = Instant::now();
     let report = timeout(
         Duration::from_secs(600),
-        run(
+        run::<SEALS>(
             &test.owner.0,
             Arc::new(|| {}),
             target,
@@ -867,7 +881,7 @@ async fn a_thousand_downloads_include_local_writes_and_the_system_origin_service
     let elapsed = started.elapsed();
     let (count, marks) = *times.lock().unwrap();
     writeln!(std::io::stderr().lock(),
-        "Marked download on {}: {count} files of 4096 bytes, total {elapsed:?}, system marks {marks:?}, per file {:?}, per mark {:?}",
+        "Marked download on {} (limit {SEALS}): {count} files of 4096 bytes, total {elapsed:?}, sum of system marks {marks:?}, per file {:?}, per mark {:?}",
         std::env::consts::OS, elapsed / 1000, marks / 1000).unwrap();
     assert_eq!(
         (report.files, report.failed, report.skipped, count),
