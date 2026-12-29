@@ -11,16 +11,18 @@ use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
     FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
     FILE_RENAME_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT, FileRenameInformation, NtCreateFile,
-    NtSetInformationFile,
+    NtQuerySecurityObject, NtSetInformationFile, NtSetSecurityObject,
 };
 use windows_sys::Win32::Foundation::{
-    LocalFree, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+    LocalFree, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_BUFFER_TOO_SMALL,
+    UNICODE_STRING,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
-    SE_FILE_OBJECT, SetSecurityInfo,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
-use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+use windows_sys::Win32::Security::{
+    DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, PSECURITY_DESCRIPTOR,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
     FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, SYNCHRONIZE,
@@ -220,44 +222,49 @@ pub(super) fn probe(parent: &Dir, name: &str) -> io::Result<File> {
     )
 }
 
-// The DACL has no pointers. Keep the copy DWORD-aligned and release the
-// descriptor and probe as soon as we have the file inheritance rules.
+// A self-relative descriptor contains no pointers. Request just the DACL,
+// including its inherited ACEs and inheritance flags, on the open probe.
 pub(super) struct Access(Option<Vec<u32>>);
 
-pub(super) fn access(_: &Dir, probe: Option<&File>) -> io::Result<Access> {
-    let Some(file) = probe else {
-        return Ok(Access(None));
+fn dacl(file: &File) -> io::Result<Vec<u32>> {
+    let mut size = 0;
+    let handle = file.as_raw_handle();
+    // SAFETY: the open handle includes READ_CONTROL. With zero capacity
+    // only the required length is returned.
+    let status = unsafe {
+        NtQuerySecurityObject(handle, DACL_SECURITY_INFORMATION, null_mut(), 0, &mut size)
     };
-    let mut acl = null_mut();
-    let mut descriptor = null_mut();
-    // SAFETY: the file includes READ_CONTROL. The two outputs remain valid
-    // until LocalFree releases the containing descriptor after the copy.
-    unsafe {
-        let error = GetSecurityInfo(
-            file.as_raw_handle(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            null_mut(),
-            null_mut(),
-            &mut acl,
-            null_mut(),
-            &mut descriptor,
-        );
-        if error != 0 {
-            return Err(io::Error::from_raw_os_error(error as i32));
-        }
-        let result = if acl.is_null() {
-            // Never turn a failed inspection into access for everyone.
-            Err(io::ErrorKind::PermissionDenied.into())
-        } else {
-            let bytes = usize::from((*acl).AclSize);
-            let mut copy = vec![0_u32; bytes.div_ceil(size_of::<u32>())];
-            std::ptr::copy_nonoverlapping(acl.cast::<u8>(), copy.as_mut_ptr().cast(), bytes);
-            Ok(Access(Some(copy)))
-        };
-        LocalFree(descriptor);
-        result
+    if status != STATUS_BUFFER_TOO_SMALL {
+        check(status)?;
+        return Err(io::ErrorKind::InvalidData.into());
     }
+    let mut descriptor = vec![0_u32; (size as usize).div_ceil(size_of::<u32>())];
+    let data = descriptor.as_mut_ptr().cast();
+    let mut acl = null_mut();
+    let mut present = 0;
+    let mut defaulted = 0;
+    // SAFETY: the DWORD-aligned buffer has space for size bytes. The ACL
+    // returned on success remains inside it and is only checked for null.
+    unsafe {
+        check(NtQuerySecurityObject(
+            handle,
+            DACL_SECURITY_INFORMATION,
+            data,
+            size,
+            &mut size,
+        ))?;
+        if GetSecurityDescriptorDacl(data, &mut present, &mut acl, &mut defaulted) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    if present == 0 || acl.is_null() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(descriptor)
+}
+
+pub(super) fn access(_: &Dir, probe: Option<&File>) -> io::Result<Access> {
+    probe.map(dacl).transpose().map(Access)
 }
 
 pub(super) fn create(parent: &Dir, name: &str) -> io::Result<File> {
@@ -272,24 +279,25 @@ pub(super) fn create(parent: &Dir, name: &str) -> io::Result<File> {
 }
 
 pub(super) fn apply(file: &File, access: &Access) -> io::Result<()> {
-    let Some(acl) = &access.0 else {
+    let Some(descriptor) = &access.0 else {
         return Ok(());
     };
-    // SAFETY: the handle includes WRITE_DAC and the aligned ACL came from
-    // GetSecurityInfo on a new ordinary file in this destination.
-    let error = unsafe {
-        SetSecurityInfo(
+    // SetSecurityInfo recomputes inherited ACEs from the private parent.
+    // Set the probe's complete DACL directly on the staged file instead.
+    // SAFETY: this handle has WRITE_DAC. The descriptor is the unmodified
+    // self-relative output of NtQuerySecurityObject and is input only.
+    check(unsafe {
+        NtSetSecurityObject(
             file.as_raw_handle(),
-            SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION,
-            null_mut(),
-            null_mut(),
-            acl.as_ptr().cast(),
-            null_mut(),
+            descriptor.as_ptr().cast_mut().cast(),
         )
-    };
-    if error != 0 {
-        return Err(io::Error::from_raw_os_error(error as i32));
+    })?;
+    let actual = dacl(file)?;
+    if actual != *descriptor {
+        #[cfg(test)]
+        assert_eq!(actual, *descriptor, "The staged file has a different DACL");
+        return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
 }

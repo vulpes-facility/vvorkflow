@@ -281,8 +281,8 @@ fn a_private_windows_stage_keeps_the_destination_acl() {
                 ),
                 0
             );
-            let result =
-                String::from_utf16(std::slice::from_raw_parts(text, length as usize)).unwrap();
+            let wide = std::slice::from_raw_parts(text, length as usize);
+            let result = String::from_utf16(wide.split(|unit| *unit == 0).next().unwrap()).unwrap();
             LocalFree(text.cast());
             LocalFree(descriptor);
             result
