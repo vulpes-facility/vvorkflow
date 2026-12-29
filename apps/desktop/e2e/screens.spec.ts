@@ -152,6 +152,7 @@ const screens = [
   'screens-workbench--notifications',
   'screens-workbench--notifications-light',
   'screens-workbench--notifications-reflow-320',
+  'screens-workbench--notifications-cleared',
   'screens-workbench--reconnecting',
   'screens-workbench--file-notice',
   'screens-workbench--file-notice-light',
@@ -655,6 +656,12 @@ for (const id of screens) {
         .getByRole('button', { name: 'Notifications, 2 unseen errors' })
         .click()
       await page.getByRole('list', { name: 'Recent notices' }).waitFor()
+      if (id === 'screens-workbench--notifications-cleared') {
+        await page
+          .getByRole('button', { name: 'Clear all', exact: true })
+          .click()
+        await expect(page.getByText('No notifications yet.')).toBeFocused()
+      }
     }
 
     if (id === 'screens-workbench--reconnecting') {

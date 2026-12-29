@@ -160,6 +160,21 @@ export class NoticeHistory {
     return notice
   }
 
+  // Keep the IDs of live notices across removals. A redraw still refers to
+  // the same occurrence, and only a new occurrence gets a new unseen ID.
+  remove(id: number) {
+    const kept = this.entries.filter((entry) => entry.id !== id)
+    if (kept.length === this.entries.length) return
+    this.entries = kept
+    this.changed.emit()
+  }
+
+  clear() {
+    if (!this.entries.length) return
+    this.entries = []
+    this.changed.emit()
+  }
+
   /** A new action can repeat an error. A rerender of a persistent state cannot. */
   changes(previous: readonly NoticeText[], next: readonly NoticeText[]) {
     for (const notice of next) {
@@ -170,7 +185,7 @@ export class NoticeHistory {
     }
   }
 
-  /** A persistent notice may still be on the bar after 100 newer entries. */
+  /** Open a live notice even after removal or 100 newer entries. */
   current(notice: NoticeText) {
     const id = this.ids.get(notice)
     return this.entries.find((item) => item.id === id) ?? this.record(notice)

@@ -46,6 +46,7 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
    The button keeps the same width for each count.\
    It opens the list over the content of the window.\
    The current notice opens the same list with the focus on its entry.\
+   If the entry is absent, selecting the notice adds it to the list again.\
    The list MUST NOT move or resize the editor or the status bar.
 3. Each entry shows its source, local time and full message.\
    **Copy** writes the message to the clipboard with its line breaks.\
@@ -56,6 +57,13 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
 4. Work that runs, such as a [switch of the workspace](workspaces.md#workspace-switches), shows in the place of the notice with an indeterminate progress mark.\
    It is the result of the last action, so a notice that can lose edits comes first.\
    As the wait of a chord, it has no entry in the list.
+5. The **Remove** button (X) of an entry removes only that entry.\
+   Its name and tooltip give the source and the position in the list.\
+   The focus moves to the next entry, or to the previous entry if the user removes the last one.\
+   **Clear all** in the header clears the list of this window without confirmation.\
+   When the list becomes empty, the focus moves to the message "No notifications yet." and the header hides **Clear all**.\
+   Neither action dismisses a current notice or changes its actions.\
+   A new failure with the same message has its own entry and counts as unseen when the list is closed.
 
 ## Tray
 
