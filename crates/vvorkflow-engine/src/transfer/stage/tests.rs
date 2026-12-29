@@ -370,10 +370,11 @@ fn a_private_windows_stage_keeps_the_destination_acl() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn begin_refuses_a_non_writable_folder_before_any_byte_even_after_a_successful_begin() {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
     if rustix::process::geteuid().is_root() {
         return;
     }
@@ -381,12 +382,25 @@ fn begin_refuses_a_non_writable_folder_before_any_byte_even_after_a_successful_b
     fs::write(target.path.join("existing"), b"unchanged").unwrap();
     let warm = storage.begin(&target, 0, 0).unwrap();
     drop(warm);
+    #[cfg(unix)]
     fs::set_permissions(&target.path, fs::Permissions::from_mode(0o555)).unwrap();
+    #[cfg(windows)]
+    {
+        system::deny_file_creation(&target.dir);
+        system::writable(&target.dir, true).unwrap();
+        assert_eq!(
+            fs::write(target.path.join("denied"), b"")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
     let denied = storage.begin(&target, 1024 * 1024, 0).err();
     let fresh = Staging::local(&storage.home.path)
         .unwrap()
         .begin(&target, 1, 0)
         .err();
+    #[cfg(unix)]
     fs::set_permissions(&target.path, fs::Permissions::from_mode(0o755)).unwrap();
     for refusal in [denied, fresh] {
         let error = refusal.expect("begin must fail before staging bytes");

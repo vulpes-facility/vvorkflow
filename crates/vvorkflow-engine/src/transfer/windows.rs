@@ -189,31 +189,15 @@ pub(super) fn prepare(_: &Dir) -> io::Result<()> {
 }
 
 pub(super) fn writable(dir: &Dir, folder: bool) -> io::Result<()> {
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS, ReOpenFile,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY};
     let access = if folder {
         FILE_ADD_SUBDIRECTORY
     } else {
         FILE_ADD_FILE
     };
-    // SAFETY: the original directory stays open. Reopen the very same
-    // object with the right required for this entry, without a path lookup.
-    let handle = unsafe {
-        ReOpenFile(
-            dir.as_raw_handle(),
-            access,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            FILE_FLAG_BACKUP_SEMANTICS,
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: ReOpenFile returned a new owned handle.
-    drop(unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(handle) });
-    Ok(())
+    // An empty relative name opens the same object. Explicitly request a
+    // directory, so the access bits refer to adding a file or subdirectory.
+    open(dir, "", FILE_DIRECTORY_FILE, FILE_OPEN, access, null_mut()).map(drop)
 }
 
 fn volume_flags(dir: &Dir) -> io::Result<u32> {
@@ -393,6 +377,45 @@ pub(super) fn permissions(_: &File, _: u16) -> io::Result<()> {
 pub(super) fn sync(_: &Dir) -> io::Result<()> {
     // File::sync_all flushes each file. Windows has no directory fsync.
     Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn deny_file_creation(dir: &Dir) {
+    let handle = open(
+        dir,
+        "",
+        FILE_DIRECTORY_FILE,
+        FILE_OPEN,
+        WRITE_DAC,
+        null_mut(),
+    )
+    .unwrap();
+    // Deny Everyone FILE_ADD_FILE on this test folder only. Leave
+    // FILE_ADD_SUBDIRECTORY and cleanup rights with the owner.
+    let rule: Vec<_> = "D:P(D;;0x2;;;WD)(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)\0"
+        .encode_utf16()
+        .collect();
+    let mut descriptor = null_mut();
+    // SAFETY: the rule is terminated. Only the open test directory gets
+    // the DACL. The allocated descriptor lives until the call returns.
+    unsafe {
+        assert_ne!(
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                rule.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                null_mut()
+            ),
+            0
+        );
+        let status = NtSetSecurityObject(
+            handle.as_raw_handle(),
+            DACL_SECURITY_INFORMATION,
+            descriptor,
+        );
+        LocalFree(descriptor);
+        check(status).unwrap();
+    }
 }
 
 #[cfg(test)]
