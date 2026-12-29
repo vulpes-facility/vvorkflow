@@ -354,6 +354,9 @@ async function readFullText(page: Page) {
 }
 /** Refuses the backups, types, and lets the backup timer run. */
 async function failBackup(page: Page, text: string) {
+  // Finish any pending cursor backup before refusing the edit. Otherwise
+  // it can fail between enabling the refusal and inserting the text.
+  await page.clock.runFor(1000)
   await page.evaluate((reason) => {
     window.refuseWorkspaceSave = reason
   }, 'The engine refused the write.')
@@ -506,6 +509,7 @@ test('Clear all keeps live actions and the next identical failure counts as unse
   await openReadme(page)
   const before = await layout(page)
   await failBackup(page, 'Keep this edit.')
+  await expect(bell(page)).toHaveAccessibleName('Notifications, 1 unseen error')
   const retry = notice(page).getByRole('button', { name: 'Retry' })
   await retry.click()
   await expect(bell(page)).toHaveAccessibleName(
@@ -563,8 +567,6 @@ test('notifications start empty and keep dismissed failures only in this window'
   await expect(page.getByText('No notifications yet.')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.getByRole('textbox', { name: 'README.md' }).focus()
-  // Let the pending backup of the cursor position finish before refusing saves.
-  await page.clock.runFor(1000)
   await failBackup(page, 'One more edit.')
   await expect(bell(page)).toHaveAccessibleName('Notifications, 1 unseen error')
   await notice(page).getByRole('button', { name: refused }).click()
