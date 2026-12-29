@@ -722,6 +722,12 @@ impl EngineClient {
                 | Request::TransferRead(_)
                 | Request::TransferReadSmall(_)
                 | Request::TransferAbortRead(_)
+                | Request::TransferMkdir(_)
+                | Request::TransferBegin(_)
+                | Request::TransferWrite(_)
+                | Request::TransferCommit(_)
+                | Request::TransferAbort(_)
+                | Request::TransferPutSmall(_)
         ) {
             return Err(EngineError::denied("Use a transfer connection."));
         }

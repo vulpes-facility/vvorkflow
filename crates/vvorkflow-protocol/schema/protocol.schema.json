@@ -6542,6 +6542,233 @@
           ]
         },
         {
+          "description": "Creates one new folder without following links. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.mkdir"
+            },
+            "params": {
+              "description": "Makes a folder in a worktree.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The new folder, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Reserves one staged file for an upload. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.begin"
+            },
+            "params": {
+              "description": "Create a staged regular file. Only the three Unix execute bits can cross.",
+              "type": "object",
+              "properties": {
+                "execute": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "path": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "size",
+                "execute"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Appends one acknowledged part to a stage. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.write"
+            },
+            "params": {
+              "description": "Data is Base64. The offset is the next byte in decimal text.",
+              "type": "object",
+              "properties": {
+                "data": {
+                  "type": "string"
+                },
+                "offset": {
+                  "type": "string"
+                },
+                "upload": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "upload",
+                "offset",
+                "data"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Publishes one complete file without replacement. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.commit"
+            },
+            "params": {
+              "description": "Only a name conflict permits another commit with a new leaf.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "upload": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "upload"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Discards an unfinished file. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.abort"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "upload": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "upload"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Publishes a small batch with one result per file. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.putSmall"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "string"
+                      },
+                      "execute": {
+                        "type": "integer",
+                        "format": "uint16",
+                        "maximum": 65535,
+                        "minimum": 0
+                      },
+                      "path": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "data",
+                      "execute"
+                    ]
+                  }
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "files"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Makes a folder. Answers [`Done`].",
           "type": "object",
           "properties": {
@@ -8763,6 +8990,21 @@
         "default"
       ]
     },
+    "transfer_abort": {
+      "type": "object",
+      "properties": {
+        "upload": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "upload"
+      ]
+    },
     "transfer_abort_read": {
       "description": "Stop a directory cursor or a file read before its end.",
       "type": "object",
@@ -8777,6 +9019,55 @@
       "required": [
         "worktree",
         "token"
+      ]
+    },
+    "transfer_begin": {
+      "description": "Create a staged regular file. Only the three Unix execute bits can cross.",
+      "type": "object",
+      "properties": {
+        "execute": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "size",
+        "execute"
+      ]
+    },
+    "transfer_commit": {
+      "description": "Only a name conflict permits another commit with a new leaf.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "upload": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "upload"
       ]
     },
     "transfer_files": {
@@ -8949,6 +9240,43 @@
         "data"
       ]
     },
+    "transfer_put_small": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "string"
+              },
+              "execute": {
+                "type": "integer",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "data",
+              "execute"
+            ]
+          }
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "files"
+      ]
+    },
     "transfer_read": {
       "description": "The first read starts at zero with no revision. Further reads must use\nthe returned revision and the next byte, on the same connection.",
       "type": "object",
@@ -9013,6 +9341,110 @@
       "required": [
         "worktree",
         "sources"
+      ]
+    },
+    "transfer_started": {
+      "type": "object",
+      "properties": {
+        "upload": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "upload"
+      ]
+    },
+    "transfer_write": {
+      "description": "Data is Base64. The offset is the next byte in decimal text.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "string"
+        },
+        "upload": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "upload",
+        "offset",
+        "data"
+      ]
+    },
+    "transfer_written": {
+      "type": "object",
+      "properties": {
+        "writes": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "stored"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "description": "A refused or failed request.",
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `unavailable`, the client cannot reach the engine, for example\nwhen the network is down or no engine listens, and the same request can\nsucceed later. An engine that answers, also with a refusal such as the\nrefusal of another protocol version, never gives `unavailable`;\n`connectionRefused`, the client of the engine could not open the\nconnection because one side refuses it, for example an engine of another\nprotocol version, a refused token or certificate, or an engine that does\nnot start, and the same request fails again until one side changes. Only\nthe client of the engine gives `unavailable` and `connectionRefused`, and\nan engine passes them on only to a client after `hello`, which has the\nprotocol of the engine (from 21). The variants have no doc comments of\ntheir own, so that the schema keeps them as one plain enum.",
+                        "type": "string",
+                        "enum": [
+                          "notFound",
+                          "permissionDenied",
+                          "invalidArgument",
+                          "failedPrecondition",
+                          "conflict",
+                          "notText",
+                          "tooLarge",
+                          "unavailable",
+                          "connectionRefused"
+                        ]
+                      },
+                      "message": {
+                        "description": "A sentence for the user.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "message"
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "failed"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "error"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "writes"
       ]
     },
     "watch_ide": {
@@ -9440,6 +9872,13 @@
     "transfer_read_small",
     "transfer_files",
     "transfer_abort_read",
+    "transfer_begin",
+    "transfer_write",
+    "transfer_commit",
+    "transfer_abort",
+    "transfer_put_small",
+    "transfer_started",
+    "transfer_written",
     "file_range",
     "create_directory",
     "rename_entry",

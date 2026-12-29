@@ -205,6 +205,30 @@ fn an_ignored_folder_sends_no_change() {
 }
 
 #[test]
+fn a_temporary_copy_and_its_contents_send_no_change() {
+    let mut place = Place::new();
+    place.engine = Engine::new(&place.root).unwrap();
+    place
+        .engine
+        .open_folder(OpenFolder {
+            path: place.worktree.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    place.watch(1);
+    let folder = place
+        .root
+        .join(".vvorkflow-copy-f7299aaaa635470b98415fc1206c157f");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("part-1-2"), "partial").unwrap();
+    let registry = place.root.join(".vvorkflow/transfer-stages");
+    std::fs::create_dir_all(&registry).unwrap();
+    std::fs::write(registry.join("record.lease"), "record").unwrap();
+    std::fs::write(place.root.join("a.txt"), "changed\n").unwrap();
+    assert_eq!(place.paths(1, &["a.txt"]), owned(&["a.txt"]));
+}
+
+#[test]
 fn explorer_status_does_not_refresh_the_watched_index() {
     let place = Place::new();
     // A different timestamp with the same content makes an ordinary git

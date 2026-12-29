@@ -140,7 +140,7 @@ impl Engine {
         let private = real
             .relative_to(&self.projects.canonical)
             .is_some_and(is_private_folder);
-        if private || files::refuse_git_name(real.as_path(), text).is_err() {
+        if private || files::refuse_reserved_name(real.as_path(), text).is_err() {
             return Location::Nothing;
         }
         if let Some(root) = self.known_root(&real, worktrees) {
@@ -260,7 +260,7 @@ impl Engine {
             return Err(files::too_large("The text"));
         }
         files::file_path(name)?;
-        files::refuse_git_name(chosen, name)?;
+        files::refuse_reserved_name(chosen, name)?;
         let folder = RealPath::resolve(parent).map_err(|failed| crate::io_error(failed, name))?;
         let real = folder.child(name).ok_or_else(|| {
             EngineError::invalid(format!("{name} is not a name that the engine takes."))

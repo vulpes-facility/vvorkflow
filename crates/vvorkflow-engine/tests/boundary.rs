@@ -20,6 +20,8 @@ const PEER: &[u8; 32] = &[7; 32];
 
 #[path = "support/transfer.rs"]
 mod transfer;
+#[path = "support/uploads.rs"]
+mod uploads;
 
 /// A projects root and a folder outside it, in a temporary folder that the
 /// test keeps until it ends.

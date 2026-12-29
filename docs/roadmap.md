@@ -5,8 +5,8 @@ A feature stays in testing until the checks for its target platforms finish.
 
 ## In testing
 
-The engine and the native client can [list and read remote Explorer entries](architecture/protocol.md#explorer-transfers) over a second authenticated connection.\
-Protocol 22 still needs transfer writes before release.\
+The engine and the native client can [list, read and write remote Explorer entries](architecture/protocol.md#explorer-transfers) over a second authenticated connection.\
+Protocol 22 includes staged uploads, ordered batches and cleanup after a disconnect.\
 The desktop controls will follow the engine changes.
 
 ## Version 0.21

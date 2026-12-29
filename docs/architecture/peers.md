@@ -50,7 +50,9 @@ The app core takes the current connection of the remote window when it queues a 
 For that job it opens a second connection to the same listener with the same loopback token or the same device identity and pinned peer certificate.\
 It uses one of the normal client places.\
 The engine checks the grant and the reach of the worktree on each request.\
-A list, a read or a request to stop a read needs `files.read`.
+A list, a read or a request to stop a read needs `files.read`.\
+Creation of a folder and each upload request, including commit and abort, need `files.write`.\
+The engine checks the current sharing policy again before publication.
 
 The transfer MUST stop when either connection ends, including when the owner removes a grant or disables remote access.\
 A new connection of the window MUST NOT resume a queued or active job.\

@@ -270,6 +270,9 @@ impl Engine {
     /// the private folder for a device that may run terminals, and the reach
     /// of each remote request for another device.
     fn browses(&self, reader: Reader, folder: &RealPath) -> bool {
+        if crate::names::in_stage(folder.as_path()) {
+            return false;
+        }
         let private = folder
             .relative_to(&self.projects.canonical)
             .is_some_and(crate::is_private_folder);
@@ -298,6 +301,9 @@ impl Engine {
             .filter_map(|entry| {
                 let kind = entry.file_type().ok()?;
                 let name = entry.file_name().into_string().ok()?;
+                if crate::names::is_copy_stage(name.as_ref()) {
+                    return None;
+                }
                 let link = kind.is_symlink();
                 (kind.is_dir() || link).then_some((name, link))
             })

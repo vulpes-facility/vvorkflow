@@ -1027,6 +1027,114 @@ async fn a_transfer_reads_on_its_own_socket_and_cannot_resume_on_a_new_window_co
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_transfer_publishes_on_its_own_socket_and_discards_stages_on_window_close() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use vvorkflow_protocol::{
+        CreateDirectory, SMALL_FILE, SmallPut, SmallWrite, TransferBegin, TransferCommit,
+    };
+    let place = place();
+    let folder = place.root.join("demo");
+    std::fs::create_dir(&folder).unwrap();
+    let (server, address) = remote_engine(&place).await;
+    let window = EngineClient::remote(address, Token::new(TOKEN).unwrap());
+    let opened = window
+        .request(Request::OpenFolder(OpenFolder {
+            path: folder.to_string_lossy().into_owned(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    let tree = opened["worktrees"][0]["path"].as_str().unwrap();
+    let mut channel = window
+        .transfer_target()
+        .await
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    let dir = CreateDirectory {
+        worktree: tree.into(),
+        path: "target".into(),
+    };
+    assert_eq!(
+        window
+            .request(Request::TransferMkdir(dir.clone()))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+    channel.mkdir(dir).await.unwrap();
+    let data = vec![241; SMALL_FILE as usize];
+    let item = |path: &str, bytes: &[u8]| SmallPut {
+        path: format!("target/{path}"),
+        data: STANDARD.encode(bytes),
+        execute: 0,
+    };
+    let files = [
+        item("first", &data),
+        item("first", b"wrong"),
+        item("last", b""),
+    ];
+    let first = channel.put_next(tree, &files).await.unwrap();
+    assert_eq!(first.writes, [SmallWrite::Stored]);
+    assert!(!folder.join("target/last").exists());
+    let next = channel.put_next(tree, &files[1..]).await.unwrap();
+    assert!(matches!(next.writes.as_slice(), [
+        SmallWrite::Failed { error }, SmallWrite::Stored,
+    ] if error.code == ErrorCode::Conflict));
+    assert_eq!(std::fs::read(folder.join("target/first")).unwrap(), data);
+    assert_eq!(std::fs::read(folder.join("target/last")).unwrap(), b"");
+    let begin = |path: &str| TransferBegin {
+        worktree: tree.into(),
+        path: path.into(),
+        size: "4".into(),
+        execute: 0,
+    };
+    let id = channel.begin(begin("a")).await.unwrap().upload;
+    channel.write(tree, &id, 0, b"file").await.unwrap();
+    std::fs::write(folder.join("a"), b"old").unwrap();
+    let commit = |name| TransferCommit {
+        worktree: tree.into(),
+        upload: id.clone(),
+        name,
+    };
+    assert_eq!(
+        channel.commit(commit(None)).await.unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    channel.commit(commit(Some("b".into()))).await.unwrap();
+    assert_eq!(std::fs::read(folder.join("a")).unwrap(), b"old");
+    assert_eq!(std::fs::read(folder.join("b")).unwrap(), b"file");
+    let upload = channel.begin(begin("partial")).await.unwrap().upload;
+    channel.write(tree, &upload, 0, b"pa").await.unwrap();
+    window.set_remote_enabled(false).await;
+    window.set_remote_enabled(true).await;
+    window.request(hello()).await.unwrap();
+    let mut next = window
+        .transfer_target()
+        .await
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    assert!(channel.write(tree, &upload, 2, b"rt").await.is_err());
+    assert!(next.write(tree, &upload, 2, b"rt").await.is_err());
+    assert!(!folder.join("partial").exists());
+    let home = place.root.join(".vvorkflow/transfer-stages");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while home.read_dir().unwrap().next().is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(next);
+    shutdown(&window).await;
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn direct_authentication_permissions_revocation_and_reattachment() {
     use vvorkflow_server::{
         Device, DirectClient, DirectListener, direct_address, listen_address, serve_with_direct,
@@ -1114,13 +1222,26 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     read.request(Request::ListProjects(ListProjects {}))
         .await
         .unwrap();
-    let transfer = read
+    let mut transfer = read
         .transfer_target()
         .await
         .unwrap()
         .connect()
         .await
         .unwrap();
+    assert_eq!(
+        transfer
+            .begin(vvorkflow_protocol::TransferBegin {
+                worktree: "x".into(),
+                path: "x".into(),
+                size: "0".into(),
+                execute: 0,
+            })
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
     for req in [
         mail_view(),
         Request::ReadMailHistory(Default::default()),

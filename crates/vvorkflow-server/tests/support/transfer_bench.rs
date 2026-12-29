@@ -11,8 +11,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, sleep_until};
 use vvorkflow_protocol::{
-    Frame, MAX_RANGE, SMALL_BATCH, SmallRead, SmallSource, TransferItem, TransferList,
-    TransferRead, TransferReadSmall, WriteSession,
+    CreateDirectory, Frame, MAX_RANGE, SMALL_BATCH, SmallPut, SmallRead, SmallSource, SmallWrite,
+    TransferAbort, TransferBegin, TransferCommit, TransferItem, TransferList, TransferRead,
+    TransferReadSmall, WriteSession,
 };
 use vvorkflow_server::TransferClient;
 
@@ -275,6 +276,95 @@ async fn download(
     }
 }
 
+async fn upload(
+    client: &mut TransferClient,
+    tree: &str,
+    size: u64,
+    stop: &AtomicBool,
+    wire: &Wire,
+    name: &str,
+) {
+    let payload = vec![37_u8; MAX_RANGE as usize];
+    let mut offset = 0;
+    let bytes = wire.transfer_bytes.load(Ordering::Relaxed);
+    let mut largest = 0;
+    let start = Instant::now();
+    let upload = client
+        .begin(TransferBegin {
+            worktree: tree.into(),
+            path: name.into(),
+            size: size.to_string(),
+            execute: 0,
+        })
+        .await
+        .unwrap()
+        .upload;
+    while offset < size && !stop.load(Ordering::Relaxed) {
+        let before = wire.transfer_bytes.load(Ordering::Relaxed);
+        let length = u64::from(client.budget()).min(size - offset);
+        client
+            .write(tree, &upload, offset, &payload[..length as usize])
+            .await
+            .unwrap();
+        largest = largest.max(wire.transfer_bytes.load(Ordering::Relaxed) - before);
+        offset += length;
+    }
+    if offset == size {
+        client
+            .commit(TransferCommit {
+                worktree: tree.into(),
+                upload,
+                name: None,
+            })
+            .await
+            .unwrap();
+    } else {
+        client
+            .abort(TransferAbort {
+                worktree: tree.into(),
+                upload,
+            })
+            .await
+            .unwrap();
+    }
+    let seconds = start.elapsed().as_secs_f64();
+    let sent = wire.transfer_bytes.load(Ordering::Relaxed) - bytes;
+    eprintln!(
+        "upload {offset} bytes in {seconds:.3}s, payload {:.3} MB/s, wire {:.3} MB/s, max exchange {largest} bytes",
+        offset as f64 / seconds / 1e6,
+        sent as f64 / seconds / 1e6
+    );
+}
+
+async fn small_uploads(client: &mut TransferClient, tree: &str) {
+    let start = Instant::now();
+    client
+        .mkdir(CreateDirectory {
+            worktree: tree.into(),
+            path: "received".into(),
+        })
+        .await
+        .unwrap();
+    for group in (0..1000).collect::<Vec<_>>().chunks(SMALL_BATCH) {
+        let files = group
+            .iter()
+            .map(|i| SmallPut {
+                path: format!("received/{i}"),
+                data: STANDARD.encode([7; 4096]),
+                execute: 0,
+            })
+            .collect::<Vec<_>>();
+        let mut rest = files.as_slice();
+        while !rest.is_empty() {
+            let result = client.put_next(tree, rest).await.unwrap();
+            assert!(!result.writes.is_empty());
+            assert!(result.writes.iter().all(|v| *v == SmallWrite::Stored));
+            rest = &rest[result.writes.len()..];
+        }
+    }
+    eprintln!("1000 uploads including mkdir, {:?}", start.elapsed());
+}
+
 async fn small(client: &mut TransferClient, tree: &str) {
     let start = Instant::now();
     let mut sources = Vec::new();
@@ -328,15 +418,15 @@ async fn small(client: &mut TransferClient, tree: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "real time, local release measurement with a PTY and a simulated 50 ms RTT"]
 async fn measure_transfer() {
-    for limited in [false, true] {
-        eprintln!("50 ms RTT, 1 MB/s shared limit = {limited}");
+    for (limited, sending) in [(false, true), (true, true), (false, false), (true, false)] {
+        eprintln!("50 ms RTT, 1 MB/s shared limit = {limited}, upload = {sending}");
         let place = place();
         let folder = place.root.join("demo");
         std::fs::create_dir_all(folder.join("small")).unwrap();
         let size = if limited { 6 * MIB } else { 96 * MIB };
         let large = std::fs::File::create(folder.join("large")).unwrap();
         large.set_len(size).unwrap();
-        if !limited {
+        if !limited && !sending {
             for i in 0..1000 {
                 std::fs::write(folder.join(format!("small/{i}")), [7; 4096]).unwrap();
             }
@@ -365,16 +455,46 @@ async fn measure_transfer() {
             .await
             .unwrap();
         let stop = AtomicBool::new(false);
-        download(&mut transfer, tree, size, &stop, &wire).await;
-        if !limited {
-            small(&mut transfer, tree).await;
+        if sending {
+            upload(&mut transfer, tree, size, &stop, &wire, "received.bin").await;
+            assert_eq!(
+                std::fs::metadata(folder.join("received.bin"))
+                    .unwrap()
+                    .len(),
+                size
+            );
+            if !limited {
+                small_uploads(&mut transfer, tree).await;
+                assert_eq!(
+                    std::fs::read(folder.join("received/999")).unwrap(),
+                    [7; 4096]
+                );
+            }
+        } else {
+            download(&mut transfer, tree, size, &stop, &wire).await;
+            if !limited {
+                small(&mut transfer, tree).await;
+            }
         }
 
         let mut agent = Echo::start(&client, true).await;
         eprintln!("agent-like output, no keys");
-        agent
-            .redraws(download(&mut transfer, tree, size, &stop, &wire))
-            .await;
+        if sending {
+            agent
+                .redraws(upload(
+                    &mut transfer,
+                    tree,
+                    size,
+                    &stop,
+                    &wire,
+                    "redraw.bin",
+                ))
+                .await;
+        } else {
+            agent
+                .redraws(download(&mut transfer, tree, size, &stop, &wire))
+                .await;
+        }
         client
             .request(Request::KillSession(session(&agent.id)))
             .await
@@ -393,7 +513,14 @@ async fn measure_transfer() {
             echo.samples("loaded").await;
             stop.store(true, Ordering::Relaxed);
         };
-        tokio::join!(keys, download(&mut transfer, tree, size, &stop, &wire));
+        if sending {
+            tokio::join!(
+                keys,
+                upload(&mut transfer, tree, size, &stop, &wire, "loaded.bin")
+            );
+        } else {
+            tokio::join!(keys, download(&mut transfer, tree, size, &stop, &wire));
+        }
         assert!(stop.load(Ordering::Relaxed));
         client
             .request(Request::KillSession(session(&echo.id)))
