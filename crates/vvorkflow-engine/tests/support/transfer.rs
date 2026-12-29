@@ -210,7 +210,11 @@ fn changes_and_link_swaps_discard_the_read_even_inside_the_same_worktree() {
     fs::write(&file, b"secret").unwrap();
     assert!(run(engine, &mut state, part(&tree, "sub/a", "2", Some(&token))).is_err());
     let token = first(engine, &mut state, &tree, "sub/a").revision;
-    fs::rename(&parent, &other).unwrap();
+    // Windows does not move a folder with an open child. Move the same
+    // file out first, then put a junction to its new folder at the old name.
+    fs::create_dir(&other).unwrap();
+    fs::rename(&file, other.join("a")).unwrap();
+    fs::rename(&parent, Path::new(&tree).join("previous")).unwrap();
     link_folder(&other, &parent);
     assert!(run(engine, &mut state, part(&tree, "sub/a", "2", Some(&token))).is_err());
     assert!(run(engine, &mut state, list(&tree, "sub", None)).is_err());
