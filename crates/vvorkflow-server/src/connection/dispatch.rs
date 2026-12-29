@@ -16,6 +16,7 @@ use tokio::task::JoinSet;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use vvorkflow_engine::transfer::Download;
 use vvorkflow_protocol::{
     AgentCatalogChanged, AgentUsageChanged, Done, EngineError, Event, Hello, LaunchPolicyChanged,
     MAX_OPEN_REQUESTS, MailChanged, Request, Response, Shutdown, WatchIde,
@@ -61,6 +62,7 @@ pub(super) enum Work {
     Ide(WatchIde),
     Search(SearchWork),
     Files(FileWork),
+    Transfer(Download),
     Workspace(WorkspaceWork),
     Display(DisplayRequest),
     /// A request that the engine answers by itself.
@@ -77,7 +79,11 @@ impl Work {
             Work::Mail(work) => work.takes_place(),
             Work::Agents(work) => work.takes_place(),
             Work::Workspace(work) => work.takes_place(),
-            Work::Search(_) | Work::Files(_) | Work::Display(_) | Work::Engine(_) => true,
+            Work::Search(_)
+            | Work::Files(_)
+            | Work::Transfer(_)
+            | Work::Display(_)
+            | Work::Engine(_) => true,
         }
     }
 
@@ -122,6 +128,10 @@ pub(super) fn route(request: Request) -> Routed {
         R::WriteLoose(write) => Work::Files(FileWork::Tab(LooseTab::Write(write))),
         R::CreateLoose(create) => Work::Files(FileWork::Tab(LooseTab::Create(create))),
         R::ReadCopyRange(read) => Work::Files(FileWork::CopyRange(read)),
+        R::TransferList(list) => Work::Transfer(Download::List(list)),
+        R::TransferRead(read) => Work::Transfer(Download::Read(read)),
+        R::TransferReadSmall(read) => Work::Transfer(Download::Small(read)),
+        R::TransferAbortRead(abort) => Work::Transfer(Download::Abort(abort)),
         R::WatchWorktree(target) => Work::Workspace(WorkspaceWork::Watch(target)),
         R::UnwatchWorktree(target) => Work::Workspace(WorkspaceWork::Unwatch(target)),
         R::OpenWorkspace(open) => Work::Workspace(WorkspaceWork::Open(open)),
@@ -393,6 +403,7 @@ impl<'c> Reader<'c> {
             Work::Agents(work) => agents::handle(self, id, work).await,
             Work::Ide(watch) => ide::handle(self, id, watch).await,
             Work::Search(work) => search::handle(self, id, work).await,
+            Work::Transfer(request) => super::transfer::handle(self, id, request).await,
             Work::Files(work) => files::handle(self, id, work).await,
             Work::Workspace(work) => workspace::handle(self, id, work).await,
             Work::Display(request) => display::handle(self, id, request, display).await,

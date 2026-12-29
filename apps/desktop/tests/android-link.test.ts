@@ -11,7 +11,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 const { connect } = await import('@/pages/android/api/computers')
 
-const welcome = { protocol: 21, root: '/code', permissions: ['files.read'] }
+const welcome = { protocol: 22, root: '/code', permissions: ['files.read'] }
 
 /**
  * The app core of the phone: `hello` answers, fails while the network is

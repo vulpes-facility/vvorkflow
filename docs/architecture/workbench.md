@@ -698,6 +698,13 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 `apps/desktop/e2e-app/system-input.test.ts` drags a file from another program onto a row of the Explorer in the app on Windows, only on a runner of CI (`file-drag.ps1`), so a real drop checks the position in CSS pixels.\
 Known limit: CI does not check a real drag of the system on macOS and Linux.
 
+## Remote Explorer transfers
+
+Only the app core can use the [transfer connection](peers.md#transfer-connections) of a remote window.\
+The generic request of the web UI MUST refuse transfer methods.\
+A transfer MUST NOT send a local system path from the page to the file system.\
+The engine reads transfer sources separately from the [copies that other apps open](files.md#copies-of-remote-files).
+
 ## Explorer drags
 
 1. The user can drag entries of the Explorer with the mouse, as in VS Code.\

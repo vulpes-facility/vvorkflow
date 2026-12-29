@@ -37,6 +37,34 @@ A setting changes each one.
 | Search              | The engine reads only text files up to a size, and stops after a number of matches. Each connection has one search, which runs on one of the 8 requests and reads with more threads, at most 4 and at most half of the cores; 16 files at most wait in memory for the matcher, and the matches wait for the next page of the client. A new search, `search.cancel`, the end of the connection, and 30 seconds with no request for a page stop it. Quick Open keeps only the best files of each worktree in memory. The engine keeps the list of the files of each watched worktree of git, as text with 4 bytes for each path: 100,000 paths of 30 bytes take about 3.4 MB. A list goes after 5 minutes with no use, and a list of more than 64 MiB goes after its requests. | 1 MiB; 2,000 matches; 4 threads; 16 files; 30 seconds; 100 files of Quick Open; 5 minutes and 64 MiB for a list of files       |
 | Diff                | The diff of the diff views finds the changed lines in a limited number of steps for each diff: each line that the patience diff reads, and each diagonal and each line of a snake of the diff of Myers, which looks for a limited number of edits in each part. The diff of characters takes a group of changed lines up to a size. After the steps, each part that is left is one change of whole lines, so the diff of any text ends in a time that its size sets. The limit is a count and not a time, so a text gives the same diff on each device ([Design](../conventions/design.md), "Editor", rule 5).                                                                                                                                                               | 2,000,000 steps; 1,000 edits; 16,000 characters                                                                                |
 
+### Transfer limits
+
+Each [transfer connection](peers.md#transfer-connections) has one active request, one folder cursor and one open file for reading.\
+After 60 seconds without use the engine closes the idle cursor or file.\
+A page has at most 128 entries.\
+A list stops after 100,000 entries.\
+A transfer job MUST count skipped entries in its limit of 100,000 entries and descend at most 64 folders.\
+A batch can read up to 64 files of at most 16 KiB each, with at most 64 KiB of path text in all.
+
+The client starts at 8 KiB and waits for each answer before it sends another part.\
+A part can grow to 1 MiB of file data.\
+Three small requests give the shortest round trip on the open connection.\
+The client estimates the rate in Base64 bytes from the time above that delay.\
+It uses the second highest rate of the last 16 samples to tolerate jitter.\
+A long delay can limit the next part even before older samples leave the window.\
+After six consecutive answers more than 12 ms late, or an answer faster than the measured round trip, the client measures the delay again.
+
+For two seconds after terminal input through `session.write`, the client aims for 12 ms on the wire.\
+After two seconds of quiet, it aims for 94 ms to use more of a slow link.\
+Terminal output alone MUST NOT start or extend the short budget.\
+The client ignores a single focus or cursor position report for this decision.\
+The request gives only the bytes, so an identical paste or key sequence looks like a report.\
+Other automatic replies and combined writes count as input.\
+The terminal receives the same bytes in all cases.\
+A key changes the next budget at once.\
+It cannot interrupt a part already on the wire.\
+A change of rate, scheduling or network delay can make the actual time longer.
+
 ### Scrollback
 
 Each engine MUST share a 256 MiB scrollback budget across its sessions.

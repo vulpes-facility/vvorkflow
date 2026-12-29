@@ -71,6 +71,10 @@ impl Permissions {
             | CloseLoose(_)
             | ReadLoose(_)
             | ReadCopyRange(_)
+            | TransferList(_)
+            | TransferRead(_)
+            | TransferReadSmall(_)
+            | TransferAbortRead(_)
             | LocateEntry(_)
             | ReadStatus(_)
             | GitState(_)
@@ -119,6 +123,42 @@ mod tests {
             assert!(!Permissions([permission].into()).allows(&request));
         }
         assert!(Permissions([Permission::Read].into()).allows(&request));
+    }
+
+    #[test]
+    fn transfer_reads_and_their_cursors_need_file_access() {
+        use vvorkflow_protocol::{
+            TransferAbortRead, TransferList, TransferRead, TransferReadSmall,
+        };
+        for request in [
+            Request::TransferList(TransferList {
+                worktree: "tree".into(),
+                path: String::new(),
+                children: true,
+                cursor: None,
+            }),
+            Request::TransferRead(TransferRead {
+                worktree: "tree".into(),
+                path: "a".into(),
+                offset: "0".into(),
+                revision: None,
+                length: 1,
+            }),
+            Request::TransferReadSmall(TransferReadSmall {
+                worktree: "tree".into(),
+                sources: vec![],
+            }),
+            Request::TransferAbortRead(TransferAbortRead {
+                worktree: "tree".into(),
+                token: "id".into(),
+            }),
+        ] {
+            assert!(Permissions([Permission::Read].into()).allows(&request));
+            assert!(
+                !Permissions([Permission::Terminal, Permission::Write, Permission::Admin].into())
+                    .allows(&request)
+            );
+        }
     }
 
     /// A device locates a path of its terminal only with `files.read`.

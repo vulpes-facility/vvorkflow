@@ -23,6 +23,10 @@ use vvorkflow_protocol::{
 };
 use vvorkflow_server::{Endpoint, EngineClient, Limits, RemoteListener, Token, serve};
 
+#[cfg(unix)]
+#[path = "support/transfer_bench.rs"]
+mod transfer_bench;
+
 /// A projects root, and the folder of the user's endpoint, in temporary
 /// folders that the test keeps until it ends.
 struct Place {
@@ -879,8 +883,18 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
     let (server, address) = remote_engine(&place).await;
     let wrong = EngineClient::remote(address.clone(), Token::new(&format!("{TOKEN}x")).unwrap());
     let client = EngineClient::remote(address.clone(), Token::new(TOKEN).unwrap());
+    assert!(client.transfer_target().await.is_err());
+    assert!(client_only(&place).transfer_target().await.is_err());
     let welcome = client.request(hello()).await.unwrap();
     assert_eq!(welcome["protocol"], PROTOCOL_VERSION);
+    let queued = client.transfer_target().await.unwrap();
+    let transfer = client
+        .transfer_target()
+        .await
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
 
     let refused = wrong.request(hello()).await.unwrap_err();
     assert_eq!(refused.message, "The remote engine refuses the token.");
@@ -890,6 +904,7 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
         let _ = sent.send(event);
     });
     client.set_remote_enabled(false).await;
+    assert!(transfer.is_closed());
     assert_eq!(
         client.request(hello()).await.unwrap_err().message,
         "Remote connections are off."
@@ -897,6 +912,7 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
     assert!(events.try_recv().is_err());
     client.set_remote_enabled(true).await;
     client.set_remote_enabled(true).await;
+    assert!(queued.connect().await.is_err());
     let event: serde_json::Value = serde_json::from_slice(&events.try_recv().unwrap()).unwrap();
     assert_eq!(event["event"], "connection.closed");
     assert!(events.try_recv().is_err());
@@ -912,6 +928,102 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
         gone.message,
         format!("No engine answers at {address}. Check the engine and the local port.")
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_transfer_reads_on_its_own_socket_and_cannot_resume_on_a_new_window_connection() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use vvorkflow_protocol::{
+        SMALL_FILE, SmallRead, SmallSource, TransferList, TransferRead, TransferReadSmall,
+    };
+    let place = place();
+    let folder = place.root.join("demo");
+    std::fs::create_dir(&folder).unwrap();
+    let data = vec![173; SMALL_FILE as usize];
+    std::fs::write(folder.join("small"), &data).unwrap();
+    let (server, address) = remote_engine(&place).await;
+    let window = EngineClient::remote(address, Token::new(TOKEN).unwrap());
+    let opened = window
+        .request(Request::OpenFolder(OpenFolder {
+            path: folder.to_string_lossy().into_owned(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    let tree = opened["worktrees"][0]["path"].as_str().unwrap();
+    let list = TransferList {
+        worktree: tree.into(),
+        path: String::new(),
+        children: true,
+        cursor: None,
+    };
+    assert_eq!(
+        window
+            .request(Request::TransferList(list.clone()))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+    let mut channel = window
+        .transfer_target()
+        .await
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    assert_eq!(channel.list(list.clone()).await.unwrap().items.len(), 1);
+    let files = channel
+        .read_small(TransferReadSmall {
+            worktree: tree.into(),
+            sources: vec![
+                SmallSource {
+                    path: "small".into(),
+                    size: SMALL_FILE,
+                },
+                SmallSource {
+                    path: "gone".into(),
+                    size: 1,
+                },
+            ],
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(files.reads.as_slice(), [SmallRead::File { data: actual }, SmallRead::Failed { .. }] if STANDARD.decode(actual).unwrap() == data)
+    );
+    let mut request = TransferRead {
+        worktree: tree.into(),
+        path: "small".into(),
+        offset: "0".into(),
+        length: 1,
+        revision: None,
+    };
+    let part = channel.read(request.clone()).await.unwrap();
+    request.offset = "1".into();
+    request.revision = Some(part.revision);
+    window.set_remote_enabled(false).await;
+    window.set_remote_enabled(true).await;
+    window.request(hello()).await.unwrap();
+    assert_eq!(
+        channel.read(request.clone()).await.unwrap_err().code,
+        ErrorCode::Unavailable
+    );
+    let mut next = window
+        .transfer_target()
+        .await
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    assert_eq!(
+        next.read(request).await.unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    assert!(next.list(list).await.is_ok());
+    drop(next);
+    shutdown(&window).await;
+    server.await.unwrap().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1002,6 +1114,13 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     read.request(Request::ListProjects(ListProjects {}))
         .await
         .unwrap();
+    let transfer = read
+        .transfer_target()
+        .await
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
     for req in [
         mail_view(),
         Request::ReadMailHistory(Default::default()),
@@ -1049,6 +1168,9 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     std::fs::write(&temp, json!([grants[2], grants[3]]).to_string()).unwrap();
     std::fs::rename(temp, &file).unwrap();
     assert!(String::from_utf8_lossy(&next(&mut closed).await).contains("connection.closed"));
+    tokio::time::timeout(Duration::from_secs(10), transfer.closed())
+        .await
+        .unwrap();
     assert!(read.request(hello()).await.is_err());
     resumed
         .request(Request::KillSession(session(id)))

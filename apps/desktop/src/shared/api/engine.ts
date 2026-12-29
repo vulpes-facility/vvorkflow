@@ -9,7 +9,7 @@ import { serialQueue } from '../lib/timing/serial-queue'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 21
+export const PROTOCOL_VERSION = 22
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -122,6 +122,16 @@ export const methods = {
   'file.readCopyRange': {
     params: types.read_copy_range,
     result: types.copy_range,
+  },
+  'transfer.list': { params: types.transfer_list, result: types.transfer_page },
+  'transfer.read': { params: types.transfer_read, result: types.transfer_part },
+  'transfer.readSmall': {
+    params: types.transfer_read_small,
+    result: types.transfer_files,
+  },
+  'transfer.abortRead': {
+    params: types.transfer_abort_read,
+    result: types.done,
   },
   'directory.create': { params: types.create_directory, result: types.done },
   'entry.copy': { params: types.rename_entry, result: types.done },

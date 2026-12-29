@@ -327,7 +327,7 @@ export function phoneIPC(
     state: link.state,
   })
   const welcome = {
-    protocol: 21,
+    protocol: 22,
     root: projectsRoot,
     permissions: readOnly
       ? ['files.read']

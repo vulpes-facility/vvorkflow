@@ -34,6 +34,7 @@ pub use sharing::{
 };
 mod source_control;
 pub mod terminal;
+pub mod transfer;
 pub mod watch;
 mod workspaces;
 
@@ -451,8 +452,7 @@ impl Engine {
             }
             Request::SearchFiles(files) => {
                 for worktree in &files.worktrees {
-                    let root = self.remote_root(worktree)?;
-                    self.remote_project(&root.path, worktree)?;
+                    self.shared_root(worktree)?;
                 }
                 return Ok(());
             }
@@ -460,6 +460,10 @@ impl Engine {
                 return Err(EngineError::denied("Local display only."));
             }
             Request::ListDirectory(ListDirectory { worktree, .. })
+            | Request::TransferList(vvorkflow_protocol::TransferList { worktree, .. })
+            | Request::TransferRead(vvorkflow_protocol::TransferRead { worktree, .. })
+            | Request::TransferReadSmall(vvorkflow_protocol::TransferReadSmall { worktree, .. })
+            | Request::TransferAbortRead(vvorkflow_protocol::TransferAbortRead { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
             | Request::GitHistory(vvorkflow_protocol::GitHistory { worktree, .. })
             | Request::GitCommitFiles(vvorkflow_protocol::GitCommitFiles { worktree, .. })
@@ -570,8 +574,13 @@ impl Engine {
                 };
             }
         };
+        self.shared_root(worktree).map(drop)
+    }
+
+    fn shared_root(&self, worktree: &str) -> Result<Arc<Root>, EngineError> {
         let root = self.remote_root(worktree)?;
-        self.remote_project(&root.path, worktree)
+        self.remote_project(&root.path, worktree)?;
+        Ok(root)
     }
 
     /// The open folder of a worktree that a remote request names. A folder
@@ -867,6 +876,10 @@ impl Engine {
             | Request::ReadLoose(_)
             | Request::WriteLoose(_)
             | Request::CreateLoose(_)
+            | Request::TransferList(_)
+            | Request::TransferRead(_)
+            | Request::TransferReadSmall(_)
+            | Request::TransferAbortRead(_)
             | Request::ReadCopyRange(_) => {
                 return Err(EngineError::failed("Only the engine process does this request."));
             }
