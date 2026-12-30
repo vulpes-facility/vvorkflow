@@ -198,15 +198,15 @@ test('a formula that is too large, and a document with too many of them, show th
     'The formula has too many parts.',
   ])
   await update(page, 'formulas', {
-    text: Array.from(
-      { length: 50 },
-      (_, index) => `$$${`${index}+x+`.repeat(120)}x$$`,
-    ).join('\n\n'),
+    text: Array.from({ length: 16 }, (_, index) => {
+      const row = `${`${index}+x+`.repeat(120)}x`
+      return String.raw`$$\begin{gathered}${Array(4).fill(row).join('\\\\')}\end{gathered}$$`
+    }).join('\n\n'),
   })
   await expect(
     alerts.filter({ hasText: 'of the document have too many parts' }).first(),
   ).toBeVisible()
-  expect(await preview.locator('math').count()).toBeGreaterThan(20)
+  expect(await preview.locator('math').count()).toBeGreaterThan(5)
 })
 
 test('the last formula stays in its place while the user types', async ({
