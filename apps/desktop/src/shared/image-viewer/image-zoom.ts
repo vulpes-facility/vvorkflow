@@ -1,4 +1,4 @@
-import { wheelZoom, type WheelZoom, type ZoomWheel } from './zoom'
+import { wheelZoom, type WheelZoom, type ZoomWheel } from '@/shared/lib'
 
 /** The scales that zoom in and zoom out step through, as fractions of the actual size. */
 export const ZOOM_STEPS = [

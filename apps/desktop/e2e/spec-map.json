@@ -323,7 +323,7 @@
     {
       "sources": [
         "src/pages/workbench/ui/media-viewer/**",
-        "src/pages/workbench/model/image-zoom.ts",
+        "src/shared/image-viewer/**",
         "src/pages/workbench/model/media.ts",
         "fixtures/media/**",
         "stories/screens/media-viewer.stories.tsx"
