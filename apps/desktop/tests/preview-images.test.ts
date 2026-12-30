@@ -1,46 +1,88 @@
-import { describe, expect, it } from 'vitest'
+import { QueryClient } from '@tanstack/react-query'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  imagePlacesQuery,
+  imagesToFind,
   imagesToRead,
   localImage,
   type ImageRead,
 } from '@/pages/workbench/model/preview-images'
-import { EngineRequestError } from '@/shared/api'
+import {
+  EngineRequestError,
+  type LocateLinks,
+  type Location,
+} from '@/shared/api'
 
 const document = 'docs/guide.md'
 const url = 'vvfile://localhost/?revision=1'
 const failure = (code: EngineRequestError['code']) =>
   new EngineRequestError(code, 'The engine refused the read.')
-const image = (written: string, read?: ImageRead) =>
+const inTree = (path: string): Location => ({
+  kind: 'worktree',
+  worktree: '/repo',
+  path,
+  entry: 'file',
+})
+const image = (place: Location, read?: ImageRead) =>
   localImage(
-    document,
-    written,
+    './a.png',
+    { place, error: null },
     new Map(read ? [['docs/a.png', read] as const] : []),
   )
 
 describe('the images of a document to read', () => {
-  it('has each image of the worktree once, by its path in the worktree', () => {
+  it('asks the engine for each local URL once, and for no file outside the worktree', async () => {
     const local = (path: string) => ({ kind: 'local', path }) as const
-    expect(
-      imagesToRead(document, [
-        local('a.png'),
-        local('./a.png?raw=true'),
-        local('/media/b.svg'),
-        local('../../outside.png'),
-        local('report.pdf'),
+    const written = imagesToFind([
+      local('a.png'),
+      local('./a%20b.png?raw=true'),
+      local('a.png'),
+      {
+        kind: 'remote',
+        url: 'https://example.com/c.png',
+        host: 'example.com',
+      },
+      { kind: 'blocked', scheme: 'data' },
+    ])
+    const locate = vi.fn<LocateLinks>(async () => [inTree('docs/a.png')])
+    const near = { worktree: '/repo', locate }
+    const query = imagePlacesQuery('local', near, document, written)
+    const places = await new QueryClient().fetchQuery(query)
+    expect(locate.mock.calls).toEqual([
+      [
         {
-          kind: 'remote',
-          url: 'https://example.com/c.png',
-          host: 'example.com',
+          base: { kind: 'document', worktree: '/repo', path: document },
+          paths: ['a.png', './a b.png'],
+          worktrees: ['/repo'],
+          outside: false,
         },
-        { kind: 'blocked', scheme: 'data' },
-      ]),
+      ],
+    ])
+    expect(places).toEqual([
+      { written: 'a.png', place: inTree('docs/a.png') },
+      { written: './a%20b.png?raw=true', place: { kind: 'none' } },
+    ])
+  })
+
+  it('reads each image once by its path in the worktree, also one that is not there yet', () => {
+    const places: Location[] = [
+      inTree('docs/a.png'),
+      inTree('docs/a.png'),
+      { kind: 'missing', worktree: '/repo', path: 'media/b.svg' },
+      { kind: 'none' },
+      inTree('docs/report.pdf'),
+    ]
+    expect(
+      imagesToRead(places.map((place) => ({ written: '', place }))),
     ).toEqual(['docs/a.png', 'media/b.svg'])
   })
 })
 
 describe('a local image of a document', () => {
+  const a = inTree('docs/a.png')
+
   it('shows from the URL of its read', () => {
-    expect(image('a.png', { data: url, error: null })).toEqual({
+    expect(image(a, { data: url, error: null })).toEqual({
       kind: 'url',
       url,
       path: 'docs/a.png',
@@ -49,8 +91,8 @@ describe('a local image of a document', () => {
 
   it('loads until its first read ends', () => {
     const loading = { kind: 'loading', path: 'docs/a.png' }
-    expect(image('a.png', { error: null })).toEqual(loading)
-    expect(image('a.png')).toEqual(loading)
+    expect(image(a, { error: null })).toEqual(loading)
+    expect(image(a)).toEqual(loading)
   })
 
   it.each([
@@ -60,7 +102,7 @@ describe('a local image of a document', () => {
     ['failedPrecondition', 'unreadable'],
     ['unavailable', 'unreadable'],
   ] as const)('with the error %s has the problem %s', (code, problem) => {
-    expect(image('a.png', { error: failure(code) })).toEqual({
+    expect(image(a, { error: failure(code) })).toEqual({
       kind: 'missing',
       problem,
       path: 'docs/a.png',
@@ -68,32 +110,45 @@ describe('a local image of a document', () => {
   })
 
   it('that is gone does not keep its last URL', () => {
-    expect(
-      image('a.png', { data: url, error: failure('notFound') }),
-    ).toMatchObject({ kind: 'missing', problem: 'notFound' })
+    expect(image(a, { data: url, error: failure('notFound') })).toMatchObject({
+      kind: 'missing',
+      problem: 'notFound',
+    })
   })
 
   it.each(['unavailable', 'conflict'] as const)(
     'keeps its last URL with the error %s, which passes',
     (code) => {
-      expect(image('a.png', { data: url, error: failure(code) })).toMatchObject(
-        { kind: 'url', url },
-      )
+      expect(image(a, { data: url, error: failure(code) })).toMatchObject({
+        kind: 'url',
+        url,
+      })
     },
   )
 
+  it('waits for the engine to find it, and tells when that fails', () => {
+    const found = (error: Error | null) =>
+      localImage('./a.png', { error }, new Map())
+    expect(found(null)).toEqual({ kind: 'loading', path: './a.png' })
+    expect(found(failure('unavailable'))).toEqual({
+      kind: 'missing',
+      problem: 'unreadable',
+      path: './a.png',
+    })
+  })
+
   it('out of the worktree keeps the path that the document wrote', () => {
-    expect(image('../../a.png')).toEqual({
+    expect(image({ kind: 'none' })).toEqual({
       kind: 'missing',
       problem: 'outside',
-      path: '../../a.png',
+      path: './a.png',
     })
   })
 
   it.each(['a.pdf', 'a', 'clip.webm'])(
     'does not show %s, which is not an image',
     (written) => {
-      expect(image(written)).toEqual({
+      expect(image(inTree(`docs/${written}`))).toEqual({
         kind: 'missing',
         problem: 'unsupported',
         path: `docs/${written}`,

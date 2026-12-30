@@ -192,6 +192,52 @@ test('a window of a remote engine opens a file outside the open folders to read,
     ])
 })
 
+// A link of a document can show another text than its path has
+// (docs/architecture/files.md, "Paths of links").
+test('a link of a Markdown document opens a file, shows a folder, asks before a file outside the open folders, and opens no other app', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux')
+  const editor = page.locator('.cm-content:visible')
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).click()
+  await expect(editor).toContainText('# Job queue')
+  await editor.focus()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText(
+    '[Page](./page.HTML?raw=1#top) [Sources](/apps/desktop/src) [Notes](../../etc/hosts) [Gone](gone%20now.md)\n',
+  )
+  await expect(editor).toContainText('[Page]')
+  const tab = (name: RegExp) => page.getByRole('tab', { name })
+  await tab(/^scratch\.md/).focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Open preview' }).click()
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  const link = (name: string) => preview.getByRole('link', { name })
+
+  await link('Gone').click()
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'gone now.md does not exist.' }),
+  ).toBeVisible()
+
+  await link('Notes').click()
+  const question = page.getByRole('dialog', {
+    name: 'Open a file outside the workspace?',
+  })
+  await expect(question).toContainText('/etc/hosts')
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(question).toBeHidden()
+
+  await link('Sources').click()
+  await expect(page.getByRole('treeitem', { name: /^src/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+
+  await link('Page').click()
+  await expect(tab(/^page\.HTML/)).toHaveAttribute('aria-selected', 'true')
+  expect(await page.evaluate(() => window.externalEntries)).toBeUndefined()
+})
+
 test('the app setting changes terminal links in a running session and can be cleared or reset', async ({
   page,
 }) => {

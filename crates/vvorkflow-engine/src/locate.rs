@@ -205,6 +205,9 @@ impl Finder<'_> {
     /// Where `text` is. The first of its places with an entry wins, so a
     /// folder that a shell reported long ago hides no file.
     fn find(&self, base: &Base<'_>, text: &str) -> Location {
+        if text.len() > LocateEntry::PATH_BYTES {
+            return Location::Nothing;
+        }
         let paths = match base {
             Base::Nowhere => Vec::new(),
             Base::Document { root, path } => in_document(root, path, text).into_iter().collect(),
@@ -316,12 +319,10 @@ impl Engine {
         grant: Option<&dyn Grant>,
     ) -> Result<Vec<Location>, EngineError> {
         let paths = &request.paths;
-        let long = |path: &String| path.len() > LocateEntry::PATH_BYTES;
-        if paths.len() > LocateEntry::PATHS || paths.iter().any(long) {
+        if paths.len() > LocateEntry::PATHS {
             return Err(EngineError::invalid(format!(
-                "A request finds at most {} paths of at most {} bytes.",
-                LocateEntry::PATHS,
-                LocateEntry::PATH_BYTES
+                "A request finds at most {} paths.",
+                LocateEntry::PATHS
             )));
         }
         let found = self.with_finder(&request.worktrees, grant, request.outside, |finder| {

@@ -1,4 +1,4 @@
-import type { Location } from '@/shared/api'
+import type { LocateLinks } from '@/shared/api'
 import { absoluteName, displayPath, relativeParent } from '@/shared/lib'
 import type {
   FileSource,
@@ -7,7 +7,7 @@ import type {
   LooseFileSource,
   WriteAnswer,
 } from './files'
-import { placeOf } from './terminal-files'
+import { locatePath } from './file-links'
 
 /**
  * The name of an untitled tab (`docs/architecture/workbench.md`, "Untitled
@@ -90,7 +90,7 @@ export interface UntitledWrites {
     local?: Pick<LocalLooseFiles, 'write' | 'create'>
   }
   /** Finds where an absolute path is, as for a terminal link. */
-  locate?: (path: string, worktrees: readonly string[]) => Promise<Location>
+  locate?: LocateLinks
   /** The token of the tab of a file outside the worktrees that is open. */
   keptToken?: (path: string) => string | undefined
 }
@@ -144,7 +144,8 @@ export async function saveUntitled(
     await writeOver(() => loose.read(kept), write, text, name)
     return { loose: kept, path: shown }
   }
-  const located = await writes.locate?.(target.chosen, worktrees)
+  const located =
+    writes.locate && (await locatePath(writes.locate, target.chosen, worktrees))
   if (located?.kind === 'worktree') {
     if (located.entry !== 'file') throw new Error(`${shown} is a folder.`)
     const { worktree, path } = located
@@ -166,14 +167,13 @@ export async function saveUntitled(
     }
     return { loose: token, path: shown }
   }
-  const place = placeOf(target.chosen, '', worktrees)
-  if (!place) throw new Error(`${shown} is not a full path.`)
-  if ('worktree' in place) {
-    await files.create(place.worktree, place.path, text)
-    return place
+  if (located?.kind === 'missing') {
+    const { worktree, path } = located
+    await files.create(worktree, path, text)
+    return { worktree, path }
   }
   if (!local?.create)
     throw new Error(`Save ${name} in an open folder of the workspace.`)
-  const made = await local.create(place.outside, text, worktrees)
+  const made = await local.create(target.chosen, text, worktrees)
   return { loose: made.token, path: shown }
 }

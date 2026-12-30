@@ -24,7 +24,7 @@ import type {
 } from '../model/explorer'
 import type { HarnessSource, TerminalStart } from '../model/harnesses'
 import type { MailSource } from '../model/mail'
-import type { TerminalFileHost } from '../model/terminal-files'
+import type { FileLinkHost } from '../model/file-links'
 import type { FileSource, LooseFileSource } from '../model/files'
 import type { FileDropSource } from '../model/os-drop'
 import type { TransferSource } from '../model/remote-transfers'
@@ -219,7 +219,7 @@ export interface FilePort {
   /** The files and folders that the user drops from the system. */
   drops?: FileDropSource
   transfers?: TransferSource
-  externalApps?: TerminalFileHost['apps']
+  externalApps?: FileLinkHost['apps']
   /**
    * Opens a file or a folder in another app. The Explorer offers it only
    * while the app uses the local engine; a terminal link of another
@@ -333,8 +333,8 @@ export const PanelState = createContext<{
   /** The keys of the commands, from the settings. */
   hotkeys?: Record<string, string>
   terminalScreenReader: boolean
-  /** What the file links of the terminals do in the workspace. */
-  terminalFiles?: TerminalFileHost
+  /** What the file links of the terminals and the documents do. */
+  fileLinks?: FileLinkHost
   /**
    * Saves the text of an untitled tab in a file that the user chooses,
    * and shows the file in its place, or closes the tab after the answer

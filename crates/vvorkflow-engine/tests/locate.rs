@@ -717,7 +717,7 @@ fn a_path_is_missing_only_in_an_open_worktree() {
 }
 
 #[test]
-fn a_request_with_too_many_or_too_long_paths_is_refused() {
+fn a_request_has_a_limit_of_paths_and_of_the_length_of_each_one() {
     use vvorkflow_protocol::ErrorCode;
     let place = place();
     let ask = |paths: Vec<String>| {
@@ -739,10 +739,11 @@ fn a_request_with_too_many_or_too_long_paths_is_refused() {
             .iter()
             .all(|found| matches!(found, Location::Loose(_)))
     );
-    for paths in [
-        vec![notes; LocateEntry::PATHS + 1],
-        vec!["a".repeat(LocateEntry::PATH_BYTES + 1)],
-    ] {
-        assert_eq!(ask(paths).unwrap_err().code, ErrorCode::InvalidArgument);
-    }
+    // A long path is no link, and the other paths keep their answers.
+    let long = "a/".repeat(LocateEntry::PATH_BYTES);
+    let found = ask(vec![long, notes.clone()]).unwrap();
+    assert_eq!(found[0], Location::Nothing);
+    assert!(matches!(found[1], Location::Loose(_)));
+    let refused = ask(vec![notes; LocateEntry::PATHS + 1]).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidArgument);
 }

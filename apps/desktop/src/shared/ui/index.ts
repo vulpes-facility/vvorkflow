@@ -76,4 +76,5 @@ export {
   type FileLinkActions,
   type FileLinkItem,
   type FileTarget,
+  type LinkFolders,
 } from './terminal-links'

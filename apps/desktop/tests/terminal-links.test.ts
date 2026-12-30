@@ -590,11 +590,11 @@ describe('the file links of a line that a program draws again', () => {
     const answers: ((menu: boolean | 'fail') => void)[] = []
     const check = vi.fn(
       () =>
-        new Promise<{ menu: [] } | undefined>((resolve, reject) =>
+        new Promise<({ menu: [] } | undefined)[]>((resolve, reject) =>
           answers.push((menu) =>
             menu === 'fail'
               ? reject(new Error('The engine is gone.'))
-              : resolve(menu ? { menu: [] } : undefined),
+              : resolve([menu ? { menu: [] } : undefined]),
           ),
         ),
     )
@@ -690,6 +690,11 @@ describe('the file links of a line that a program draws again', () => {
     answers[3]!(false)
     expect((await moved).links).toBeUndefined()
     expect((await ask(1)).now).toBe(true)
+    // The engine tries the folder where the session started after it.
+    expect(check).toHaveBeenLastCalledWith([{ path: '~/notes/plan.md' }], {
+      reported: '/code/other',
+      started: '/code/repo',
+    })
   })
 
   it('drops the answers when the pointer reaches a line with no path, and keeps no failed check', async () => {

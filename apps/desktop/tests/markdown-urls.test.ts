@@ -4,7 +4,7 @@ import {
   classifyLinkTarget,
   countRemoteImages,
   localImagePaths,
-  pathInWorktree,
+  pathOfUrl,
 } from '../src/shared/markdown/markdown-urls.ts'
 import { parseMarkdown } from '../src/shared/markdown/markdown-document.ts'
 
@@ -213,20 +213,14 @@ describe('localImagePaths', () => {
   })
 })
 
-describe('pathInWorktree', () => {
+describe('pathOfUrl', () => {
   it.each([
-    ['docs/guide.md', 'img/a.png', 'docs/img/a.png'],
-    ['docs/guide.md', './img/../b.png', 'docs/b.png'],
-    ['docs/guide.md', '../c%20d.png?raw=1#top', 'c d.png'],
-    ['docs/guide.md', '/assets/logo.svg', 'assets/logo.svg'],
-    ['README.md', 'img\\e.png', 'img/e.png'],
-  ])('resolves %s and %s to %s', (document, written, path) => {
-    expect(pathInWorktree(document, written)).toBe(path)
-  })
-
-  it('gives no path for one that leaves the worktree or names it', () => {
-    expect(pathInWorktree('docs/guide.md', '../../secret.png')).toBeUndefined()
-    expect(pathInWorktree('README.md', '../x.png')).toBeUndefined()
-    expect(pathInWorktree('docs/guide.md', '..')).toBeUndefined()
+    ['img/a.png', 'img/a.png'],
+    ['../c%20d.png?raw=1#top', '../c d.png'],
+    ['/assets/%ED%95%9C.svg', '/assets/한.svg'],
+    ['100%.png', '100%.png'],
+    ['?plain=1', ''],
+  ])('reads the path of %s', (url, path) => {
+    expect(pathOfUrl(url)).toBe(path)
   })
 })

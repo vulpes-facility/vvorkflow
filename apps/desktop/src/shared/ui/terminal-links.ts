@@ -8,8 +8,8 @@ import { focusForTyping } from './terminal-input'
  * (docs/architecture/terminals.md, "Links"): web addresses, and file
  * references: absolute Windows and Unix paths, paths in the home folder
  * (`~/` and `~\`), paths relative to the current folder of the terminal,
- * and file URLs, each with an optional line and column. One rule set serves every program; the engine decides later if a
- * reference names a file.
+ * and file URLs, each with an optional line and column. One rule set serves
+ * every program; the engine decides later if a reference names a file.
  */
 
 /** A file, and a place in it: the line and the column count from 1. */
@@ -240,17 +240,28 @@ export interface CheckedFileLink {
   menu: readonly FileLinkItem[]
 }
 
+/** The folders where a relative path of the output can start. */
+export interface LinkFolders {
+  /** The one that the shell reported last. */
+  reported?: string
+  /** The one where the session started. */
+  started?: string
+}
+
 /** What a terminal does with the files that its program names. */
 export interface FileLinkActions {
   /** A change here invalidates the menus cached for the current line. */
   menuKey?: readonly string[]
-  /** The link of a path in the output, or none when it names nothing. */
+  /**
+   * The links of the paths of a line, in their order: none for a path that
+   * names nothing.
+   */
   check: (
-    target: FileTarget,
-    folder: string,
-  ) => Promise<CheckedFileLink | undefined>
+    targets: readonly FileTarget[],
+    folders: LinkFolders,
+  ) => Promise<(CheckedFileLink | undefined)[]>
   /** Opens a file or a folder, or tells why it cannot. */
-  open: (target: FileTarget, folder: string) => void
+  open: (target: FileTarget, folders: LinkFolders) => void
 }
 
 /** The menu items of the file link under the pointer of each terminal. */
@@ -620,31 +631,31 @@ export function tapWebLinks(
 /**
  * Makes the files that the program names links of the terminal
  * (docs/architecture/terminals.md, "Links"): each reference in the
- * output that `actions` accepts, relative to the current folder, which
- * starts at `folder`. A click that `opens` accepts opens it.
- * Answers the current folder, for the hyperlinks of the program.
+ * output that `actions` accepts, for a session that started in the folder
+ * `started`. A click that `opens` accepts opens it.
+ * Answers the current folders, for the hyperlinks of the program.
  *
  * xterm.js asks the providers again each time the rows of the link under
  * the pointer render, also when a program such as Claude Code draws the same
  * text again, and it has no link until the providers answer. A check waits
  * for the engine, so the links of each terminal, and thus of its engine,
  * keep the answers of the paths of the last line that xterm.js asked for, by
- * the current folder and the path: the next question for the same paths
+ * the current folders and the path: the next question for the same paths
  * answers at once, and the link stays with its underline and its pointer.
  * Another line, another folder or a failed check asks the engine again, and
  * a click always looks for the file again.
  */
 export function linkFiles(
   terminal: Terminal,
-  folder: string,
+  started: string | undefined,
   actions: () => FileLinkActions | undefined,
   opens: (event: MouseEvent) => boolean,
 ) {
-  let current = folder
+  let current: LinkFolders = { started }
   const reports = ([7, 9] as const).map((code) =>
     terminal.parser.registerOscHandler(code, (data) => {
       const reported = reportedFolder(code, data)
-      if (reported) current = reported
+      if (reported) current = { reported, started }
       return reported !== undefined
     }),
   )
@@ -688,27 +699,33 @@ export function linkFiles(
       // Only the answers of the last question stay, also when an earlier
       // one comes later, and a check that failed is asked again.
       const question = ++asked
-      void Promise.all(
-        found.map(({ target }, index) =>
-          answers.has(keys[index]!)
-            ? answers.get(keys[index]!)
-            : // null is a check that failed, which the links do not keep.
-              act.check(target, place).catch(() => null),
-        ),
-      ).then((results) => {
-        if (question === asked)
-          answers = new Map(
-            keys.flatMap((key, index) => {
-              const result = results[index]
-              return result === null ? [] : [[key, result] as const]
-            }),
-          )
-        answer(results.map((result) => result ?? undefined))
-      })
+      const kept = new Map(answers)
+      const open = found.filter((_, index) => !kept.has(keys[index]!))
+      const openKeys = keys.filter((key) => !kept.has(key))
+      void act
+        .check(
+          open.map(({ target }) => target),
+          place,
+        )
+        .then(
+          (results) =>
+            openKeys.forEach((key, index) => kept.set(key, results[index])),
+          // A check that failed is asked again.
+          () => {},
+        )
+        .then(() => {
+          if (question === asked)
+            answers = new Map(
+              keys
+                .filter((key) => kept.has(key))
+                .map((key) => [key, kept.get(key)]),
+            )
+          answer(keys.map((key) => kept.get(key)))
+        })
     },
   })
   return {
-    folder: () => current,
+    folders: () => current,
     dispose() {
       for (const report of reports) report.dispose()
       provider.dispose()

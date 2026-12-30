@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
+import { locatePath } from '@/pages/workbench/model/file-links'
 import { looseFile } from '@/pages/workbench/model/files'
 import { remoteLooseFiles } from '@/pages/workbench/model/remote-loose-files'
-import type { Location } from '@/shared/api'
+import type { LocateLinks } from '@/shared/api'
 
 const gone = new Error('The engine has no such token.')
 
@@ -18,12 +19,14 @@ function engine(files: Record<string, { text: string; real?: string }>) {
     if (path === undefined || !file) throw gone
     return { text: file.text, path: file.real ?? path }
   }
-  const locate = vi.fn(async (path: string): Promise<Location> => {
-    if (!files[path]) return { kind: 'none' }
-    const token = `t${++count}`
-    tokens.set(token, path)
-    return { kind: 'loose', token, name: 'notes.md' }
-  })
+  const locate = vi.fn<LocateLinks>(async ({ paths }) =>
+    paths.map((path) => {
+      if (!files[path]) return { kind: 'none' }
+      const token = `t${++count}`
+      tokens.set(token, path)
+      return { kind: 'loose', token, name: 'notes.md' }
+    }),
+  )
   const close = vi.fn(async (token: string) => void tokens.delete(token))
   const source = remoteLooseFiles({
     locate,
@@ -34,7 +37,7 @@ function engine(files: Record<string, { text: string; real?: string }>) {
     mediaUrl: async (token, name) => `${fileOf(token).path}?${token}&${name}`,
   })
   async function open(path: string) {
-    const found = await locate(path)
+    const found = await locatePath(locate, path, [])
     if (found.kind !== 'loose') throw new Error('No link.')
     await source.open(found.token)
     return found.token
@@ -65,7 +68,12 @@ describe('the files outside the worktrees of a remote engine', () => {
     const reads = await Promise.all([source.read(tab), source.read(tab)])
     expect(reads.map(({ text }) => text)).toEqual(['two', 'two'])
     expect(locate).toHaveBeenCalledTimes(2)
-    expect(locate).toHaveBeenLastCalledWith('/a.md', [])
+    expect(locate).toHaveBeenLastCalledWith({
+      base: { kind: 'terminal' },
+      paths: ['/a.md'],
+      worktrees: [],
+      outside: true,
+    })
     await source.close(tab)
     expect(close).toHaveBeenLastCalledWith('t2')
   })

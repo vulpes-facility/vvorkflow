@@ -201,7 +201,6 @@ export type Welcome = z.infer<typeof welcomeSchema>
 export type Project = z.infer<typeof types.project>
 export type Repository = z.infer<typeof types.repository>
 export type DirectoryEntry = z.infer<typeof types.directory_entry>
-export type Location = z.infer<typeof types.located>['located']
 export type ChangedPath = z.infer<typeof types.changed_path>
 export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
@@ -708,19 +707,68 @@ export function openFolder(path: string): Promise<Repository> {
   return request('folder.open', { path })
 }
 
+/** What the paths of links are relative to: `LocateBase` of the protocol. */
+export type LinkBase =
+  | {
+      kind: 'terminal'
+      /** The folder that the shell reported last. */
+      reported?: string
+      /** The session, whose foreground process has a folder. */
+      session?: string
+      /** The folder where the session started. */
+      started?: string
+    }
+  | { kind: 'document'; worktree: string; path: string }
+
+/** A question for the places of links, among the worktrees of the client. */
+export interface LinkPaths {
+  base: LinkBase
+  paths: readonly string[]
+  worktrees: readonly string[]
+  /** Whether a file outside the worktrees is a link: only for a click. */
+  outside: boolean
+}
+
+/** Where the path of a link is: `Location` of the protocol. */
+export type Location =
+  | {
+      kind: 'worktree'
+      worktree: string
+      path: string
+      entry: 'file' | 'folder'
+    }
+  | { kind: 'loose'; token: string; name: string }
+  | { kind: 'missing'; worktree: string; path: string }
+  | { kind: 'none' }
+
+export type LocateLinks = (links: LinkPaths) => Promise<Location[]>
+
+/** The most paths that the engine takes in one request. */
+const MAX_LINK_PATHS = 128
+
 /**
- * Finds where a path that a terminal names is, on the computer of the engine
- * (docs/architecture/terminals.md, "Links"): an entry of one of `worktrees`,
- * the worktrees that the client knows, a file outside them by an opaque
- * token, or no link. The engine expands `~/` and `~\` itself, and its answer
- * never holds the absolute path. Since protocol 19.
+ * Finds where the paths of links are, on the computer of the engine
+ * (docs/architecture/files.md, "Paths of links"), in the order of the paths:
+ * an entry of one of the worktrees, a file outside them by an opaque token,
+ * a path in a worktree with no entry, or no link. The engine alone joins and
+ * expands a path, and its answer never holds an absolute one. Since protocol
+ * 19, and more than one path since protocol 22.
  */
-export async function locateEntry(
-  path: string,
-  worktrees: readonly string[],
-): Promise<Location> {
-  return (await request('entry.locate', { path, worktrees: [...worktrees] }))
-    .located
+export const locateLinks: LocateLinks = async ({
+  paths,
+  worktrees,
+  ...rest
+}) => {
+  const found: Location[] = []
+  for (let from = 0; from < paths.length; from += MAX_LINK_PATHS) {
+    const { located } = await request('entry.locate', {
+      ...rest,
+      paths: paths.slice(from, from + MAX_LINK_PATHS),
+      worktrees: [...worktrees],
+    })
+    found.push(...located)
+  }
+  return found
 }
 
 /**

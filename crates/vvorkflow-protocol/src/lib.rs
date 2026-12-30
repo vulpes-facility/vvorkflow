@@ -623,7 +623,8 @@ pub struct ResolvedEntry {
 pub struct LocateEntry {
     pub base: LocateBase,
     /// The paths as the program or the document wrote them, at most
-    /// [`LocateEntry::PATHS`] of at most [`LocateEntry::PATH_BYTES`].
+    /// [`LocateEntry::PATHS`]. A path of more than
+    /// [`LocateEntry::PATH_BYTES`] is no link.
     pub paths: Vec<String>,
     /// The worktrees that the client knows, as `folder.open` answered them:
     /// the engine finds an entry only in an open one of these, and each
