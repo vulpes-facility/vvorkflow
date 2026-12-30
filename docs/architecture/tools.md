@@ -30,6 +30,8 @@
    The engine drops the file list when the last full watch ends.\
    A desktop window keeps up to 32 recent worktree watches for 5 minutes after Quick Open or Search closes, so a second search can reuse unchanged lists.\
    The first list and the first page of matches MUST NOT wait for the watch to start.\
+   Until the first answer, the desktop starts a search watch only for the first worktree.\
+   It then starts the others in the background.\
    Without a full watch the engine answers from a fresh list and discards it.\
    It remembers only the names of up to 32 such worktrees for a later start.\
    If a full watch starts within 5 minutes, its worker lists the files again to include changes since that first read.\

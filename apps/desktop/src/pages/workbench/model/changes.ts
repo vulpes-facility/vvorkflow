@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { createContext, useEffect } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 import type { WorktreeChange } from '@/shared/api'
 import { readsAgain, readsStatusAgain } from './query-keys'
 
@@ -41,6 +41,18 @@ export function useWorktreeWatches(
   useEffect(
     () => (key ? changes?.retain?.(key.split('\0'), use) : undefined),
     [changes, key, use],
+  )
+}
+
+/**
+ * Let the first answer use the disk before the status of every other
+ * checkout competes with it. A settled search keeps its entire scope.
+ */
+export function useSearchWatches(paths: readonly string[], waiting: boolean) {
+  useWorktreeWatches(
+    useContext(ChangesContext),
+    waiting ? paths.slice(0, 1) : paths,
+    'search',
   )
 }
 

@@ -17,7 +17,7 @@ import {
   Search,
   ReplaceAll,
 } from 'lucide-react'
-import { ChangesContext, useWorktreeWatches } from '../../model/changes'
+import { useSearchWatches } from '../../model/changes'
 import { JournalContext } from '../../model/workspace-journal'
 import {
   useEffect,
@@ -184,16 +184,17 @@ export function SearchView({
   const [report, setReport] =
     useState<Awaited<ReturnType<typeof replaceResults>>>()
   const [files, setFiles] = useState<SearchFile[]>([])
-  const [state, setState] = useState<'idle' | 'searching' | 'done'>('idle')
-  const changes = useContext(ChangesContext)
-  useWorktreeWatches(
-    changes,
+  const [phase, setPhase] = useState<'idle' | 'first' | 'searching' | 'done'>(
+    'idle',
+  )
+  const state = phase === 'first' ? 'searching' : phase
+  useSearchWatches(
     state === 'idle'
       ? []
       : worktrees
           .filter((tree) => !root || tree.path === root)
           .map((tree) => tree.path),
-    'search',
+    phase === 'first',
   )
   const [truncated, setTruncated] = useState(false)
   const [error, setError] = useState<string>()
@@ -204,7 +205,7 @@ export function SearchView({
 
   function reset() {
     run.current++
-    setState('idle')
+    setPhase('idle')
     setError(undefined)
     setReport(undefined)
     setFiles([])
@@ -242,13 +243,16 @@ export function SearchView({
     setCollapsed(new Set())
     setActive(undefined)
     if (!text) {
-      setState('idle')
+      setPhase('idle')
       return
     }
-    setState('searching')
+    // Keep the watches of a previous answer when the text changes.
+    setPhase((previous) =>
+      previous === 'idle' || previous === 'first' ? 'first' : 'searching',
+    )
     if (root && !worktrees.some((tree) => tree.path === root)) {
       setError('This worktree is unavailable. Select a different search scope.')
-      setState('idle')
+      setPhase('idle')
       return
     }
     for (const worktree of worktrees) {
@@ -258,6 +262,7 @@ export function SearchView({
         // this one, which stops it.
         await eachPage(search(worktree.path, text, next), (page) => {
           if (run.current !== current) return false
+          setPhase('searching')
           setFiles((shown) => withPage(shown, worktree.path, page.matches))
           if (page.truncated) setTruncated(true)
           return true
@@ -266,11 +271,11 @@ export function SearchView({
       } catch (thrown) {
         if (run.current !== current) return
         setError(errorText(thrown))
-        setState('idle')
+        setPhase('idle')
         return
       }
     }
-    if (run.current === current) setState('done')
+    if (run.current === current) setPhase('done')
   }
 
   useEffect(() => {
