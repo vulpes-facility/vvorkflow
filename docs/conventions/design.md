@@ -770,6 +770,7 @@ The preview draws the TeX formulas of a document with KaTeX and shows them as Ma
 7. The TeX source is the text alternative of a formula (`alttext`).\
    A formula as a block is a group with the name Formula and one focus stop, which also scrolls a wide formula with the keyboard.\
    **Show source** and **Copy source** show with the pointer over the block, with the focus in it and after a touch.\
+   A source is at most 720 pixels high and scrolls inside itself, so that the page moves little when the picture takes its place.\
    The source has all that the drawn formula hides, such as a comment.
 8. A formula that does not draw shows its source and the reason as text.\
    In a line, the reason is in the tooltip of an error icon, and on Android it is text after the source.\
@@ -807,6 +808,9 @@ The preview draws a fenced block with the language `mermaid` as a diagram.
    **Show source** and **Copy source** give the source, with all that the picture hides, such as a comment.
 7. While the user types, a diagram keeps its last picture, and the reason of a mistake lies over its bottom edge.\
    Far from the visible part of the preview, a diagram gives its picture back and keeps its place.
+8. The diagrams near the visible part share a budget ([Block worker](../architecture/limits.md#block-worker)).\
+   A diagram without room tells it and keeps its size, and no other diagram draws until there is room.\
+   The size MUST NOT follow the room: a source can be much higher than its picture, so it would move the other diagrams, which changes the room again without an end.
 
 Known gaps:
 

@@ -241,6 +241,7 @@ The text of a document can come from anybody, so the worker has no way out, and 
 | Dashes of the lines of a diagram       | 300,000, and one dash pattern of 1 pixel or more          |
 | Widths of the lines of a diagram       | 50,000 pixels in all                                      |
 | Largest side of a diagram              | 8,000 pixels; a larger one shrinks                        |
+| Pictures of the diagrams near the view | 1,000,000 characters                                      |
 | Time of one block                      | 3 s, and 20 s for the library to load                     |
 | Time before a worker with no work ends | 30 s                                                      |
 | Answers that a window keeps            | 8 million characters; the oldest go first                 |
