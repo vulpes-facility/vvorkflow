@@ -77,7 +77,7 @@ Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-faci
 - `vv ack` takes several IDs and prints one result for each ID in order, and `vv inbox --ack` prints one batch and then acknowledges only its items ([Workspace messages](architecture/mail.md#workspace-messages), rule 5).\
   The Pager instructions use `--ack` only when no item needs a reply.
 - The repository no longer has the source of the legacy `vvorkflow-mail` plugin, and the public catalog no longer distributes it.\
-  The IDE still recognizes an installed `vvorkflow-mail` registration and switches it to Pager when the user confirms ([Install the Pager plugin](../README.md#install-the-pager-plugin)).
+  The IDE still recognizes an installed `vvorkflow-mail` registration and switches it to Pager when the user confirms ([Install the Pager plugin](guides/pager.md#install-the-pager-plugin)).
 - Only a window on the local engine takes the files that the user drops from the system, and only the files of that drop ([Drops from the system](architecture/files.md#drops-from-the-system)).
 - Copies of remote files refuse more types of programs, such as installers, disk images, shortcuts, Office add-ins and Remote Desktop connections ([Copies of remote files](architecture/files.md#copies-of-remote-files)).\
   Access databases open with the mark of their origin, as office documents with macros do.
@@ -174,7 +174,7 @@ These checks are still open:
 - Each IDE package MUST include its own mail plugin.\
   Each agent MUST load a single copy of the skill.\
   Limit the shared skill to commands, arguments, results and the steps to use them.\
-  Keep [installation and updates](../README.md#install-the-pager-plugin) in the app and README.\
+  Keep [installation and updates](guides/pager.md#install-the-pager-plugin) in the app and the Pager guide.\
   See [workspace messages](architecture/mail.md#workspace-messages) for registration and delivery.
 - **Agents** MUST show the installed version and the actions to install, switch or remove the plugin.\
   Each action MUST run the bundled CLI in a new local terminal.\
@@ -227,7 +227,7 @@ They covered pairing from either side, separate permissions, one mail route, rev
 Engines on a Mac and a Windows PC exchanged workspace mail in an earlier check with protocol 12.\
 The end-to-end check with the protocol of the release on both computers is still open for M31 and M35.
 
-For this check, [pair the Mac and Windows PC](../README.md#pair-two-computers) with only **Pager** on both sides.\
+For this check, [pair the Mac and Windows PC](guides/remote-engines.md#pair-two-computers) with only **Pager** on both sides.\
 Send one message in each direction from different workspaces.\
 Confirm that each message arrives once and that neither peer can use the other computer's files or terminals.\
 Turn **Remote connections** off and on again on one computer.\
@@ -270,7 +270,7 @@ Version 0.18 is the first release with a signed engine manifest, so an update be
 
 - Another device MUST see only the projects root and the workspaces that the owner opened or shared on the computer of the engine ([Shared workspaces](architecture/peers.md#shared-workspaces)).\
   The start of the app MUST NOT share a workspace.
-- The owner MUST be able to hide, show and share each recent workspace in Settings, in the Workspaces view and in the [server CLI](../README.md#manage-workspace-visibility-from-the-terminal).\
+- The owner MUST be able to hide, show and share each recent workspace in Settings, in the Workspaces view and in the [server CLI](guides/linux-engine.md#manage-workspace-visibility).\
   A hide MUST end the connections of the other devices to that workspace.
 - The engine MUST refuse remote access to a shared workspace on a network volume.
 
@@ -379,7 +379,7 @@ The live check between two computers is still open ([M35](#m35-peer-connections)
   Show the last update time and distinguish unavailable or stale data from a zero balance.
 
 The [usage view](architecture/workbench.md#agents) reads active Codex and Antigravity accounts on the engine.\
-Claude Code can report status through the [optional adapter](../README.md#account-usage).\
+Claude Code can report status through the [optional adapter](guides/agents.md#show-the-usage-of-claude-code).\
 The macOS check used the installed Codex and Antigravity commands.\
 A Claude Code session with a local test model sent a status line update through the engine.\
 The engine received the session totals without a quota.\
@@ -410,7 +410,7 @@ Before plugin 1.5.0, Codex on the tested Mac registered with `--no-daemon` and f
 A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
 The 1.6.0 integration tests cover missing and stale terminal variables, three runs in two terminals in the same folder, ID prefixes, generated retry keys and the shared inbox.\
 Check the new registration flow on macOS and Windows with the default daemon and Remote Control.\
-See [the launch instructions](../README.md#install-the-pager-plugin) for this case.
+See [the launch instructions](guides/pager.md#codex-conversations) for this case.
 
 - **M26** The [Settings tab](architecture/workbench.md#settings) MUST support category selection and search in both wide and narrow layouts.\
   Filtering MUST preserve unfinished input.\

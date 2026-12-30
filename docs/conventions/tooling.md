@@ -56,7 +56,7 @@ This file gives only the rules that are different from that plugin, or that it d
     Otherwise the script removes the binaries and the build fails.\
     After a passed check, the script writes the SHA-256 digests of the binaries to `binaries/conpty/verified.sha256`, and it checks the binaries again at each build whose stamp is missing or has other digests, such as after a build that stopped before its check.\
     The resource map in `tauri.windows.conf.json` puts the three files next to the engine in development builds and in the installer.\
-    The [Android build](../../README.md#android-preview) uses its own frontend entry and the client features of the Rust library.\
+    The [Android build](../development.md#android-app) uses its own frontend entry and the client features of the Rust library.\
     It MUST omit the sidecar and the local engine.
 14. The `lint` and `test` scripts of `apps/desktop` check the whole Cargo workspace.\
     The `crates` job of CI also runs clippy on `vvorkflow-server` on macOS and Windows without its default features, the features that the app core of Android uses, so that an item whose `cfg` is wider than the `cfg` of its users fails there.\
