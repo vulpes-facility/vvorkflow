@@ -75,9 +75,9 @@ export const sessionHub = new SessionHub()
  */
 export const worktreeWatch = new WorktreeWatch({
   unwatch: unwatchWorktree,
-  watch: async (worktree) => {
+  watch: async (worktree, registrationsOnly) => {
     await openEngineStream()
-    await watchWorktree(worktree)
+    await watchWorktree(worktree, registrationsOnly)
   },
 })
 

@@ -488,7 +488,6 @@ fn open(place: &Place, device: &dyn Grant, open: OpenWorkspace) -> Result<Worksp
 fn files_reach(place: &Place, path: &Path) -> bool {
     let request = Request::OpenFolder(OpenFolder {
         path: path.to_str().unwrap().to_owned(),
-        ..OpenFolder::default()
     });
     granted(place, &FILES, request).is_ok()
 }

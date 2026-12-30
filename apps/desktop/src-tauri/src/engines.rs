@@ -129,7 +129,7 @@ pub struct Engines {
 }
 
 /// A new id of a remote engine, which no earlier engine had: the local
-/// backups of its workspaces, its token, and its approved worktrees are kept
+/// backups of its workspaces, its token, and its agent commands are kept
 /// by this id (`docs/architecture/workspaces.md`, "Workspace backups"). An
 /// engine of an earlier version keeps its id.
 fn new_id() -> Result<String, EngineError> {

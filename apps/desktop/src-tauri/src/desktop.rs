@@ -124,7 +124,6 @@ async fn request(
     app: AppHandle,
     window: Window,
     views: State<'_, Workbenches>,
-    settings: State<'_, SettingsFile>,
     mut request: Request,
 ) -> Result<serde_json::Value, EngineError> {
     // Only the native base client may publish or read desktop display values.
@@ -144,11 +143,6 @@ async fn request(
     views
         .check_workspace_write(window.label(), current.as_deref(), &request)
         .await?;
-    if let Request::OpenFolder(open) = &mut request {
-        settings.read().scope_folder(open, current.as_deref());
-    } else if let Request::ResumeWorkspace(resume) = &mut request {
-        settings.read().scope_resume(resume, current.as_deref());
-    }
     // The engine keeps the count of the drafts of the last backup, so that a
     // list of the workspaces reads no backup (`workspaces.md`, rule 10).
     if let Request::SaveWorkspaceState(save) = &mut request {
@@ -409,7 +403,7 @@ pub(crate) async fn forget_settings(app: &AppHandle, id: &str) -> Result<(), Eng
 }
 
 /// Removes a remote engine that the app does not use, with its local
-/// backups and approved worktrees. See [`Engines::remove`] and
+/// backups and agent commands. See [`Engines::remove`] and
 /// [`drafts::Drafts::forget`].
 #[tauri::command]
 async fn remove_engine(

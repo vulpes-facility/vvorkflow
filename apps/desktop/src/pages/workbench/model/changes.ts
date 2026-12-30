@@ -8,6 +8,8 @@ import { readsAgain, readsStatusAgain } from './query-keys'
  * (`docs/architecture.md`, "Files", "Changes").
  */
 export interface ChangeSource {
+  /** Keep full watches until this consumer releases them. */
+  retain?: (paths: readonly string[]) => () => void
   /**
    * Watches a worktree before its first read, so that no change is lost
    * between the read and the watch. It is safe to repeat.
@@ -27,6 +29,18 @@ export interface ChangeSource {
 
 /** The changes of the worktrees of the page, or none without a watch. */
 export const ChangesContext = createContext<ChangeSource | undefined>(undefined)
+
+/** Paths contain no NUL. A new array for the same rows keeps its watches. */
+export function useWorktreeWatches(
+  changes: ChangeSource | undefined,
+  paths: readonly string[],
+) {
+  const key = paths.join('\0')
+  useEffect(
+    () => (key ? changes?.retain?.(key.split('\0')) : undefined),
+    [changes, key],
+  )
+}
 
 /** The time after the last change of a worktree before its git status reads again. */
 const STATUS_DELAY = 300

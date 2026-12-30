@@ -166,7 +166,7 @@ export const methods = {
     params: types.create_loose,
     result: types.loose_created,
   },
-  'worktree.watch': { params: types.worktree_ref, result: types.done },
+  'worktree.watch': { params: types.watch_worktree, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   'search.files': { params: types.search_files, result: types.file_matches },
   'search.replace': {
@@ -329,16 +329,6 @@ export async function command<T>(
 }
 
 const appSettings = z.object({
-  worktreeRoot: z.string().nullable().optional(),
-  approvedWorktrees: z
-    .array(
-      z.object({
-        engine: z.string().nullable(),
-        project: z.string(),
-        path: z.string(),
-      }),
-    )
-    .optional(),
   associations: z.record(z.string(), z.string()).optional(),
   agentCommands: z
     .record(
@@ -640,7 +630,7 @@ export function addEngine(
 
 /**
  * Removes a remote engine with its token, its local workspace backups and its
- * approved worktrees. The backups go first, so a failure keeps the engine.
+ * agent commands. The backups go first, so a failure keeps the engine.
  *
  * @throws {EngineRequestError} `failedPrecondition` for the engine in use, or
  * for backups that stay.
@@ -1023,8 +1013,11 @@ export async function* searchText(
  *   writes to its log. Throws `permissionDenied` for a worktree that is not
  *   open.
  */
-export async function watchWorktree(worktree: string): Promise<void> {
-  await request('worktree.watch', { worktree })
+export async function watchWorktree(
+  worktree: string,
+  registrationsOnly = false,
+): Promise<void> {
+  await request('worktree.watch', { worktree, registrationsOnly })
 }
 
 export async function unwatchWorktree(worktree: string): Promise<void> {

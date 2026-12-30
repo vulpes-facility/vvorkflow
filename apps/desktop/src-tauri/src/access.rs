@@ -106,7 +106,7 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
     };
     let binding = matches!(action, Action::Bind { .. });
     // A forgotten device is a removed engine: the same rule removes its
-    // local backups and approved worktrees first.
+    // local backups and agent commands first.
     let state = if let Action::Forget { id } = &action {
         let engine = format!("{}{id}", super::engines::PEER);
         super::drafts_of(&views, engine.clone())

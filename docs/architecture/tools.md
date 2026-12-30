@@ -27,7 +27,8 @@
    The requests that need the list of one change of the watch at the same time share its listing, and a request after a later change MUST NOT wait for an older listing, because it can miss a new file.\
    A request that stops leaves its listing, and when the last one leaves, the engine kills its git process.\
    A list that no request used for 5 minutes goes, and so does a list of more than 64 MiB after its requests ([Limits](limits.md)).\
-   A worktree that no client watches, and the list with the ignored files, which the watch does not follow, keep no list: each use lists the files again.
+   The engine drops the file list when the last full watch ends.\
+   With only a registration watch, with no watch or with ignored files included, each use lists the files again.
    The folder is a relative path.
    The include and exclude fields take comma-separated globs, such as `**/*.{ts,tsx}`.
    A name without a slash matches at any depth.

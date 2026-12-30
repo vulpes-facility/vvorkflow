@@ -19,7 +19,7 @@ Version 0.21 adds these changes to [version 0.20](https://github.com/vulpes-faci
 - The [Linux user service](architecture/engine.md#automatic-linux-engine-updates) can install signed updates daily when the user turns them on for an archive installation.\
   The desktop shows the update commands for an older remote engine.
 - [Pager](architecture/workbench.md#pager-view) groups and filters agents and opens each room log or agent ledger in one editor tab.
-- A window sends only the app settings that it changes, and the other windows read them again after each change, so a window with an older copy no longer brings back the approved worktrees and the agent commands of a removed engine ([Settings](architecture/workbench.md#settings), rule 2).
+- A window sends only the app settings that it changes, and the other windows read them again after each change, so a window with an older copy no longer brings back the agent commands of a removed engine ([Settings](architecture/workbench.md#settings), rule 2).
 - When the Workspaces view opens, each engine shows its last list at once, marked as refreshing, until its new list comes, and an action on a row of the last list waits for the new one ([Workspaces view](architecture/workbench.md#workspaces-view), rules 1 and 4).
 
 ## Version 0.20
@@ -345,7 +345,7 @@ The live check between two computers is still open ([M35](#m35-peer-connections)
 | M21 Line history                                                    | Navigate from inline blame to commit details, line history and file revisions.                                                                                 | Done                  |
 | M22 Commit graph                                                    | Explore branches, merges, commit details and comparisons across revisions.                                                                                     | Done                  |
 | M23 Git operations                                                  | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                          | External              |
-| M24 Linked worktrees                                                | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                       | Done                  |
+| M24 Linked worktrees                                                | Show verified checkouts in Explorer and keep nested checkouts separate in Search and file watches.                                                             | Done                  |
 | M25 Workspace mail                                                  | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine.                                                        | Done                  |
 | M26 Settings layout                                                 | Group settings by category, search across categories and show which terminal profile each layer inherits.                                                      | Done                  |
 | M27 Agents tab                                                      | Find Claude Code, Codex and Antigravity on the active engine and configure them in Settings > Agents.                                                          | Done                  |

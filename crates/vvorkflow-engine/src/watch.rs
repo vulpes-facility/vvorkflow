@@ -1,7 +1,7 @@
 //! The watch of the open worktrees (`docs/architecture.md`, "Files",
-//! "Changes"): one watch of the system for each worktree that a client
-//! watches, the changes of 100 ms in one change, and at most one change that
-//! waits for each worktree and each client.
+//! "Changes"): clients share each full or registration-only watch.
+//! Changes in 100 ms form one change. At most one change waits for each
+//! worktree and each client.
 //!
 //! The watch leaves out the folders that git ignores and the `.git` entry,
 //! and follows no symbolic link. It watches the git data that git names:
@@ -81,7 +81,7 @@ struct Client {
     wake: Waker,
     /// The worktrees that the client watches. A watch that the system starts
     /// after an unwatch or the end of the client does not keep it.
-    wanted: BTreeSet<String>,
+    wanted: BTreeMap<String, bool>,
     /// The change that waits for each worktree.
     waiting: BTreeMap<String, Paths>,
 }
@@ -92,11 +92,31 @@ struct State {
     /// The watched worktrees: their clients, and their watch, if the system
     /// took it.
     worktrees: HashMap<String, Watched>,
+    // These watches never keep a file list current.
+    registrations: HashMap<String, Watched>,
     /// The last generation of a watch (`Watches::generation`).
     generations: u64,
 }
 
 impl State {
+    fn watches(&mut self, registrations_only: bool) -> &mut HashMap<String, Watched> {
+        if registrations_only {
+            &mut self.registrations
+        } else {
+            &mut self.worktrees
+        }
+    }
+
+    fn release(&mut self, worktree: &str, client: ClientId, registrations_only: bool) {
+        let watches = self.watches(registrations_only);
+        if let Some(watched) = watches.get_mut(worktree) {
+            watched.clients.remove(&client);
+            if watched.clients.is_empty() {
+                watches.remove(worktree);
+            }
+        }
+    }
+
     fn next_generation(&mut self) -> u64 {
         self.generations += 1;
         self.generations
@@ -119,6 +139,7 @@ pub struct Watches {
 
 /// A worktree to watch.
 pub(crate) struct Spot {
+    pub(crate) registrations_only: bool,
     /// The path of the worktree, as the protocol names it.
     pub(crate) worktree: String,
     pub(crate) root: PathBuf,
@@ -135,17 +156,19 @@ impl Watches {
     /// system for its first client. It is safe to repeat. A watch that the
     /// system refuses goes to the log, and the client gets no change.
     pub(crate) fn watch(&self, spot: Spot, client: ClientId, wake: Waker) {
+        let light = spot.registrations_only;
         {
             let mut state = locks::lock(&self.state);
             let known = state.clients.entry(client).or_insert_with(|| Client {
                 wake: wake.clone(),
-                wanted: BTreeSet::new(),
+                wanted: BTreeMap::new(),
                 waiting: BTreeMap::new(),
             });
             known.wake = wake;
-            known.wanted.insert(spot.worktree.clone());
-            if let Some(watched) = state.worktrees.get_mut(&spot.worktree) {
+            known.wanted.insert(spot.worktree.clone(), light);
+            if let Some(watched) = state.watches(light).get_mut(&spot.worktree) {
                 watched.clients.insert(client);
+                state.release(&spot.worktree, client, !light);
                 return;
             }
         }
@@ -160,15 +183,17 @@ impl Watches {
         let wanted = state
             .clients
             .get(&client)
-            .is_some_and(|known| known.wanted.contains(&worktree));
+            .is_some_and(|known| known.wanted.get(&worktree) == Some(&light));
         if !wanted {
             return;
         }
         // Another client can start the same watch in the meantime: then this
         // one ends.
+        // Keep the earlier watch until its replacement can take over.
+        state.release(&worktree, client, !light);
         let generation = state.next_generation();
         state
-            .worktrees
+            .watches(light)
             .entry(worktree)
             .or_insert(Watched {
                 clients: BTreeSet::new(),
@@ -197,22 +222,21 @@ impl Watches {
             known.wanted.remove(worktree);
             known.waiting.remove(worktree);
         }
-        if let Some(watched) = state.worktrees.get_mut(worktree) {
-            watched.clients.remove(&client);
-            if watched.clients.is_empty() {
-                state.worktrees.remove(worktree);
-            }
-        }
+        state.release(worktree, client, true);
+        state.release(worktree, client, false);
     }
 
     /// Removes a client from each watch, as at the end of its connection.
-    pub fn forget(&self, client: ClientId) {
+    pub fn forget(&self, client: ClientId) -> Vec<String> {
         let mut state = locks::lock(&self.state);
-        state.clients.remove(&client);
-        state.worktrees.retain(|_, watched| {
-            watched.clients.remove(&client);
-            !watched.clients.is_empty()
-        });
+        let Some(known) = state.clients.remove(&client) else {
+            return Vec::new();
+        };
+        for path in known.wanted.keys() {
+            state.release(path, client, true);
+            state.release(path, client, false);
+        }
+        known.wanted.into_keys().collect()
     }
 
     /// Takes the changes that wait for a client.
@@ -233,13 +257,22 @@ impl Watches {
 
 /// Gives the paths to each client of the worktree, and tells it, with no
 /// wait for a client.
-fn deliver(state: &Mutex<State>, worktree: &str, paths: &Paths) {
+fn deliver(state: &Mutex<State>, spot: &Spot, paths: &Paths) {
+    let worktree = &spot.worktree;
     let mut state = locks::lock(state);
     let generation = state.next_generation();
     let State {
-        clients, worktrees, ..
+        clients,
+        worktrees,
+        registrations,
+        ..
     } = &mut *state;
-    let Some(watched) = worktrees.get_mut(worktree) else {
+    let watches = if spot.registrations_only {
+        registrations
+    } else {
+        worktrees
+    };
+    let Some(watched) = watches.get_mut(worktree) else {
         return;
     };
     watched.generation = generation;
@@ -265,9 +298,19 @@ fn start(spot: Spot, state: Weak<Mutex<State>>) -> notify::Result<Arc<Mutex<Reco
         },
         notify::Config::default().with_follow_symlinks(false),
     )?));
+    let registrations = spot
+        .git
+        .as_ref()
+        .filter(|_| !spot.registrations_only)
+        .and_then(|(_, common)| crate::git::worktrees::Registry::open(common));
     let mut sight = Sight {
-        ignored: ignored(&spot),
-        nested: nested(&spot),
+        ignored: if spot.registrations_only {
+            BTreeSet::new()
+        } else {
+            ignored(&spot)
+        },
+        nested: nested(&spot, registrations.as_ref()),
+        registrations,
         registry: false,
         spot,
         watched: BTreeSet::new(),
@@ -287,20 +330,21 @@ struct Sight {
     /// The folders that git ignores, relative to the worktree.
     ignored: BTreeSet<String>,
     nested: BTreeSet<String>,
+    registrations: Option<crate::git::worktrees::Registry>,
     registry: bool,
     /// The folders with a watch of their own, on Linux.
     watched: BTreeSet<PathBuf>,
 }
 
 /// A linked checkout can be inside this worktree without being ignored.
-fn nested(spot: &Spot) -> BTreeSet<String> {
-    if spot.git.is_none() {
+fn nested(spot: &Spot, registry: Option<&crate::git::worktrees::Registry>) -> BTreeSet<String> {
+    let Some(registry) = registry else {
         return BTreeSet::new();
-    }
-    crate::git::worktrees(&spot.root)
-        .unwrap_or_default()
+    };
+    registry
+        .nested(&spot.root)
         .into_iter()
-        .filter_map(|(path, _)| relative(path.as_path(), &spot.root))
+        .filter_map(|path| relative(path.as_path(), &spot.root))
         .filter(|name| !name.is_empty())
         .collect()
 }
@@ -381,6 +425,13 @@ impl Sight {
 
     /// Starts the watches of the worktree and of its git data.
     fn watch_all(&mut self, system: &mut RecommendedWatcher) -> notify::Result<()> {
+        if self.spot.registrations_only {
+            if let Some((_, common)) = &self.spot.git {
+                system.watch(common, RecursiveMode::NonRecursive)?;
+                self.watch_registry(system);
+            }
+            return Ok(());
+        }
         if cfg!(target_os = "linux") {
             self.watch_folders(system, "")?;
         } else {
@@ -428,7 +479,7 @@ impl Sight {
             return;
         };
         let registry = common.join("worktrees");
-        if !registry.is_dir() {
+        if !registry.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
             self.registry = false;
         } else if !self.registry {
             self.registry = system.watch(&registry, RecursiveMode::Recursive).is_ok();
@@ -544,11 +595,21 @@ impl Sight {
                 .as_deref()
                 .and_then(|s| s.strip_prefix("worktrees/"))
                 .is_some_and(|name| {
-                    !name.contains('/') || name.ends_with("/gitdir") || name.ends_with("/HEAD")
+                    !name.contains('/')
+                        || name.ends_with("/gitdir")
+                        || name.ends_with("/HEAD")
+                        || name.ends_with("/commondir")
                 })
                 || named(&in_common, &["worktrees"])
             {
                 return Seen::Registry;
+            }
+            if self.spot.registrations_only {
+                return if named(&in_common, &["HEAD"]) {
+                    Seen::Registry
+                } else {
+                    Seen::Nothing
+                };
             }
             if named(&in_git, &["HEAD", "index"])
                 || named(&in_common, &["HEAD", "packed-refs"])
@@ -669,7 +730,11 @@ fn collect(
             }
         }
         // A worktree whose path no longer leads to its handle can be another.
-        if !same_folder(&sight.spot.dir, &sight.spot.root) {
+        if sight.spot.registrations_only {
+            if registry && let Some(watcher) = watcher.upgrade() {
+                sight.watch_registry(&mut locks::lock(&watcher));
+            }
+        } else if !same_folder(&sight.spot.dir, &sight.spot.root) {
             paths.invalidate();
         } else if info || registry || rules || !folders.is_empty() {
             let Some(watcher) = watcher.upgrade() else {
@@ -680,7 +745,7 @@ fn collect(
             }
             if registry {
                 sight.watch_registry(&mut locks::lock(&watcher));
-                sight.nested = nested(&sight.spot);
+                sight.nested = nested(&sight.spot, sight.registrations.as_ref());
             }
             // Git lists only existing ignored folders. A new folder can
             // match a rule that was already in force before it appeared.
@@ -696,6 +761,6 @@ fn collect(
         let Some(state) = state.upgrade() else {
             return;
         };
-        deliver(&state, &sight.spot.worktree, &paths);
+        deliver(&state, &sight.spot, &paths);
     }
 }

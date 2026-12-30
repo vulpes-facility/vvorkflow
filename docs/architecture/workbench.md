@@ -1133,7 +1133,6 @@ A peer engine and a remote client never reach them.
 2. The app core keeps the app settings in `settings.json` in the config folder of the app, on each computer, and the web UI reads and changes them through it.\
    A file that is missing or that the app cannot read gives the defaults.\
    A window sends only the settings that it changes, as a JSON Merge Patch (RFC 7396): a map, such as `agentCommands`, has only its changed entries, and `null` gives a setting its default or takes an entry away.\
-   `approvedWorktrees` has the approvals of all engines, so a window sends each approval to add or to take away (`add` and `remove`), and never the whole list.\
    The app core applies each change to the settings of now under one lock, which the removal of an engine or a device also uses, so a window with an older copy never writes back a setting or an entry that it did not change.\
    It refuses a setting that it does not know, and a value out of its range.\
    After each change, the app core sends `settings-changed`, with no settings in it, to each workbench window but the one that made the change, and to each window after a change of its own, such as the removal of an engine; the window then reads the settings again.
@@ -1168,7 +1167,6 @@ A peer engine and a remote client never reach them.
    | Screen reader mode of the terminals | App                     | Off                                                                               |
    | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](terminals.md#profiles))             |
    | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
-   | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                        |
    | Hotkeys                             | App                     | Built-in shortcuts for the platform                                               |
    | Window zoom ([Zoom](#zoom))         | App                     | 100%, which the zoom commands change; the tab has no control for it               |
 

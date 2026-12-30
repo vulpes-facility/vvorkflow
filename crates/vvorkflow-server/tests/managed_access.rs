@@ -1346,7 +1346,6 @@ async fn android_pc_fixture() {
     let repo = local
         .request(Request::OpenFolder(vvorkflow_protocol::OpenFolder {
             path: path(&project),
-            ..Default::default()
         }))
         .await
         .unwrap();
@@ -1586,6 +1585,37 @@ async fn resume_filters_the_workspace_before_reading_repositories_and_sessions()
     let root = host._home.path().join("projects").canonicalize().unwrap();
     let file = root.join("shared.vvorkflow-workspace");
     std::fs::create_dir(root.join("shown")).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(root.join("shown"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args([
+                "-c",
+                "user.name=vvorkflow",
+                "-c",
+                "user.email=vvorkflow@example.com",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-qm", "start", "--allow-empty"]);
+    git(&["worktree", "add", "-q", "--detach", "../sibling"]);
+    git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "confidential-topic",
+        "../../private-tree",
+    ]);
     std::fs::create_dir(root.parent().unwrap().join("outside")).unwrap();
     std::fs::write(
         &file,
@@ -1606,7 +1636,17 @@ async fn resume_filters_the_workspace_before_reading_repositories_and_sessions()
     assert!(opened["workspace"]["version"].is_null());
     assert!(opened["workspace"]["state"].is_null());
     assert_eq!(opened["projects"]["entries"].as_array().unwrap().len(), 1);
-    assert!(!answer.to_string().contains("outside"));
+    let repository = &opened["projects"]["entries"][0]["value"];
+    let trees = repository["worktrees"].as_array().unwrap();
+    assert_eq!(trees.len(), 2);
+    assert!(
+        trees
+            .iter()
+            .any(|t| t["path"] == json!(root.join("sibling")))
+    );
+    for hidden in ["outside", "private-tree", "confidential-topic"] {
+        assert!(!answer.to_string().contains(hidden));
+    }
     assert_eq!(answer["sessions"]["error"]["code"], "permissionDenied");
     let denied = remote
         .request(request(

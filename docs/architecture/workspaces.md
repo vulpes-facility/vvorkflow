@@ -19,18 +19,21 @@
    The engine refuses a name that is in the root already, and does not change that folder.\
    The engine does not run `git init`: the user does that in a terminal.
 5. Explorer groups the open worktrees of one repository by the hash of its common Git directory.\
-   The engine reads `git worktree list --porcelain -z` to find linked checkouts.\
-   It MUST check the real path and the repository before it opens a checkout.\
-   It MUST open registered checkouts inside the selected checkout, including `.claude/worktrees/<name>`, and in the managed folder.\
-   The default managed folder is `.worktrees` in the projects root.\
-   The user MAY select another local folder in Settings.\
-   The engine lists other paths as pending until the user selects and confirms a path in Explorer.\
-   The app keeps this approval for the engine, project and exact checkout path in app settings.\
-   Project and workspace settings MUST NOT grant approval.\
-   The engine MUST omit paths out of the reach of a remote client from both lists on a remote connection ([Shared workspaces](peers.md#shared-workspaces)).\
+   The selected checkout stays current, including a submodule or a checkout with a separate Git directory.\
+   The engine MUST also open each verified local checkout, in any folder.\
+   It MUST skip an invalid, duplicate, missing or bare checkout without stopping discovery.\
+   For automatic discovery of the main checkout, the common directory MUST be its `.git` directory.\
+   The engine reads the [Git registration files](https://git-scm.com/docs/gitrepository-layout) directly because `git worktree list` can look up a target before the engine checks its path.\
+   It reads up to 4,096 entries in `worktrees` in the common directory and at most 64 KiB per file.\
+   Only regular files without links can supply the registration, the branch and the checkout marker.\
+   The engine MUST check the path text before a lookup, refuse device names and network paths to another share, and check the real UTF-8 path, volume and reserved names.\
+   The `gitdir` file of each other linked checkout MUST name its `.git` file, which MUST point back to that registration.\
+   The registration's `commondir` MUST point to the same common directory.\
+   A remote request MUST pass both the text and the real path checks of [Shared workspaces](peers.md#shared-workspaces).\
+   The reply gives no path, name, count or error for an omitted checkout.\
    A nested checkout has its own Explorer tree, search results and file events.\
-   A checkout refuses the requests for each registered checkout inside it, also for a checkout that is pending or that a later open of another checkout leaves out.\
-   Git stores registration data in `.git/worktrees`. The app MUST NOT open this directory as a checkout.
+   The parent MUST exclude a registered nested checkout even when its backlink is broken.\
+   The app MUST NOT open Git data as a checkout.
 6. The desktop app can also open other folders on its own computer, as in VS Code.\
    A remote client can open only the projects in the root and the projects of the workspaces that the owner shared ([Shared workspaces](peers.md#shared-workspaces)).
 
@@ -164,7 +167,7 @@ The client MUST use its own state, including when the host grants read access on
 A failed read MUST preserve the old backup.\
 An explicit file save still needs write permission on the host.
 
-The removal of a remote engine, a paired device or an Android PC also deletes its local backups, its approved worktrees and its agent commands.\
+The removal of a remote engine, a paired device or an Android PC also deletes its local backups and its agent commands.\
 The desktop app and Android use the same rule.\
 If the backups contain one or more unsaved drafts, the question before the removal MUST show their number and tell that the drafts go too.\
 Without drafts, the question stays the same.\

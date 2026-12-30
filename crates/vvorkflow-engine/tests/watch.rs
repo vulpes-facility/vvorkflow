@@ -64,7 +64,6 @@ impl Place {
         engine
             .open_folder(OpenFolder {
                 path: worktree.clone(),
-                ..Default::default()
             })
             .unwrap();
         Place {
@@ -80,11 +79,18 @@ impl Place {
     /// Watches the worktree for a client, and counts the calls of its waker
     /// after the watch is ready ([`Place::settle`]).
     fn watch(&self, client: u64) -> Arc<AtomicUsize> {
+        self.scope(client, false)
+    }
+
+    fn scope(&self, client: u64, registrations_only: bool) -> Arc<AtomicUsize> {
         let woken = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&woken);
         self.engine
             .watch_worktree(
-                &self.worktree,
+                &vvorkflow_protocol::WatchWorktree {
+                    worktree: self.worktree.clone(),
+                    registrations_only,
+                },
                 client,
                 Arc::new(move || {
                     count.fetch_add(1, Ordering::SeqCst);
@@ -92,7 +98,9 @@ impl Place {
             )
             .unwrap();
         self.clients.borrow_mut().push(client);
-        self.settle(client);
+        if !registrations_only {
+            self.settle(client);
+        }
         woken.store(0, Ordering::SeqCst);
         woken
     }
@@ -212,7 +220,6 @@ fn a_temporary_copy_and_its_contents_send_no_change() {
         .engine
         .open_folder(OpenFolder {
             path: place.worktree.clone(),
-            ..Default::default()
         })
         .unwrap();
     place.watch(1);
@@ -348,6 +355,32 @@ fn each_client_that_watches_gets_the_change() {
     std::fs::write(place.root.join("a.txt"), "three\n").unwrap();
     place.paths(3, &["a.txt"]);
     assert!(place.engine.take_changes(1).is_empty());
+}
+
+#[test]
+fn a_registration_watch_survives_the_last_full_watch_and_never_reports_files() {
+    let place = Place::new();
+    place.scope(1, true);
+    place.watch(2);
+    std::fs::write(place.root.join("only-2.txt"), "edit").unwrap();
+    assert_eq!(place.paths(2, &["only-2.txt"]), owned(&["only-2.txt"]));
+    assert!(
+        place
+            .engine
+            .take_changes(1)
+            .iter()
+            .all(|change| change.paths.is_none())
+    );
+    place.engine.unwatch_worktree(&place.worktree, 2);
+    git(&place.root, &["worktree", "add", "--detach", "../added"]);
+    assert_eq!(place.paths(1, &[]), None);
+    place.watch(1);
+    std::fs::write(place.root.join("promoted.txt"), "edit").unwrap();
+    assert_eq!(place.paths(1, &["promoted.txt"]), owned(&["promoted.txt"]));
+    place.scope(1, true);
+    git(&place.root, &["worktree", "remove", "../added"]);
+    assert_eq!(place.paths(1, &[]), None);
+    place.engine.unwatch_worktree(&place.worktree, 1);
 }
 
 #[test]

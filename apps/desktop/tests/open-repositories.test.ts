@@ -37,25 +37,22 @@ describe('the open repositories', () => {
   })
 })
 
-it('groups two explicitly opened checkouts and excludes each from pending paths', () => {
+it('groups explicitly opened checkouts without changing the inputs', () => {
   const main = {
     name: 'app',
     git: true,
     repositoryId: 'same',
     worktrees: [worktree('/app', 'main', true)],
-    pending: ['/sibling', '/third'],
   }
   const linked = {
     ...main,
     worktrees: [worktree('/sibling', 'topic', true)],
-    pending: ['/app', '/third'],
   }
   expect(uniqueRepositories([main, linked])).toEqual([
     {
       ...main,
       worktrees: [...main.worktrees, worktree('/sibling', 'topic', false)],
-      pending: ['/third'],
     },
   ])
-  expect(main.pending).toEqual(['/sibling', '/third'])
+  expect(main.worktrees).toEqual([worktree('/app', 'main', true)])
 })

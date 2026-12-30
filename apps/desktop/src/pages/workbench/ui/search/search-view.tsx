@@ -17,6 +17,7 @@ import {
   Search,
   ReplaceAll,
 } from 'lucide-react'
+import { ChangesContext, useWorktreeWatches } from '../../model/changes'
 import { JournalContext } from '../../model/workspace-journal'
 import {
   useEffect,
@@ -184,6 +185,15 @@ export function SearchView({
     useState<Awaited<ReturnType<typeof replaceResults>>>()
   const [files, setFiles] = useState<SearchFile[]>([])
   const [state, setState] = useState<'idle' | 'searching' | 'done'>('idle')
+  const changes = useContext(ChangesContext)
+  useWorktreeWatches(
+    changes,
+    state === 'idle'
+      ? []
+      : worktrees
+          .filter((tree) => !root || tree.path === root)
+          .map((tree) => tree.path),
+  )
   const [truncated, setTruncated] = useState(false)
   const [error, setError] = useState<string>()
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
@@ -243,6 +253,8 @@ export function SearchView({
     for (const worktree of worktrees) {
       if (root && root !== worktree.path) continue
       try {
+        if (changes) await changes.watch(worktree.path)
+        if (run.current !== current) return
         // Each page shows as it comes; a newer search leaves the pages of
         // this one, which stops it.
         await eachPage(search(worktree.path, text, next), (page) => {

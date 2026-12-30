@@ -404,6 +404,19 @@ fn identity(dir: &Dir, path: &Path) -> io::Result<Entry> {
     Ok(Entry::of(&dir.metadata(path)?))
 }
 
+/// A symbolic link or a Windows reparse point.
+pub(crate) fn indirect(meta: &cap_std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use cap_fs_ext::OsMetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    meta.is_symlink()
+}
+
 /// The options that open a file to read, or to read and write. On Unix, the
 /// open does not wait for a pipe or a device, which the engine then refuses.
 pub(crate) fn options(write: bool) -> OpenOptions {

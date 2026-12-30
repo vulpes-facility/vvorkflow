@@ -1,17 +1,10 @@
 import { displayPath, childPath } from '../../model/display-path'
-import { ChoiceButton } from '../command-palette/command-palette'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { JournalContext } from '../../model/workspace-journal'
 import { useContext, useRef, useState, useEffect } from 'react'
 import type { Platform } from '@/shared/lib'
+import { type ExternalAction, type ExternalEntryApps } from '@/shared/api'
 import {
-  settingsKey,
-  type ExternalAction,
-  type ExternalEntryApps,
-} from '@/shared/api'
-import {
-  Button,
-  DialogFooter,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -36,7 +29,7 @@ import {
   type RowPlace,
   type TreeNode,
 } from '../../model/explorer'
-import { ChangesContext } from '../../model/changes'
+import { ChangesContext, useWorktreeWatches } from '../../model/changes'
 import type { RowOpen } from '../../model/row-open'
 import { NameDialog } from '../name-dialog/name-dialog'
 import {
@@ -121,7 +114,7 @@ function oneName(name: string) {
 
 /**
  * The Explorer: the tree of the open repositories. It reads a folder only
- * when the user opens it, and the git status of each worktree, from the
+ * when the user opens it, and the git status of each expanded worktree, from the
  * source, through the query cache.
  */
 export function ExplorerView({
@@ -194,15 +187,25 @@ export function ExplorerView({
   // Each read watches its worktree first, so that no change is lost.
   const changes = useContext(ChangesContext)
   const engine = useActiveEngine()
+  const visibleTrees = repositories.flatMap((repo) =>
+    expanded.has(repositoryNodeId(repo))
+      ? repo.worktrees
+          .filter((tree) => expanded.has(worktreeNodeId(tree.path)))
+          .map((tree) => ({ path: tree.path, git: repo.git }))
+      : [],
+  )
+  useWorktreeWatches(
+    changes,
+    visibleTrees.map((tree) => tree.path),
+  )
+  const gitWorktrees = visibleTrees
+    .filter((tree) => tree.git)
+    .map((tree) => tree.path)
   const statuses = useQueries({
-    queries: repositories
-      .filter((repository) => repository.git)
-      .flatMap((repository) => repository.worktrees)
-      .map((worktree) => statusQuery(engine, source, changes, worktree.path)),
+    queries: gitWorktrees.map((path) =>
+      statusQuery(engine, source, changes, path),
+    ),
   })
-  const gitWorktrees = repositories
-    .filter((repository) => repository.git)
-    .flatMap((repository) => repository.worktrees.map(({ path }) => path))
 
   // The folders to read are the open ones that the tree reaches; the tree
   // reaches more of them after each answer. A folder that the cache already
@@ -346,33 +349,6 @@ export function ExplorerView({
     if (asked.kind === 'new-file') onOpenFile?.(target.current, 'keep')
   }
 
-  const pending = repositories.flatMap(({ pending, project }) =>
-    project ? (pending ?? []).map((path) => ({ project, path })) : [],
-  )
-  const [selected, select] = useState<string>()
-  const [approving, setApproving] = useState(false)
-  const candidate = pending.find((item) => item.path === selected)
-  async function approve() {
-    const approveWorktree = source.approveWorktree
-    if (!candidate || !approveWorktree || approving) return
-    setApproving(true)
-    await Promise.resolve()
-      .then(() => approveWorktree(candidate.project, candidate.path))
-      .then(() =>
-        Promise.all([
-          queryClient.invalidateQueries({ queryKey: settingsKey }),
-          queryClient.invalidateQueries({
-            queryKey: engineKeys.open(engine, candidate.project),
-          }),
-        ]),
-      )
-      .catch((error: unknown) => setOpenError(errorText(error)))
-      .finally(() => {
-        setApproving(false)
-        select(undefined)
-      })
-  }
-
   const { naming, trash } = transfer
   const action =
     naming?.kind === 'copy'
@@ -384,54 +360,6 @@ export function ExplorerView({
           : 'Create'
   return (
     <>
-      {source.approveWorktree && pending.length > 0 && (
-        <div className="px-2 py-1">
-          <ChoiceButton
-            label="External worktrees"
-            className="w-full"
-            value={`Open linked worktree… (${pending.length})`}
-            options={pending.map(({ path }) => ({
-              id: path,
-              name: displayPath(path),
-            }))}
-            choose={select}
-          />
-        </div>
-      )}
-      <Dialog
-        open={!!candidate}
-        onOpenChange={(next) => {
-          if (!next && !approving) select(undefined)
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Open linked worktree?</DialogTitle>
-            <DialogDescription>
-              Open {candidate && displayPath(candidate.path)} and remember this
-              path for {candidate && displayPath(candidate.project)} on this
-              engine. Files will appear in Explorer and Search.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={approving}
-              onClick={() => select(undefined)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              disabled={approving}
-              onClick={() => void approve()}
-            >
-              Open worktree
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       <div ref={area} className="contents">
         <ExplorerTree
           label={label}

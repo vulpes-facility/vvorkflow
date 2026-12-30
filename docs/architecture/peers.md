@@ -174,8 +174,8 @@ A device MUST have Read files for `workspace.resume`.
 The engine uses the same recent list, picker identity, workspace approval, sharing and volume checks as the individual requests.
 It filters the workspace before it assigns project slots.
 A project outside the device's reach has no slot, path or error in the reply.
-A hint cannot add a project or authorize an unregistered worktree.
-The app core MUST replace hints from the WebView and keep the local managed root off remote routes.
+Each checkout MUST pass the same reach checks as for `folder.open`.
+The engine MUST use the selected checkout's name if the main checkout is outside the reach.
 
 Only the terminal permission allows the session section on a paired device.
 A read-only device receives `permissionDenied` in that section and can still open a permitted workspace.

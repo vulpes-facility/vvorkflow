@@ -262,8 +262,6 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     engine
         .open_folder(OpenFolder {
             path: project_path.clone(),
-            worktree_root: None,
-            approved: Vec::new(),
         })
         .unwrap();
     let workspace = engine

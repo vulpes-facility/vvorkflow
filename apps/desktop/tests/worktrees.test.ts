@@ -66,6 +66,91 @@ describe('the worktree watch', () => {
   })
 })
 
+describe('desktop worktree watches on demand', () => {
+  it('watches one registry with 30 collapsed checkouts and keeps shared readers until the last release', async () => {
+    vi.useFakeTimers()
+    try {
+      const trees = Array.from({ length: 30 }, (_, i) => '/tree/' + i)
+      const anchor = trees[0]!
+      const active = new Map<string, boolean>()
+      const events: string[] = []
+      let starting = 0
+      let maximum = 0
+      const watch = new WorktreeWatch({
+        async watch(path, light = false) {
+          starting++
+          maximum = Math.max(starting, maximum)
+          await Promise.resolve()
+          events.push((light ? 'registry ' : 'files ') + path)
+          active.set(path, light)
+          starting--
+        },
+        async unwatch(path) {
+          events.push('stop ' + path)
+          active.delete(path)
+        },
+      })
+      watch.sync(new Set(trees), new Set([anchor]))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(events).toEqual(['registry ' + anchor])
+      const stopTab = watch.retain([trees[1]!])
+      const stopSearch = watch.retain(trees)
+      await Promise.all(trees.map((path) => watch.watch(path)))
+      expect(maximum).toBeLessThanOrEqual(4)
+      expect(active.size).toBe(30)
+      expect([...active.values()].some(Boolean)).toBe(false)
+      await Promise.all(trees.map((path) => watch.watch(path)))
+      expect(events).toHaveLength(31)
+      stopSearch()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(active).toEqual(
+        new Map([
+          [anchor, true],
+          [trees[1]!, false],
+        ]),
+      )
+      stopTab()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(active).toEqual(new Map([[anchor, true]]))
+      watch.closed()
+      active.clear()
+      await watch.restored()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(active).toEqual(new Map([[anchor, true]]))
+      watch.sync(new Set(), new Set())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(active.size).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the same watch through rapid toggles and removes a vanished checkout immediately', async () => {
+    vi.useFakeTimers()
+    try {
+      const sent = vi.fn(async () => {})
+      const unwatch = vi.fn(async () => {})
+      const watch = new WorktreeWatch({ watch: sent, unwatch })
+      watch.sync(new Set(['/tree']), new Set())
+      for (let i = 0; i < 10; i++) {
+        watch.retain(['/tree'])()
+        await vi.advanceTimersByTimeAsync(150)
+      }
+      expect(sent).toHaveBeenCalledTimes(1)
+      expect(unwatch).not.toHaveBeenCalled()
+      watch.sync(new Set(), new Set())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(unwatch).toHaveBeenCalledTimes(1)
+      watch.closed()
+      await watch.restored()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('the route of the stream', () => {
   it('sends a change to the watch, the sessions to the hub, and the end of the connection to the recovery', async () => {
     const { requests } = recorder()

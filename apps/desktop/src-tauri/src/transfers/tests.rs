@@ -65,7 +65,6 @@ impl Test {
         let opened = client
             .request(EngineRequest::OpenFolder(OpenFolder {
                 path: folder.to_string_lossy().into_owned(),
-                ..Default::default()
             }))
             .await
             .unwrap();

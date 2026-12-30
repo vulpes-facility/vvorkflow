@@ -1,6 +1,14 @@
 import { Check, ChevronDown } from 'lucide-react'
 import { localKey } from '../../model/command-input'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
+import { ChangesContext, useWorktreeWatches } from '../../model/changes'
 import { flushSync } from 'react-dom'
 import { FileTypeIcon } from '@/shared/file-icon'
 import { cn, errorText, useQuickOpen } from '@/shared/lib'
@@ -166,6 +174,7 @@ function Palette({
   )
   const list = useId()
   const optionId = (index: number) => `${list}-${index}`
+  useWorktreeWatches(useContext(ChangesContext), files?.worktrees ?? [])
   const listed = useQuickOpen({
     source: files?.source,
     worktrees: files?.worktrees ?? [],

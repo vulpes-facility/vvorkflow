@@ -6,7 +6,11 @@ import {
   type GitState,
   type GitAction,
 } from '@/shared/api'
-import { ChangesContext, type ChangeSource } from './changes'
+import {
+  ChangesContext,
+  useWorktreeWatches,
+  type ChangeSource,
+} from './changes'
 import { PanelNoticesContext } from './notices'
 import { engineKeys } from './query-keys'
 import { errorText, useActiveEngine } from '@/shared/lib'
@@ -172,6 +176,7 @@ export function useSourceControl(
   dirty: (tree: string, path: string) => boolean,
 ) {
   const changes = useContext(ChangesContext)
+  useWorktreeWatches(changes, [tree])
   const client = useQueryClient()
   const engine = useActiveEngine()
   const git = useQuery(gitStateQuery(engine, source, changes, tree))

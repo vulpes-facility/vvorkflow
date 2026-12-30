@@ -57,8 +57,6 @@ export interface Settings extends EditorOptions {
   terminalScrollback?: number | null
   terminalDefaultAppExtensions?: string[]
   terminalCursorStyle?: 'block' | 'underline' | 'bar'
-  worktreeRoot?: string | null
-  approvedWorktrees?: { engine: string | null; project: string; path: string }[]
   associations?: Record<string, string>
   agentCommands?: Record<string, { program: string; args: string | string[] }>
   hotkeys?: Record<string, string>
@@ -131,17 +129,6 @@ export interface SettingsLayer {
   setTerminalProfile: (profile: string | null) => Promise<void>
 }
 
-/** A checkout of a project on an engine that the user approved. */
-export type WorktreeApproval = NonNullable<
-  Settings['approvedWorktrees']
->[number]
-
-/** The approvals to take away and to add, as one change. */
-export interface ApprovalChange {
-  add?: WorktreeApproval[]
-  remove?: WorktreeApproval[]
-}
-
 type Patch<T> = T extends readonly unknown[]
   ? T
   : T extends Record<string, infer V>
@@ -153,20 +140,15 @@ type Patch<T> = T extends readonly unknown[]
  * of now (`docs/architecture/workbench.md`, "Settings", rule 2): a JSON
  * Merge Patch (RFC 7396) with only the settings that changed, where a map
  * has only its changed entries and `null` takes a setting or an entry away.
- * `approvedWorktrees` has the approvals of all engines, so its change names
- * each approval to add or to take away.
  */
 export type SettingsPatch = {
-  [K in Exclude<keyof Settings, 'approvedWorktrees'>]?: Patch<
-    NonNullable<Settings[K]>
-  > | null
-} & { approvedWorktrees?: ApprovalChange }
+  [K in keyof Settings]?: Patch<NonNullable<Settings[K]>> | null
+}
 
 /** Where the settings stay, such as the app core. */
 export interface SettingsSource {
   /** Another window or the app core changed the settings. Read them again. */
   subscribe?: (changed: () => void) => () => void
-  chooseWorktreeRoot?: () => Promise<string | null>
   read: () => Promise<Settings>
   /**
    * Applies a change to the settings of now, and gives the settings back.
@@ -192,11 +174,6 @@ function same(a: unknown, b: unknown): boolean {
     keys.every((key) => same(a[key], b[key]))
   )
 }
-/** Whether two approvals are the same one, as the app core compares them. */
-const sameApproval = (a: WorktreeApproval, b: WorktreeApproval) =>
-  a.engine === b.engine && a.project === b.project && a.path === b.path
-const without = (list: WorktreeApproval[], entries: WorktreeApproval[] = []) =>
-  list.filter((entry) => !entries.some((other) => sameApproval(entry, other)))
 /** The default of each setting, as the app core gives it for `null`. */
 const defaults: Record<string, unknown> = {
   ...DEFAULT_SETTINGS,
@@ -218,18 +195,7 @@ export function settingsPatch(base: Settings, next: Settings): SettingsPatch {
     const old = before[key]
     const now = after[key]
     if (same(old, now)) continue
-    if (key === 'approvedWorktrees') {
-      const add = without(next.approvedWorktrees ?? [], base.approvedWorktrees)
-      const remove = without(
-        base.approvedWorktrees ?? [],
-        next.approvedWorktrees,
-      )
-      if (add.length || remove.length)
-        patch[key] = {
-          ...(add.length ? { add } : {}),
-          ...(remove.length ? { remove } : {}),
-        }
-    } else if (isMap(old) && isMap(now)) {
+    if (isMap(old) && isMap(now)) {
       const entries: Record<string, unknown> = {}
       for (const name of new Set([...Object.keys(old), ...Object.keys(now)]))
         if (!same(old[name], now[name])) entries[name] = now[name] ?? null
@@ -241,7 +207,7 @@ export function settingsPatch(base: Settings, next: Settings): SettingsPatch {
 
 /**
  * The settings after `patch`, as the app core applies it: `null` gives a
- * setting its default, and an approval comes once.
+ * setting its default.
  */
 export function applySettingsPatch(
   current: Settings,
@@ -249,13 +215,7 @@ export function applySettingsPatch(
 ): Settings {
   const next: Record<string, unknown> = { ...current }
   for (const [key, value] of Object.entries(patch)) {
-    if (key === 'approvedWorktrees') {
-      const change = value as ApprovalChange
-      const kept = without(current.approvedWorktrees ?? [], change.remove)
-      for (const entry of change.add ?? [])
-        if (!kept.some((other) => sameApproval(entry, other))) kept.push(entry)
-      next[key] = kept
-    } else if (value === null) next[key] = defaults[key] ?? null
+    if (value === null) next[key] = defaults[key] ?? null
     else if (isMap(value) && isMap(next[key])) {
       const map = { ...next[key] }
       for (const [name, entry] of Object.entries(value))

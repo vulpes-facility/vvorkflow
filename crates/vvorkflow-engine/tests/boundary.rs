@@ -111,7 +111,6 @@ fn a_peer_that_changes_files_cannot_make_or_reach_git_data() {
         .handle_remote(
             Request::OpenFolder(OpenFolder {
                 path: worktree.clone(),
-                ..Default::default()
             }),
             PEER,
         )
@@ -191,7 +190,6 @@ fn a_projects_root_repository_keeps_private_data_and_nested_worktrees_out_of_git
         .handle_remote(
             Request::OpenFolder(OpenFolder {
                 path: worktree.clone(),
-                ..Default::default()
             }),
             PEER,
         )
@@ -254,7 +252,6 @@ fn a_listing_never_opens_git_data() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         })
         .unwrap();
     let list = |path: &str| {
@@ -298,13 +295,7 @@ fn a_remote_workspace_watch_starts_only_inside_the_projects_root() {
     let existing = code(read(&real));
     let absent = code(read(&missing));
     let open = |path: &Path| {
-        code(engine.handle_remote(
-            Request::OpenFolder(OpenFolder {
-                path: text(path),
-                ..Default::default()
-            }),
-            PEER,
-        ))
+        code(engine.handle_remote(Request::OpenFolder(OpenFolder { path: text(path) }), PEER))
     };
     let folders = (open(&place.outside), open(&place.outside.join("gone")));
     // Also through a link of the owner in the root to a folder outside it.

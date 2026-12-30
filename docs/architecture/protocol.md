@@ -105,7 +105,7 @@ The receiver checks each message against the schema, at run time.
     A probe whose connection is refused (`connectionRefused`, rule 6), such as by an engine of another protocol (rule 3) or by a remote engine that refuses the token, ends the probes, because each next probe gets the same answer until one side changes.\
     A refusal of the probe by an engine that serves the connection, also `failedPrecondition`, is its answer.\
     Then no part asks again, and the web UI shows the refusal with **Retry**, which probes again: the desktop window as a notice of the status bar, so the layout does not move, and the Android app over the page and on the screen of the PCs ([Android](android.md#terminals-and-recovery)).\
-    When a probe reaches the engine, each part asks again for what the connection held: the web UI watches each worktree again ([Changes](files.md#changes)), attaches each terminal that shows, and reads the mail and the workspace again.\
+    When a probe reaches the engine, each part asks again for what the connection held: the web UI restores its active worktree watches ([Changes](files.md#changes)), attaches each terminal that shows, and reads the mail and the workspace again.\
     A new `connection.closed` starts again from the first probe.\
     So no part sends its requests while the network is down, and each part comes back without an action of the user.
 
@@ -151,8 +151,7 @@ The request MUST include one `target`.
 - `{"kind":"path","path":"/code/app"}` takes the same optional `approve` and `pickedFolderVersion` as `workspace.open`.
   The request cannot replace the workspace watch.
 
-The app core supplies the optional `worktreeRoot` and `approvals` from its settings for this engine.
-Each approval has a `project` and a list of exact `paths`.
+The engine discovers worktrees as it does for [an open project](workspaces.md#projects-root).
 Only a project that the workspace returned can supply a path to `folder.open`.
 
 The result has `opened` and `sessions`.

@@ -11,18 +11,7 @@ use vvorkflow_protocol::{EngineError, MAX_RANGE};
 
 use crate::{files, io_error, sharing};
 
-/// Private stages and recovery records never use a reparse point.
-pub(super) fn indirect(meta: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use cap_fs_ext::OsMetadataExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    meta.is_symlink()
-}
+pub(super) use crate::files::indirect;
 
 /// Check a source component through its parent. A Windows cloud file can
 /// carry a reparse tag without redirecting to a different name.

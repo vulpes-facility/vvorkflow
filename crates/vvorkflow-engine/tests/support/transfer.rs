@@ -18,7 +18,6 @@ pub(super) fn open() -> (Place, String) {
         .engine
         .open_folder(OpenFolder {
             path: text(&place.root.join("plain")),
-            ..Default::default()
         })
         .unwrap()
         .worktrees[0]

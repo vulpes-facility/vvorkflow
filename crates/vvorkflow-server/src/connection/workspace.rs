@@ -5,8 +5,8 @@ use vvorkflow_protocol::locks;
 
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{
-    Done, EngineError, ForgetWorkspace, OpenWorkspace, Request, Response, WorktreeRef,
-    WriteWorkspace,
+    Done, EngineError, ForgetWorkspace, OpenWorkspace, Request, Response, WatchWorktree,
+    WorktreeRef, WriteWorkspace,
 };
 
 use super::dispatch::{Handled, Reader};
@@ -18,7 +18,7 @@ pub(super) type LastOpen = Option<(String, Option<String>)>;
 
 /// A request of a workspace, or of the watch of a worktree.
 pub(super) enum WorkspaceWork {
-    Watch(WorktreeRef),
+    Watch(WatchWorktree),
     Unwatch(WorktreeRef),
     Open(OpenWorkspace),
     Resume(vvorkflow_protocol::ResumeWorkspace),
@@ -72,7 +72,7 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: WorkspaceWork
                     // A watch registers only while the connection is open;
                     // the engine refuses one after a contraction.
                     lifetime
-                        .while_open(|| engine.watch_worktree(&target.worktree, client, wake))
+                        .while_open(|| engine.watch_worktree(&target, client, wake))
                         .unwrap_or_else(|| {
                             let message = "The connection ended.".to_owned();
                             Err(EngineError::failed(message))

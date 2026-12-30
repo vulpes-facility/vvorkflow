@@ -131,7 +131,7 @@ import { LiveDocuments } from '../model/tab-actions'
 import type { ExplorerRepository } from '../model/explorer'
 import { terminalWorktree, worktreeOf } from '../model/terminal-owner'
 import { agentActionMessage } from '../model/ide-actions'
-import { useReadAfterChanges } from '../model/changes'
+import { useReadAfterChanges, useWorktreeWatches } from '../model/changes'
 import { useWorkbenchNotices } from '../model/use-workbench-notices'
 import { useWindowSettings } from '../model/use-window-settings'
 import { useFontTokens } from '../model/use-font-tokens'
@@ -468,6 +468,7 @@ function Page(ports: WorkbenchPorts) {
     active,
     split,
     tabIds,
+    tabTrees,
     onReady: onEditorReady,
     requests,
     settingsRequest,
@@ -967,6 +968,14 @@ function Page(ports: WorkbenchPorts) {
     },
     status,
   )
+  // Keep inactive tabs, their drafts and the file links of live terminals
+  // current even when the Explorer is closed.
+  useWorktreeWatches(ports.files.changes, [
+    ...tabTrees.filter((tree) => worktrees.includes(tree)),
+    ...(terminals ?? []).flatMap(
+      ({ folder }) => worktreeOf(folder, worktrees) ?? [],
+    ),
+  ])
   useReadAfterChanges(ports.files.changes, engine)
   const onKillTerminal = ports.terminals.kill
   useEffect(

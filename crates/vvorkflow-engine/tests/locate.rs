@@ -45,11 +45,7 @@ fn text(path: &Path) -> String {
 fn open(place: &Place, folder: &Path) -> String {
     place
         .engine
-        .open_folder(OpenFolder {
-            path: text(folder),
-            worktree_root: None,
-            approved: Vec::new(),
-        })
+        .open_folder(OpenFolder { path: text(folder) })
         .unwrap()
         .worktrees[0]
         .path

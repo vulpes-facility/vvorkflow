@@ -21,8 +21,8 @@ fn check_commit(id: &str) -> Result<(), EngineError> {
 
 impl Root {
     fn command(&self, args: &[&str]) -> Result<Command, EngineError> {
-        let dir = self
-            .git_dir
+        let (dir, _) = self
+            .git
             .as_ref()
             .ok_or_else(|| EngineError::failed("This folder has no Git repository."))?;
         if !same_folder(&self.dir, self.path.as_path()) {

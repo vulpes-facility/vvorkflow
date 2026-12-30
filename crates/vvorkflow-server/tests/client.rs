@@ -278,7 +278,6 @@ async fn a_text_of_4_mib_goes_both_ways() {
     client
         .request(Request::OpenFolder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         }))
         .await
         .unwrap();
@@ -946,7 +945,6 @@ async fn a_transfer_reads_on_its_own_socket_and_cannot_resume_on_a_new_window_co
     let opened = window
         .request(Request::OpenFolder(OpenFolder {
             path: folder.to_string_lossy().into_owned(),
-            ..Default::default()
         }))
         .await
         .unwrap();
@@ -1040,7 +1038,6 @@ async fn a_transfer_publishes_on_its_own_socket_and_discards_stages_on_window_cl
     let opened = window
         .request(Request::OpenFolder(OpenFolder {
             path: folder.to_string_lossy().into_owned(),
-            ..Default::default()
         }))
         .await
         .unwrap();

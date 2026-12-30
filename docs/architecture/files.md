@@ -22,7 +22,7 @@ an image, a video ──► the app core reads the file in ranges for the web UI
 | `entry.rename`     | `{worktree, from, to}`                        | `{}`                     |
 | `entry.delete`     | `{worktree, path}`                            | `{}`                     |
 | `entry.resolve`    | `{worktree, path}`                            | `{path, kind}`           |
-| `worktree.watch`   | `{worktree}`                                  | `{}`                     |
+| `worktree.watch`   | `{worktree, registrationsOnly?}`              | `{}`                     |
 | `worktree.unwatch` | `{worktree}`                                  | `{}`                     |
 
 M5 adds three error codes: `conflict`, the state is not the state that the client read; `notText`, the file is not text; and `tooLarge`, the file is larger than the limit of the request.
@@ -226,13 +226,20 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 ### Changes
 
 1. `worktree.watch` tells the engine that this connection watches an open worktree, and `worktree.unwatch` ends that; each one is safe to repeat.\
+   The desktop keeps one registration watch for each open Git project, also when the user closes Explorer or collapses all the rows.\
+   With `registrationsOnly: true` the engine watches the common directory and the registration files without a status read or a watch of the files of the checkout.\
+   A full watch of the same worktree replaces that watch and includes its events.\
+   Explorer reads the folders and shows the change marks of expanded worktrees only.\
+   Tabs, drafts, the worktrees of live terminals, Agent files and the worktree selected in Source Control keep their full watches.\
+   Quick Open and Search keep full watches for their scope while in use.\
+   The desktop starts up to four watches at once and waits 750 ms after the last use before it ends a full watch.\
    The app stops the watches for checkouts that leave the active workspace.\
    The end of the connection ends its watches.\
    The web UI watches a worktree before it reads it, so that no change is lost between the read and the watch.\
    After `connection.closed`, a new engine can have no open folders.\
    When the engine answers, the desktop MUST wait for `folder.open` for the projects of the current workspace before it restores the watches.\
    The web UI then reads each path again because the changes in between are lost ([Protocol](protocol.md#protocol), rule 14).
-2. The engine watches a worktree while a connection watches it, with one watch of the system for all its connections.\
+2. The engine shares each type of watch of a worktree between its connections.\
    It does not watch the folders that git ignores.\
    On Linux, the engine removes the watches of a folder and its children when the folder moves, disappears or becomes ignored.\
    A new folder at the same path gets new watches.\
