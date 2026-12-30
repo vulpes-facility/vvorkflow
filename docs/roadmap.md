@@ -18,6 +18,7 @@ Version 0.22 adds these changes to [version 0.21](https://github.com/vulpes-faci
 - In the Markdown preview, the place of an image that does not show tells the reason and the path where the app looked, and the image shows by itself when its file appears or changes ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 12).\
   An image that is open in a tab also takes the new file, after a pause in the writes ([Files](architecture/files.md#changes), rule 6).
 - The Markdown preview shows the images of `<img>` and `<picture>` with their sizes, and `<picture>` follows the color scheme of the app ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 13).
+- The Markdown preview draws TeX formulas: `$x$`, `$$x$$` and a fenced block with the language `math` ([Design](conventions/design.md#formulas)).
 - A fenced code block of the Markdown preview has colors for the file extension of a language, such as `py` and `rs`, and not only for its name ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 11).
 
 ## Version 0.21

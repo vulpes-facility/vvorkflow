@@ -1,0 +1,13 @@
+/* The font of the formulas. It has the table of sizes that a browser needs to
+   stretch a bracket or a root, and it loads with the first formula. */
+@font-face {
+  font-family: 'STIX Two Math';
+  font-display: swap;
+  src: url('@fontsource/stix-two-math/files/stix-two-math-latin-400-normal.woff2')
+    format('woff2');
+}
+
+.font-math {
+  font-family: 'STIX Two Math', math;
+  font-size: 1.1em;
+}

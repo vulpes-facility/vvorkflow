@@ -1,8 +1,9 @@
 // The macOS check of the app core with WKWebView, which no WebDriver drives:
 // the app runs with the page of `macos-page/` in the place of the web UI,
 // built with `macos-page/tauri.json`. The page plays and seeks videos from
-// the scheme `vvfile` (docs/architecture.md, "Ranges", rule 7), and opens a
-// page of the browser panel, whose place on the screen the test reads from
+// the scheme `vvfile` (docs/architecture.md, "Ranges", rule 7), starts a
+// worker with the policy of the block worker, and opens a page of the browser
+// panel, whose place on the screen the test reads from
 // screen captures ("Browser panel"). Without `VVORKFLOW_MACOS_APP`, the test
 // does nothing.
 import assert from 'node:assert/strict'
@@ -227,6 +228,7 @@ test(
       }
 
       const window = await report<Window>('window')
+      assert.equal(await report('worker'), 'policy')
       for (const [name, played] of [
         ['clip.webm', false],
         ['long.webm', true],

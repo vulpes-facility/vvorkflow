@@ -1,0 +1,116 @@
+import { Check, Code, Copy, RotateCw, TriangleAlert } from 'lucide-react'
+import { useState } from 'react'
+import { cn, useClipboardCopy } from '@/shared/lib'
+import { IconButton } from '@/shared/ui'
+import type { BlockAnswer } from '../blocks/block-renderer'
+import { canRetry, problemText } from './block-problem'
+import { usePreview } from './preview-context'
+
+/** The props of the frame of a block. */
+interface BlockFrameProps {
+  /** The kind of the block, such as `Formula`, for assistive technology. */
+  name: string
+  source: string
+  answer?: BlockAnswer
+  retry: () => void
+  /** Takes the element that tells the place of the block. */
+  place: (element: HTMLElement | null) => void
+  /**
+   * The picture: of the source of now, or the last one while the user types.
+   * Without it, the source shows.
+   */
+  picture?: React.ReactNode
+}
+
+/**
+ * A block of a document that shows as a picture: the picture or its source,
+ * the reason when there is no picture, and the buttons.
+ *
+ * The buttons lie over the top corner, and show with the pointer over the
+ * block or with the focus in it, which a touch gives. While an earlier
+ * picture stays in its place, the reason lies over the bottom edge, so that
+ * nothing moves while the user types.
+ */
+export function BlockFrame({
+  name,
+  source,
+  answer,
+  retry,
+  place,
+  picture,
+}: BlockFrameProps) {
+  const { touch } = usePreview()
+  const [open, setOpen] = useState(false)
+  const { copied, failed, copy, reset } = useClipboardCopy()
+  const problem = answer?.kind === 'problem' ? answer : undefined
+  const drawn = picture !== undefined && !open
+  return (
+    <div
+      ref={place}
+      role="group"
+      aria-label={name}
+      onPointerLeave={reset}
+      className="group/block relative my-4"
+    >
+      <div
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The block scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
+        tabIndex={0}
+        className={cn(
+          'overflow-x-auto rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring',
+          // The space takes the ink outside the box of a formula, which
+          // would scroll else.
+          drawn ? 'py-2' : 'bg-muted p-3',
+        )}
+      >
+        {drawn ? (
+          picture
+        ) : (
+          <pre className="font-mono text-xs leading-normal">
+            <code>{source}</code>
+          </pre>
+        )}
+      </div>
+      {problem && (
+        <div
+          role="alert"
+          className={cn(
+            'flex items-start gap-1.5 rounded-md bg-editor px-2 py-1 text-xs text-destructive',
+            drawn && 'absolute inset-x-0 bottom-0 border border-border',
+          )}
+        >
+          <TriangleAlert
+            className="mt-0.5 size-icon-sm shrink-0"
+            strokeWidth={1.75}
+            aria-hidden
+          />
+          <span className="min-w-0 wrap-anywhere whitespace-pre-wrap">
+            {problemText(problem)}
+          </span>
+        </div>
+      )}
+      <div
+        className={cn(
+          'pointer-events-none absolute top-1 right-1 flex gap-0.5 rounded-md border border-border bg-editor p-0.5 opacity-0 group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100 group-hover/block:pointer-events-auto group-hover/block:opacity-100',
+          touch && 'z-10 [&_button]:size-12',
+        )}
+      >
+        {problem && canRetry(problem) && (
+          <IconButton icon={RotateCw} label="Draw again" onClick={retry} />
+        )}
+        {picture !== undefined && (
+          <IconButton
+            icon={Code}
+            label="Show source"
+            pressed={open}
+            onClick={() => setOpen(!open)}
+          />
+        )}
+        <IconButton
+          icon={copied ? Check : Copy}
+          label={failed ?? (copied ? 'Copied' : 'Copy source')}
+          onClick={() => copy(source)}
+        />
+      </div>
+    </div>
+  )
+}

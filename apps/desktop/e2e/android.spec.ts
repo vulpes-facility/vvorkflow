@@ -2406,6 +2406,33 @@ test.describe('Android Markdown', () => {
     expect(await page.evaluate(() => window.phoneLink!.openedLinks)).toEqual([])
   })
 
+  test('a formula tells its error as text and has touch targets', async ({
+    page,
+  }) => {
+    await page.goto(markdown)
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    const editor = page.getByRole('textbox', { name: 'README.md' })
+    await editor.focus()
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.insertText(
+      'A wrong $\\frac{a$ in a line.\n\n$$\\frac{a}{b}$$\n\n',
+    )
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
+    const region = page.getByRole('region', { name: 'Markdown preview' })
+    await expect(region.getByRole('alert')).toContainText("expected '}'")
+    await expect(region.getByRole('alert')).toBeVisible()
+    const block = region.getByRole('group', { name: 'Formula' })
+    await expect(block.locator('math')).toBeVisible()
+    await block.locator('[tabindex="0"]').first().focus()
+    for (const name of ['Show source', 'Copy source']) {
+      const button = block.getByRole('button', { name })
+      await expect(button).toHaveCSS('width', '48px')
+      await expect(button).toHaveCSS('height', '48px')
+    }
+    await block.getByRole('button', { name: 'Show source' }).click()
+    await expect(block.locator('code')).toBeVisible()
+  })
+
   test('a heading scrolls only the preview and images make no request', async ({
     page,
   }) => {

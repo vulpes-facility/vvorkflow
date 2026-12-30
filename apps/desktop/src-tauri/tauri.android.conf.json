@@ -7,7 +7,7 @@
     "frontendDist": "../dist-android"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "vvorkflow" }],
+    "windows": [{ "label": "main", "create": false, "title": "vvorkflow" }],
     "security": {
       "capabilities": ["android"],
       "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-src 'none'; font-src 'self' data:; connect-src ipc: http://ipc.localhost"

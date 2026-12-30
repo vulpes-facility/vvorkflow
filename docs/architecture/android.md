@@ -208,8 +208,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 **Preview** and **Edit** switch views of the same open Markdown file.\
 The preview reads the draft when one exists and the text from the PC otherwise.\
 It MUST NOT request the file again, save the draft or change its base version.\
-The two clients share the Markdown worker and the renderer in `src/shared/markdown/`.\
-Tables and code blocks scroll horizontally inside the preview.
+The two clients share the Markdown worker, the renderer and the block worker of the [formulas](../conventions/design.md#formulas) in `src/shared/markdown/`.\
+Tables, code blocks and wide formulas scroll horizontally inside the preview.
 
 - A local image shows its alternative text or its path, also when raw HTML gives it.\
   The phone MUST NOT request local or remote images.

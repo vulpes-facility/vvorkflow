@@ -87,10 +87,20 @@
               {
                 "name": "cn",
                 "message": "Use cn of @/shared/lib: it knows the names that the theme of the app adds, such as text-ui."
+              },
+              {
+                "name": "katex",
+                "message": "Only src/shared/markdown/blocks/math.ts runs KaTeX, in the block worker, which has no way out."
               }
             ]
           }
         ]
+      }
+    },
+    {
+      "files": ["src/shared/markdown/blocks/math.ts"],
+      "rules": {
+        "no-restricted-imports": "off"
       }
     },
     {

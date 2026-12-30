@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
+import { fakeBlocks, formulas } from '../../fixtures/formulas'
 import {
   everything,
   hostileFootnotes,
@@ -146,6 +147,30 @@ export const RawImagesLight: Story = {
 
 /** The same document at 320 CSS pixels wide: each image shrinks to its line. */
 export const RawImages320: Story = { ...RawImages }
+
+/** The formulas in lines, alone, in a fence and in a table, and two errors. */
+export const Formulas: Story = { args: { text: formulas } }
+
+/** The same document in the light theme. */
+export const FormulasLight: Story = {
+  ...Formulas,
+  globals: { colorScheme: 'light' },
+}
+
+/** The formulas at 320 CSS pixels wide: a wide one scrolls inside itself. */
+export const Formulas320: Story = { ...Formulas }
+
+/** A formula whose worker gives the MathML text of `markup`. */
+export const FormulaMarkup: StoryObj<{ markup: string }> = {
+  args: { markup: '<math><mi>x</mi></math>' },
+  render: ({ markup }) => (
+    <TextPreview
+      text={'In a line $x$ of text.\n\n$$x$$'}
+      remoteImages={false}
+      blocks={fakeBlocks({ kind: 'mathml', markup, weight: 1 })}
+    />
+  ),
+}
 
 /** A hostile document: raw HTML, scripts, and unsafe schemes have no effect. */
 export const Hostile: Story = { args: { text: hostile } }

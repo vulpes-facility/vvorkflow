@@ -1,7 +1,9 @@
 import { createContext, useContext } from 'react'
 import type { ColorScheme } from '@/shared/lib'
 import type { ImageHost } from '../image-view'
+import type { BlockRenderer } from '../blocks/block-renderer'
 import type { Nearness } from './nearness'
+import type { WeightBudget } from './weight-budget'
 
 /** What the elements of a document read from the preview that holds them. */
 export interface PreviewState extends ImageHost {
@@ -13,8 +15,12 @@ export interface PreviewState extends ImageHost {
   prefix: string
   onImageError?: (path: string) => void
   onOpenLink?: (url: string) => void
-  /** Which images are near the visible part of the preview. */
+  /** Which images and formulas are near the visible part of the preview. */
   nearness?: Nearness
+  /** Renders the formulas. */
+  blocks: BlockRenderer
+  /** How many parts the formulas of the document can still have. */
+  budget: WeightBudget
 }
 
 export const PreviewContext = createContext<PreviewState | null>(null)

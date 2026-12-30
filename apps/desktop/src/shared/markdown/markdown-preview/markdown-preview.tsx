@@ -4,6 +4,8 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
 import { cn, usePageColorScheme } from '@/shared/lib'
 import { IconButton } from '@/shared/ui'
+import type { BlockRenderer } from '../blocks/block-renderer'
+import { windowRenderer } from '../blocks/window-renderer'
 import type { LocalImage } from '../image-view'
 import type { MarkdownDocument } from '../markdown-document'
 import { countRemoteImages } from '../markdown-urls'
@@ -11,6 +13,7 @@ import { scaledType, useReadingPlace } from './preview-scale'
 import { markdownComponents } from './markdown-components'
 import { Nearness } from './nearness'
 import { PreviewContext, type PreviewState } from './preview-context'
+import { WeightBudget } from './weight-budget'
 
 /** The props of the Markdown preview. */
 export interface MarkdownPreviewProps {
@@ -53,6 +56,8 @@ export interface MarkdownPreviewProps {
    * navigates by itself.
    */
   onOpenLink?: (url: string) => void
+  /** Renders the formulas; the renderer of the window without it. */
+  blocks?: BlockRenderer
 }
 
 /**
@@ -71,6 +76,8 @@ export interface MarkdownPreviewProps {
  * - The place of an image that does not show tells the reason and the path.
  * - An image keeps its element and its decoded pixels only near the visible
  *   part of the preview ({@link Nearness}).
+ * - A formula shows in its place when it is near the visible part. Its source
+ *   shows until then, and with the reason when it cannot show.
  * - It is a scroll region that takes the focus, and its text can be selected.
  */
 export function MarkdownPreview({
@@ -84,11 +91,13 @@ export function MarkdownPreview({
   remoteImages,
   onAllowRemoteImages,
   onOpenLink,
+  blocks,
 }: MarkdownPreviewProps) {
   const region = useRef<HTMLDivElement>(null)
   const start = useRef(initialTop)
   const remember = useReadingPlace(region, scale)
   const [nearness] = useState(() => new Nearness())
+  const [budget] = useState(() => new WeightBudget())
   // Before the effects of the images, which watch the scroll area.
   useLayoutEffect(() => nearness.attach(region.current), [nearness])
   // A scaled preview keeps its place itself, the same way in each browser.
@@ -140,6 +149,8 @@ export function MarkdownPreview({
       onImageError,
       onOpenLink,
       nearness,
+      blocks: blocks ?? windowRenderer(),
+      budget,
     }),
     [
       touch,
@@ -150,6 +161,8 @@ export function MarkdownPreview({
       onImageError,
       onOpenLink,
       nearness,
+      blocks,
+      budget,
     ],
   )
 

@@ -8,6 +8,7 @@ mod notices;
 // The copies of remote files, which the desktop and Android share.
 mod remote_copies;
 mod stream;
+mod worker_policy;
 
 #[cfg(not(target_os = "android"))]
 #[path = "desktop.rs"]
