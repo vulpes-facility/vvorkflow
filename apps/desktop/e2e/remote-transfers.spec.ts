@@ -38,16 +38,20 @@ async function menu(page: Page, name: RegExp) {
   await expect(page.getByRole('menu')).toBeFocused()
 }
 
-/** A second menu must wait for the first one to give focus back.
- * The download can start before the exit animation finishes. */
-async function downloadScratch(page: Page) {
-  await menu(page, /^scratch\.md/)
-  await item(page, 'Download…').click()
-  await expect(bar(page)).toContainText('Downloading')
+/** A transfer can start before the menu gives focus back to the row. */
+async function menuReturned(page: Page, name: RegExp) {
   await expect(page.locator('[data-slot="context-menu-content"]')).toHaveCount(
     0,
   )
-  await expect(row(page, /^scratch\.md/)).toBeFocused()
+  await expect(row(page, name)).toBeFocused()
+}
+
+async function downloadScratch(page: Page) {
+  const scratch = /^scratch\.md/
+  await menu(page, scratch)
+  await item(page, 'Download…').click()
+  await expect(bar(page)).toContainText('Downloading')
+  await menuReturned(page, scratch)
 }
 
 async function drag(page: Page, where: Locator, drop: boolean) {
@@ -81,12 +85,15 @@ test('Download keeps the topmost selection in tree order and the queue advances 
       ],
     },
   ])
-  await menu(page, /^feat\/terminal-tabs/)
+  const checkout = /^feat\/terminal-tabs/
+  await menu(page, checkout)
   await expect(item(page, 'Download…')).toHaveCount(0)
   await item(page, 'Upload folder…').click()
   await expect(bar(page)).toContainText('1 waiting')
+  await menuReturned(page, checkout)
   const cancel = bar(page).getByRole('button', { name: 'Cancel', exact: true })
   await cancel.focus()
+  await expect(cancel).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(bar(page)).toContainText('Uploading')
   await expect(bar(page)).not.toContainText('waiting')

@@ -69,29 +69,43 @@ test('on macOS the editor keeps Paste and the Find field keeps Command+Shift+V',
   page,
 }) => {
   const editor = await openScratch(page, 'macos')
-  // A synthetic key checks cancellation without reading the system clipboard.
+  // Check delivery before CodeMirror can handle Ctrl+V as Page Down.
+  // Synthetic events leave the system clipboard alone.
   const passes = (
     modifiers: Pick<KeyboardEventInit, 'ctrlKey' | 'shiftKey' | 'metaKey'>,
   ) =>
-    page.evaluate(
-      (modifiers) =>
-        document.activeElement!.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: 'v',
-            code: 'KeyV',
-            bubbles: true,
-            cancelable: true,
-            ...modifiers,
-          }),
-        ),
-      modifiers,
-    )
-  expect(await passes({ metaKey: true })).toBe(true)
-  expect(await passes({ ctrlKey: true, shiftKey: true })).toBe(true)
+    page.evaluate((modifiers) => {
+      const target = document.activeElement!
+      const key = new KeyboardEvent('keydown', {
+        key: modifiers.shiftKey ? 'V' : 'v',
+        code: 'KeyV',
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+      })
+      let reached = false
+      target.addEventListener(
+        'keydown',
+        () => {
+          reached = !key.defaultPrevented
+        },
+        { capture: true, once: true },
+      )
+      const allowed = target.dispatchEvent(key)
+      return { reached, allowed }
+    }, modifiers)
+  expect(await passes({ metaKey: true })).toEqual({
+    reached: true,
+    allowed: true,
+  })
+  expect((await passes({ ctrlKey: true, shiftKey: true })).reached).toBe(true)
   await expect(editor).toBeFocused()
   await editor.press('Meta+f')
   await expect(page.getByRole('textbox', { name: 'Find' })).toBeFocused()
-  expect(await passes({ metaKey: true, shiftKey: true })).toBe(true)
+  expect(await passes({ metaKey: true, shiftKey: true })).toEqual({
+    reached: true,
+    allowed: true,
+  })
   await expect(
     page.getByRole('region', { name: 'Markdown preview' }),
   ).toHaveCount(0)
