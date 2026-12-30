@@ -732,6 +732,55 @@ Known gaps:
 - A fenced block without a known language or with more than 100,000 characters uses plain text.
 - The WebKit build of Playwright on Linux does not always report VP9 support, so the video tests skip there when `canPlayType` says no.
 
+### Formulas
+
+The preview draws the TeX formulas of a document with KaTeX and shows them as MathML.
+
+1. These forms are a formula, as on GitHub:
+
+   | Form                                               | Shows                |
+   | :------------------------------------------------- | :------------------- |
+   | `$x$` in a line                                    | In the line          |
+   | ``$`x`$`` in a line                                | In the line          |
+   | `$$x$$` in a line with other text                  | On a line of its own |
+   | `$$x$$` alone in a paragraph, on one or more lines | As a block           |
+   | A fenced block with the language `math`            | As a block           |
+   - A formula with one `$` starts and ends in the same line.\
+     There is no space after the first `$` and none before the last one.\
+     A letter, a digit or `_` before the first `$` or after the last one makes the text no formula.
+   - A price, a shell variable, `\$` and code stay as the document wrote them.
+
+2. A block worker draws the formulas, one at a time (`src/shared/markdown/blocks/`).\
+   The library MUST NOT run in the window; oxlint refuses the import of `katex` in each other module.\
+   The worker has no network ([Block worker](../architecture/limits.md#block-worker)).
+3. The MathML text of the worker MUST NOT go into the page as markup.\
+   `mathElements` parses it into a document that is not in the page, and makes React elements from its lists of elements, attributes and values.\
+   One element outside the list refuses the whole formula, and an attribute or a value outside the list goes away.\
+   A length has a limit of 20 em.\
+   So a formula has no link, no image, no style and no id.
+4. The browsers draw MathML Core only.\
+   `mathElements` gives the rest itself: the letters of a style as characters of Unicode, the lines of `\cancel` and `\boxed`, the alignment of a table and the number of `\tag`.
+5. The font is STIX Two Math, which loads with the first formula.\
+   A formula has the color of the text and follows the theme.
+6. A formula starts one height of the preview before it shows.\
+   Until its answer comes, its place shows the source.\
+   A document without a formula MUST load no worker, library or font.
+7. The TeX source is the text alternative of a formula (`alttext`).\
+   A formula as a block is a group with the name Formula and one focus stop, which also scrolls a wide formula with the keyboard.\
+   **Show source** and **Copy source** show with the pointer over the block, with the focus in it and after a touch.\
+   The source has all that the drawn formula hides, such as a comment.
+8. A formula that does not draw shows its source and the reason as text.\
+   In a line, the reason is in the tooltip of an error icon.\
+   While the user types, a block keeps its last formula and the reason lies over its bottom edge, so that nothing moves.
+9. After a formula that took too long, that failed, or that a window ended in, **Draw again** starts it again.
+
+Known gaps:
+
+- A number of `\tag` is next to its formula and not at the end of the line.
+- Chromium draws the brace of `\overbrace` a little shorter than its formula.
+- A macro counts only in its own formula.
+- A formula has no larger view.
+
 ## Android
 
 Use the shared design tokens and the system light or dark theme.\

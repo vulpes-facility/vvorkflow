@@ -2,7 +2,7 @@ import { lazy, Suspense, useLayoutEffect, useMemo, useState } from 'react'
 import { ErrorMark } from '@/shared/ui'
 import type { BlockAnswer, BlockJob } from '../blocks/block-renderer'
 import { BlockFrame } from './block-frame'
-import { problemText } from './block-problem'
+import { canRetry, problemText } from './block-problem'
 import { usePreview } from './preview-context'
 import { useBlock } from './use-block'
 
@@ -53,7 +53,7 @@ export function Formula({
   const source = textOf(children)
   const block = display === 'block'
   const [element, setElement] = useState<Element | null>(null)
-  const { answer } = useFormula(source, block, element)
+  const { answer, retry } = useFormula(source, block, element)
   const code = (
     <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[length:var(--vv-code-size)]">
       {source}
@@ -75,8 +75,9 @@ export function Formula({
       )}
       {answer?.kind === 'problem' && (
         <ErrorMark
-          label="Formula error"
+          label={canRetry(answer) ? 'Draw again' : 'Formula error'}
           message={problemText(answer)}
+          onClick={canRetry(answer) ? retry : undefined}
           className="inline-flex align-middle"
         />
       )}

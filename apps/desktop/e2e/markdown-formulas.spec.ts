@@ -271,6 +271,43 @@ test('the keyboard shows and copies the source of a formula', async ({
   )
 })
 
+test('a formula that a window ended in waits for the user after the next start', async ({
+  page,
+}) => {
+  const marks = 'vvorkflow.markdown.renders'
+  // Keeps each mark, as a window that ends during a render leaves it.
+  await page.addInitScript((marks) => {
+    const set = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key: string, value: string) {
+      set.call(this, key, value)
+      if (key !== marks) return
+      const seen = new Set<string>(JSON.parse(this.getItem('seen') ?? '[]'))
+      for (const mark of JSON.parse(value) as string[]) seen.add(mark)
+      set.call(this, 'seen', JSON.stringify([...seen]))
+    }
+  }, marks)
+  const text = 'A line with $b_1$.\n\n$$a_1$$'
+  const preview = await open(page, text)
+  await expect(preview.locator('math')).toHaveCount(2)
+  await page.evaluate(
+    (marks) => localStorage.setItem(marks, localStorage.getItem('seen')!),
+    marks,
+  )
+
+  await page.goto(story('formulas'))
+  await expect(page.getByRole('heading', { name: 'Formulas' })).toBeVisible()
+  await update(page, 'formulas', { text })
+  const again = preview.getByRole('button', { name: 'Draw again' })
+  await expect(again).toHaveCount(2)
+  await expect(preview.locator('math')).toHaveCount(0)
+  await expect(preview.getByRole('alert').last()).toHaveText(
+    'The window ended while it was drawn, so it is not drawn again.',
+  )
+  await again.first().click()
+  await expect(preview.locator('math')).toHaveCount(2)
+  await expect(again).toHaveCount(0)
+})
+
 /**
  * Runs `code` after the block worker in one scope, and gives its first message.
  * A worker of a `blob:` address has the policy of its page, here none.
