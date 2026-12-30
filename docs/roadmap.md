@@ -11,6 +11,12 @@ The [desktop Explorer](architecture/workbench.md#remote-explorer-transfers) down
 The status bar shows progress and **Cancel**.\
 The final notice lists skipped and failed entries with their reasons.
 
+## Version 0.22
+
+Version 0.22 adds these changes to [version 0.21](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.21.0):
+
+- A fenced code block of the Markdown preview has colors for the file extension of a language, such as `py` and `rs`, and not only for its name ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 11).
+
 ## Version 0.21
 
 Version 0.21 adds these changes to [version 0.20](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.20.0):

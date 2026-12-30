@@ -683,6 +683,8 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 10. Only a link in a run of text that has prose has `data-inline-link`, so that the target size check leaves it out (SC 2.5.8, inline).\
     The text of other links and the space between links is not prose.\
     A link that stands alone, a row of links, and a linked image have a target of 24 by 24 CSS pixels or more, and a linked image shrinks to the width of the preview.
+11. The name after the fence of a code block gives its language: a name or an alias of the language, such as `python` or `cs`, or else the extension of its files, such as `py` or `rs`.\
+    The name `text` means no language, although CodeMirror has it as an extension of LaTeX.
 
 Known gaps:
 

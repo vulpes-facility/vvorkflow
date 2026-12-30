@@ -427,6 +427,28 @@ test.describe('security', () => {
   })
 })
 
+test('a fence has colors by the file extension of its language', async ({
+  page,
+}) => {
+  await page.goto(story('document'))
+  await region(page).waitFor()
+  await update(page, 'document', {
+    text: [
+      '```py\ndef first(): pass\n```',
+      '```rs\nfn second() {}\n```',
+      '```cs\nclass Third {}\n```',
+      '```text\n\\section{fourth}\n```',
+    ].join('\n\n'),
+  })
+  const keyword = region(page).locator('pre .text-syntax-keyword')
+  await expect(keyword.filter({ hasText: 'def' })).toBeVisible()
+  await expect(keyword.filter({ hasText: 'fn' })).toBeVisible()
+  await expect(keyword.filter({ hasText: 'class' })).toBeVisible()
+  await expect(region(page).locator('pre').last().locator('span')).toHaveCount(
+    0,
+  )
+})
+
 test.describe('the document', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto(story('document'))
