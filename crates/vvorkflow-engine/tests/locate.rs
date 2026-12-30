@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use vvorkflow_engine::locate::Location;
-use vvorkflow_engine::{Engine, RealPath};
+use vvorkflow_engine::{Engine, Grant, RealPath};
 use vvorkflow_protocol::{EntryKind, OpenFolder, OpenWorkspace};
 
 /// A projects root with the projects `api`, with `src/a.rs`, and `web`, with
@@ -52,15 +52,41 @@ fn open(place: &Place, folder: &Path) -> String {
         .clone()
 }
 
-/// Locates `path` for a client that knows `worktrees`, as a remote request
-/// when `remote` holds.
-fn locate(place: &Place, path: &str, worktrees: &[String], remote: bool) -> Location {
-    let engine = &place.engine;
-    if remote {
-        engine.admitted(engine.admission(), || engine.locate_entry(path, worktrees))
-    } else {
-        engine.locate_entry(path, worktrees)
+/// The grant of a remote test device, which may run terminals or not.
+#[derive(Clone, Copy)]
+struct Device {
+    terminal: bool,
+}
+
+impl Grant for Device {
+    fn terminal(&self) -> bool {
+        self.terminal
     }
+
+    fn holds(&self) -> bool {
+        true
+    }
+}
+
+const TERMINAL: Device = Device { terminal: true };
+const FILES: Device = Device { terminal: false };
+
+/// Locates `path` for a client that knows `worktrees`, as a request of a
+/// remote device with no terminal when `remote` holds.
+fn locate(place: &Place, path: &str, worktrees: &[String], remote: bool) -> Location {
+    if remote {
+        locate_from(place, path, worktrees, FILES)
+    } else {
+        place.engine.locate_entry(path, worktrees, None)
+    }
+}
+
+/// Locates `path` as a request of the remote device `device`.
+fn locate_from(place: &Place, path: &str, worktrees: &[String], device: Device) -> Location {
+    let engine = &place.engine;
+    engine.admitted(engine.admission(), || {
+        engine.locate_entry(path, worktrees, Some(&device))
+    })
 }
 
 /// Makes `link` a link to the folder `target`: a junction on Windows.
@@ -148,10 +174,18 @@ fn a_file_outside_the_worktrees_is_loose_only_in_the_reach() {
     match locate(&place, &notes, &[], false) {
         Location::Loose(file) => {
             assert_eq!(file.name, "notes.md");
-            assert!(engine.loose_file_holds(&file, &[]));
-            let remote =
-                engine.admitted(engine.admission(), || engine.loose_file_holds(&file, &[]));
-            assert!(!remote);
+            assert!(engine.loose_file_holds(&file, &[], None));
+            for (grant, holds) in [
+                (None, false),
+                (Some(&FILES), false),
+                (Some(&TERMINAL), true),
+            ] {
+                let grant = grant.map(|device| device as &dyn Grant);
+                let held = engine.admitted(engine.admission(), || {
+                    engine.loose_file_holds(&file, &[], grant)
+                });
+                assert_eq!(held, holds);
+            }
         }
         other => panic!("{other:?}"),
     }
@@ -209,6 +243,118 @@ fn a_remote_client_never_locates_in_a_worktree_out_of_its_reach() {
         Location::Worktree { .. }
     ));
     assert_eq!(locate(&place, &notes, &known, true), Location::Nothing);
+}
+
+/// A device that may run terminals reaches a file outside the shared
+/// projects, as the terminal itself does: only as a loose file, also in an
+/// open worktree out of the reach of the other requests.
+#[test]
+fn a_device_with_terminals_locates_a_file_out_of_the_shared_projects() {
+    let place = place();
+    let notes = text(&place.outside.join("notes.md"));
+    let known = vec![open(&place, &place.outside)];
+    for worktrees in [&[][..], &known] {
+        assert!(matches!(
+            locate_from(&place, &notes, worktrees, TERMINAL),
+            Location::Loose(file) if file.name == "notes.md"
+        ));
+        assert_eq!(
+            locate_from(&place, &notes, worktrees, FILES),
+            Location::Nothing
+        );
+    }
+    let api = vec![open(&place, &place.root.join("api"))];
+    let entry = text(&place.root.join("api").join("src").join("a.rs"));
+    assert!(matches!(
+        locate_from(&place, &entry, &api, TERMINAL),
+        Location::Worktree { .. }
+    ));
+}
+
+/// What no device reaches: a folder, a `.git` name, the private folder of
+/// the projects root, also through a link to it, a share, and a file on a
+/// volume that is not of this computer.
+#[test]
+fn no_device_locates_an_entry_that_no_request_reaches() {
+    let place = place();
+    let git = place.outside.join(".git");
+    let private = place.root.join(".vvorkflow");
+    for folder in [&git, &private] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("config"), "x\n").unwrap();
+    }
+    let link = place.outside.join("private-link");
+    link_folder(&private, &link);
+    let mut paths = vec![
+        text(&place.outside.join("docs")),
+        text(&place.outside.join("missing.md")),
+        text(&git.join("config")),
+        text(&private.join("config")),
+        text(&link.join("config")),
+    ];
+    if cfg!(windows) {
+        paths.push(r"\\vvorkflow.invalid\share\notes.md".to_owned());
+        paths.push(r"\\.\pipe\vvorkflow".to_owned());
+        paths.push(format!("{}:stream", text(&place.outside.join("notes.md"))));
+    }
+    for path in paths {
+        for device in [TERMINAL, FILES] {
+            assert_eq!(
+                locate_from(&place, &path, &[], device),
+                Location::Nothing,
+                "{path}"
+            );
+        }
+        assert_eq!(
+            locate(&place, &path, &[], false),
+            Location::Nothing,
+            "{path}"
+        );
+    }
+
+    struct Away;
+    impl vvorkflow_engine::Volumes for Away {
+        fn local(&self, _path: &RealPath) -> bool {
+            false
+        }
+
+        fn local_handle(&self, _handle: vvorkflow_engine::Handle<'_>) -> bool {
+            false
+        }
+    }
+    let notes = text(&place.outside.join("notes.md"));
+    assert!(matches!(
+        locate_from(&place, &notes, &[], TERMINAL),
+        Location::Loose(_)
+    ));
+    place.engine.set_volumes(std::sync::Arc::new(Away));
+    assert_eq!(
+        locate_from(&place, &notes, &[], TERMINAL),
+        Location::Nothing
+    );
+}
+
+/// A pipe and a device are no files: the engine opens neither, so a lookup
+/// of a pipe with no writer ends.
+#[cfg(unix)]
+#[test]
+fn a_pipe_and_a_device_are_no_link() {
+    let place = place();
+    let pipe = place.outside.join("pipe");
+    let status = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(status.unwrap().success());
+    for path in [text(&pipe), "/dev/null".to_owned()] {
+        assert_eq!(
+            locate(&place, &path, &[], false),
+            Location::Nothing,
+            "{path}"
+        );
+        assert_eq!(
+            locate_from(&place, &path, &[], TERMINAL),
+            Location::Nothing,
+            "{path}"
+        );
+    }
 }
 
 /// The private folder of the projects root is no link, whether or not a

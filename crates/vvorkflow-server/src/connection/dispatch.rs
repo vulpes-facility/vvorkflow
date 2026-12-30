@@ -7,11 +7,12 @@
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use futures_util::stream::SplitStream;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Notify, Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -32,6 +33,9 @@ use super::workspace::WorkspaceWork;
 use super::{Attached, Read, Shared, answer, close, event, request_of, stopped};
 use super::{agents, display, engine, files, ide, mail, search, sessions, workspace};
 use crate::display::DisplayRequest;
+
+/// The time in which the lookup of a path that a terminal names answers.
+const LOOKUP_TIME: Duration = Duration::from_secs(2);
 
 /// What a handler did with a request.
 pub(super) enum Handled {
@@ -444,18 +448,29 @@ impl<'c> Reader<'c> {
         let workers = Arc::clone(&self.shared.workers);
         let send = self.send.clone();
         self.requests.spawn(async move {
-            let Ok(worker) = workers.acquire_owned().await else {
-                return;
-            };
-            let value = tokio::task::spawn_blocking(move || {
-                let _worker = worker;
-                work()
-            })
-            .await
-            .unwrap_or_else(|error| Err(stopped(error)));
-            answer(&send, id, value).await;
+            if let Some(value) = blocking(workers, work).await {
+                answer(&send, id, value).await;
+            }
         });
         Handled::Spawned
+    }
+
+    /// Runs `work`, the lookup of a path that a terminal names, as
+    /// [`Reader::on_worker`] does, but with a place of its own pool and only
+    /// for [`LOOKUP_TIME`]: a file system that does not answer holds no
+    /// worker of the other requests.
+    pub(super) fn on_lookup(
+        &mut self,
+        id: u64,
+        work: impl FnOnce() -> Result<Response, EngineError> + Send + 'static,
+    ) -> Handled {
+        let lookups = Arc::clone(&self.shared.lookups);
+        self.spawn(id, async move {
+            let value = tokio::time::timeout(LOOKUP_TIME, blocking(lookups, work)).await;
+            value.ok().flatten().unwrap_or_else(|| {
+                Err(EngineError::failed("The lookup of the path took too long."))
+            })
+        })
     }
 
     /// Answers now with `value`.
@@ -463,6 +478,21 @@ impl<'c> Reader<'c> {
         answer(self.send, id, value).await;
         Handled::Answered
     }
+}
+
+/// Runs `work` on a blocking thread with a place in `pool`, which it keeps
+/// until it ends, also when the caller no longer waits. None when the pool
+/// is closed, because the engine stops.
+async fn blocking(
+    pool: Arc<Semaphore>,
+    work: impl FnOnce() -> Result<Response, EngineError> + Send + 'static,
+) -> Option<Result<Response, EngineError>> {
+    let place = pool.acquire_owned().await.ok()?;
+    let value = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        work()
+    });
+    Some(value.await.unwrap_or_else(|error| Err(stopped(error))))
 }
 
 #[cfg(test)]

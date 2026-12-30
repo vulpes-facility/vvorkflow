@@ -84,9 +84,10 @@ pub enum Request {
     /// desktop action. Answers a [`ResolvedEntry`]. Since protocol 19.
     #[serde(rename = "entry.resolveLoose")]
     ResolveLoose(ResolveLoose),
-    /// Keeps the loose file of a token of [`Location::Loose`] for a tab of a
-    /// local desktop, until [`Request::CloseLoose`]. Answers [`Done`]. Since
-    /// protocol 20.
+    /// Keeps the loose file of a token of [`Location::Loose`] for a tab,
+    /// until [`Request::CloseLoose`]. Answers the [`ResolvedEntry`] of the
+    /// file. Since protocol 20; for a client on another computer, and with
+    /// the entry in the answer, since protocol 22.
     #[serde(rename = "entry.openLoose")]
     OpenLoose(LooseRef),
     /// Ends a token of a loose file. Answers [`Done`]. Since protocol 20.
@@ -639,8 +640,8 @@ pub struct ResolveLoose {
 }
 
 /// The loose file of a token that `entry.locate` gave this connection, for
-/// a tab of a local desktop: only a client on the computer of the engine
-/// opens, reads, writes or closes it, and the token reaches that one file.
+/// a tab: `entry.openLoose` answers its path, which the tab shows, and the
+/// token reaches that one file. A client on another computer only reads it.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LooseRef {

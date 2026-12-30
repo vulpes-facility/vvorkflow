@@ -68,14 +68,19 @@ impl Default for Limits {
 /// link, so that the requests of the workers never take all of them.
 const ENGINE_THREADS: usize = 8;
 
+/// The lookups of the paths that terminals name that run at the same time,
+/// for all clients: a hover asks for them, so they never take the place of
+/// another request.
+const LOOKUPS: usize = 2;
+
 impl Limits {
     /// The runtime of an engine process: two threads for the connections,
-    /// the blocking threads for the requests of the workers, and
-    /// [`ENGINE_THREADS`] more for the work of the engine.
+    /// the blocking threads for the requests of the workers and for the
+    /// [`LOOKUPS`], and [`ENGINE_THREADS`] more for the work of the engine.
     pub fn runtime(&self) -> std::io::Result<tokio::runtime::Runtime> {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .max_blocking_threads(self.workers + ENGINE_THREADS)
+            .max_blocking_threads(self.workers + LOOKUPS + ENGINE_THREADS)
             .enable_all()
             .build()
     }
@@ -318,6 +323,7 @@ async fn run_host(
         contracted,
         remotes: Arc::default(),
         workers: Arc::new(Semaphore::new(limits.workers)),
+        lookups: Arc::new(Semaphore::new(LOOKUPS)),
         places: connection::Places::new(&limits),
         silent: limits.silent,
         stop: Arc::clone(&stop),
