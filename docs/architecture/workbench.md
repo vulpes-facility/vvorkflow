@@ -194,7 +194,7 @@ The workbench page reads the engine, the app core and the system only through it
 9. `WorkbenchLayout` in `apps/desktop/src/pages/workbench/ui/workbench-layout.tsx` is the window shell, which places the activity bar, the side bar or its drawer, the title bar, the editor area, and the status bar.\
    `WorkbenchProviders` in `apps/desktop/src/pages/workbench/ui/workbench-providers.tsx` gives the contexts of rule 3 and the other contexts of the panels.
 10. A flow of the page that changes state in more than one part is a hook next to the part that starts it, and it takes only the ports and the values of the flow:
-    - `useTerminalFiles` in `apps/desktop/src/pages/workbench/ui/terminal/use-terminal-files.ts` gives the file links of the terminals and the question for a file outside the worktrees, and opens their tabs through `TabOpener`.
+    - `useFileLinks` in `apps/desktop/src/pages/workbench/ui/file/use-file-links.ts` gives the file links of the terminals and of the Markdown documents, and the question for a file outside the worktrees, and opens their tabs through `TabOpener`.
     - `useProjectRemoval` in `apps/desktop/src/pages/workbench/ui/explorer/use-project-removal.ts` is Remove from workspace.\
       `apps/desktop/tests/project-removal.test.ts` checks which tabs and terminals go, and that a refusal of the engine changes nothing.
     - `usePageActions` in `apps/desktop/src/pages/workbench/ui/page-actions.ts` gives the actions of the Welcome and Settings tabs, with the availability of their commands.\
@@ -1062,6 +1062,7 @@ A peer engine and a remote client never reach them.
    A first prompt contributes only its size in UTF-8 bytes.
 4. `vv ide agents` lists the agents of the workspace, and the profiles, models, efforts and defaults that the launch policy allows the caller.
 5. `vv ide open <path> [--line N] [--col N] [--diff]` reads the path forms of terminal links ([Links](terminals.md)): absolute and relative paths, file URLs, and a line and a column after the path.\
+   `vv` joins a relative path to its own folder, and the engine finds the file as for each link ([Paths of links](files.md#paths-of-links)).\
    It refuses a path outside the open worktrees, Git data, the private folder `.vvorkflow`, a link out of a worktree, a folder, a file that is not UTF-8 text, and `--diff` outside Git.\
    It sends `ide.open` to the workbenches that watch the workspace, which open the file or its diff in a background tab (rule 9), and returns `opened`, `worktree`, `path`, `diff`, `line`, `column` and `reason`.
 6. `vv ide launch <claude|codex|agy|shell> [--prompt <text>|-] [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` starts a terminal as the launch policy allows ([Limits](limits.md#agent-launches)).\

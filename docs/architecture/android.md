@@ -214,8 +214,8 @@ Tables and code blocks scroll horizontally inside the preview.
 - A local image shows its alternative text or its path, also when raw HTML gives it.\
   The phone MUST NOT request local or remote images.
 - A heading or footnote link moves within the preview.\
-  A relative file link opens the editor in the same worktree.\
-  A path above its root does not open.
+  The engine finds the path of a file link ([Paths of links](files.md#paths-of-links)): a file of an open worktree opens in the editor, and a folder shows in the Explorer.\
+  A path outside the open worktrees does not open, and a line above the preview tells the reason.
 - A web link opens a confirmation sheet over the preview.\
   Show the host and the full URL before the user selects **Open link**.\
   The app core MUST accept only HTTP and HTTPS URLs with a host and without credentials.\
