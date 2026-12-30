@@ -623,6 +623,37 @@ fn a_relative_path_starts_in_the_folder_of_the_foreground_process() {
     }
 }
 
+/// macOS finds a name in each form of Unicode, and the engine gives the form
+/// of the disk, also for the worktree itself. The other systems find only the
+/// form of the disk, so the terminal asks for both.
+#[test]
+fn a_name_in_the_other_form_of_unicode_is_the_same_entry_only_on_macos() {
+    let place = place();
+    let composed = "\u{AC00}";
+    let decomposed = "\u{1100}\u{1161}";
+    for (index, (disk, other)) in [(composed, decomposed), (decomposed, composed)]
+        .into_iter()
+        .enumerate()
+    {
+        let parent = place.root.join(format!("forms-{index}"));
+        let folder = parent.join(disk);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{disk}.md")), "a").unwrap();
+        let known = vec![open(&place, &folder)];
+        let path = format!("{disk}.md");
+        let ask = |form: &str| {
+            let full = parent.join(form).join(format!("{form}.md"));
+            locate(&place, &text(&full), &known, false)
+        };
+        assert_eq!(ask(disk), entry(&folder, &path));
+        if cfg!(target_os = "macos") {
+            assert_eq!(ask(other), entry(&folder, &path));
+        } else {
+            assert_eq!(ask(other), Location::Nothing);
+        }
+    }
+}
+
 /// A path of a document starts in its folder, or in its worktree after a `/`,
 /// and finds the files outside the worktrees only for a link of a click.
 #[test]

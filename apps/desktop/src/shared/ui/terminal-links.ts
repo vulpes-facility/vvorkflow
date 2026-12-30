@@ -5,11 +5,11 @@ import { focusForTyping } from './terminal-input'
 
 /**
  * The links in the output of a terminal program
- * (docs/architecture/terminals.md, "Links"): web addresses, and file
- * references: absolute Windows and Unix paths, paths in the home folder
- * (`~/` and `~\`), paths relative to the current folder of the terminal,
- * and file URLs, each with an optional line and column. One rule set serves
- * every program; the engine decides later if a reference names a file.
+ * (docs/architecture/terminals.md, "Links"): web addresses, and the names of
+ * files: absolute Windows and Unix paths, paths in the home folder (`~/` and
+ * `~\`), relative paths, names with an extension, and file URLs, each with an
+ * optional line and column. One rule set serves every program; the engine
+ * decides later if a text names a file.
  */
 
 /** A file, and a place in it: the line and the column count from 1. */
@@ -27,7 +27,7 @@ export interface TextSpan {
   end: number
 }
 
-/** A reference in a line of text, and its file. */
+/** A text that can name a file in a line, and that file. */
 export interface FileLink extends TextSpan {
   target: FileTarget
 }
@@ -98,14 +98,17 @@ export function findWebLinks(text: string): WebLink[] {
   return links
 }
 
-// A name in a path: no space, no separator, and none of the characters that
-// end a path in text, such as quotes, brackets, and the colon of a line.
-const name = String.raw`[^\s\\/:*?"'<>|()[\]{},;]+`
-// A reference starts at the start of the text or after a character that
-// cannot be part of a path, so a part of a URL, such as `ftp://host/path`,
-// is never a reference.
-const boundary = String.raw`(?<=^|[\s(\[{'"<>,;=])`
-const place = String.raw`(?::(?<line>\d+)(?::(?<column>\d+))?|\((?<pline>\d+)(?:,\s?(?<pcolumn>\d+))?\))?`
+// The quotes and the brackets that have an opening and a closing character.
+const curly = '“”‘’'
+const wide = '「」『』《》〈〉【】（）［］｛｝，、。；！？'
+// The characters that end a path in text: a space, a quote, a bracket, and
+// the punctuation of a sentence.
+const ends = String.raw`\s"'\x60<>|()[\]{},;*?${curly}${wide}`
+const name = String.raw`[^${ends}\\/:：]+`
+// A path starts at the start of the text or after a character that cannot be
+// part of it, so a part of a URL, such as `ftp://host/path`, is never a path.
+const boundary = String.raw`(?<=^|[\s(\[{'"\x60<>,;=:：${curly}${wide}])`
+const place = String.raw`(?::\d+(?::\d+)?|\(\d+(?:,\s?\d+)?\))?`
 const paths = [
   // C:\dir\file and C:/dir/file
   String.raw`[A-Za-z]:[\\/](?:${name}[\\/])*${name}`,
@@ -117,53 +120,133 @@ const paths = [
   String.raw`~[\\/](?:${name}[\\/])*${name}`,
   // dir/file, ./file, ../dir/file, and dir\file
   String.raw`(?:\.{1,2}[\\/])?(?:${name}[\\/])+${name}`,
-  // file.ext, only with a line
-  String.raw`${name}\.[A-Za-z0-9]+(?=:\d|\(\d)`,
+  // file.ext
+  name,
 ]
-const reference = new RegExp(
-  String.raw`${boundary}(?:(?<url>file://[^\s'"<>()]+)|(?<path>${paths.join('|')})${place})`,
+const plainPath = new RegExp(
+  String.raw`${boundary}(?:file://[^\s'"\x60<>()${curly}${wide}]+|(?:${paths.join('|')})${place})`,
   'gu',
 )
+// The text in a pair of quotes, which can have spaces. An apostrophe in a
+// word is no quote.
+const quotedTexts = ['""', "''", '``', '“”', '‘’', '「」', '『』', '《》'].map(
+  ([open, close]) =>
+    new RegExp(
+      `(?<=(?<![A-Za-z0-9])${open})[^${open}${close}\\p{Cc}]+(?=${close}(?![A-Za-z0-9]))`,
+      'gu',
+    ),
+)
+// The word that Korean, Japanese and Chinese write right after a path, as in
+// `src/app.ts에서`: it starts after an ASCII character.
+const attachedWord =
+  /(?<=[A-Za-z0-9_])[\p{sc=Hangul}\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}ー]+$/u
+const placed =
+  /^(?<path>.+?)(?::(?<line>\d+)(?::(?<column>\d+))?|\((?<pline>\d+)(?:,\s?(?<pcolumn>\d+))?\))?$/u
+/** The longest path that the terminal asks for, as `PATH_BYTES` of the engine. */
+const PATH_LENGTH = 4096
+/** The most candidates of a row, which are the paths of one request. */
+const ROW_CANDIDATES = 128
 
 /**
- * Finds each file reference in a line of terminal output, in order. A part of
- * a web address, such as a path in its query, is not a reference.
+ * The file that `text` names, with its line and its column: a file URL, an
+ * absolute path, a path in the home folder, a relative path with a letter, so
+ * that `3/4` is none, or a name with an extension.
  */
-export function findFileLinks(text: string): FileLink[] {
-  const web = webSpans(text)
-  let next = 0
-  const links: FileLink[] = []
-  for (const match of text.matchAll(reference)) {
-    const groups = match.groups ?? {}
-    const start = match.index
-    // Both lists are in order. Skip each web span at most once.
-    while (next < web.length && web[next].end <= start) next++
-    let link = match[0]
-    let target: FileTarget | undefined
-    if (groups.url) {
-      target = fileUrlTarget(groups.url)
-    } else if (groups.path) {
-      const line = groups.line ?? groups.pline
-      const column = groups.column ?? groups.pcolumn
-      let path = groups.path
-      // A sentence can end right after a path.
-      if (!line) {
-        path = path.replace(/\.+$/, '')
-        link = path
-      }
-      const relative = !/^(?:[A-Za-z]:|[\\/]|~[\\/])/.test(path)
-      // A word with a slash, such as 3/4, is not a path.
-      if (!relative || /\p{L}/u.test(path))
-        target = {
-          path,
-          ...(line && { line: Number(line) }),
-          ...(column && { column: Number(column) }),
-        }
-    }
-    const end = start + link.length
-    if (target && (next === web.length || end <= web[next].start))
-      links.push({ text: link, start, end, target })
+function targetOf(text: string): FileTarget | undefined {
+  if (text.length > PATH_LENGTH || text !== text.trim()) return undefined
+  if (/^[a-z][a-z0-9+.-]+:\/\//i.test(text)) return fileUrlTarget(text)
+  const groups = placed.exec(text)?.groups
+  if (!groups) return undefined
+  const { path } = groups
+  const isPath = /^(?:[A-Za-z]:|~)?[\\/]/.test(path)
+    ? /^(?:[A-Za-z]:|~)?[\\/]+[^\\/]/
+    : /[\\/]/.test(path)
+      ? /\p{L}/u
+      : /\.[\w-]*[A-Za-z][\w-]*$/
+  if (!isPath.test(path)) return undefined
+  const line = groups.line ?? groups.pline
+  const column = groups.column ?? groups.pcolumn
+  return {
+    path,
+    ...(line && { line: Number(line) }),
+    ...(column && { column: Number(column) }),
   }
+}
+
+/**
+ * The path as the program wrote it, and then in the composed and the
+ * decomposed form of Unicode: a file that came from macOS can have the other
+ * form of its name, which looks the same.
+ */
+const unicodeForms = (path: string) => [
+  ...new Set([path, path.normalize('NFC'), path.normalize('NFD')]),
+]
+
+/**
+ * Finds each text of a line of terminal output that can name a file, in the
+ * order of their places. Two of them can overlap: the engine tells which
+ * ones name a file, and {@link longestLinks} takes the longest one. A part
+ * of a web address, such as a path in its query, is none.
+ */
+export function fileCandidates(text: string): FileLink[] {
+  const web = webSpans(text)
+  // Quotes and the rules of a plain path can give the same candidate.
+  const found = new Map<string, FileLink>()
+  /** Adds the candidates of texts that come in their order. */
+  function add(spans: Iterable<TextSpan>) {
+    let next = 0
+    for (const { text: link, start, end } of spans) {
+      // Both lists are in order. Skip each web span at most once.
+      while (next < web.length && web[next].end <= start) next++
+      if (next < web.length && web[next].start < end) continue
+      const target = targetOf(link)
+      if (!target) continue
+      for (const path of unicodeForms(target.path))
+        found.set(JSON.stringify([start, end, path]), {
+          text: link,
+          start,
+          end,
+          target: { ...target, path },
+        })
+    }
+  }
+  add(plainSpans(text))
+  for (const quoted of quotedTexts)
+    add(
+      Array.from(text.matchAll(quoted), ({ 0: link, index }) => ({
+        text: link,
+        start: index,
+        end: index + link.length,
+      })),
+    )
+  return [...found.values()].sort((a, b) => a.start - b.start)
+}
+
+/**
+ * The texts of a line with no space that can be a path, and each one also
+ * without the word attached to its end.
+ */
+function* plainSpans(text: string): Generator<TextSpan> {
+  for (const { 0: match, index: start } of text.matchAll(plainPath)) {
+    // A sentence can end right after a path.
+    const whole = match.replace(/\.+$/, '')
+    for (const link of new Set([whole, whole.replace(attachedWord, '')]))
+      yield { text: link, start, end: start + link.length }
+  }
+}
+
+/**
+ * The links of a line, of the candidates that name a file: the longest one at
+ * each place, and the first one of the same length.
+ */
+export function longestLinks<Link extends TextSpan>(
+  named: readonly Link[],
+): Link[] {
+  const links: Link[] = []
+  const length = ({ start, end }: TextSpan) => end - start
+  for (const link of [...named].sort((a, b) => length(b) - length(a)))
+    if (links.every(({ start, end }) => link.end <= start || end <= link.start))
+      links.push(link)
   return links
 }
 
@@ -628,9 +711,12 @@ export function tapWebLinks(
   })
 }
 
+/** The links of the paths by their keys: none for one that names nothing. */
+type FileAnswers = ReadonlyMap<string, CheckedFileLink | undefined>
+
 /**
  * Makes the files that the program names links of the terminal
- * (docs/architecture/terminals.md, "Links"): each reference in the
+ * (docs/architecture/terminals.md, "Links"): each candidate in the
  * output that `actions` accepts, for a session that started in the folder
  * `started`. A click that `opens` accepts opens it.
  * Answers the current folders, for the hyperlinks of the program.
@@ -661,14 +747,16 @@ export function linkFiles(
       return reported !== undefined
     }),
   )
-  let answers = new Map<string, CheckedFileLink | undefined>()
+  let answers: FileAnswers = new Map()
   let asked = 0
   const provider = terminal.registerLinkProvider({
     provideLinks(y, callback) {
       const act = actions()
       if (!act) return callback(undefined)
       const { text, cells } = lineAt(terminal, y)
-      const found = findFileLinks(text).filter(onRow(cells, y))
+      const found = fileCandidates(text)
+        .filter(onRow(cells, y))
+        .slice(0, ROW_CANDIDATES)
       if (found.length === 0) {
         // The pointer is on another line: drop the answers, also of a
         // question that has not ended.
@@ -680,24 +768,28 @@ export function linkFiles(
       const keys = found.map(({ target }) =>
         JSON.stringify([place, target, act.menuKey]),
       )
-      const answer = (checked: readonly (CheckedFileLink | undefined)[]) => {
-        const links = found.flatMap((link, index) => {
-          const accepted = checked[index]
-          if (!accepted) return []
-          return [
-            outputLink(
-              cells,
-              link,
-              opens,
-              () => actions()?.open(link.target, place),
-              (on) => pointAt(terminal, on ? accepted.menu : undefined),
-            ),
-          ]
+      const answer = (checked: FileAnswers) => {
+        const named = found.flatMap((link, index) => {
+          const key = keys[index]!
+          const accepted = checked.get(key)
+          return accepted || !checked.has(key) ? [{ ...link, accepted }] : []
         })
+        // A name with no answer yet is no link, and neither is a shorter name
+        // in it, which can be another file.
+        const links = longestLinks(named).flatMap(({ accepted, ...link }) =>
+          accepted
+            ? outputLink(
+                cells,
+                link,
+                opens,
+                () => actions()?.open(link.target, place),
+                (on) => pointAt(terminal, on ? accepted.menu : undefined),
+              )
+            : [],
+        )
         callback(links.length > 0 ? links : undefined)
       }
-      if (keys.every((key) => answers.has(key)))
-        return answer(keys.map((key) => answers.get(key)))
+      if (keys.every((key) => answers.has(key))) return answer(answers)
       // Only the answers of the last question stay, also when an earlier
       // one comes later. A path with no answer, because its check was late or
       // failed, is asked again.
@@ -724,7 +816,7 @@ export function linkFiles(
                 .filter((key) => kept.has(key))
                 .map((key) => [key, kept.get(key)]),
             )
-          answer(keys.map((key) => kept.get(key)))
+          answer(kept)
         })
     },
   })

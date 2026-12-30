@@ -3,19 +3,21 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   blockHyperlink,
   fileUrlTarget,
-  findFileLinks,
+  fileCandidates,
   findWebLinks,
   lineAt,
   linkFiles,
+  longestLinks,
   reportedFolder,
   tapWebLinks,
   webLinkAt,
+  type FileTarget,
 } from '../src/shared/ui/terminal-links'
 
-// The file references that a program prints in a terminal, as Claude Code
-// and Codex print them (docs/architecture/terminals.md, "Links").
+// The texts that can name a file in the output of a program
+// (docs/architecture/terminals.md, "Links").
 const found = (text: string) =>
-  findFileLinks(text).map(({ text: link, target }) => [link, target])
+  fileCandidates(text).map(({ text: link, target }) => [link, target])
 
 describe('file links in terminal output', () => {
   it.each([
@@ -77,8 +79,18 @@ describe('file links in terminal output', () => {
       'src/index.ts(14,3)',
       { path: 'src/index.ts', line: 14, column: 3 },
     ],
-    // A bare file name only with a line.
+    // A name with an extension, also one that starts with a dot.
     ['README.md:12', 'README.md:12', { path: 'README.md', line: 12 }],
+    ['Read README.md.', 'README.md', { path: 'README.md' }],
+    ['edit .gitignore', '.gitignore', { path: '.gitignore' }],
+    // After a colon, with or without a space.
+    ['error:src/a.ts:3', 'src/a.ts:3', { path: 'src/a.ts', line: 3 }],
+    ['파일：src/a.ts', 'src/a.ts', { path: 'src/a.ts' }],
+    // In quotes and brackets of each kind.
+    ['‘src/a.ts’', 'src/a.ts', { path: 'src/a.ts' }],
+    ['`src/a.ts:3`', 'src/a.ts:3', { path: 'src/a.ts', line: 3 }],
+    ['（src/a.ts）', 'src/a.ts', { path: 'src/a.ts' }],
+    ['src/a.ts、', 'src/a.ts', { path: 'src/a.ts' }],
     // A file URL in the text.
     [
       '(file:///C:/repo/a%20b.md)',
@@ -92,9 +104,79 @@ describe('file links in terminal output', () => {
   it('finds each reference of a line at its place', () => {
     const line = 'src/a.ts:1 and /tmp/b.rs:2:3'
     expect(
-      findFileLinks(line).map(({ start, end }) => line.slice(start, end)),
+      fileCandidates(line).map(({ start, end }) => line.slice(start, end)),
     ).toEqual(['src/a.ts:1', '/tmp/b.rs:2:3'])
   })
+
+  // The two texts are candidates, and the engine tells which one is a file.
+  it.each([
+    ['src/app.ts에서 읽는다', 'src/app.ts에서', 'src/app.ts'],
+    ['docs/guide로 옮긴다.', 'docs/guide로', 'docs/guide'],
+    ['src/app.tsを読む', 'src/app.tsを読む', 'src/app.ts'],
+  ])(
+    'finds the path and the path with its attached word in %j',
+    (text, ...links) => {
+      const texts = fileCandidates(text).map(({ text: link }) => link)
+      expect([...new Set(texts)]).toEqual(links)
+    },
+  )
+
+  it('finds a name with an attached word, and never cuts a name in another script', () => {
+    expect(found('README.md를 고친다')).toEqual([
+      ['README.md', { path: 'README.md' }],
+    ])
+    expect(found('그림/폴더에').map(([link]) => link)).toEqual([
+      '그림/폴더에',
+      '그림/폴더에',
+    ])
+  })
+
+  it('gives a name that is not ASCII in both forms of Unicode', () => {
+    const composed = '그림/전체구성.png'
+    const decomposed = composed.normalize('NFD')
+    expect(decomposed).not.toBe(composed)
+    expect(fileCandidates(composed).map(({ target }) => target.path)).toEqual([
+      composed,
+      decomposed,
+    ])
+    expect(fileCandidates(decomposed).map(({ target }) => target.path)).toEqual(
+      [decomposed, composed],
+    )
+  })
+
+  it.each([
+    ['open "my notes/a file.txt" now', { path: 'my notes/a file.txt' }],
+    [
+      "'C:\\my dir\\a.rs:3:4'",
+      { path: 'C:\\my dir\\a.rs', line: 3, column: 4 },
+    ],
+    ['“회의 메모.md”를', { path: '회의 메모.md' }],
+    ['「my file.txt」', { path: 'my file.txt' }],
+    // Brackets in a path are a part of it in quotes.
+    [
+      '`src/app/[id]/(auth)/page.tsx`',
+      { path: 'src/app/[id]/(auth)/page.tsx' },
+    ],
+  ])('finds the whole text in the quotes of %j', (text, target) => {
+    expect(
+      fileCandidates(text).filter(
+        ({ start, end }) =>
+          end - start === text.match(/["'“「`](.+)["'”」`]/)![1].length,
+      )[0]?.target,
+    ).toEqual(target)
+  })
+
+  it('takes an apostrophe in a word for no quote', () => {
+    expect(found("don't read 'a b.md', it's old")).toContainEqual([
+      'a b.md',
+      { path: 'a b.md' },
+    ])
+  })
+
+  it('takes linear time on a long line', () => {
+    for (const part of ['a/', "'", '"a ', 'a.b:', '에', '`가.나 '])
+      fileCandidates(part.repeat(100_000))
+  }, 2_000)
 
   // The engine checks each reference before it is a link, so a word with a
   // slash that names no file is never a link. These are never references.
@@ -102,9 +184,11 @@ describe('file links in terminal output', () => {
     'https://example.com/a/b.html',
     'http://localhost:3000/docs/x',
     'ratio 3/4 of 1/2',
-    'README.md',
+    'the folder docs',
     'a version 1.2.3',
     'C:',
+    '"/" and "C:\\\\"',
+    '"ftp://host/my dir/"',
     'and//or',
     // A path in a web address is a part of the address.
     'https://example.com/?p=src/app.ts:12',
@@ -127,6 +211,21 @@ describe('file links in terminal output', () => {
       ['src/a.ts', { path: 'src/a.ts' }],
       ['src/c.ts', { path: 'src/c.ts' }],
     ])
+  })
+})
+
+describe('the links of the candidates that name a file', () => {
+  const link = (start: number, end: number, text = '') => ({ start, end, text })
+  it('are the longest ones that do not overlap, and the first one of a length', () => {
+    expect(
+      longestLinks([
+        link(0, 4),
+        link(0, 9),
+        link(2, 6),
+        link(9, 12, 'first'),
+        link(9, 12, 'second'),
+      ]),
+    ).toEqual([link(0, 9), link(9, 12, 'first')])
   })
 })
 
@@ -576,8 +675,8 @@ describe('the file links of a line that a program draws again', () => {
    * A terminal with the output `lines`, whose file links `check` accepts,
    * and the question of xterm.js for the links of a row.
    */
-  async function surface(lines: string) {
-    const terminal = new Terminal({ cols: 40, rows: 4, allowProposedApi: true })
+  async function surface(lines: string, cols = 40) {
+    const terminal = new Terminal({ cols, rows: 4, allowProposedApi: true })
     await new Promise<void>((resolve) => terminal.write(lines, resolve))
     let provider: Provider | undefined
     Object.assign(terminal, {
@@ -590,7 +689,7 @@ describe('the file links of a line that a program draws again', () => {
     // a failure.
     const answers: ((menu: boolean | 'late' | 'fail') => void)[] = []
     const check = vi.fn(
-      () =>
+      (_targets: readonly FileTarget[]) =>
         new Promise<({ menu: [] } | null | undefined)[]>((resolve, reject) =>
           answers.push((menu) =>
             menu === 'fail'
@@ -623,6 +722,39 @@ describe('the file links of a line that a program draws again', () => {
     }
     return { terminal, links, check, ask, settle, answers, actions }
   }
+
+  it('links the longest text that names a file, and asks once for all the names of a row', async () => {
+    const { ask, check } = await surface('"a b.md" src/app.ts에서')
+    const files = new Set(['a b.md', 'b.md', 'src/app.ts'])
+    check.mockImplementation(async (targets) =>
+      targets.map(({ path }) => (files.has(path) ? { menu: [] } : undefined)),
+    )
+    const { links } = await ask(1)
+    expect(links?.map(({ text }) => text).sort()).toEqual([
+      'a b.md',
+      'src/app.ts',
+    ])
+    expect(check).toHaveBeenCalledTimes(1)
+    // The longer name has no answer in time: the shorter one in it is no link.
+    const late = await surface('"a b.md" src/app.ts에서')
+    late.check.mockImplementation(async (targets) =>
+      targets.map(({ path }) =>
+        path === 'a b.md' ? null : files.has(path) ? { menu: [] } : undefined,
+      ),
+    )
+    const shown = await late.ask(1)
+    expect(shown.links?.map(({ text }) => text)).toEqual(['src/app.ts'])
+  })
+
+  it('asks for at most 128 names of a row', async () => {
+    const names = Array.from({ length: 200 }, (_, index) => `f${index}.md`)
+    const { ask, check, settle } = await surface(names.join(' '), 2_000)
+    const answer = ask(1)
+    await settle()
+    await answer
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(check.mock.calls[0]?.[0]).toHaveLength(128)
+  })
 
   it('checks the same path again when the extensions of the menu change', async () => {
     const { actions, check, ask, settle } = await surface('./page.html')

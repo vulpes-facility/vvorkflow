@@ -192,6 +192,43 @@ test('a window of a remote engine opens a file outside the open folders to read,
     ])
 })
 
+// The engine decides which texts name a file, and the link is the longest one
+// (docs/architecture/terminals.md, "Links", rule 5).
+test('a name of a file is a link with a Korean word after it, in quotes and after a colon, and a word is none', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux')
+  const print = (text: string) =>
+    page.evaluate(
+      (text) => window.terminalOutput!('\x1b[2;1H\x1b[2K' + text),
+      text,
+    )
+  const tab = page.getByRole('tab', { name: /^scratch\.md/ })
+  for (const text of [
+    'scratch.md를 고친다.',
+    '“scratch.md”에 적는다',
+    '`scratch.md`',
+    '파일:scratch.md',
+    '"./apps/../scratch.md"',
+  ]) {
+    await print(text)
+    // xterm.js looks for a link again when the pointer reaches another line.
+    await hover(page, 'gone.tsx')
+    // The seventh character of the line is in the name in each of these.
+    const at = { force: true, position: { x: 60, y: 6 } }
+    await line(page, text).hover(at)
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, text).click({ ...at, modifiers: ['Control'] })
+    await expect(tab).toBeVisible()
+    await page.keyboard.press('Control+w')
+    await expect(tab).toHaveCount(0)
+  }
+  await print('apps gone.md 1.2.3')
+  await hover(page, 'apps gone.md')
+  await page.waitForTimeout(300)
+  await expect(pointer(page)).toHaveCount(0)
+})
+
 // A link of a document can show another text than its path has
 // (docs/architecture/files.md, "Paths of links").
 test('a link of a Markdown document opens a file, shows a folder, asks before a file outside the open folders, and opens no other app', async ({
