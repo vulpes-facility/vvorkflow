@@ -372,7 +372,7 @@ The Explorer MUST hide the actions for remote worktrees.\
 The Explorer menu MUST show the actions only for one selected row: with more selected rows, it shows none of them, because each action opens or shows one entry ([Explorer](../conventions/design.md#explorer), rule 9).
 
 The app core sends `entry.resolve` (protocol 6) to the local engine, or `entry.resolveLoose` (protocol 19) with the token of a loose file of a terminal link.\
-The engine answers `entry.resolveLoose` only for a client on its computer, on the connection that got the token, while the token holds and the connection is open ([Links](terminals.md#links), rule 15).\
+The engine answers `entry.resolveLoose` only for a client on its computer, on the connection that got the token, while the token holds and the connection is open ([Paths of links](#paths-of-links), rule 7).\
 An empty path selects the worktree itself.\
 The engine resolves symbolic links through the handle of the worktree and checks that the root still names that folder.\
 It refuses remote requests, paths outside the worktree, and paths in the git data.\
@@ -390,9 +390,76 @@ The `external_entry_apps` command lists the apps on macOS and checks the portal 
 The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
 The web UI has no direct permission to start an external app.
 
+### Paths of links
+
+The engine finds where the path of each link leads: a path in the output of a terminal, a link or an image of a Markdown document, the file that the user names for an [untitled tab](workbench.md#untitled-files), and the path of `vv ide open` ([IDE actions of agents](workbench.md#ide-actions-of-agents)).\
+A client sends each path as the program or the document wrote it, and opens what the engine answers.\
+It MUST NOT join or expand such a path itself, because only the engine knows the rules of its system, its home folder and the folders of its processes.
+
+| Method         | Params                              | Result      |
+| -------------- | ----------------------------------- | ----------- |
+| `entry.locate` | `{base, paths, worktrees, outside}` | `{located}` |
+
+1. `base` tells what the paths of the request are relative to.\
+   One request takes at most 128 paths, such as all the paths of a line of a terminal or all the images of a document, and `located` has their answers in the same order.\
+   A path of more than 4,096 bytes gets the answer `none`, and the other paths keep their answers.\
+   The engine answers after 2 seconds at the latest ([Memory limits](limits.md#memory-limits)).\
+   When one path takes more than half a second, a second thread finds the paths that are left, so one slow path removes no other answer.\
+   Known limit: when two paths of a request are slow, or another request has the place of the second thread, the paths that no thread finished in time get the answer `late`.
+2. For the base `terminal`, a path is absolute, starts with `~/`, or is relative.\
+   The engine tries a relative path in each folder that it knows, in this order: `reported`, the folder that the shell reported last; the current folder of the foreground process of the terminal `session`; and `started`, the folder where the terminal started.\
+   The first folder with an entry at the path wins, so a folder that a shell reported long ago hides no file.\
+   The engine reads only the folder of the process, and never its arguments or its environment.\
+   On Linux it reads `/proc/<pid>/cwd`, and on macOS `proc_pidinfo`.\
+   Windows has no documented way to read it, so there the engine uses the two other folders.\
+   A process that is gone or that belongs to another user gives no folder, and the engine uses the other ones.\
+   Known limit: a terminal that an [earlier engine](engine.md#engine-versions) still holds after an update also gives no folder of its process, because the primary engine has only its own sessions.\
+   For a device without the terminal permission, the engine does not read the folder of the process.
+3. A path that starts with `~/`, or `~\` on Windows, names a place in the home folder of the user of the engine.\
+   On Linux and macOS the home folder is `HOME`, and a missing, empty or relative `HOME` gives no link.\
+   On Windows it is the profile folder of the known folders (`SHGetKnownFolderPath` with `FOLDERID_Profile`), not the `USERPROFILE` variable.\
+   The engine joins the rest of the path to the home folder after its links, so a linked home folder works, and a rest with a root or a drive, such as `~//etc/hosts` or `~\C:\Windows`, gives no link.\
+   `~user/` and a `~` alone are not expanded.
+4. For the base `document`, a path is relative to the folder of the document, or to its worktree when it starts with `/`, as on GitHub.\
+   The client first decodes the path of the URL, and removes its query and its fragment.\
+   A `\` separates names as `/` does, and `..` can leave the worktree.\
+   A drive, a share, `~` and the scheme `file:` have no special meaning in a document.\
+   A document outside the open worktrees has no base, so its paths lead nowhere.
+5. The engine finds an entry only in an open worktree that `worktrees` names, and decides by the entry that the path leads to after its links.\
+   For a remote client, it decides from the text of the path before it looks it up, and then checks the entry, as for each remote path ([Shared workspaces](peers.md#shared-workspaces), rule 1).\
+   The reach of a device with the terminal permission is each file on a volume of the engine computer ([Remote engine](peers.md#remote-engine), rule 5).\
+   `entry.locate` requires `files.read` for a device.\
+   The lookup has the rules of [Engine](../conventions/engine.md), rule 12.
+6. The answer for a path is one of these:
+   - `worktree`: an entry of a worktree of the request that the rules of an entry allow, also the worktree itself, with the worktree as the client opened it and the path in it;
+   - `missing`: no entry is at the path, and the part of the path that exists leads into a worktree of the request, with the worktree and the path in it;
+   - `loose`: a regular file outside the worktrees of the request, by an opaque token and the name of the file, only for a request with `outside`; the token reaches that one file, never its folder, its other files, git, a search or a watch;
+   - `none`: one answer for each other path, such as one that does not exist outside the worktrees, that the client does not reach, that has a `.git` name, that is in the private folder `.vvorkflow` of the projects root, or that is not a file or a folder;
+   - `late`: the engine did not find the place in time.\
+     A client MUST NOT keep it as an answer: the next request asks again, and a click tells the reason.
+
+   The answer never holds the absolute path that the engine found, so it never tells the home folder or a folder out of the reach of the client.\
+   `entry.openLoose` tells the real path of the file that the user opens, which its tab shows.
+
+7. The connection keeps each token of a `loose` answer, under the admission of the connection.\
+   A token ends after 10 minutes, after a contraction of what the engine shares, when the connection ends, which a change of the grants of the device also does, and when the file changes, by its revision; a token that no longer holds goes at its next use.\
+   A connection keeps at most 64 tokens, and a new one ends the oldest.
+8. A client MUST set `outside` only for a link that the user can click.\
+   An image of a document loads with no click, and `vv ide open` comes from an agent, so the two never reach a file outside the open worktrees.
+9. A click on a link of a Markdown document opens the file in a tab, or shows the folder in the Explorer.\
+   A file outside the open worktrees opens as one of a terminal link does ([Files outside the worktrees](#files-outside-the-worktrees)): after the question with its full path in a window of the local engine, and only to read in a window of a remote one, because the text of a link can differ from its path.\
+   No link of a document opens another app by its extension, and a link that opens nothing tells the reason in the status bar.
+10. An image of a document shows only from the worktree of the document.\
+    The preview finds the images of the document in one request and reads them again when the window gets the focus or the connection comes back, as each folder of the Explorer.\
+    A `missing` image tells its path in the worktree, so it shows when its file appears.
+
+`Engine::locate_entries` in `crates/vvorkflow-engine/src/locate.rs` is the only code that reads such a path.\
+`locateLinks` in `apps/desktop/src/shared/api/engine.ts` asks it, `terminalFileLinks` and `openDocumentLink` in `apps/desktop/src/pages/workbench/model/file-links.ts` open the answers in the workbench, and `linkedEntry` in `apps/desktop/src/pages/android/model/document-link.ts` opens them on Android.\
+`crates/vvorkflow-engine/tests/locate.rs` checks the rules, and `apps/desktop/e2e/terminal-links.spec.ts` checks the links of a terminal and of a document.
+
 ### Files outside the worktrees
 
-A window opens a file outside the open worktrees in a tab from a link of a terminal ([Links](terminals.md#links), rules 11 and 16), and a window of the local engine also from the save of an [untitled tab](workbench.md#untitled-files).\
+A window opens a file outside the open worktrees in a tab from a link of a terminal ([Links](terminals.md#links), rules 11 and 16) or of a Markdown document ([Paths of links](#paths-of-links), rule 9), and a window of the local engine also from the save of an [untitled tab](workbench.md#untitled-files).\
 A window of a remote engine only reads such a file, and a device reaches it only as [Remote engine](peers.md#remote-engine), rule 5, says.\
 The tab reaches that one file by the token of `entry.locate` or `file.createLoose`, and never its folder, its other files, git, a search or a watch.
 
@@ -421,19 +488,20 @@ The tab reaches that one file by the token of `entry.locate` or `file.createLoos
    `file.readLoose` and `file.writeLoose` take only a token that `entry.openLoose` opened, and answer `notFound` for each other token.\
    They have the limits and the errors of `file.read` and `file.write` ([Text](#text)): a write needs `expected`, writes into the file that is there, and refuses a file with more than one name.\
    The engine opens the file through its folder, and refuses a file that is not the file of its check (`conflict`).
-4. An opened token has no time, and is not one of the 64 tokens of a connection ([Links](terminals.md#links), rule 15).\
+4. An opened token has no time, and is not one of the 64 tokens of a connection ([Paths of links](#paths-of-links), rule 7).\
    A connection keeps at most 64 opened tokens, and a new one ends the oldest opened one.\
    The token holds while its path leads to the same entry of the file system, by its volume and file index or its device and inode, outside the worktrees that the client named.\
    So a change of the bytes keeps it: the tab reads the file again, and a save after a change by another program asks as for a file of a worktree ([Text](#text), rule 7).\
    The token ends with `entry.closeLoose`, which the web UI sends when the last pane of the file closes, with a new file at the path, also when the old file comes back later, and with the connection.\
    In a window of the local engine, a tab whose token ended tells that it no longer reaches its file, and the user opens the file again from the terminal.\
    A window of a remote engine loses its connection more often, so a read of its tab that finds no token looks up the path of the tab again with `entry.locate`, with each check of a new link and the grants of that time.\
+   When the tab closes during that lookup, the web UI also closes the new token.\
    The tab then shows the file that is there, also a new one, because it only reads.\
    A path that leads to another real path or to nothing keeps the error.
 5. The app core reads an image, a video or a sound of such a tab with `file.readCopyRange` of the token, from a URL of the scheme `vvfile` that names the token, the name and the revision, as it reads a file of a worktree ([Ranges](#ranges), rules 3 to 5).\
    The name gives only the media type.
 6. No watch reaches the file: the tab reads it again when its tab shows and when the window gets the focus.\
-   A Markdown preview of the file shows no image of its folder and opens no relative link, because the token reaches no other file.
+   A Markdown preview of the file shows no image of its folder and opens no link to a file, because the token reaches no other file.
 7. The state of the workspace does not keep such a tab, and no [workspace backup](workspaces.md#workspace-backups) keeps its edits: the tab drops at a restart, and **Reopen closed tab** does not open it again.\
    So a switch of the workspace and a close of the window MUST ask about its unsaved edits, also when the backup keeps the other edits.\
    The tab closes with its workspace.
@@ -465,7 +533,7 @@ Only a choice starts the download, also after **Other…** returns, and the app 
 On Linux, the menu checks the portal before a download and sends a read-only descriptor for the checked copy only when the user selects **Open with…**.\
 The desktop and Android share the classifier, the names, the cache and the checks of each launch; only the mark of origin (rule 4) and the openers are of each system.
 
-1. The app core MUST read a copy only through the engine, by the parts of `file.readCopyRange`, for an entry of an open worktree or the loose file of a token ([Terminal paths](protocol.md#terminal-paths)).\
+1. The app core MUST read a copy only through the engine, by the parts of `file.readCopyRange`, for an entry of an open worktree or the loose file of a token ([Paths of links](protocol.md#paths-of-links)).\
    A probe reads the first 64 bytes, with the name, the size, the revision, the execute bit and the generation of the connection; each part of at most 1 MiB of a download then has that revision and that generation, and only a `conflict` or another generation starts the read once more.\
    The engine gives no path.\
    The menu of a link and the Android sheet run the probe before a download, so they tell why a file does not open before the user picks it.

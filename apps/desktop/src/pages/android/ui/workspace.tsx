@@ -307,11 +307,14 @@ export function Workspace({
           file={file}
           reveal={file.at}
           confirmLink={setLink}
-          openFile={(target) => {
+          worktrees={trees.map(({ worktree }) => worktree)}
+          openEntry={({ worktree, path, entry }) => {
             if (busy) return
             void drafts.flush().catch(() => {})
-            if (folder) setFolder({ ...folder, path: parent(target) })
-            setFile({ worktree: file.worktree, path: target })
+            const tree = trees.find((other) => other.worktree === worktree)
+            const isFolder = entry === 'folder'
+            if (tree) setFolder({ tree, path: isFolder ? path : parent(path) })
+            setFile(isFolder ? undefined : { worktree, path })
           }}
           book={drafts}
           readOnly={!canWrite}

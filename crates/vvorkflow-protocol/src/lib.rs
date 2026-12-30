@@ -76,8 +76,8 @@ pub enum Request {
     /// Checks an entry for a local desktop action. Answers a [`ResolvedEntry`].
     #[serde(rename = "entry.resolve")]
     ResolveEntry(ResolveEntry),
-    /// Finds where a path that a terminal names is. Answers a [`Located`].
-    /// Since protocol 19.
+    /// Finds where the paths of links are. Answers a [`Located`]. Since
+    /// protocol 19, with a base and more than one path since protocol 22.
     #[serde(rename = "entry.locate")]
     LocateEntry(LocateEntry),
     /// Checks the loose file of a token of [`Location::Loose`] for a local
@@ -614,20 +614,56 @@ pub struct ResolvedEntry {
     pub kind: EntryKind,
 }
 
-/// Finds where a path that a terminal names is, on the computer of the
-/// engine (`docs/architecture/terminals.md`, "Links"). The engine expands a
-/// path that starts with `~/`, or `~\` on Windows, to the home folder of its
-/// user by its own rules. It answers only an authenticated workbench client
-/// with `files.read`.
+/// Finds where the paths of links are, on the computer of the engine
+/// (`docs/architecture/files.md`, "Paths of links"): of the output of a
+/// terminal and of a Markdown document. It answers only an authenticated
+/// workbench client with `files.read`.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocateEntry {
-    /// An absolute path, or a path that starts with `~/` or `~\`.
-    pub path: String,
+    pub base: LocateBase,
+    /// The paths as the program or the document wrote them, at most
+    /// [`LocateEntry::PATHS`]. A path of more than
+    /// [`LocateEntry::PATH_BYTES`] is no link.
+    pub paths: Vec<String>,
     /// The worktrees that the client knows, as `folder.open` answered them:
     /// the engine finds an entry only in an open one of these, and each
     /// other path is outside the worktrees of the client.
     pub worktrees: Vec<String>,
+    /// Whether a file outside the worktrees gives [`Location::Loose`]. The
+    /// client MUST ask for one only for a link that the user can click.
+    pub outside: bool,
+}
+
+impl LocateEntry {
+    pub const PATHS: usize = 128;
+    pub const PATH_BYTES: usize = 4096;
+}
+
+/// What the paths of [`LocateEntry`] are relative to.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LocateBase {
+    /// The output of a terminal. A path is absolute, starts with `~/` or
+    /// `~\` for the home folder of the user of the engine, or is relative.
+    /// The engine tries a relative path in each of these folders that it
+    /// knows, in this order: the one that the shell reported last, the one
+    /// of the foreground process of the session, and the one where the
+    /// session started.
+    #[serde(rename_all = "camelCase")]
+    Terminal {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reported: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started: Option<String>,
+    },
+    /// A document of an open worktree, by its path in it. A path is relative
+    /// to the folder of the document, or to the worktree when it starts with
+    /// `/`, as on GitHub.
+    #[serde(rename_all = "camelCase")]
+    Document { worktree: String, path: String },
 }
 
 /// The loose file of a token that `entry.locate` gave this connection, for
@@ -686,13 +722,13 @@ pub struct LooseCreated {
     pub version: String,
 }
 
-/// Where a path of [`LocateEntry`] is. The answer never holds the absolute
-/// path that the engine found, so it never tells the home folder or a folder
-/// out of the reach of the client.
+/// Where each path of [`LocateEntry`] is, in their order. The answer never
+/// holds the absolute path that the engine found, so it never tells the home
+/// folder or a folder out of the reach of the client.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Located {
-    pub located: Location,
+    pub located: Vec<Location>,
 }
 
 /// The place of a located path.
@@ -713,9 +749,17 @@ pub enum Location {
     /// the file changes. `name` is the name of the file, for the menus.
     #[serde(rename_all = "camelCase")]
     Loose { token: String, name: String },
-    /// No link: a path that does not exist, that the client does not reach,
-    /// or that is not a file or a folder. Each case gives this one answer.
+    /// A path in an open worktree of the client where no entry is.
+    #[serde(rename_all = "camelCase")]
+    Missing { worktree: String, path: String },
+    /// No link: a path outside the open worktrees that does not exist, and a
+    /// path that the client does not reach or that is not a file or a folder.
+    /// Each case gives this one answer.
     None,
+    /// The engine did not find the place in time, such as on a drive that
+    /// does not answer. The client MUST NOT keep it as an answer: another
+    /// request can find the place.
+    Late,
 }
 
 /// Reads the git status of a worktree.
@@ -2685,18 +2729,28 @@ mod tests {
                     path: "src/a.rs".into(),
                     entry: EntryKind::File,
                 },
-                json!({"located": {"kind": "worktree", "worktree": "/r/api", "path": "src/a.rs", "entry": "file"}}),
+                json!({"kind": "worktree", "worktree": "/r/api", "path": "src/a.rs", "entry": "file"}),
             ),
             (
                 Location::Loose {
                     token: "t".into(),
                     name: "notes.md".into(),
                 },
-                json!({"located": {"kind": "loose", "token": "t", "name": "notes.md"}}),
+                json!({"kind": "loose", "token": "t", "name": "notes.md"}),
             ),
-            (Location::None, json!({"located": {"kind": "none"}})),
+            (
+                Location::Missing {
+                    worktree: "/r/api".into(),
+                    path: "src/b.rs".into(),
+                },
+                json!({"kind": "missing", "worktree": "/r/api", "path": "src/b.rs"}),
+            ),
+            (Location::None, json!({"kind": "none"})),
         ] {
-            let response = Response::Located(Located { located });
+            let value = json!({"located": [value]});
+            let response = Response::Located(Located {
+                located: vec![located],
+            });
             assert_eq!(serde_json::to_value(&response).unwrap(), value);
             assert_eq!(serde_json::from_value::<Response>(value).unwrap(), response);
         }

@@ -29,6 +29,7 @@ import { isMarkdown } from '@/shared/markdown'
 import { MarkdownFile } from './markdown-file'
 import { Button } from '@/shared/ui'
 import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
+import { linkedEntry, type LinkedEntry } from '../model/document-link'
 import { useNarrowPhone } from '../model/narrow'
 import { usePorts } from '../model/ports'
 import { textQuery } from '../model/queries'
@@ -217,7 +218,8 @@ export interface Place {
 export function FileEditor({
   file,
   reveal,
-  openFile,
+  worktrees,
+  openEntry,
   confirmLink,
   book,
   readOnly,
@@ -230,7 +232,9 @@ export function FileEditor({
   file: FileRef
   /** The place that the editor opens at. */
   reveal?: Place
-  openFile: (path: string) => void
+  /** The open worktrees, which a link of a document can lead to. */
+  worktrees: readonly string[]
+  openEntry: (entry: LinkedEntry) => void
   confirmLink: (url: string) => void
   book: DraftBook
   readOnly: boolean
@@ -255,6 +259,13 @@ export function FileEditor({
   const textZoom = useFileTextZoom()
   const [sizing, setSizing] = useState(false)
   const more = useRef<HTMLButtonElement>(null)
+  const shown = useRef(true)
+  useEffect(() => {
+    shown.current = true
+    return () => {
+      shown.current = false
+    }
+  }, [])
   const narrow = useNarrowPhone()
   const conflict = draft && disk.data && draft.version !== disk.data.version
   const text = draft?.text ?? disk.data?.text
@@ -307,6 +318,20 @@ export function FileEditor({
         void disk.refetch()
       })
       .finally(() => lock(false))
+  }
+  function openPath(link: string) {
+    setError(undefined)
+    linkedEntry(ports.engine.locateLinks, file, link, worktrees).then(
+      (found) => {
+        // The user can leave the document before the answer.
+        if (!shown.current) return
+        if (sameFile(file, found)) setPreview(false)
+        else openEntry(found)
+      },
+      (e: unknown) => {
+        if (shown.current) setError(e)
+      },
+    )
   }
   return (
     <>
@@ -423,12 +448,8 @@ export function FileEditor({
       )}
       {preview && text !== undefined && (
         <MarkdownFile
-          path={path}
           text={text}
-          openFile={(target) => {
-            if (target === path) setPreview(false)
-            else openFile(target)
-          }}
+          openPath={openPath}
           confirmLink={confirmLink}
           scale={textZoom.scale}
           zoom={textZoom.zoom}

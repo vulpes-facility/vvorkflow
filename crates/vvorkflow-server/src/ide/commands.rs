@@ -10,11 +10,12 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use vvorkflow_engine::RealPath;
+use vvorkflow_engine::locate::Location;
 use vvorkflow_engine::session::{Launch, LaunchOrigin};
+use vvorkflow_engine::{Engine, RealPath};
 use vvorkflow_protocol::{
-    AgentArguments, AgentCommand, IdeOpen, IdeOpenKind, ListProfiles, ListSessions, MailAgent,
-    MailLaunch, ReadFile, ReadStatus, SessionInfo, TerminalProfile,
+    AgentArguments, AgentCommand, IdeOpen, IdeOpenKind, ListProfiles, ListSessions, LocateBase,
+    LocateEntry, MailAgent, MailLaunch, ReadFile, ReadStatus, SessionInfo, TerminalProfile,
 };
 
 use super::spawn;
@@ -177,61 +178,33 @@ fn shown(folder: &str) -> String {
     vvorkflow_engine::paths::shown(folder).to_string()
 }
 
-/// The open worktree of the absolute path `path` of an agent, and the path
-/// in it, as [`place`] gives them. The path resolves once: a link, `..` and
-/// the case of a name lead to the file that the path names. A path that does
-/// not exist gets that answer only when the part that exists is in a
-/// worktree, so that no answer tells whether a path outside the workspace
-/// exists.
-fn locate(worktrees: &[RealPath], path: &str) -> Result<(RealPath, String), String> {
-    let outside = || {
-        format!(
-            "{} is not in an open worktree of this workspace.",
-            shown(path)
-        )
+/// Where the absolute path `path` of an agent is among the open worktrees of
+/// its workspace, by the one resolver of the engine: a link, `..` and the
+/// case of a name lead to the file that the path names.
+fn locate(engine: &Engine, worktrees: &[RealPath], path: &str) -> Location {
+    let request = LocateEntry {
+        base: LocateBase::Terminal {
+            reported: None,
+            session: None,
+            started: None,
+        },
+        paths: vec![path.to_owned()],
+        worktrees: worktrees
+            .iter()
+            .map(|worktree| worktree.as_str().to_owned())
+            .collect(),
+        outside: false,
     };
-    let real = RealPath::resolve(path).map_err(|_| {
-        let inside = Path::new(path)
-            .parent()
-            .and_then(RealPath::resolve_nearest)
-            .is_some_and(|part| place(worktrees, &part).is_some());
-        if inside {
-            format!("{} does not exist.", shown(path))
-        } else {
-            outside()
-        }
-    })?;
-    place(worktrees, &real).ok_or_else(outside)
+    let found = engine.locate_entries(&request, None).unwrap_or_default();
+    found.into_iter().next().unwrap_or(Location::Nothing)
 }
 
-/// The open worktree of the caller that has `path`, the deepest one, and
-/// the path in it with `/` between the names.
-fn place(worktrees: &[RealPath], path: &RealPath) -> Option<(RealPath, String)> {
-    let worktree = worktrees
-        .iter()
-        .filter(|worktree| path.starts_with(worktree))
-        .max_by_key(|worktree| worktree.depth())?;
-    let parts: Option<Vec<&str>> = path
-        .relative_to(worktree)?
-        .components()
-        .map(|part| part.as_os_str().to_str())
-        .collect();
-    Some((worktree.clone(), parts?.join("/")))
-}
-
-/// Refuses a part of a path that the engine keeps for itself or for git, by
-/// the one rule of these names ([`vvorkflow_engine::names`]).
-fn private_part(relative: &str) -> Option<&'static str> {
-    use vvorkflow_engine::names;
-    relative.split('/').find_map(|name| {
-        if names::is_git(name.as_ref()) {
-            Some("Git data")
-        } else if names::is_private(name.as_ref()) {
-            Some("the private folder of vvorkflow")
-        } else {
-            None
-        }
-    })
+/// Whether the path of an entry is in a private folder of the engine. The
+/// engine refuses only the one of its projects root, and an agent opens none,
+/// such as the one of another projects root that a worktree holds.
+fn in_private_folder(path: &str) -> bool {
+    path.split('/')
+        .any(|name| vvorkflow_engine::names::is_private(name.as_ref()))
 }
 
 async fn open(
@@ -277,13 +250,28 @@ async fn open(
         let worktrees = engine
             .workspace_worktrees(&workspace)
             .map_err(|e| (None, e.message))?;
-        let (worktree, relative) = locate(&worktrees, &given).map_err(|reason| (None, reason))?;
+        let (worktree, relative) = match locate(&engine, &worktrees, &given) {
+            Location::Worktree { worktree, path, .. } if !in_private_folder(&path) => {
+                (worktree, path)
+            }
+            Location::Missing { .. } => {
+                return Err((None, format!("{} does not exist.", shown(&given))));
+            }
+            // One answer for each other path, so that it never tells whether
+            // a path outside the workspace exists.
+            Location::Worktree { .. } | Location::Loose(_) | Location::Nothing => {
+                return Err((
+                    None,
+                    format!(
+                        "{} is not in an open worktree of this workspace, or the engine keeps it private.",
+                        shown(&given)
+                    ),
+                ));
+            }
+        };
         let refuse = |reason: String| Err((Some((worktree.clone(), relative.clone())), reason));
         if relative.is_empty() {
             return refuse("A worktree is a folder, not a file.".into());
-        }
-        if let Some(part) = private_part(&relative) {
-            return refuse(format!("The path reaches {part}."));
         }
         // The read goes through the handle of the worktree: it refuses a
         // link out of the worktree, a folder, and a file that is not UTF-8.
@@ -445,12 +433,11 @@ async fn launch(
                         shown(&worktree)
                     )
                 }),
-            None => RealPath::resolve(&own)
-                .ok()
-                .and_then(|own| place(&worktrees, &own))
-                .map(|(worktree, _)| worktree)
-                .or_else(|| worktrees.into_iter().next())
-                .ok_or_else(|| "The workspace has no open worktree.".to_owned()),
+            None => match locate(&engine, &worktrees, own.as_str()) {
+                Location::Worktree { worktree, .. } => Some(worktree),
+                _ => worktrees.into_iter().next(),
+            }
+            .ok_or_else(|| "The workspace has no open worktree.".to_owned()),
         }
     })
     .await
@@ -555,87 +542,29 @@ async fn launch(
 mod tests {
     use super::*;
 
+    /// An agent reads each folder in the form of its shell: on Windows the
+    /// engine keeps `\\?\C:\...`, and a shell names it `C:\...`.
     #[test]
-    fn a_path_finds_its_deepest_open_worktree_and_never_leaves_it() {
+    fn an_agent_reads_a_folder_in_the_form_of_its_shell() {
         let base = tempfile::tempdir().unwrap();
-        let root = base.path().join("code");
-        std::fs::create_dir_all(root.join("app/src")).unwrap();
-        std::fs::create_dir_all(base.path().join("other")).unwrap();
-        for file in ["app/src/main.rs", "README.md"] {
-            std::fs::write(root.join(file), "").unwrap();
-        }
-        std::fs::write(base.path().join("other/x.rs"), "").unwrap();
-        let real = |path: &Path| RealPath::resolve(path).unwrap();
-        let worktrees = vec![real(&root), real(&root.join("app"))];
+        let folder = RealPath::resolve(base.path()).unwrap();
         assert_eq!(
-            place(&worktrees, &real(&root.join("app/src/main.rs"))),
-            Some((worktrees[1].clone(), "src/main.rs".into()))
-        );
-        assert_eq!(
-            place(&worktrees, &real(&root.join("app/../README.md"))),
-            Some((worktrees[0].clone(), "README.md".into()))
-        );
-        assert_eq!(
-            place(&worktrees, &real(&base.path().join("other/x.rs"))),
-            None
-        );
-        // An agent reads each folder in the form of its shell.
-        let folder = worktrees[0].as_str();
-        assert_eq!(
-            shown(folder),
-            worktrees[0].for_external().display().to_string()
+            shown(folder.as_str()),
+            folder.for_external().display().to_string()
         );
         #[cfg(windows)]
-        {
-            // The engine keeps a worktree as `\\?\C:\...`; a shell names
-            // it `C:\...`: both name one folder.
-            assert!(folder.starts_with(r"\\?\"));
-            assert!(!shown(folder).starts_with(r"\\?\"));
-            let plain = worktrees[1].for_external().join("src").join("main.rs");
-            assert_eq!(
-                place(&worktrees, &real(&plain)),
-                Some((worktrees[1].clone(), "src/main.rs".into()))
-            );
-        }
+        assert!(!shown(folder.as_str()).starts_with(r"\\?\"));
         assert_eq!(shown("/gone/folder"), "/gone/folder");
-        // A missing path tells that it is missing only in a worktree.
-        let text = |path: &Path| path.to_str().unwrap().to_owned();
-        let missing = text(&root.join("app/src/gone.rs"));
-        assert_eq!(
-            locate(&worktrees, &missing),
-            Err(format!("{missing} does not exist."))
-        );
-        for path in [
-            base.path().join("other/gone.rs"),
-            base.path().join("gone/deeper/gone.rs"),
-            base.path().join("other/x.rs"),
-        ] {
-            let path = text(&path);
-            assert_eq!(
-                locate(&worktrees, &path),
-                Err(format!(
-                    "{path} is not in an open worktree of this workspace."
-                ))
-            );
+    }
+
+    #[test]
+    fn an_agent_opens_no_private_folder_in_a_worktree() {
+        for path in [".vvorkflow/state.json", "old/.VVorkflow/state.json"] {
+            assert!(in_private_folder(path), "{path}");
         }
-        assert_eq!(
-            locate(&worktrees, &text(&root.join("app/src/main.rs"))),
-            Ok((worktrees[1].clone(), "src/main.rs".into()))
-        );
-        // The one rule of the engine: any letter case, and a dot or a space
-        // at the end, which Windows drops.
-        for path in ["a/.GIT/config", "a/.git./config", "a/.git /config"] {
-            assert_eq!(private_part(path), Some("Git data"), "{path}");
+        for path in ["src/vvorkflow.rs", ".vvorkflow2/state.json", "notes.md"] {
+            assert!(!in_private_folder(path), "{path}");
         }
-        for path in [".vvorkflow/state.json", ".VVorkflow./state.json"] {
-            assert_eq!(
-                private_part(path),
-                Some("the private folder of vvorkflow"),
-                "{path}"
-            );
-        }
-        assert_eq!(private_part("src/git.rs"), None);
-        assert_eq!(private_part("src/.gitignore"), None);
     }
 
     #[test]

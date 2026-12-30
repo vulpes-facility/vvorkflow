@@ -2,7 +2,7 @@ import type { FileSource, LooseFileSource } from '../model/files'
 import { remoteLooseFiles } from '../model/remote-loose-files'
 import {
   EngineRequestError,
-  locateEntry,
+  locateLinks,
   looseFiles,
   mediaUrl,
   readDocument,
@@ -74,7 +74,7 @@ export const engineRemoteLooseFiles = remoteLooseFiles({
   close: looseFiles.close,
   read: looseFiles.read,
   mediaUrl: looseFiles.mediaUrl,
-  locate: locateEntry,
+  locate: locateLinks,
   gone: (error) =>
     error instanceof EngineRequestError && error.code === 'notFound',
 })

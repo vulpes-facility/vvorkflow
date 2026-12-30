@@ -26,6 +26,9 @@ use vvorkflow_server::{
     access::{self, Action, Review},
 };
 
+/// The `PATH` of each engine of these tests.
+const PROGRAMS: &str = "/usr/bin:/bin";
+
 struct Server(Child);
 impl Drop for Server {
     fn drop(&mut self) {
@@ -37,7 +40,7 @@ async fn engine(program: &Path, home: &Path, endpoint: &Endpoint) -> Server {
     let mut command = Command::new(program);
     command
         .env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", PROGRAMS)
         .env("HOME", home)
         .env("XDG_RUNTIME_DIR", home)
         .env("VVORKFLOW_ROOT", home.join("projects"))
@@ -388,7 +391,7 @@ async fn upgrade(pc: &mut Machine, release: &str) -> (Endpoint, Server) {
                 .args(["--exact", "release_fixture"])
                 .env_clear()
                 .env("VVORKFLOW_TEST_RELEASE", release)
-                .env("PATH", "/usr/bin:/bin")
+                .env("PATH", PROGRAMS)
                 .env("HOME", home)
                 .env("XDG_RUNTIME_DIR", home)
                 .env("VVORKFLOW_ROOT", home.join("projects")),
@@ -1585,9 +1588,13 @@ async fn resume_filters_the_workspace_before_reading_repositories_and_sessions()
     let root = host._home.path().join("projects").canonicalize().unwrap();
     let file = root.join("shared.vvorkflow-workspace");
     std::fs::create_dir(root.join("shown")).unwrap();
+    // The same git as the engine: on macOS, the first run of `/usr/bin/git`
+    // finds the developer tools, which can take longer than the engine waits
+    // for a repository before it answers `deferred`.
     let git = |args: &[&str]| {
         let output = Command::new("git")
             .current_dir(root.join("shown"))
+            .env("PATH", PROGRAMS)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .args([
@@ -1636,8 +1643,10 @@ async fn resume_filters_the_workspace_before_reading_repositories_and_sessions()
     assert!(opened["workspace"]["version"].is_null());
     assert!(opened["workspace"]["state"].is_null());
     assert_eq!(opened["projects"]["entries"].as_array().unwrap().len(), 1);
-    let repository = &opened["projects"]["entries"][0]["value"];
-    let trees = repository["worktrees"].as_array().unwrap();
+    let entry = &opened["projects"]["entries"][0];
+    let trees = entry["value"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("The engine did not read the repository: {entry}"));
     assert_eq!(trees.len(), 2);
     assert!(
         trees

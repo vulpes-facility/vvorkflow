@@ -191,9 +191,10 @@ Protocol 18 has two changes, and a client MUST greet an engine of protocol 18 wi
 2. `search.replace` takes an optional `index`, which replaces only one match of the file, and answers a `SearchResult` with the matches of the written file, in the place of a `FileVersion` ([Search](tools.md#search), rules 6 and 7).\
    The primary engine does not send `search.replace` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 
-### Terminal paths
+### Paths of links
 
-Protocol 19 adds `entry.locate`, which finds where a path that a terminal names is, also a path in the home folder of the engine computer, among the worktrees that the client knows ([Links](terminals.md#links), rule 15).\
+Protocol 19 adds `entry.locate`, which finds where the path of a link is, also a path in the home folder of the engine computer, among the worktrees that the client knows ([Paths of links](files.md#paths-of-links)).\
+Since protocol 22, one request has a list of paths and what they are relative to: a terminal, with the folders where a path can start, or a Markdown document.\
 `entry.resolveLoose`, of the same protocol, gives a client on the computer of the engine the path of the loose file of a token of `entry.locate`, for an open in another app ([External apps and file managers](files.md#external-apps-and-file-managers)).\
 `file.readCopyRange`, of the same protocol, reads a part of a file for a copy on the computer of the client ([Copies of remote files](files.md#copies-of-remote-files)).\
 Its `source` is an entry of an open worktree (`kind: "entry"`), in the reach of the client as for `file.readRange`, or the loose file of a token (`kind: "loose"`), only on the connection that got the token.\

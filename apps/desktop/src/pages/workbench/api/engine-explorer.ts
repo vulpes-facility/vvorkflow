@@ -10,7 +10,7 @@ import {
   deleteEntry,
   isTauri,
   listDirectory,
-  locateEntry,
+  locateLinks,
   openFolder,
   readStatus,
   copyEntry,
@@ -32,7 +32,7 @@ import { engineKeys } from '../model/query-keys'
 export const engineSource: ExplorerSource = {
   id: 'engine',
   listDirectory,
-  locateEntry,
+  locateLinks,
   readStatus,
   createFile: async (worktree, path) => {
     await writeFile(worktree, path, '')

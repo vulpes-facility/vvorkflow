@@ -1341,7 +1341,7 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
 /// only gets nothing, and a change of the grant ends the access of a tab.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_device_reads_a_file_outside_the_shared_projects_only_with_its_terminal() {
-    use vvorkflow_protocol::{LocateEntry, LooseRef};
+    use vvorkflow_protocol::{LocateBase, LocateEntry, LooseRef};
     use vvorkflow_server::{Device, DirectClient, DirectListener, serve_with_direct};
     let place = place();
     let outside = place.root.parent().unwrap();
@@ -1375,8 +1375,14 @@ async fn a_device_reads_a_file_outside_the_shared_projects_only_with_its_termina
     };
     let locate = |path: &std::path::Path| {
         Request::LocateEntry(LocateEntry {
-            path: path.to_str().unwrap().to_owned(),
+            base: LocateBase::Terminal {
+                reported: None,
+                session: None,
+                started: None,
+            },
+            paths: vec![path.to_str().unwrap().to_owned()],
             worktrees: Vec::new(),
+            outside: true,
         })
     };
 
@@ -1386,7 +1392,7 @@ async fn a_device_reads_a_file_outside_the_shared_projects_only_with_its_termina
         .request(locate(&outside.join("missing.md")))
         .await
         .unwrap();
-    assert_eq!(denied, json!({"located": {"kind": "none"}}));
+    assert_eq!(denied, json!({"located": [{"kind": "none"}]}));
     assert_eq!(denied, missing);
     let refused = connect(&terminal).request(locate(&notes)).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::PermissionDenied);
@@ -1395,7 +1401,7 @@ async fn a_device_reads_a_file_outside_the_shared_projects_only_with_its_termina
     let mut events = stream_of(&device);
     let located = device.request(locate(&notes)).await.unwrap();
     let token = || LooseRef {
-        token: located["located"]["token"].as_str().unwrap().to_owned(),
+        token: located["located"][0]["token"].as_str().unwrap().to_owned(),
     };
     let opened = device.request(Request::OpenLoose(token())).await.unwrap();
     assert_eq!(opened["path"], json!(notes.canonicalize().unwrap()));

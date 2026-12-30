@@ -1,5 +1,7 @@
 import type { Channel } from '@tauri-apps/api/core'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
+import type { LinkPaths } from '../src/shared/api'
+import { sampleLocate, treeOf } from './locate'
 import { typeScriptFile, typeScriptOriginal } from './editor'
 import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
@@ -208,6 +210,9 @@ const sampleFiles = [
   'tests/job-queue.test.ts',
   'docs/한국어-안내.md',
 ]
+
+/** The places of the links of a document, in each worktree of the sample PC. */
+const locate = sampleLocate(() => treeOf(sampleFiles))
 
 /**
  * The roots of a PC on Windows, in the verbatim form that its engine gives
@@ -499,6 +504,10 @@ export function phoneIPC(
                 'tsconfig.json',
               ].map((name) => ({ kind: 'file', name })),
             ]
+      case 'entry.locate':
+        return locate(request.params as unknown as LinkPaths).then(
+          (located) => ({ located }),
+        )
       case 'file.read': {
         const file = request.params.path
         if (file === 'docs/한국어-안내.md')

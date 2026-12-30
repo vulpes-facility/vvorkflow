@@ -339,7 +339,7 @@ export function TerminalSurface({
           if (!clicks.opens(event)) return
           const file = fileUrlTarget(uri)
           if (file) {
-            files.current?.open(file, links.folder())
+            files.current?.open(file, links.folders())
             return
           }
           const url = webUrl(uri)
@@ -357,9 +357,9 @@ export function TerminalSurface({
           // The menu of a `file:` hyperlink, as of a file link in plain text.
           if (!act) return
           void act
-            .check(file, links.folder())
-            .catch(() => undefined)
-            .then((checked) => {
+            .check([file], links.folders())
+            .catch(() => [])
+            .then(([checked]) => {
               if (ask === pointing.current) pointAt(terminal, checked?.menu)
             })
         },
@@ -378,7 +378,7 @@ export function TerminalSurface({
     const web = linkWebAddresses(terminal, () => openLink.current, clicks.opens)
     const links = linkFiles(
       terminal,
-      session.folder ?? '',
+      session.folder,
       () => files.current,
       clicks.opens,
     )

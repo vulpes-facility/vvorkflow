@@ -1,27 +1,18 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { Platform } from '@/shared/lib'
 import { displayPath } from '../../model/display-path'
-import { directoryQuery } from '../../model/explorer'
+import type { FileLinkHost } from '../../model/file-links'
 import type { LooseFileSource } from '../../model/files'
 import type { NoticeSource } from '../../model/notices'
-import type { TerminalFileHost } from '../../model/terminal-files'
 import type { TabOpener } from '../editor-area/tab-opener'
 import type { Reveal } from '../editor/reveal'
 import type { FilePort } from '../ports'
 
-/** What the file links of the terminals read from the page. */
-export interface TerminalFilesInputs {
-  /** The engine of the window, whose folder reads the Explorer keeps. */
-  engine: string
+/** What the file links read from the page. */
+export interface FileLinksInputs {
   files: Pick<
     FilePort,
-    | 'source'
-    | 'explorer'
-    | 'changes'
-    | 'externalApps'
-    | 'openExternal'
-    | 'remoteClass'
+    'explorer' | 'externalApps' | 'openExternal' | 'remoteClass'
   >
   worktrees: string[]
   /** The window uses the engine of this computer. */
@@ -50,15 +41,14 @@ function revealAt(line: number | undefined, column?: number) {
 }
 
 /**
- * The files that the programs of the terminals name, on the engine of the
- * workspace (docs/architecture/terminals.md, "Links"), and the question for
- * a file outside the open worktrees: its tab shows when it is open, and
- * else the question asks with the full path of the file. Nothing keeps the
- * answer, so each new file asks again. A window that only reads such a file
- * opens it with no question.
+ * The files that the programs of the terminals and the links of the Markdown
+ * documents name, on the engine of the workspace (docs/architecture/files.md,
+ * "Paths of links"), and the question for a file outside the open worktrees:
+ * its tab shows when it is open, and else the question asks with the full
+ * path of the file. Nothing keeps the answer, so each new file asks again. A
+ * window that only reads such a file opens it with no question.
  */
-export function useTerminalFiles({
-  engine,
+export function useFileLinks({
   files,
   worktrees,
   local,
@@ -68,8 +58,7 @@ export function useTerminalFiles({
   opener,
   showFolder,
   reportError,
-}: TerminalFilesInputs) {
-  const queryCache = useQueryClient()
+}: FileLinksInputs) {
   const [outside, setOutside] = useState<{
     token: string
     path: string
@@ -100,37 +89,28 @@ export function useTerminalFiles({
       .then(() => opener.loose(asked.path, asked.token, asked.reveal))
       .catch((error: unknown) => reportError('Files', error))
   }
-  const { source, explorer, changes } = files
-  const host: TerminalFileHost | undefined =
-    explorer && source
-      ? {
-          worktrees,
-          locate: explorer.locateEntry,
-          // The Explorer's reads of the folders, which a change reads again.
-          listDirectory: (worktree, path) =>
-            queryCache.fetchQuery({
-              ...directoryQuery(engine, explorer, changes, worktree, path),
-              staleTime: Infinity,
-            }),
-          openFile: (worktree, path, line, column) =>
-            opener.file(worktree, path, 'keep', revealAt(line, column)),
-          showFolder,
-          refuse: (message) => reportError('Terminal', message),
-          defaultAppExtensions,
-          apps: files.externalApps,
-          // A link of another computer opens a checked copy of its file.
-          external:
-            files.openExternal &&
-            ((target, action) =>
-              void files
-                .openExternal?.(target, action)
-                .catch((error: unknown) => reportError('Files', error))),
-          remote: !local,
-          classify: files.remoteClass,
-          openLoose: looseFiles && openOutside,
-          platform,
-        }
-      : undefined
+  const { explorer } = files
+  const host: FileLinkHost | undefined = explorer && {
+    worktrees,
+    locate: explorer.locateLinks,
+    openFile: (worktree, path, line, column) =>
+      opener.file(worktree, path, 'keep', revealAt(line, column)),
+    showFolder,
+    refuse: reportError,
+    defaultAppExtensions,
+    apps: files.externalApps,
+    // A link of another computer opens a checked copy of its file.
+    external:
+      files.openExternal &&
+      ((target, action) =>
+        void files
+          .openExternal?.(target, action)
+          .catch((error: unknown) => reportError('Files', error))),
+    remote: !local,
+    classify: files.remoteClass,
+    openLoose: looseFiles && openOutside,
+    platform,
+  }
   return {
     host,
     /** The question for a file outside the open worktrees. */

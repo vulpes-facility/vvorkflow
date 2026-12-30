@@ -2685,47 +2685,50 @@
       }
     },
     "locate_entry": {
-      "description": "Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, \"Links\"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.",
+      "description": "Finds where the paths of links are, on the computer of the engine\n(`docs/architecture/files.md`, \"Paths of links\"): of the output of a\nterminal and of a Markdown document. It answers only an authenticated\nworkbench client with `files.read`.",
       "type": "object",
       "properties": {
-        "path": {
-          "description": "An absolute path, or a path that starts with `~/` or `~\\`.",
-          "type": "string"
-        },
-        "worktrees": {
-          "description": "The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "path",
-        "worktrees"
-      ]
-    },
-    "located": {
-      "description": "Where a path of [`LocateEntry`] is. The answer never holds the absolute\npath that the engine found, so it never tells the home folder or a folder\nout of the reach of the client.",
-      "type": "object",
-      "properties": {
-        "located": {
-          "description": "The place of a located path.",
+        "base": {
+          "description": "What the paths of [`LocateEntry`] are relative to.",
           "oneOf": [
             {
-              "description": "An entry of an open worktree: the worktree, as the client opened it,\nand the path in it, with `/` between the names.",
+              "description": "The output of a terminal. A path is absolute, starts with `~/` or\n`~\\` for the home folder of the user of the engine, or is relative.\nThe engine tries a relative path in each of these folders that it\nknows, in this order: the one that the shell reported last, the one\nof the foreground process of the session, and the one where the\nsession started.",
               "type": "object",
               "properties": {
-                "entry": {
-                  "type": "string",
-                  "enum": [
-                    "file",
-                    "folder"
-                  ]
-                },
                 "kind": {
                   "type": "string",
-                  "const": "worktree"
+                  "const": "terminal"
+                },
+                "reported": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "session": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "started": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "description": "A document of an open worktree, by its path in it. A path is relative\nto the folder of the document, or to the worktree when it starts with\n`/`, as on GitHub.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "document"
                 },
                 "path": {
                   "type": "string"
@@ -2737,45 +2740,145 @@
               "required": [
                 "kind",
                 "worktree",
-                "path",
-                "entry"
-              ]
-            },
-            {
-              "description": "A file outside the open worktrees, which an opaque token names for\nthis connection only. The token reaches that one file, never its\nfolder, and ends after 10 minutes, when the connection ends, and when\nthe file changes. `name` is the name of the file, for the menus.",
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "loose"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "token": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "kind",
-                "token",
-                "name"
-              ]
-            },
-            {
-              "description": "No link: a path that does not exist, that the client does not reach,\nor that is not a file or a folder. Each case gives this one answer.",
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "none"
-                }
-              },
-              "required": [
-                "kind"
+                "path"
               ]
             }
           ]
+        },
+        "outside": {
+          "description": "Whether a file outside the worktrees gives [`Location::Loose`]. The\nclient MUST ask for one only for a link that the user can click.",
+          "type": "boolean"
+        },
+        "paths": {
+          "description": "The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`]. A path of more than\n[`LocateEntry::PATH_BYTES`] is no link.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "worktrees": {
+          "description": "The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "base",
+        "paths",
+        "worktrees",
+        "outside"
+      ]
+    },
+    "located": {
+      "description": "Where each path of [`LocateEntry`] is, in their order. The answer never\nholds the absolute path that the engine found, so it never tells the home\nfolder or a folder out of the reach of the client.",
+      "type": "object",
+      "properties": {
+        "located": {
+          "type": "array",
+          "items": {
+            "description": "The place of a located path.",
+            "oneOf": [
+              {
+                "description": "An entry of an open worktree: the worktree, as the client opened it,\nand the path in it, with `/` between the names.",
+                "type": "object",
+                "properties": {
+                  "entry": {
+                    "type": "string",
+                    "enum": [
+                      "file",
+                      "folder"
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "worktree"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "worktree": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "worktree",
+                  "path",
+                  "entry"
+                ]
+              },
+              {
+                "description": "A file outside the open worktrees, which an opaque token names for\nthis connection only. The token reaches that one file, never its\nfolder, and ends after 10 minutes, when the connection ends, and when\nthe file changes. `name` is the name of the file, for the menus.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "loose"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "token",
+                  "name"
+                ]
+              },
+              {
+                "description": "A path in an open worktree of the client where no entry is.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "missing"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "worktree": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "worktree",
+                  "path"
+                ]
+              },
+              {
+                "description": "No link: a path outside the open worktrees that does not exist, and a\npath that the client does not reach or that is not a file or a folder.\nEach case gives this one answer.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "none"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "The engine did not find the place in time, such as on a drive that\ndoes not answer. The client MUST NOT keep it as an answer: another\nrequest can find the place.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "late"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            ]
+          }
         }
       },
       "required": [
@@ -5060,7 +5163,7 @@
           ]
         },
         {
-          "description": "Finds where a path that a terminal names is. Answers a [`Located`].\nSince protocol 19.",
+          "description": "Finds where the paths of links are. Answers a [`Located`]. Since\nprotocol 19, with a base and more than one path since protocol 22.",
           "type": "object",
           "properties": {
             "method": {
@@ -5068,12 +5171,76 @@
               "const": "entry.locate"
             },
             "params": {
-              "description": "Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, \"Links\"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.",
+              "description": "Finds where the paths of links are, on the computer of the engine\n(`docs/architecture/files.md`, \"Paths of links\"): of the output of a\nterminal and of a Markdown document. It answers only an authenticated\nworkbench client with `files.read`.",
               "type": "object",
               "properties": {
-                "path": {
-                  "description": "An absolute path, or a path that starts with `~/` or `~\\`.",
-                  "type": "string"
+                "base": {
+                  "description": "What the paths of [`LocateEntry`] are relative to.",
+                  "oneOf": [
+                    {
+                      "description": "The output of a terminal. A path is absolute, starts with `~/` or\n`~\\` for the home folder of the user of the engine, or is relative.\nThe engine tries a relative path in each of these folders that it\nknows, in this order: the one that the shell reported last, the one\nof the foreground process of the session, and the one where the\nsession started.",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "terminal"
+                        },
+                        "reported": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "session": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "started": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    {
+                      "description": "A document of an open worktree, by its path in it. A path is relative\nto the folder of the document, or to the worktree when it starts with\n`/`, as on GitHub.",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "document"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "worktree": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "worktree",
+                        "path"
+                      ]
+                    }
+                  ]
+                },
+                "outside": {
+                  "description": "Whether a file outside the worktrees gives [`Location::Loose`]. The\nclient MUST ask for one only for a link that the user can click.",
+                  "type": "boolean"
+                },
+                "paths": {
+                  "description": "The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`]. A path of more than\n[`LocateEntry::PATH_BYTES`] is no link.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "worktrees": {
                   "description": "The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.",
@@ -5084,8 +5251,10 @@
                 }
               },
               "required": [
-                "path",
-                "worktrees"
+                "base",
+                "paths",
+                "worktrees",
+                "outside"
               ]
             }
           },

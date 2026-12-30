@@ -75,7 +75,7 @@ These rules keep each request of the protocol inside the folders that the user o
     A local client reaches each file of its computer, and a remote one the shared projects, or with the terminal permission each file that rule 11 lets it browse to, because it can already read the file with a command as the user.\
     Only a local client can write such a file.\
     The hover of the pointer is enough for a lookup, and any program can print any path, so a lookup MUST NOT start an automount, wait for another computer, or open a device or a pipe.\
-    Thus `lookup::resolve` in `crates/vvorkflow-engine/src/lookup.rs` follows the path itself, one name and one link at a time, and before each lookup it checks that the place is on a local volume of the system, or in or above an open worktree:
+    Thus `Lookup::find` in `crates/vvorkflow-engine/src/lookup.rs` follows the path itself, one name and one link at a time, and before each lookup it checks that the place is on a local volume of the system, or in or above an open worktree:
     - On Linux, `/proc/self/mountinfo` tells the volume of a place. The lookup stops at an automount point, at a file system of the network, and at a file system of the kernel, such as `/proc` and `/sys`.
     - On macOS, `getfsstat` with `MNT_NOWAIT` tells it from the memory of the kernel. The lookup stops at a volume that is not local and at an automount point, also when the path has another case or another Unicode form of its name.
     - On Windows, `GetDriveTypeW` tells it for a letter, with no access to the drive. The lookup stops at a network drive with a letter, a share, the name of a device, such as `NUL` or `\\.\pipe\name`, and a stream of a file.

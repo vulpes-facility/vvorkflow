@@ -107,9 +107,9 @@ function ports(
         },
       },
     },
-    locate: async (path) => {
-      calls.push(`locate ${path}`)
-      return located
+    locate: async ({ paths }) => {
+      calls.push(`locate ${paths.join()}`)
+      return [located]
     },
   }
   return { writes, calls, disk }
@@ -150,22 +150,17 @@ describe('the save of an untitled tab', () => {
     ])
   })
 
-  it('makes a new file of a worktree at a path of the save dialog, also on Windows', async () => {
-    const posix = ports({})
+  it('makes a new file of a worktree at a path of the save dialog where the engine finds no file', async () => {
+    const { writes, calls } = ports(
+      {},
+      { kind: 'missing', worktree: '/code/app', path: 'docs/b.txt' },
+    )
     await expect(
-      saveUntitled('new', { chosen: '/code/app/docs/b.txt' }, posix.writes),
+      saveUntitled('new', { chosen: '/code/app/docs/b.txt' }, writes),
     ).resolves.toEqual({ worktree: '/code/app', path: 'docs/b.txt' })
-    expect(posix.calls).toEqual([
+    expect(calls).toEqual([
       'locate /code/app/docs/b.txt',
       'create /code/app docs/b.txt',
-    ])
-    const windows = ports({}, { kind: 'none' }, ['\\\\?\\C:\\work\\web'])
-    await expect(
-      saveUntitled('new', { chosen: 'c:\\Work\\web\\b.txt' }, windows.writes),
-    ).resolves.toEqual({ worktree: '\\\\?\\C:\\work\\web', path: 'b.txt' })
-    expect(windows.calls).toEqual([
-      'locate c:\\Work\\web\\b.txt',
-      'create \\\\?\\C:\\work\\web b.txt',
     ])
   })
 
@@ -205,8 +200,17 @@ describe('the save of an untitled tab', () => {
     ).resolves.toEqual({ loose: 'new-token', path: 'D:\\notes\\notes.txt' })
     expect(calls).toEqual([
       'locate \\\\?\\D:\\notes\\notes.txt',
-      'create D:\\notes\\notes.txt 1',
+      'create \\\\?\\D:\\notes\\notes.txt 1',
     ])
+  })
+
+  it('writes nothing while the engine does not know what is at the path', async () => {
+    const { writes, calls } = ports({}, { kind: 'late' })
+    const chosen = '/home/me/notes.txt'
+    await expect(saveUntitled('new', { chosen }, writes)).rejects.toThrow(
+      'The search for /home/me/notes.txt took too long.',
+    )
+    expect(calls).toEqual(['locate /home/me/notes.txt'])
   })
 
   it('writes through the token of a tab of the file that is open', async () => {

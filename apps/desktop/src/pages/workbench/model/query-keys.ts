@@ -112,6 +112,9 @@ export const engineKeys = {
     commit: string,
     compare: string | undefined,
   ) => [...engineScope(engine), 'commit-files', tree, commit, compare] as const,
+  /** Where the images of the document `path` are, before their URLs. */
+  imagePlaces: (engine: string, worktree: string | undefined, path: string) =>
+    [...engineScope(engine), 'image-places', worktree, path] as const,
 } as const
 
 /** The key of the file of a tab, after `file`, `head` or `media`. */
@@ -131,8 +134,8 @@ function inEngine(engine: string, key: QueryKey) {
  * Whether a change of a worktree of the engine `engine` makes the query of
  * `key` read again: a folder whose entries can have changed, an open file or
  * document with a changed path, and, when each path can be new, each folder,
- * each file, and each text of `HEAD` of the worktree. The git status and the
- * images read again later ({@link readsStatusAgain}, {@link readsImageAgain}).
+ * each file, each text of `HEAD` of the worktree, and the places of the images
+ * of its documents. The git status and the images read again later ({@link readsStatusAgain}, {@link readsImageAgain}).
  */
 export function readsAgain(
   engine: string,
@@ -156,6 +159,7 @@ export function readsAgain(
       (paths === null || paths.includes(rest[3] as string))
     )
   if (kind === 'head') return rest[2] === worktree && paths === null
+  if (kind === 'image-places') return rest[1] === worktree && paths === null
   return false
 }
 

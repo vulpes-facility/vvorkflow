@@ -1,10 +1,11 @@
+import { locatePath } from './file-links'
 import type { LooseFileSource } from './files'
-import type { Location } from '@/shared/api'
+import type { LocateLinks } from '@/shared/api'
 
 /** What a remote window reads the files outside the worktrees with. */
 export interface RemoteLooseReads extends Omit<LooseFileSource, 'local'> {
   /** Finds where a path is, as for a terminal link. */
-  locate: (path: string, worktrees: readonly string[]) => Promise<Location>
+  locate: LocateLinks
   /** Whether an error says that the engine no longer has the token. */
   gone: (error: unknown) => boolean
 }
@@ -33,10 +34,12 @@ export function remoteLooseFiles({
 }: RemoteLooseReads): LooseFileSource {
   const tabs = new Map<string, Kept>()
 
-  async function find(tab: Kept, reason: unknown) {
-    const found = await locate(tab.path, [])
+  async function find(name: string, tab: Kept, reason: unknown) {
+    const found = await locatePath(locate, tab.path, [])
     if (found.kind !== 'loose') throw reason
-    if ((await engine.open(found.token)) !== tab.path) {
+    const path = await engine.open(found.token)
+    // The tab can close during the search, and then nobody ends this token.
+    if (path !== tab.path || tabs.get(name) !== tab) {
       void engine.close(found.token).catch(() => {})
       throw reason
     }
@@ -55,7 +58,7 @@ export function remoteLooseFiles({
     } catch (error) {
       if (!gone(error)) throw error
       if (tab.token === token) {
-        tab.search ??= find(tab, error).finally(() => {
+        tab.search ??= find(name, tab, error).finally(() => {
           tab.search = undefined
         })
         await tab.search

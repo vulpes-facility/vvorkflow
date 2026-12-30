@@ -1,17 +1,21 @@
-//! Where a path that a terminal names is (`docs/architecture/terminals.md`,
-//! "Links"): an entry of a worktree that the client knows, a file outside
-//! them, or no link. The engine expands `~` by the rules of its own system,
-//! so a client never needs the home folder of the engine computer, and the
-//! answer never holds the absolute path that the engine found.
+//! Where the path of a link is (`docs/architecture/files.md`, "Paths of
+//! links"): an entry of a worktree that the client knows, a file outside
+//! them, or no link. This is the one place that reads such a path, of the
+//! output of a terminal, of a Markdown document and of a command of an agent.
+//! The engine joins and expands it by the rules of its own system, so a
+//! client never needs the home folder or the folder of a process of the
+//! engine computer, and the answer never holds the absolute path that the
+//! engine found.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use vvorkflow_protocol::locks;
 
-use vvorkflow_protocol::{EngineError, EntryKind, FileText, FileVersion};
+use vvorkflow_protocol::{EngineError, EntryKind, FileText, FileVersion, LocateBase, LocateEntry};
 
 use crate::browse::{Reader, names_a_drive};
-use crate::{Engine, Grant, RealPath, Root, files, is_private_folder, lookup, sharing};
+use crate::lookup::{Found, Lookup};
+use crate::{Engine, Grant, RealPath, Root, files, is_private_folder, sharing};
 
 /// Where a located path is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +28,8 @@ pub enum Location {
     },
     /// A file outside the worktrees of the client, as it is now.
     Loose(LooseFile),
+    /// A path in a worktree that the client knows where no entry is.
+    Missing { worktree: RealPath, path: String },
     /// No link.
     Nothing,
 }
@@ -85,100 +91,309 @@ fn home_of(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
         .filter(|home| home.is_absolute())
 }
 
-/// The path that `text` names, with `home` as the home folder: an absolute
-/// path, or a path in the home folder after `~/`, or `~\` on Windows. A part
-/// after `~/` with a root or a drive, which would leave the home folder, and
-/// each other text, such as a relative path or `~user`, name no path.
-fn expand_in(text: &str, home: Option<&Path>) -> Option<PathBuf> {
+/// The path that `text` names in the home folder `home`, after `~/`, or `~\`
+/// on Windows. A part after it with a root or a drive, which would leave the
+/// home folder, names no path, and neither does `~user`.
+fn in_home(text: &str, home: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
-    if let Some(rest) = text.strip_prefix('~') {
-        let rest = Path::new(rest.strip_prefix(separators)?);
-        let leaves = rest
-            .components()
-            .any(|part| matches!(part, Component::Prefix(_) | Component::RootDir));
-        if leaves {
-            return None;
-        }
-        return Some(home?.join(rest));
+    let rest = Path::new(text.strip_prefix('~')?.strip_prefix(separators)?);
+    let leaves = rest
+        .components()
+        .any(|part| matches!(part, Component::Prefix(_) | Component::RootDir));
+    if leaves {
+        return None;
     }
-    let path = Path::new(text);
-    path.is_absolute().then(|| path.to_path_buf())
+    Some(home()?.join(rest))
 }
 
-/// The path that `text` names, in the home folder as the engine resolved
-/// it: the checks by text then use the real form of a linked home folder.
-/// The home folder can be on another computer, so its lookup has the rule of
-/// each other one, with the open worktrees `open`.
-fn expand(text: &str, open: &[&RealPath]) -> Option<PathBuf> {
-    let home = text
-        .starts_with('~')
-        .then(home)
-        .flatten()
-        .and_then(|home| lookup::resolve(&home, open));
-    expand_in(text, home.as_ref().map(RealPath::as_path))
+/// The path of a link of the document `document` of the worktree `root`: from
+/// the folder of the document, or from the worktree after a `/` at its start.
+/// It is a path of a URL, so `\` also separates names, and each `..` leaves
+/// the folder of its text, also one above the worktree. A name that is no
+/// plain name of this system, such as `C:`, gives none.
+fn in_document(root: &RealPath, document: &str, text: &str) -> Option<PathBuf> {
+    let text = text.replace('\\', "/");
+    let folder = match document.rsplit_once('/') {
+        Some((folder, _)) if !text.starts_with('/') => folder,
+        _ => "",
+    };
+    let mut path = root.as_path().to_owned();
+    for name in folder.split('/').chain(text.split('/')) {
+        match name {
+            "" | "." => {}
+            ".." => {
+                if !path.pop() {
+                    return None;
+                }
+            }
+            name => {
+                let mut parts = Path::new(name).components();
+                let plain = matches!(parts.next(), Some(Component::Normal(_)));
+                if !plain || parts.next().is_some() {
+                    return None;
+                }
+                path.push(name);
+            }
+        }
+    }
+    Some(path)
 }
 
-impl Engine {
-    /// Finds where `text` is, for a remote request only in the reach that
-    /// `grant`, the grant of its device, gives: each file of a volume of this
-    /// computer for a device that may run terminals, and else the reach of
-    /// each remote request. A path in an open worktree of `worktrees`, the
-    /// worktrees that the client knows, is an entry of it when the rules of
-    /// an entry allow it; a regular file outside them is a loose file; each
-    /// other path, a path with a `.git` name, and a path in the private
-    /// folder of the projects root are no link.
+/// What the paths of one request are relative to.
+enum Base<'a> {
+    /// The folders where a relative path can start, in the order to try.
+    Terminal(Vec<PathBuf>),
+    Document {
+        root: &'a RealPath,
+        path: &'a str,
+    },
+    /// A document of no open worktree in the reach, whose paths lead nowhere.
+    Nowhere,
+}
+
+/// The lookups of one request: its reader, and the open worktrees that the
+/// client knows, for a remote client only those in the reach of each of its
+/// requests, also when it may run terminals.
+struct Finder<'a> {
+    engine: &'a Engine,
+    reader: Reader,
+    open: &'a [Arc<Root>],
+    lookup: Lookup<'a>,
+    /// Whether a file outside the worktrees is a link.
+    outside: bool,
+}
+
+impl Finder<'_> {
+    /// What the paths of a request are relative to. Only a client that may
+    /// run terminals names a session, whose process can be in each folder.
+    fn base<'b>(&'b self, base: &'b LocateBase) -> Base<'b> {
+        match base {
+            LocateBase::Terminal {
+                reported,
+                session,
+                started,
+            } => {
+                let process = session
+                    .as_ref()
+                    .filter(|_| self.reader != Reader::Files)
+                    .and_then(|id| self.engine.sessions().get(id).ok())
+                    .and_then(|session| session.foreground_folder());
+                let mut folders = Vec::new();
+                let known = [
+                    reported.as_ref().map(PathBuf::from),
+                    process,
+                    started.as_ref().map(PathBuf::from),
+                ];
+                for folder in known.into_iter().flatten() {
+                    if folder.is_absolute() && !folders.contains(&folder) {
+                        folders.push(folder);
+                    }
+                }
+                Base::Terminal(folders)
+            }
+            LocateBase::Document { worktree, path } => self
+                .open
+                .iter()
+                .find(|root| root.path.as_str() == worktree)
+                .map_or(Base::Nowhere, |root| Base::Document {
+                    root: &root.path,
+                    path,
+                }),
+        }
+    }
+
+    /// Where `text` is. The first of its places with an entry wins, so a
+    /// folder that a shell reported long ago hides no file.
+    fn find(&self, base: &Base<'_>, text: &str) -> Location {
+        if text.len() > LocateEntry::PATH_BYTES {
+            return Location::Nothing;
+        }
+        let paths = match base {
+            Base::Nowhere => Vec::new(),
+            Base::Document { root, path } => in_document(root, path, text).into_iter().collect(),
+            Base::Terminal(_) if text.starts_with('~') => in_home(text, || {
+                // The home folder can be on another computer, so its lookup
+                // has the rule of each other one. The checks by text then use
+                // its real form.
+                Some(self.lookup.resolve(&home()?)?.as_path().to_owned())
+            })
+            .into_iter()
+            .collect(),
+            Base::Terminal(folders) => {
+                let path = Path::new(text);
+                match path.components().next() {
+                    Some(_) if path.is_absolute() => vec![path.to_owned()],
+                    // `C:name` is relative to a folder of its own process.
+                    Some(Component::Prefix(_)) | None => Vec::new(),
+                    Some(_) => folders.iter().map(|folder| folder.join(path)).collect(),
+                }
+            }
+        };
+        let mut missing = Location::Nothing;
+        for path in paths {
+            match self.place(&path, text) {
+                Some(Location::Missing { .. }) if missing != Location::Nothing => {}
+                Some(found @ Location::Missing { .. }) => missing = found,
+                Some(found) => return found,
+                None => {}
+            }
+        }
+        missing
+    }
+
+    /// Where the absolute `path` is.
     ///
     /// The engine decides from the text before it looks a path up, as the
     /// rules of a remote request say (`sharing.rs`), looks it up with no
     /// access to another computer (`lookup.rs`), and then checks the entry
-    /// that the path leads to. It holds no lock of the changes for a lookup,
-    /// which can take long.
-    pub fn locate_entry(
-        &self,
-        text: &str,
-        worktrees: &[String],
-        grant: Option<&dyn Grant>,
-    ) -> Location {
-        self.located(text, worktrees, grant)
-            .unwrap_or(Location::Nothing)
-    }
-
-    fn located(
-        &self,
-        text: &str,
-        worktrees: &[String],
-        grant: Option<&dyn Grant>,
-    ) -> Option<Location> {
-        let _reach = crate::sharing::local();
-        let reader = Reader::of_thread(grant, text).ok()?;
-        let mut open = self.known_roots(worktrees);
-        // A remote client uses only the worktrees in the reach of each of
-        // its requests, also when it may run terminals.
-        open.retain(|root| reader == Reader::Owner || self.reaches(&root.path));
-        let known: Vec<&RealPath> = open.iter().map(|root| &root.path).collect();
-        let path = expand(text, &known)?;
-        let reached = match reader {
+    /// that the path leads to.
+    fn place(&self, path: &Path, text: &str) -> Option<Location> {
+        let engine = self.engine;
+        let reached = match self.reader {
             Reader::Owner => true,
-            Reader::Terminal => names_a_drive(&path),
-            Reader::Files => self.lexically_reached(&path),
+            Reader::Terminal => names_a_drive(path),
+            Reader::Files => engine.lexically_reached(path),
         };
-        if !reached || self.lexically_private(&path) {
+        if !reached || engine.lexically_private(path) {
             return None;
         }
-        let real = lookup::resolve(&path, &known)?;
+        let real = match self.lookup.find(path)? {
+            Found::Entry(real) => real,
+            Found::Missing { folder, rest } => return self.missing(&folder, &rest, text),
+        };
         let private = real
-            .relative_to(&self.projects.canonical)
+            .relative_to(&engine.projects.canonical)
             .is_some_and(is_private_folder);
         if private || files::refuse_reserved_name(real.as_path(), text).is_err() {
             return None;
         }
-        if let Some(root) = deepest_root(&open, &real) {
+        if let Some(root) = deepest_root(self.open, &real) {
             return worktree_entry(root, &real, text);
         }
-        if reader == Reader::Files && !self.reaches(&real) {
+        if !self.outside || (self.reader == Reader::Files && !engine.reaches(&real)) {
             return None;
         }
         loose_file(&real).map(Location::Loose)
+    }
+
+    /// The answer for a path with no entry: only in an open worktree does it
+    /// tell so, and only where the part that exists leads into it, so it
+    /// never tells whether the target of a link exists.
+    fn missing(&self, folder: &RealPath, rest: &Path, text: &str) -> Option<Location> {
+        let root = deepest_root(self.open, folder)?;
+        let inside = folder.relative_to(&root.path)?;
+        if !inside.as_os_str().is_empty() {
+            root.check_entry(inside, text).ok()?;
+        }
+        files::refuse_reserved_name(rest, text).ok()?;
+        Some(Location::Missing {
+            worktree: root.path.clone(),
+            path: names_of(&inside.join(rest))?,
+        })
+    }
+}
+
+/// A path in a worktree with `/` between its names.
+fn names_of(relative: &Path) -> Option<String> {
+    let names: Option<Vec<&str>> = relative
+        .components()
+        .map(|part| part.as_os_str().to_str())
+        .collect();
+    Some(names?.join("/"))
+}
+
+impl Engine {
+    /// Finds where each path of `request` is, for a remote request only in
+    /// the reach that `grant`, the grant of its device, gives: each file of a
+    /// volume of this computer for a device that may run terminals, and else
+    /// the reach of each remote request. A path in an open worktree of the
+    /// request is an entry of it when the rules of an entry allow it, or is
+    /// missing; a regular file outside them is a loose file; each other path,
+    /// a path with a `.git` name, and a path in the private folder of the
+    /// projects root are no link.
+    pub fn locate_entries(
+        &self,
+        request: &LocateEntry,
+        grant: Option<&dyn Grant>,
+    ) -> Result<Vec<Location>, EngineError> {
+        let mut located = vec![Location::Nothing; request.paths.len()];
+        self.locate_each(request, grant, 0..request.paths.len(), |index, found| {
+            located[index] = found;
+        })?;
+        Ok(located)
+    }
+
+    /// Finds the paths of `request` at the places that `next` gives, one
+    /// after the other, as [`Engine::locate_entries`] does, and gives each
+    /// answer to `found` at once. So two threads can share the paths of one
+    /// request, and a path that takes long holds only its own thread.
+    ///
+    /// It holds no lock of the changes, because a lookup can take long.
+    pub fn locate_each(
+        &self,
+        request: &LocateEntry,
+        grant: Option<&dyn Grant>,
+        next: impl IntoIterator<Item = usize>,
+        mut found: impl FnMut(usize, Location),
+    ) -> Result<(), EngineError> {
+        let paths = &request.paths;
+        if paths.len() > LocateEntry::PATHS {
+            return Err(EngineError::invalid(format!(
+                "A request finds at most {} paths.",
+                LocateEntry::PATHS
+            )));
+        }
+        let mut next = next.into_iter();
+        let looked = self.with_finder(&request.worktrees, grant, request.outside, |finder| {
+            let base = finder.base(&request.base);
+            for index in &mut next {
+                found(index, finder.find(&base, &paths[index]));
+            }
+        });
+        if looked.is_none() {
+            next.for_each(|index| found(index, Location::Nothing));
+        }
+        Ok(())
+    }
+
+    /// Runs `find` with the lookups of a client that knows `worktrees`. None
+    /// on a thread with no reach, and when the volumes cannot be read.
+    fn with_finder<T>(
+        &self,
+        worktrees: &[String],
+        grant: Option<&dyn Grant>,
+        outside: bool,
+        find: impl FnOnce(&Finder<'_>) -> T,
+    ) -> Option<T> {
+        let _reach = crate::sharing::local();
+        let reader = Reader::of_thread(grant, "The path").ok()?;
+        let mut open = self.known_roots(worktrees);
+        open.retain(|root| reader == Reader::Owner || self.reaches(&root.path));
+        let lookup = Lookup::new(open.iter().map(|root| &root.path).collect())?;
+        Some(find(&Finder {
+            engine: self,
+            reader,
+            open: &open,
+            lookup,
+            outside,
+        }))
+    }
+
+    /// The loose file that is at the path of `file` now, in the reach of the
+    /// request and outside the worktrees of the client.
+    fn loose_at(
+        &self,
+        file: &LooseFile,
+        worktrees: &[String],
+        grant: Option<&dyn Grant>,
+    ) -> Option<LooseFile> {
+        let place = self.with_finder(worktrees, grant, true, |finder| {
+            finder.place(file.path.as_path(), file.path.as_str())
+        });
+        match place?? {
+            Location::Loose(now) => Some(now),
+            _ => None,
+        }
     }
 
     /// Whether `file` is still the loose file that the engine found, in the
@@ -189,11 +404,7 @@ impl Engine {
         worktrees: &[String],
         grant: Option<&dyn Grant>,
     ) -> bool {
-        let _reach = crate::sharing::local();
-        matches!(
-            self.locate_entry(file.path.as_str(), worktrees, grant),
-            Location::Loose(now) if now == *file
-        )
+        self.loose_at(file, worktrees, grant).as_ref() == Some(file)
     }
 
     /// `file` as it is now, while its path still leads to the same entry of
@@ -206,11 +417,8 @@ impl Engine {
         worktrees: &[String],
         grant: Option<&dyn Grant>,
     ) -> Option<LooseFile> {
-        let _reach = crate::sharing::local();
-        match self.locate_entry(file.path.as_str(), worktrees, grant) {
-            Location::Loose(now) if now.path == file.path && now.entry == file.entry => Some(now),
-            _ => None,
-        }
+        self.loose_at(file, worktrees, grant)
+            .filter(|now| now.path == file.path && now.entry == file.entry)
     }
 
     /// Reads the text of a loose file whose token holds, and its version, as
@@ -366,13 +574,9 @@ fn worktree_entry(root: &Root, real: &RealPath, text: &str) -> Option<Location> 
     } else {
         return None;
     };
-    let names: Vec<&str> = relative
-        .components()
-        .map(|part| part.as_os_str().to_str())
-        .collect::<Option<_>>()?;
     Some(Location::Worktree {
         worktree: root.path.clone(),
-        path: names.join("/"),
+        path: names_of(relative)?,
         entry,
     })
 }
@@ -404,42 +608,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_an_absolute_path_or_a_plain_path_in_the_home_folder_is_a_path() {
+    fn only_a_plain_path_after_the_tilde_is_in_the_home_folder() {
         let home = std::env::temp_dir();
-        let expand = |text: &str| expand_in(text, Some(&home));
-        assert_eq!(expand("~/notes.md"), Some(home.join("notes.md")));
-        assert_eq!(expand("~/"), Some(home.join("")));
-        for text in [
-            "~",
-            "~user/notes.md",
-            "src/main.rs",
-            "./main.rs",
-            "~//etc/hosts",
-        ] {
-            assert_eq!(expand(text), None, "{text}");
+        let find = |text: &str| in_home(text, || Some(home.clone()));
+        assert_eq!(find("~/notes.md"), Some(home.join("notes.md")));
+        assert_eq!(find("~/"), Some(home.join("")));
+        for text in ["~", "~user/notes.md", "src/main.rs", "~//etc/hosts"] {
+            assert_eq!(find(text), None, "{text}");
         }
         // With no home folder, a path in it is no path.
-        assert_eq!(expand_in("~/notes.md", None), None);
+        assert_eq!(in_home("~/notes.md", || None), None);
         #[cfg(windows)]
         {
-            assert_eq!(expand(r"~\notes.md"), Some(home.join("notes.md")));
+            assert_eq!(find(r"~\notes.md"), Some(home.join("notes.md")));
             for text in [
                 r"~\C:\Windows\win.ini",
                 r"~/C:x",
                 r"~\\server\share\a",
                 r"~/\a",
             ] {
-                assert_eq!(expand(text), None, "{text}");
+                assert_eq!(find(text), None, "{text}");
             }
-            assert_eq!(
-                expand(r"C:\work\a.rs"),
-                Some(PathBuf::from(r"C:\work\a.rs"))
-            );
         }
         #[cfg(not(windows))]
-        {
-            assert_eq!(expand(r"~\notes.md"), None);
-            assert_eq!(expand("/work/a.rs"), Some(PathBuf::from("/work/a.rs")));
+        assert_eq!(find(r"~\notes.md"), None);
+    }
+
+    /// The path of a link in a document is a path of a URL: its names are the
+    /// same on each system, and `..` can leave the worktree.
+    #[test]
+    fn the_path_of_a_document_starts_from_its_folder_or_its_worktree() {
+        let base = tempfile::tempdir().unwrap();
+        let root = RealPath::resolve(base.path()).unwrap();
+        let find = |document: &str, text: &str| in_document(&root, document, text);
+        let at = |names: &[&str]| {
+            let mut path = root.as_path().to_owned();
+            path.extend(names);
+            Some(path)
+        };
+        for (document, text, names) in [
+            ("docs/guide.md", "img/a.png", &["docs", "img", "a.png"][..]),
+            ("docs/guide.md", "./img/../b.png", &["docs", "b.png"]),
+            ("docs/guide.md", "../c d.png", &["c d.png"]),
+            ("docs/guide.md", "/assets/logo.svg", &["assets", "logo.svg"]),
+            ("docs/guide.md", "..", &[]),
+            ("README.md", r"img\e.png", &["img", "e.png"]),
+        ] {
+            assert_eq!(find(document, text), at(names), "{document} {text}");
+        }
+        let beside = root.parent().unwrap().as_path().join("web").join("a.md");
+        assert_eq!(find("docs/guide.md", "../../web/a.md"), Some(beside));
+        assert_eq!(find("README.md", &"../".repeat(40)), None);
+        #[cfg(windows)]
+        for text in ["C:/Windows/win.ini", "a/C:/b", "C:"] {
+            assert_eq!(find("README.md", text), None, "{text}");
         }
     }
 

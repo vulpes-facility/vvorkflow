@@ -9,7 +9,7 @@ declare global {
 
 /**
  * The files outside the worktrees of the terminal link story, by the tokens
- * of `locateEntry` in `repositories.ts`, as the local engine keeps them: a
+ * of `sampleLocate` in `locate.ts`, as the local engine keeps them: a
  * token reads and writes its file only after a tab opens it, and the engine
  * gives the path on Windows in its verbatim form.
  */

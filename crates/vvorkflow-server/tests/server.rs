@@ -90,6 +90,17 @@ async fn receive(socket: &mut Socket) -> Option<Value> {
     }
 }
 
+/// The params of `entry.locate` for paths of a terminal, of a client with no
+/// open worktree.
+fn links(path: &std::path::Path) -> Value {
+    json!({
+        "base": {"kind": "terminal"},
+        "paths": [path],
+        "worktrees": [],
+        "outside": true,
+    })
+}
+
 /// The answer to one request on a local connection, which has no events
 /// before it.
 async fn local(socket: &mut Socket, id: u64, method: &str, params: Value) -> Value {
@@ -2453,15 +2464,8 @@ async fn a_copy_reads_an_entry_or_a_loose_file_in_parts() {
     };
     let mut socket = connect(&place.endpoint).await;
     hello(&mut socket, PROTOCOL_VERSION).await;
-    let path = notes.to_string_lossy();
-    let located = local(
-        &mut socket,
-        2,
-        "entry.locate",
-        json!({"path": path, "worktrees": []}),
-    )
-    .await;
-    let token = located["result"]["located"]["token"].clone();
+    let located = local(&mut socket, 2, "entry.locate", links(&notes)).await;
+    let token = located["result"]["located"][0]["token"].clone();
     let loose = json!({"kind": "loose", "token": token});
     let part = |source: &Value, offset: u64, length: u32, revision: Option<&str>| json!({"source": source, "offset": offset, "length": length, "revision": revision});
     let probe = local(
@@ -2600,15 +2604,17 @@ async fn only_a_local_client_gets_the_path_of_a_loose_file() {
     };
     let mut socket = connect(&place.endpoint).await;
     hello(&mut socket, PROTOCOL_VERSION).await;
-    let path = notes.to_string_lossy();
     send(
         &mut socket,
-        json!({"id": 2, "method": "entry.locate", "params": {"path": path, "worktrees": []}}),
+        json!({"id": 2, "method": "entry.locate", "params": links(&notes)}),
     )
     .await;
     let located = receive(&mut socket).await.unwrap();
-    assert_eq!(located["result"]["located"]["kind"], "loose", "{located}");
-    let token = located["result"]["located"]["token"].clone();
+    assert_eq!(
+        located["result"]["located"][0]["kind"], "loose",
+        "{located}"
+    );
+    let token = located["result"]["located"][0]["token"].clone();
     let resolve =
         |id: u64| json!({"id": id, "method": "entry.resolveLoose", "params": {"token": token}});
     send(&mut socket, resolve(3)).await;
@@ -2713,15 +2719,8 @@ async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     };
     let mut socket = connect(&place.endpoint).await;
     hello(&mut socket, PROTOCOL_VERSION).await;
-    let path = notes.to_string_lossy();
-    let located = local(
-        &mut socket,
-        2,
-        "entry.locate",
-        json!({"path": path, "worktrees": []}),
-    )
-    .await;
-    let token = located["result"]["located"]["token"].clone();
+    let located = local(&mut socket, 2, "entry.locate", links(&notes)).await;
+    let token = located["result"]["located"][0]["token"].clone();
     assert!(token.is_string(), "{located}");
     let params = json!({"token": token});
 
@@ -2802,9 +2801,9 @@ async fn a_remote_tab_only_reads_a_loose_file() {
         json!({"protocol": PROTOCOL_VERSION}),
     )
     .await;
-    let locate = json!({"path": notes.to_string_lossy(), "worktrees": []});
+    let locate = links(&notes);
     let located = request(&mut remote, 2, "entry.locate", locate).await;
-    let token = located["result"]["located"]["token"].clone();
+    let token = located["result"]["located"][0]["token"].clone();
     assert!(token.is_string(), "{located}");
     let params = json!({"token": token});
 
@@ -2851,11 +2850,30 @@ async fn a_remote_tab_only_reads_a_loose_file() {
     server.await.unwrap().unwrap();
 }
 
-/// A file system that does not answer: each check of an open file waits
-/// while `held` is.
+/// A file system that does not answer the next checks of an open file.
+#[derive(Default)]
 struct Stuck {
-    held: std::sync::Mutex<bool>,
-    free: std::sync::Condvar,
+    checks: std::sync::Mutex<Checks>,
+    freed: std::sync::Condvar,
+}
+
+/// The checks that still come to a stop, and whether the stopped ones wait.
+#[derive(Default)]
+struct Checks {
+    next: usize,
+    wait: bool,
+}
+
+impl Stuck {
+    /// Stops the next `next` checks until [`Stuck::free`].
+    fn stop(&self, next: usize) {
+        *self.checks.lock().unwrap() = Checks { next, wait: true };
+    }
+
+    fn free(&self) {
+        *self.checks.lock().unwrap() = Checks::default();
+        self.freed.notify_all();
+    }
 }
 
 impl vvorkflow_engine::Volumes for Stuck {
@@ -2864,28 +2882,28 @@ impl vvorkflow_engine::Volumes for Stuck {
     }
 
     fn local_handle(&self, _handle: vvorkflow_engine::Handle<'_>) -> bool {
-        let mut held = self.held.lock().unwrap();
-        while *held {
-            held = self.free.wait(held).unwrap();
+        let mut checks = self.checks.lock().unwrap();
+        if checks.next > 0 {
+            checks.next -= 1;
+            while checks.wait {
+                checks = self.freed.wait(checks).unwrap();
+            }
         }
         true
     }
 }
 
-/// The lookups of a hover that a file system does not answer end with an
-/// error, and hold up no other request of the connection and no change.
+/// The lookups of a hover that a file system does not answer end as late, and
+/// hold up no other path, no other request of the connection and no change.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_lookup_that_waits_holds_no_other_request() {
+async fn a_lookup_that_waits_holds_no_other_path_or_request() {
     let place = place();
     let app = place.root.join("app");
     std::fs::create_dir(&app).unwrap();
     let notes = place.root.parent().unwrap().join("slow.md");
     std::fs::write(&notes, "slow\n").unwrap();
     let engine = Arc::new(Engine::new(&place.root).unwrap());
-    let stuck = Arc::new(Stuck {
-        held: std::sync::Mutex::new(false),
-        free: std::sync::Condvar::new(),
-    });
+    let stuck = Arc::new(Stuck::default());
     engine.set_volumes(stuck.clone());
     let endpoint = place.endpoint.clone();
     let (remote, port) = remote_listener().await;
@@ -2905,10 +2923,24 @@ async fn a_lookup_that_waits_holds_no_other_request() {
     )
     .await;
 
-    *stuck.held.lock().unwrap() = true;
+    // The first path of a request takes long.
+    stuck.stop(1);
+    let mut locate = links(&notes);
+    locate["paths"] = json!([notes, notes, "gone.md", notes]);
+    let located = request(&mut remote, 2, "entry.locate", locate).await;
+    let kinds: Vec<_> = located["result"]["located"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|place| place["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["late", "loose", "none", "loose"]);
+    stuck.free();
+
+    stuck.stop(usize::MAX);
     let lookups = 10..14;
     for id in lookups.clone() {
-        let locate = json!({"path": notes, "worktrees": []});
+        let locate = links(&notes);
         let message = json!({"id": id, "method": "entry.locate", "params": locate});
         remote
             .send(Message::text(message.to_string()))
@@ -2925,16 +2957,18 @@ async fn a_lookup_that_waits_holds_no_other_request() {
     for _ in lookups.clone() {
         let answer = remote.next().await.unwrap().unwrap().into_text().unwrap();
         let answer: Value = serde_json::from_str(&answer).unwrap();
-        assert_eq!(answer["error"]["code"], "failedPrecondition", "{answer}");
+        assert_eq!(answer["result"]["located"], json!([{"kind": "late"}]));
         late.insert(answer["id"].as_u64().unwrap());
     }
     assert!(late.into_iter().eq(lookups));
 
-    *stuck.held.lock().unwrap() = false;
-    stuck.free.notify_all();
-    let locate = json!({"path": notes, "worktrees": []});
+    stuck.free();
+    let locate = links(&notes);
     let located = request(&mut remote, 30, "entry.locate", locate).await;
-    assert_eq!(located["result"]["located"]["kind"], "loose", "{located}");
+    assert_eq!(
+        located["result"]["located"][0]["kind"], "loose",
+        "{located}"
+    );
     request(&mut remote, 31, "shutdown", json!({})).await;
     server.await.unwrap().unwrap();
 }

@@ -220,12 +220,18 @@ mod tests {
         }
     }
 
-    /// A device locates a path of its terminal only with `files.read`.
+    /// A device locates the path of a link only with `files.read`.
     #[test]
-    fn locating_a_terminal_path_requires_the_read_grant() {
+    fn locating_the_path_of_a_link_requires_the_read_grant() {
         let request = Request::LocateEntry(vvorkflow_protocol::LocateEntry {
-            path: "~/notes.md".into(),
+            base: vvorkflow_protocol::LocateBase::Terminal {
+                reported: None,
+                session: None,
+                started: None,
+            },
+            paths: vec!["~/notes.md".into()],
             worktrees: Vec::new(),
+            outside: true,
         });
         for permission in [
             Permission::Write,

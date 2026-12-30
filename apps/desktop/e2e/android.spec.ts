@@ -2406,6 +2406,32 @@ test.describe('Android Markdown', () => {
     expect(await page.evaluate(() => window.phoneLink!.openedLinks)).toEqual([])
   })
 
+  test('a link shows a folder, and tells why it opens nothing else', async ({
+    page,
+  }) => {
+    await page.goto(markdown)
+    const toggle = (name: string) =>
+      page.getByRole('button', { name, exact: true })
+    const region = page.getByRole('region', { name: 'Markdown preview' })
+    await toggle('Edit').click()
+    await page.getByRole('textbox', { name: 'README.md' }).focus()
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.insertText(
+      '[Gone](src/gone.ts) [Away](../../notes.md) [Sources](./src/)\n\n',
+    )
+    await toggle('Preview').click()
+    await region.getByRole('link', { name: 'Gone' }).click()
+    await expect(page.getByText('src/gone.ts does not exist.')).toBeVisible()
+    await region.getByRole('link', { name: 'Away' }).click()
+    await expect(
+      page.getByText('../../notes.md is not in an open folder'),
+    ).toBeVisible()
+    await region.getByRole('link', { name: 'Sources' }).click()
+    await expect(
+      page.getByRole('button', { name: /^worker\.ts/ }),
+    ).toBeVisible()
+  })
+
   test('a formula tells its error as text and has touch targets', async ({
     page,
   }) => {

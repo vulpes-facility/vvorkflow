@@ -58,7 +58,7 @@ import { withStatusIcon } from './status-bar/status-icons'
 import { WorkbenchLayout } from './workbench-layout'
 import { WorkbenchProviders } from './workbench-providers'
 import { usePageActions } from './page-actions'
-import { useTerminalFiles } from './terminal/use-terminal-files'
+import { useFileLinks } from './file/use-file-links'
 import { activeTabCommands } from './editor-area/active-tab-commands'
 import { tabContent } from '../model/tab-content'
 import { useCommandTable } from '../model/use-command-table'
@@ -758,7 +758,7 @@ function Page(ports: WorkbenchPorts) {
     journal: workspace ? journal : undefined,
     files: ports.files.source,
     loose: looseFiles,
-    locate: explorer?.locateEntry,
+    locate: explorer?.locateLinks,
     worktrees,
     chooseSavePath: local ? ports.files.chooseSavePath : undefined,
     folder:
@@ -1086,8 +1086,7 @@ function Page(ports: WorkbenchPorts) {
     folder: string
     at: number
   }>()
-  const terminalLinks = useTerminalFiles({
-    engine,
+  const fileLinks = useFileLinks({
     files: ports.files,
     worktrees,
     local,
@@ -1365,7 +1364,7 @@ function Page(ports: WorkbenchPorts) {
     associations,
     hotkeys,
     terminalScreenReader: settings.data?.terminalScreenReader ?? false,
-    terminalFiles: terminalLinks.host,
+    fileLinks: fileLinks.host,
     onTerminalZoom,
     onSaveUntitled: untitled.save,
   }
@@ -1591,9 +1590,9 @@ function Page(ports: WorkbenchPorts) {
         onDone={() => setCloseRequest(undefined)}
       />
       <OutsideFileDialog
-        path={terminalLinks.outside.path}
-        onOpen={terminalLinks.outside.open}
-        onCancel={terminalLinks.outside.cancel}
+        path={fileLinks.outside.path}
+        onOpen={fileLinks.outside.open}
+        onCancel={fileLinks.outside.cancel}
       />
       {ports.files.drops && (
         <FileDrop
