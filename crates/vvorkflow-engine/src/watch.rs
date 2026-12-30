@@ -11,7 +11,7 @@
 //! one watch takes the whole worktree, and the engine leaves out the changes
 //! of the ignored folders.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, Weak};
@@ -94,11 +94,19 @@ struct State {
     worktrees: HashMap<String, Watched>,
     // These watches never keep a file list current.
     registrations: HashMap<String, Watched>,
+    /// Recent lists that had no watch at the start. Keep only the names,
+    /// never a list that could miss a change.
+    early: VecDeque<(String, Instant)>,
     /// The last generation of a watch (`Watches::generation`).
     generations: u64,
 }
 
 impl State {
+    fn generation(&self, worktree: &str) -> Option<u64> {
+        let watched = self.worktrees.get(worktree)?;
+        watched._watch.as_ref().map(|_| watched.generation)
+    }
+
     fn watches(&mut self, registrations_only: bool) -> &mut HashMap<String, Watched> {
         if registrations_only {
             &mut self.registrations
@@ -209,9 +217,37 @@ impl Watches {
     /// made with this number is current (`crate::file_lists`). None when the
     /// system does not watch the worktree, as no change would tell.
     pub(crate) fn generation(&self, worktree: &str) -> Option<u64> {
-        let state = locks::lock(&self.state);
-        let watched = state.worktrees.get(worktree)?;
-        watched._watch.as_ref().map(|_| watched.generation)
+        locks::lock(&self.state).generation(worktree)
+    }
+
+    /// Record the gap under the same lock that publishes a new watch.
+    /// A late start can then fill the cache for the next search.
+    pub(crate) fn listing_generation(&self, worktree: &str) -> Option<u64> {
+        const RECENT: usize = 32;
+        let mut state = locks::lock(&self.state);
+        let generation = state.generation(worktree);
+        if generation.is_none() {
+            state.early.retain(|(name, _)| name != worktree);
+            if state.early.len() == RECENT {
+                state.early.pop_front();
+            }
+            state.early.push_back((worktree.to_owned(), Instant::now()));
+        }
+        generation
+    }
+
+    pub(crate) fn take_early_list(&self, worktree: &str) -> bool {
+        let mut state = locks::lock(&self.state);
+        if state.generation(worktree).is_none() {
+            return false;
+        }
+        let Some(index) = state.early.iter().position(|(name, _)| name == worktree) else {
+            return false;
+        };
+        state
+            .early
+            .remove(index)
+            .is_some_and(|(_, time)| time.elapsed() < crate::file_lists::IDLE)
     }
 
     /// Removes a client from the watch of a worktree, and ends the watch of

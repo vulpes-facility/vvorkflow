@@ -29,7 +29,7 @@ import { engineKeys } from '../model/query-keys'
  * changes the entries through it. A new file is a write with no version,
  * which refuses a name that is there.
  */
-const engineSource: ExplorerSource = {
+export const engineSource: ExplorerSource = {
   id: 'engine',
   listDirectory,
   locateEntry,
@@ -42,10 +42,7 @@ const engineSource: ExplorerSource = {
   renameEntry,
   deleteEntry,
   replaceMatches,
-  async searchFiles(trees, query) {
-    await Promise.all(trees.map((tree) => worktreeWatch.watch(tree)))
-    return searchFiles(trees, query)
-  },
+  searchFiles,
   searchText,
 }
 

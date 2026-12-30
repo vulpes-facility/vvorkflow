@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import { directoryQuery, statusQuery } from '@/pages/workbench/model/explorer'
 import type { StreamMessage } from '@/shared/api'
 
 // The process boundary: the IPC of Tauri, which the watch does not reach here.
@@ -22,6 +24,14 @@ function recorder() {
       },
     },
   }
+}
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { resolve, promise }
 }
 
 describe('the worktree watch', () => {
@@ -94,7 +104,7 @@ describe('desktop worktree watches on demand', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(events).toEqual(['registry ' + anchor])
       const stopTab = watch.retain([trees[1]!])
-      const stopSearch = watch.retain(trees)
+      const stopSearch = watch.retain(trees, 'search')
       await Promise.all(trees.map((path) => watch.watch(path)))
       expect(maximum).toBeLessThanOrEqual(4)
       expect(active.size).toBe(30)
@@ -102,7 +112,13 @@ describe('desktop worktree watches on demand', () => {
       await Promise.all(trees.map((path) => watch.watch(path)))
       expect(events).toHaveLength(31)
       stopSearch()
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(4 * 60_000)
+      expect(active.size).toBe(30)
+      const close = watch.retain(trees, 'search')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(events).toHaveLength(31)
+      close()
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
       expect(active).toEqual(
         new Map([
           [anchor, true],
@@ -124,6 +140,90 @@ describe('desktop worktree watches on demand', () => {
       vi.useRealTimers()
     }
   })
+
+  it('bounds idle search watches, keeps active tabs and drops removed paths', async () => {
+    vi.useFakeTimers()
+    try {
+      const trees = Array.from({ length: 36 }, (_, i) => '/tree/' + i)
+      const active = new Set<string>()
+      const watch = new WorktreeWatch({
+        async watch(path) {
+          active.add(path)
+        },
+        async unwatch(path) {
+          active.delete(path)
+        },
+      })
+      watch.sync(new Set(trees), new Set())
+      const closeTab = watch.retain([trees[0]!])
+      const endSearch = watch.retain(trees, 'search')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(active.size).toBe(36)
+      endSearch()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(active).toEqual(new Set([trees[0]!, ...trees.slice(-32)]))
+      // A reader with a shorter lifetime must not end the search watch.
+      watch.retain([trees[5]!])()
+      watch.sync(new Set(trees.slice(0, -1)), new Set())
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(active.has(trees[5]!)).toBe(true)
+      expect(active.has(trees.at(-1)!)).toBe(false)
+      closeTab()
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(active.size).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['watch', 'listing'])(
+    'covers a gap when the %s arrives first',
+    async (first) => {
+      const started = deferred()
+      const listing = deferred()
+      const watch = new WorktreeWatch({ watch: () => started.promise })
+      const client = new QueryClient()
+      const listDirectory = vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          await listing.promise
+          return []
+        })
+        .mockResolvedValue([{ kind: 'file', name: 'new.md' }])
+      const readStatus = vi.fn(async () => [])
+      const source = { id: 'engine', listDirectory, readStatus }
+      const options = directoryQuery('local', source, watch, '/tree', '')
+      const observer = new QueryObserver(client, options)
+      const stop = observer.subscribe(() => {})
+      const marks = client.fetchQuery(
+        statusQuery('local', source, watch, '/tree'),
+      )
+      expect(listDirectory).toHaveBeenCalledTimes(1)
+      expect(readStatus).not.toHaveBeenCalled()
+      if (first === 'listing') {
+        listing.resolve()
+        await flush()
+        expect(observer.getCurrentResult().data).toEqual([])
+        expect(readStatus).not.toHaveBeenCalled()
+        started.resolve()
+      } else {
+        started.resolve()
+        await flush()
+        listing.resolve()
+      }
+      await marks
+      await flush()
+      expect(observer.getCurrentResult().data).toEqual([
+        { kind: 'file', name: 'new.md' },
+      ])
+      expect(listDirectory).toHaveBeenCalledTimes(2)
+      await observer.refetch()
+      await flush()
+      expect(listDirectory).toHaveBeenCalledTimes(3)
+      stop()
+      client.clear()
+    },
+  )
 
   it('keeps the same watch through rapid toggles and removes a vanished checkout immediately', async () => {
     vi.useFakeTimers()

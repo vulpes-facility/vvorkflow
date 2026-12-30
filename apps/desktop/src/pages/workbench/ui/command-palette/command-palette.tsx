@@ -174,7 +174,11 @@ function Palette({
   )
   const list = useId()
   const optionId = (index: number) => `${list}-${index}`
-  useWorktreeWatches(useContext(ChangesContext), files?.worktrees ?? [])
+  useWorktreeWatches(
+    useContext(ChangesContext),
+    files?.worktrees ?? [],
+    'search',
+  )
   const listed = useQuickOpen({
     source: files?.source,
     worktrees: files?.worktrees ?? [],

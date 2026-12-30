@@ -527,6 +527,15 @@ export const LinkedWorktree: Story = {
       },
     ],
   },
+  render: function Render(args) {
+    // Even a watch that never answers cannot block a folder or search.
+    const [files] = useState(() => {
+      const sample = sampleFiles()
+      sample.changes.watch = () => new Promise<void>(() => {})
+      return sample
+    })
+    return <SampleWorkbench {...args} files={files} changes={files.changes} />
+  },
 }
 
 /** The same tree on another computer, with its native transfer controls. */

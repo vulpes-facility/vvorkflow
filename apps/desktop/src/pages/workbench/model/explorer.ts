@@ -42,8 +42,8 @@ export interface DirectoryItem {
 
 /**
  * The query of the entries of a folder, which the Explorer, the Agents view,
- * and the file links of the terminals share. It watches the worktree before
- * the read, so that a change reads the folder again.
+ * and the file links of the terminals share. Start the first read and
+ * the watch together so the folder can show before its git status.
  */
 export function directoryQuery(
   engine: string,
@@ -54,8 +54,15 @@ export function directoryQuery(
 ) {
   return queryOptions({
     queryKey: engineKeys.directory(engine, source.id, worktree, path),
-    queryFn: async () => {
-      await changes?.watch(worktree)
+    queryFn: ({ client, queryKey, signal }) => {
+      void changes?.watch(worktree, async () => {
+        // Invalidation during the first fetch would only join that fetch.
+        // Wait for its result before asking for the watched listing.
+        const query = client.getQueryCache().find({ queryKey })
+        await query?.promise?.catch(() => {})
+        if (!signal.aborted)
+          await client.invalidateQueries({ queryKey, exact: true })
+      })
       return source.listDirectory(worktree, path)
     },
   })

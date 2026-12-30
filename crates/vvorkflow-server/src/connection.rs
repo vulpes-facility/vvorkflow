@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use vvorkflow_protocol::locks;
@@ -182,23 +182,30 @@ struct Attached {
 /// for it: work that would outlive the cleanup of the connection runs only
 /// while it is open, and the cleanup waits for work that runs.
 #[derive(Clone, Default)]
-struct Lifetime(Arc<Mutex<bool>>);
+struct Lifetime(Arc<RwLock<bool>>);
 
 impl Lifetime {
     fn open() -> Lifetime {
-        Lifetime(Arc::new(Mutex::new(true)))
+        Lifetime(Arc::new(RwLock::new(true)))
     }
 
-    /// Runs `run` when the connection is still open, and keeps the cleanup
-    /// waiting until it ends.
+    /// Independent watches can start together. Cleanup still waits
+    /// for every registration and no late watch can outlive the client.
+    fn watch_while_open<T>(&self, run: impl FnOnce() -> T) -> Option<T> {
+        let open = locks::read(&self.0);
+        open.then(run)
+    }
+
+    /// Keep the other operations of the connection exclusive as before.
+    /// The cleanup waits until they finish.
     fn while_open<T>(&self, run: impl FnOnce() -> T) -> Option<T> {
-        let open = locks::lock(&self.0);
+        let open = locks::write(&self.0);
         open.then(run)
     }
 
     /// Ends the connection for its workers, and then runs `cleanup`.
     fn close(&self, cleanup: impl FnOnce()) {
-        let mut open = locks::lock(&self.0);
+        let mut open = locks::write(&self.0);
         *open = false;
         cleanup();
     }
@@ -1117,7 +1124,7 @@ mod tests {
             let (lifetime, inside, go) = (lifetime.clone(), inside.clone(), go.clone());
             let registered = Arc::clone(&registered);
             std::thread::spawn(move || {
-                lifetime.while_open(|| {
+                lifetime.watch_while_open(|| {
                     inside.wait();
                     go.wait();
                     registered.lock().unwrap().push("watch");
@@ -1125,6 +1132,9 @@ mod tests {
             })
         };
         inside.wait();
+        // A second watch can start while this one is waiting for Git.
+        // An exclusive registration here would queue the whole search.
+        assert!(lifetime.0.try_read().is_ok());
         let closing = {
             let (lifetime, registered) = (lifetime.clone(), Arc::clone(&registered));
             std::thread::spawn(move || {
@@ -1136,5 +1146,6 @@ mod tests {
         closing.join().unwrap();
         assert_eq!(*registered.lock().unwrap(), ["watch", "cleanup"]);
         assert!(lifetime.while_open(|| ()).is_none());
+        assert!(lifetime.watch_while_open(|| ()).is_none());
     }
 }

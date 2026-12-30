@@ -184,7 +184,7 @@ export function ExplorerView({
     )
   }
 
-  // Each read watches its worktree first, so that no change is lost.
+  // The directory can show before the watch and the change marks.
   const changes = useContext(ChangesContext)
   const engine = useActiveEngine()
   const visibleTrees = repositories.flatMap((repo) =>

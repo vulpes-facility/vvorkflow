@@ -28,7 +28,13 @@
    A request that stops leaves its listing, and when the last one leaves, the engine kills its git process.\
    A list that no request used for 5 minutes goes, and so does a list of more than 64 MiB after its requests ([Limits](limits.md)).\
    The engine drops the file list when the last full watch ends.\
-   With only a registration watch, with no watch or with ignored files included, each use lists the files again.
+   A desktop window keeps up to 32 recent worktree watches for 5 minutes after Quick Open or Search closes, so a second search can reuse unchanged lists.\
+   The first list and the first page of matches MUST NOT wait for the watch to start.\
+   Without a full watch the engine answers from a fresh list and discards it.\
+   It remembers only the names of up to 32 such worktrees for a later start.\
+   If a full watch starts within 5 minutes, its worker lists the files again to include changes since that first read.\
+   Only this watched list can serve a later request.\
+   With ignored files included, each use lists the files again.
    The folder is a relative path.
    The include and exclude fields take comma-separated globs, such as `**/*.{ts,tsx}`.
    A name without a slash matches at any depth.

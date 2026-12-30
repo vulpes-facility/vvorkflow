@@ -428,10 +428,10 @@ mod tests {
 
     static NEVER: AtomicBool = AtomicBool::new(false);
 
-    #[test]
-    fn thirty_watched_trees_list_once_for_quick_open_and_text_search() {
-        use crate::Engine;
-        use vvorkflow_protocol::{OpenFolder, SearchFiles, SearchText, WatchWorktree};
+    use crate::Engine;
+    use vvorkflow_protocol::{OpenFolder, SearchFiles, SearchText, WatchWorktree};
+
+    fn repository(trees: usize) -> (tempfile::TempDir, Engine, Vec<String>) {
         let temp = tempfile::tempdir().unwrap();
         let base = temp.path().canonicalize().unwrap();
         let main = base.join("app");
@@ -460,7 +460,7 @@ mod tests {
         std::fs::write(main.join("notes.txt"), "a search result\n").unwrap();
         git(&["add", "notes.txt"]);
         git(&["commit", "-qm", "start"]);
-        for i in 1..30 {
+        for i in 1..trees {
             git(&["worktree", "add", "-q", "--detach", &format!("../tree{i}")]);
         }
         let engine = Engine::new(&base).unwrap();
@@ -470,7 +470,79 @@ mod tests {
             })
             .unwrap();
         let paths: Vec<_> = repo.worktrees.into_iter().map(|w| w.path).collect();
-        assert_eq!(paths.len(), 30);
+        assert_eq!(paths.len(), trees);
+        (temp, engine, paths)
+    }
+
+    #[test]
+    fn the_first_search_does_not_wait_or_keep_a_list_from_before_the_watch() {
+        let (_temp, engine, paths) = repository(1);
+        let tree = &paths[0];
+        let list = |query: &str| {
+            engine
+                .search_files(
+                    &SearchFiles {
+                        worktrees: paths.clone(),
+                        query: query.into(),
+                    },
+                    &NEVER,
+                )
+                .unwrap()
+                .files
+        };
+        let search = |query: &str| {
+            let mut count = 0;
+            engine
+                .search_text(
+                    &SearchText {
+                        worktree: tree.clone(),
+                        query: query.into(),
+                        ..Default::default()
+                    },
+                    &NEVER,
+                    |page| count += page.len(),
+                )
+                .unwrap();
+            count
+        };
+        let watch = |registrations_only| {
+            engine
+                .watch_worktree(
+                    &WatchWorktree {
+                        worktree: tree.clone(),
+                        registrations_only,
+                    },
+                    1,
+                    Arc::new(|| {}),
+                )
+                .unwrap();
+        };
+        let builds = || engine.file_lists.builds.load(Ordering::Relaxed);
+        watch(true);
+        assert_eq!(list("not").len(), 1);
+        assert_eq!(engine.file_lists.kept(), 0);
+        std::fs::write(std::path::Path::new(tree).join("new.md"), "between").unwrap();
+        // Even another request while the watch is pending sees the edit.
+        assert_eq!(search("between"), 1);
+        std::fs::write(std::path::Path::new(tree).join("new.txt"), "between").unwrap();
+        assert_eq!(builds(), 2);
+        watch(false);
+        assert_eq!(builds(), 3);
+        assert_eq!(engine.file_lists.kept(), 1);
+        for _ in 0..2 {
+            watch(false);
+            assert_eq!(list("new").len(), 2);
+            assert_eq!(search("between"), 2);
+            assert_eq!(builds(), 3, "unchanged searches reuse the watched list");
+        }
+        watch(true);
+        assert_eq!(engine.file_lists.kept(), 0);
+        engine.forget_watches(1);
+    }
+
+    #[test]
+    fn thirty_watched_trees_list_once_for_quick_open_and_text_search() {
+        let (_temp, engine, paths) = repository(30);
         let watch = |tree: &str, registrations_only, client| {
             engine
                 .watch_worktree(

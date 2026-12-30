@@ -133,6 +133,10 @@ fn folder(dir: &Dir, name: &OsStr) -> Option<Dir> {
 }
 
 fn line(dir: &Dir, name: &str) -> Option<String> {
+    String::from_utf8(record(dir, name)?).ok()
+}
+
+fn record(dir: &Dir, name: &str) -> Option<Vec<u8>> {
     let meta = dir.symlink_metadata(name).ok()?;
     if !meta.is_file() || files::indirect(&meta) || meta.len() > MAX_BYTES {
         return None;
@@ -146,35 +150,38 @@ fn line(dir: &Dir, name: &str) -> Option<String> {
     if files::file_entry(&file).ok()? != files::Entry::of(&meta) {
         return None;
     }
-    let mut value = String::new();
-    file.take(MAX_BYTES + 1).read_to_string(&mut value).ok()?;
+    let mut value = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut value).ok()?;
     if value.len() as u64 > MAX_BYTES {
         return None;
     }
-    if value.ends_with('\n') {
+    if value.ends_with(b"\n") {
         value.pop();
-        if value.ends_with('\r') {
+        if value.ends_with(b"\r") {
             value.pop();
         }
     }
-    (!value.is_empty() && !value.contains(['\r', '\n', '\0'])).then_some(value)
+    (!value.is_empty() && !value.iter().any(|b| matches!(b, b'\r' | b'\n' | 0))).then_some(value)
 }
 
 enum Head {
     Branch(String),
-    Detached,
+    Unlabelled,
     Reftable,
 }
 
 fn head(dir: &Dir) -> Option<Head> {
-    let text = line(dir, "HEAD")?;
+    let bytes = record(dir, "HEAD")?;
+    // A valid symbolic reference may name a tag, or have bytes that the
+    // UI cannot show. Only a branch with a UTF-8 name gets a label.
+    let text = String::from_utf8_lossy(&bytes);
     if text == "ref: refs/heads/.invalid" {
         return Some(Head::Reftable);
     }
     if matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Some(Head::Detached);
+        return Some(Head::Unlabelled);
     }
-    let name = text.strip_prefix("ref: refs/heads/")?;
+    let name = text.strip_prefix("ref: refs/")?;
     if name
         .split('/')
         .any(|part| part.is_empty() || part.starts_with('.') || part.ends_with(".lock"))
@@ -186,7 +193,10 @@ fn head(dir: &Dir) -> Option<Head> {
     {
         return None;
     }
-    Some(Head::Branch(name.to_owned()))
+    Some(match (name.strip_prefix("heads/"), &text) {
+        (Some(branch), std::borrow::Cow::Borrowed(_)) => Head::Branch(branch.to_owned()),
+        _ => Head::Unlabelled,
+    })
 }
 
 pub(crate) struct Checkout {
@@ -200,7 +210,7 @@ pub(crate) struct Checkout {
 impl Checkout {
     fn branch(&self) -> Option<String> {
         match self.head.as_ref()? {
-            Head::Detached => None,
+            Head::Unlabelled => None,
             Head::Branch(name) => Some(name.clone()),
             Head::Reftable => {
                 let output = super::in_worktree(&self.git_dir, self.path.as_path())

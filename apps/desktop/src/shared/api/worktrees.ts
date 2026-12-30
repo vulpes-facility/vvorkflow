@@ -11,6 +11,10 @@ export interface WatchRequests {
 // Avoid tearing down and rebuilding a watch while a row toggles or the
 // user switches from one consumer to another.
 const RELEASE_DELAY = 750
+// Match the idle lifetime of a file list in the engine. Only recent
+// searches can keep a full watch after their readers leave.
+const SEARCH_IDLE = 5 * 60 * 1000
+const RECENT_TREES = 32
 // Leave room for other requests while Search opens a large repository.
 const PARALLEL_STARTS = 4
 type Scope = 'files' | 'registrations'
@@ -22,10 +26,8 @@ const engineRequests: WatchRequests = {
 
 /**
  * The watches of the worktrees on the connection of the app core
- * (`docs/architecture.md`, "Files", "Changes"): each worktree is watched
- * before its first read, and again when the
- * engine answers after the connection ends; and each change goes to each
- * listener.
+ * (`docs/architecture.md`, "Files", "Changes"). Keep a watch for each
+ * reader and restore it when the connection comes back.
  */
 export class WorktreeWatch implements RecoveryPart {
   private readonly requests: WatchRequests
@@ -39,12 +41,13 @@ export class WorktreeWatch implements RecoveryPart {
   private readonly wanted = new Map<string, Scope>()
   private readonly readers = new Map<string, number>()
   private readonly releasing = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly recent = new Map<string, ReturnType<typeof setTimeout>>()
   /** One anchor per repository on desktop. Android supplies its exact set instead. */
   private anchors?: ReadonlySet<string>
   /** The watch of each worktree on this connection. */
   private readonly watched = new Map<
     string,
-    { scope: Scope; ready: Promise<void> }
+    { scope: Scope; ready: Promise<void>; active: boolean }
   >()
   private readonly changes = createEmitter<[change: WorktreeChange]>()
 
@@ -60,22 +63,31 @@ export class WorktreeWatch implements RecoveryPart {
    *   of a tab then stand for the changes. A failed watch is tried again at
    *   the next call.
    */
-  watch(worktree: string): Promise<void> {
+  watch(worktree: string, afterStart?: () => void): Promise<void> {
     const ready = this.start(worktree, 'files')
+    // A directory can read immediately. Only a read that raced the start
+    // needs a second pass to cover the gap before the first event.
+    if (afterStart && !this.watched.get(worktree)?.active)
+      void ready.then(() => {
+        const current = this.watched.get(worktree)
+        if (current?.scope === 'files' && current.active) afterStart()
+      })
     if (this.anchors && !this.readers.has(worktree)) this.releaseSoon(worktree)
     return ready
   }
 
   /** Each view keeps its own watches, even when a different view closes. */
-  retain(paths: readonly string[]): () => void {
+  retain(paths: readonly string[], use?: 'search'): () => void {
     const trees = new Set(paths)
     for (const path of trees) {
       this.cancelRelease(path)
+      if (use === 'search') this.forgetSearch(path)
       this.readers.set(path, (this.readers.get(path) ?? 0) + 1)
       void this.watch(path)
     }
     return () => {
       for (const path of trees) {
+        if (use === 'search' && this.wanted.has(path)) this.keepSearch(path)
         const count = this.readers.get(path) ?? 0
         if (count > 1) this.readers.set(path, count - 1)
         else {
@@ -92,15 +104,38 @@ export class WorktreeWatch implements RecoveryPart {
   }
 
   private releaseSoon(path: string) {
+    if (this.recent.has(path)) return
     this.cancelRelease(path)
     this.releasing.set(
       path,
-      setTimeout(() => {
-        this.releasing.delete(path)
-        if (this.anchors?.has(path)) void this.start(path, 'registrations')
-        else this.stop(path)
-      }, RELEASE_DELAY),
+      setTimeout(() => this.release(path), RELEASE_DELAY),
     )
+  }
+
+  private release(path: string) {
+    this.cancelRelease(path)
+    if (this.readers.has(path) || this.recent.has(path)) return
+    if (this.anchors?.has(path)) void this.start(path, 'registrations')
+    else this.stop(path)
+  }
+
+  private forgetSearch(path: string) {
+    clearTimeout(this.recent.get(path))
+    this.recent.delete(path)
+  }
+
+  private keepSearch(path: string) {
+    const expire = (old: string) => {
+      this.forgetSearch(old)
+      this.release(old)
+    }
+    this.forgetSearch(path)
+    this.recent.set(
+      path,
+      setTimeout(() => expire(path), SEARCH_IDLE),
+    )
+    if (this.recent.size > RECENT_TREES)
+      expire(this.recent.keys().next().value!)
   }
 
   private start(worktree: string, scope: Scope): Promise<void> {
@@ -123,8 +158,11 @@ export class WorktreeWatch implements RecoveryPart {
         await new Promise<void>((resolve) => this.queue.push(resolve))
       else this.starting++
       try {
-        if (current())
+        if (current()) {
           await this.requests.watch(worktree, scope === 'registrations')
+          const started = this.watched.get(worktree)
+          if (started?.ready === ready) started.active = true
+        }
       } finally {
         const next = this.queue.shift()
         if (next) next()
@@ -135,12 +173,13 @@ export class WorktreeWatch implements RecoveryPart {
       if (this.watched.get(worktree)?.ready === ready)
         this.watched.delete(worktree)
     })
-    this.watched.set(worktree, { scope, ready })
+    this.watched.set(worktree, { scope, ready, active: false })
     return ready
   }
 
   private stop(path: string) {
     this.cancelRelease(path)
+    this.forgetSearch(path)
     this.wanted.delete(path)
     const started = this.watched.get(path)
     if (!started) return
@@ -165,7 +204,12 @@ export class WorktreeWatch implements RecoveryPart {
     this.anchors = anchors
     for (const path of this.wanted.keys()) if (!paths.has(path)) this.stop(path)
     for (const path of paths) {
-      if (!anchors || this.readers.has(path) || this.releasing.has(path)) {
+      if (
+        !anchors ||
+        this.readers.has(path) ||
+        this.releasing.has(path) ||
+        this.recent.has(path)
+      ) {
         void this.start(path, 'files')
       } else if (anchors.has(path)) void this.start(path, 'registrations')
       else if (this.wanted.has(path)) this.stop(path)

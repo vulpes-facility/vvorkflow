@@ -72,7 +72,7 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: WorkspaceWork
                     // A watch registers only while the connection is open;
                     // the engine refuses one after a contraction.
                     lifetime
-                        .while_open(|| engine.watch_worktree(&target, client, wake))
+                        .watch_while_open(|| engine.watch_worktree(&target, client, wake))
                         .unwrap_or_else(|| {
                             let message = "The connection ended.".to_owned();
                             Err(EngineError::failed(message))

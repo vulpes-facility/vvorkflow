@@ -1473,7 +1473,12 @@ impl Engine {
         let (key, generation) = if include_ignored {
             (format!("{name}\0ignored"), None)
         } else {
-            (name.clone(), self.watches.generation(&name))
+            match self.watches.listing_generation(&name) {
+                Some(generation) => (name, Some(generation)),
+                // A late unguarded request must not replace the list of a
+                // watch that started after the generation check.
+                None => (format!("{name}\0unwatched"), None),
+            }
         };
         let (git_dir, worktree) = (git_dir.to_path_buf(), root.path.as_path().to_path_buf());
         let result = self.file_lists.get(&key, generation, stop, move |process| {
@@ -1854,6 +1859,13 @@ impl Engine {
         self.watches.watch(spot, client, wake);
         if request.registrations_only {
             self.release_list(worktree);
+        } else if let Some((git_dir, _)) = &root.git
+            && self.watches.take_early_list(root.path.as_str())
+        {
+            // A search already used an unguarded list. Build a fresh one
+            // on this watch worker. A concurrent search shares the build.
+            // An error here must never prevent delivery of watch events.
+            let _ = self.git_files(&root, git_dir, false, &AtomicBool::new(false));
         }
         // A remote watch that a contraction came during does not stay.
         if let Err(refused) = self.check_admission() {

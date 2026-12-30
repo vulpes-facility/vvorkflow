@@ -193,6 +193,7 @@ export function SearchView({
       : worktrees
           .filter((tree) => !root || tree.path === root)
           .map((tree) => tree.path),
+    'search',
   )
   const [truncated, setTruncated] = useState(false)
   const [error, setError] = useState<string>()
@@ -253,8 +254,6 @@ export function SearchView({
     for (const worktree of worktrees) {
       if (root && root !== worktree.path) continue
       try {
-        if (changes) await changes.watch(worktree.path)
-        if (run.current !== current) return
         // Each page shows as it comes; a newer search leaves the pages of
         // this one, which stops it.
         await eachPage(search(worktree.path, text, next), (page) => {

@@ -273,6 +273,27 @@ fn the_head_stub_of_a_reftable_repo_never_names_a_branch() {
 }
 
 #[test]
+fn a_linked_checkout_can_have_a_head_without_a_displayable_branch() {
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    let path = text(&base.path().join("app.feature"));
+    for head in [
+        b"ref: refs/tags/v1\n".as_slice(),
+        b"ref: refs/heads/topic-\xff\n",
+    ] {
+        fs::write(main.join(".git/worktrees/app.feature/HEAD"), head).unwrap();
+        let repo = opened(&main);
+        assert_eq!(repo.worktrees.len(), 2);
+        let linked = repo
+            .worktrees
+            .iter()
+            .find(|tree| tree.path == path)
+            .unwrap();
+        assert_eq!(linked.branch, None);
+    }
+}
+
+#[test]
 fn invalid_or_oversized_files_skip_only_that_registration() {
     let base = tempfile::tempdir().unwrap();
     let main = repository(base.path());
