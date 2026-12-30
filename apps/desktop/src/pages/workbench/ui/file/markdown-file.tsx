@@ -1,10 +1,5 @@
-import {
-  localImagePaths,
-  pathInWorktree,
-  MarkdownPreview,
-  useMarkdown,
-} from '@/shared/markdown'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { pathInWorktree, MarkdownPreview, useMarkdown } from '@/shared/markdown'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileX } from 'lucide-react'
 import { TabActions } from '../../model/tab-actions'
 import {
@@ -17,7 +12,11 @@ import {
 import { useActiveEngine, useSettledValue } from '@/shared/lib'
 import { EmptyState } from '@/shared/ui'
 import { fileQuery, mediaQuery, type TabFile } from '../../model/files'
-import { mediaKind } from '../../model/media'
+import {
+  imageReads,
+  imagesToRead,
+  localImage,
+} from '../../model/preview-images'
 import { useViewer } from './use-viewer'
 
 const idle = () => () => {}
@@ -46,10 +45,11 @@ interface MarkdownFileProps {
 
 /**
  * The preview of a Markdown file of a worktree. It shows the live text of
- * the source editor or the disk text when that editor is closed, and a local image of the
- * worktree from the scheme `vvfile`. A link to a relative path opens that
- * file; the remote images wait for the user. A file outside the worktrees
- * shows no local image and opens no relative link.
+ * the source editor or the disk text when that editor is closed, and a local
+ * image of the worktree from the scheme `vvfile`, or the reason why it does
+ * not show. An image comes back when its file appears or changes. A link to a
+ * relative path opens that file; the remote images wait for the user. A file
+ * outside the worktrees shows no local image and opens no relative link.
  */
 export function MarkdownFile({
   initial,
@@ -63,6 +63,7 @@ export function MarkdownFile({
 }: MarkdownFileProps) {
   const { remember } = useViewer(panel, initial)
   const engine = useActiveEngine()
+  const queryClient = useQueryClient()
   const file = useQuery({
     ...fileQuery(engine, tabFile),
     // An editor in the same panel already watches and reads this query.
@@ -84,31 +85,29 @@ export function MarkdownFile({
   )
   // One parse of each change of the text, for the images and the preview.
   const markdown = useMarkdown(text ?? '')
-  const images = useMemo(() => {
-    if (!near) return []
-    const paths = localImagePaths(markdown?.images ?? [])
-      .map((written) => pathInWorktree(path, written))
-      .filter((image): image is string => image !== undefined)
-    return [...new Set(paths)].filter((image) => mediaKind(image) === 'image')
-  }, [markdown, path, near])
-  const urls = useQueries({
-    queries: images.map((image) => mediaQuery(engine, near!(image))),
+  const local = near !== undefined
+  const images = useMemo(
+    () => (local ? imagesToRead(path, markdown?.images ?? []) : []),
+    [markdown, path, local],
+  )
+  const reads = useQueries({
+    queries: near ? images.map((image) => mediaQuery(engine, near(image))) : [],
+    combine: imageReads,
   })
-  const found = urls.map((url) => url.data ?? '').join('\n')
-  const resolved = useMemo(() => {
-    const byPath = new Map<string, string>()
-    found.split('\n').forEach((url, index) => {
-      const image = images[index]
-      if (url && image) byPath.set(image, url)
-    })
-    return byPath
-  }, [found, images])
-  const resolveImage = useCallback(
+  const resolveImage = useMemo(() => {
+    if (!local) return undefined
+    const byPath = new Map(images.map((image, index) => [image, reads[index]]))
+    return (written: string) => localImage(path, written, byPath)
+  }, [local, images, reads, path])
+  // The URL names one state of the file, which can be gone when it loads.
+  const readAgain = useCallback(
     (written: string) => {
       const image = pathInWorktree(path, written)
-      return image === undefined ? undefined : resolved.get(image)
+      if (image === undefined || !near) return
+      const { queryKey } = mediaQuery(engine, near(image))
+      void queryClient.invalidateQueries({ queryKey })
     },
-    [path, resolved],
+    [engine, near, path, queryClient],
   )
 
   if (text === undefined && file.error)
@@ -126,6 +125,7 @@ export function MarkdownFile({
       onScroll={remember}
       markdown={markdown}
       resolveImage={resolveImage}
+      onImageError={readAgain}
       remoteImages={remoteImages}
       onAllowRemoteImages={() => setRemoteImages(true)}
       onOpenLink={(url) => {

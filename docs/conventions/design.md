@@ -650,7 +650,7 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    A blocked link is plain text, and a blocked image is a placeholder.\
    One rule for links and images, `classifyAddress` under `classifyImageSource` and `classifyLinkTarget`, decides this, and Vitest and `e2e/markdown-preview.spec.ts` test it.
 3. A remote image makes no request until the user allows it.\
-   Its place is a placeholder of one line with an icon and the host name.\
+   Until then its place shows the host name and that the image is not allowed yet (rule 12).\
    One icon button at the top allows the images of the document, and only when the document has a remote image.
 4. A link never navigates by itself: it calls `onOpenLink`.\
    It has the role `link` and is in the tab order, but it has no `href`, so the browser has no destination to follow: a click with a modifier key, a middle click, and a drag and drop of the link or of an image cannot navigate or open a window.\
@@ -685,6 +685,26 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
     A link that stands alone, a row of links, and a linked image have a target of 24 by 24 CSS pixels or more, and a linked image shrinks to the width of the preview.
 11. The name after the fence of a code block gives its language: a name or an alias of the language, such as `python` or `cs`, or else the extension of its files, such as `py` or `rs`.\
     The name `text` means no language, although CodeMirror has it as an extension of LaTeX.
+12. The place of an image that does not show tells the reason as text, with the path, the host or the scheme as data.\
+    A long path wraps inside its place, and nothing needs a pointer or hover.\
+    The path is the path in the worktree where the app looked for the file, or the path as the document wrote it when the app looked nowhere.
+
+    | Reason                                   | Cause                                                                                                         |
+    | :--------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+    | Not found                                | No file is at the path.                                                                                       |
+    | Read not permitted                       | The system refuses the read, or a symbolic link at the path leads out of the worktree.                        |
+    | Cannot be read                           | Each other failure of the read, such as a folder at the path or an engine that does not answer.               |
+    | Outside the worktree                     | The path that the document wrote leaves its worktree.                                                         |
+    | The document is outside the worktrees    | A file from [outside the worktrees](../architecture/files.md#files-outside-the-worktrees) has no local image. |
+    | Unsupported image type                   | The media viewer has no image type for the name of the file.                                                  |
+    | Cannot be decoded, or larger than 64 MiB | The element did not load the file. The page cannot tell the two causes apart.                                 |
+    | Remote image not allowed yet             | The user did not allow the remote images of the document (rule 3).                                            |
+    | Remote image did not load                | The host did not give an image.                                                                               |
+    | Blocked address                          | The scheme or the form of the address is blocked (rule 2).                                                    |
+    | Blocked address, only https images load  | The content security policy of the app stops an image from `http:`.                                           |
+
+    An image shows by itself when its file appears or changes, and its place shows the reason when the file goes away ([Ranges](../architecture/files.md#ranges), rule 3).\
+    On Android, a local image keeps its alternative text or its path ([Android](../architecture/android.md#markdown-preview)).
 
 Known gaps:
 

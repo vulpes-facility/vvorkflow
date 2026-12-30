@@ -1,5 +1,6 @@
 // Sample text files for the stories and the screen capture. It never goes into `src/`.
 import type { ChangeSource, FileSource, FileText } from '../src/pages/workbench'
+import { EngineRequestError } from '../src/shared/api'
 import { markdownFile, typeScriptFile, typeScriptOriginal } from './editor'
 import { repositories, type SampleRepository } from './repositories'
 
@@ -45,6 +46,11 @@ export type SampleFiles = FileSource & {
    * in a folder that git ignores, the change comes without a word.
    */
   change: (path: string, text: string, watched?: boolean) => void
+  /**
+   * Makes an image appear or go away, as another program does, and tells the
+   * change.
+   */
+  setImage: (worktree: string, path: string, present: boolean) => void
   gitChanged: (worktree: string) => void
   /** The changes of the files and the Git data of each worktree. */
   changes: ChangeSource
@@ -63,7 +69,8 @@ declare global {
  * Sample text files that keep their saves, as the engine does: a write needs
  * the version of the file. A path that ends with `.png` is not text. In
  * `HEAD`, a TypeScript file has an older text, and an untracked Markdown file
- * is not there.
+ * is not there. No image is at a path in the folder `missing`, until
+ * `setImage` puts it there.
  */
 export function sampleFiles(): SampleFiles {
   const files = new Map<string, FileText>()
@@ -74,6 +81,7 @@ export function sampleFiles(): SampleFiles {
       for (const listener of listeners) listener({ worktree, paths: [path] })
     }, 100)
   }
+  const images = new Map<string, boolean>()
   // Like a content hash, the same bytes always give the same version.
   const versions = new Map<string, string>()
   const snapshot = (text: string) => {
@@ -119,7 +127,11 @@ export function sampleFiles(): SampleFiles {
       return Promise.resolve(written.version)
     },
     mediaUrl: (_worktree, path) =>
-      Promise.resolve(`/media/${path.split('/').at(-1)}`),
+      (images.get(path) ?? !path.startsWith('missing/'))
+        ? Promise.resolve(`/media/${path.split('/').at(-1)}`)
+        : Promise.reject(
+            new EngineRequestError('notFound', `${path} does not exist.`),
+          ),
     head: (_worktree, path) => {
       if (path.endsWith('.md')) return Promise.resolve(null)
       const text = path.endsWith('.json')
@@ -133,6 +145,10 @@ export function sampleFiles(): SampleFiles {
           files.set(key, snapshot(text))
           if (watched) tell(key.slice(0, key.indexOf('\0')), path)
         }
+    },
+    setImage: (worktree, path, present) => {
+      images.set(path, present)
+      tell(worktree, path)
     },
     gitChanged: (worktree) => {
       for (const listener of listeners) listener({ worktree, paths: null })

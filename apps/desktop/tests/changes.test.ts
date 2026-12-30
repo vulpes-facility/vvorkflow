@@ -14,6 +14,10 @@ const keys = {
   status: engineKeys.status('local', 'engine', worktree),
   file: engineKeys.file('local', file),
   document: engineKeys.document('local', 'engine', worktree, 'report.pdf'),
+  media: engineKeys.media(
+    'local',
+    fileIds.worktree('engine', worktree, 'docs/chart.png'),
+  ),
   head: engineKeys.head('local', file),
   other: engineKeys.file(
     'local',
@@ -35,8 +39,19 @@ describe('the reads after a change', () => {
     expect(read(['README.md'])).toEqual(['root'])
   })
 
+  it('reads the state of an image that appeared or changed', () => {
+    expect(read(['docs/chart.png'])).toEqual(['media'])
+  })
+
   it('reads each folder, file, and text of HEAD of the worktree when each path can be new', () => {
-    expect(read(null)).toEqual(['root', 'src', 'file', 'document', 'head'])
+    expect(read(null)).toEqual([
+      'root',
+      'src',
+      'file',
+      'document',
+      'media',
+      'head',
+    ])
   })
 
   it('reads the git status of the worktree later, only on the engine of the change', () => {

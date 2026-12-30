@@ -14,6 +14,7 @@ declare global {
       read: (worktree: string, path: string) => Promise<{ text: string }>
       write: (...args: string[]) => Promise<unknown>
       change: (path: string, text: string, watched?: boolean) => void
+      setImage: (worktree: string, path: string, present: boolean) => void
     }
     /** The links that the previews opened outside the app. */
     openedLinks?: string[]
@@ -571,6 +572,40 @@ test('a link with a scheme in the preview opens outside the app', async ({
     'https://example.org/b',
     'mailto:team@example.com',
   ])
+})
+
+test('an image of the preview tells why it is missing, and shows when its file appears', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', '![Chart](./missing/photo.jpg)\n'),
+  )
+  await expect(editor).toContainText('![Chart]')
+  await tab(page).focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Open preview' }).click()
+
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  const missing = preview.getByRole('img', {
+    name: 'Chart (Not found: missing/photo.jpg)',
+    exact: true,
+  })
+  const shown = preview.getByRole('img', { name: 'Chart', exact: true })
+  const setImage = (present: boolean) =>
+    page.evaluate(
+      ([worktree, present]) =>
+        window.sampleFiles!.setImage(worktree, 'missing/photo.jpg', present),
+      [worktree, present] as const,
+    )
+  await expect(missing).toBeVisible()
+  await setImage(true)
+  await expect(shown).toBeVisible()
+  await setImage(false)
+  await expect(missing).toBeVisible()
+  // The same state of the file has the same URL, and gets a new try.
+  await setImage(true)
+  await expect(shown).toBeVisible()
 })
 
 test('a file that the Explorer opens in the drawer of a narrow window closes the drawer', async ({

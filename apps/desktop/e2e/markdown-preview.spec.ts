@@ -169,18 +169,21 @@ test.describe('security', () => {
           .filter((url) => /^\s*(javascript|vbscript|data):/i.test(url)),
       ),
     ).toEqual([])
-    await expect(region(page).getByRole('img', { name: 'data:' })).toBeVisible()
-    await expect(
-      region(page)
-        .getByRole('img', { name: /javascript:/ })
-        .first(),
-    ).toBeVisible()
-    for (const name of ['space (https:)', 'backslash (https:)'])
-      await expect(region(page).getByRole('img', { name })).toBeVisible()
-    // `https:name.png` has two readings: it is blocked, and makes no request.
-    await expect(
-      region(page).getByRole('img', { name: 'same scheme (https:)' }),
-    ).toBeVisible()
+    // Of these, `https:name.png` has two readings.
+    for (const [alt, scheme] of [
+      ['data', 'data:'],
+      ['script', 'javascript:'],
+      ['tab', 'javascript:'],
+      ['space', 'https:'],
+      ['backslash', 'https:'],
+      ['same scheme', 'https:'],
+    ])
+      await expect(
+        region(page).getByRole('img', {
+          name: `${alt} (Blocked address: ${scheme})`,
+          exact: true,
+        }),
+      ).toBeVisible()
     // A link with two readings is plain text, as such an image is blocked.
     await update(page, 'hostile', {
       text: [
@@ -414,7 +417,9 @@ test.describe('security', () => {
     await page.goto(story('image-url-change'))
     await region(page).waitFor()
     await expect(
-      region(page).getByRole('img', { name: './photo.jpg' }),
+      region(page).getByRole('img', {
+        name: 'A photo (Cannot be decoded, or larger than 64 MiB: ./photo.jpg)',
+      }),
     ).toBeVisible()
     await page.getByRole('button', { name: 'Fix the image' }).click()
     const image = region(page).locator('img')
@@ -424,6 +429,63 @@ test.describe('security', () => {
         image.evaluate((element: HTMLImageElement) => element.naturalWidth),
       )
       .toBe(640)
+  })
+})
+
+test.describe('an image that does not show', () => {
+  const place = (page: Page, name: string) =>
+    region(page).getByRole('img', { name, exact: true })
+
+  test('tells the reason and the path in its place', async ({ page }) => {
+    await page.goto(story('missing-images'))
+    for (const name of [
+      'Release chart (Not found: docs/charts/release.png)',
+      'Read not permitted: docs/charts/private.png',
+      'Folder (Cannot be read: docs/charts/folder.png)',
+      'Logo (Outside the worktree: ../../../shared/logo.png)',
+      'Report (Unsupported image type: docs/report.pdf)',
+      'Broken (Cannot be decoded, or larger than 64 MiB: docs/broken.png)',
+      'Badge (Remote image not allowed yet: images.example.com)',
+      'Inline data (Blocked address: data:)',
+    ])
+      await expect(place(page, name)).toBeVisible()
+    // The reason and the path are text, so nothing needs a pointer.
+    await expect(region(page)).toContainText(
+      'Not found: docs/charts/release.png',
+    )
+  })
+
+  test('tells that the document is outside the worktrees', async ({ page }) => {
+    await page.goto(story('missing-images'))
+    await region(page).waitFor()
+    await update(page, 'missing-images', { resolveImage: undefined })
+    await expect(
+      place(
+        page,
+        'Report (The document is outside the worktrees: ./report.pdf)',
+      ),
+    ).toBeVisible()
+  })
+
+  test('keeps a long path inside 320 CSS pixels', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.goto(story('missing-images-320'))
+    await region(page).waitFor()
+    expect(
+      await region(page).evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0)
+  })
+
+  test('tells that a remote image did not load', async ({ page }) => {
+    await page.route(/images\.example\.com/, (route) => route.abort())
+    await page.goto(story('missing-images'))
+    await region(page).waitFor()
+    await update(page, 'missing-images', { remoteImages: true })
+    await expect(
+      place(page, 'Badge (Remote image did not load: images.example.com)'),
+    ).toBeVisible()
   })
 })
 

@@ -15,6 +15,8 @@ The final notice lists skipped and failed entries with their reasons.
 
 Version 0.22 adds these changes to [version 0.21](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.21.0):
 
+- In the Markdown preview, the place of an image that does not show tells the reason and the path where the app looked, and the image shows by itself when its file appears or changes ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 12).\
+  An open image, video or sound also takes a changed file at once.
 - A fenced code block of the Markdown preview has colors for the file extension of a language, such as `py` and `rs`, and not only for its name ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 11).
 
 ## Version 0.21

@@ -5,9 +5,11 @@ import {
   hostileFootnotes,
   hostile,
   longLines,
+  missingImagesDocument,
   remoteImagesDocument,
 } from '../../fixtures/markdown'
 import {
+  type LocalImage,
   MarkdownPreview,
   type MarkdownPreviewProps,
   useMarkdown,
@@ -29,12 +31,39 @@ interface Recorded {
 }
 const recorded = globalThis as Recorded
 
+/** The sample media of Storybook as the image at a path of the document. */
+const sampleImage = (path: string, name: string): LocalImage => ({
+  kind: 'url',
+  url: `/media/${name}`,
+  path,
+})
+
 const localImages = new Set(['photo.jpg', 'transparent.png'])
 
 /** Serves a local image of the document from the sample media of Storybook. */
-function resolveImage(path: string) {
+function resolveImage(path: string): LocalImage {
   const name = path.split('/').pop() ?? ''
-  return localImages.has(name) ? `/media/${name}` : undefined
+  return localImages.has(name)
+    ? sampleImage(path, name)
+    : { kind: 'missing', problem: 'notFound', path }
+}
+
+/** Gives a different reason for each image of the missing images. */
+function missingImage(written: string): LocalImage {
+  if (written.startsWith('../'))
+    return { kind: 'missing', problem: 'outside', path: written }
+  const path = written.replace('./', 'docs/')
+  const name = path.split('/').pop()
+  if (name === 'broken.png') return sampleImage(path, 'broken.png')
+  const problem =
+    name === 'private.png'
+      ? 'denied'
+      : name === 'folder.png'
+        ? 'unreadable'
+        : name === 'report.pdf'
+          ? 'unsupported'
+          : 'notFound'
+  return { kind: 'missing', problem, path }
 }
 
 const meta = {
@@ -91,6 +120,20 @@ export const RemoteAllowed: Story = {
   ),
 }
 
+/** The place of each image that does not show tells the reason and the path. */
+export const MissingImages: Story = {
+  args: { text: missingImagesDocument, resolveImage: missingImage },
+}
+
+/** The same document in the light theme. */
+export const MissingImagesLight: Story = {
+  ...MissingImages,
+  globals: { colorScheme: 'light' },
+}
+
+/** The reasons at 320 CSS pixels wide: a long path wraps in its place. */
+export const MissingImages320: Story = { ...MissingImages }
+
 /** A hostile document: raw HTML, scripts, and unsafe schemes have no effect. */
 export const Hostile: Story = { args: { text: hostile } }
 
@@ -130,7 +173,9 @@ function ImageUrlChangeDemo(args: React.ComponentProps<typeof TextPreview>) {
       <div style={{ height: '80vh' }}>
         <TextPreview
           {...args}
-          resolveImage={() => (good ? '/media/photo.jpg' : '/media/broken.png')}
+          resolveImage={(path) =>
+            sampleImage(path, good ? 'photo.jpg' : 'broken.png')
+          }
         />
       </div>
     </div>
