@@ -39,7 +39,7 @@ ANDROID = [
         *(f"src-tauri/src/{name}.rs"
           for name in ("lib", "android", "pc", "pc_pins", "pc_requests", "drafts", "stream",
                        "remote_copies", "release_page", "release_check", "notices",
-                       "blocking")),
+                       "blocking", "worker_policy")),
         "src-tauri/gen/android/**", "e2e-app/android.test.ts", "e2e-app/webdriver.ts",
     )),
     "crates/vvorkflow-engine/**", "crates/vvorkflow-protocol/**", "crates/vvorkflow-server/**",
