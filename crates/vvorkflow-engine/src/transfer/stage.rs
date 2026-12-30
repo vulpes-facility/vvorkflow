@@ -103,14 +103,28 @@ impl Destination {
         let meta = dir
             .dir_metadata()
             .map_err(|e| io_error(e, "the transfer folder"))?;
-        if source::opened_link(&dir, &meta) || !crate::same_folder(&dir, &path) {
+        if source::opened_link(&dir, &meta) {
             return Err(changed());
         }
-        Ok(Self {
+        let target = Self {
             dir,
             path,
             id: Entry::of(&meta),
-        })
+        };
+        target.current()?;
+        Ok(target)
+    }
+
+    fn current(&self) -> Result<(), EngineError> {
+        // The handle pins the stored identity. Unix can compare it with
+        // the directory entry without opening it again for each check.
+        #[cfg(unix)]
+        let same = std::fs::symlink_metadata(&self.path)
+            .map(cap_std::fs::Metadata::from_just_metadata)
+            .is_ok_and(|meta| meta.is_dir() && Entry::of(&meta) == self.id);
+        #[cfg(windows)]
+        let same = crate::same_folder(&self.dir, &self.path);
+        same.then_some(()).ok_or_else(changed)
     }
 
     /// Check each component of a path approved by the native client.
@@ -501,7 +515,8 @@ impl StagedFile {
             State::Writing => self.state = State::Failed,
             _ => return Err(changed()),
         }
-        self.check()?;
+        // Size and sync use only the open handle. The mark and rename
+        // each check the directory and filename before using them.
         let file = self.file.as_ref().ok_or_else(changed)?;
         if self.written != self.size || file.metadata().map_err(|_| changed())?.len() != self.size {
             return Err(EngineError::invalid("The transfer is incomplete."));

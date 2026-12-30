@@ -60,13 +60,6 @@ impl Destination {
         }
         Ok(())
     }
-
-    pub(super) fn current(&self) -> Result<(), EngineError> {
-        if !crate::same_folder(&self.dir, &self.path) {
-            return Err(changed());
-        }
-        Ok(())
-    }
 }
 
 #[derive(Clone)]
