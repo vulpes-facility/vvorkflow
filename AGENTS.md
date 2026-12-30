@@ -8,7 +8,17 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 
 ## Index
 
-- `README.md` - The requirements, the start steps, the tasks, the folder layout, the generator commands, and the branch strategy.
+- `README.md` - What vvorkflow is, its features, the supported systems, the installation, the first start, the links to the guides, and the license notice.
+- `docs/development.md` - The requirements, the start from source, the tasks, the macOS preview app, the Android build and its check, and the generator commands.
+- `docs/guides/workspaces.md` - The user guide of the workspace windows, the projects folder, the backups, and what continues after a close or an update of the app.
+- `docs/guides/files-and-search.md` - The user guide of the Explorer, linked worktrees, search, Source Control, the line history, external apps, and the PDF and Office previews.
+- `docs/guides/terminals.md` - The user guide of the file links and the inline images in a terminal.
+- `docs/guides/agents.md` - The user guide of the start command, the instruction files and the allowance of the agents, the Claude Code status line, and `vv ide launch`.
+- `docs/guides/pager.md` - The user guide of the Pager plugin, the registration and resume of runs, the Pager view, and Pager between engines.
+- `docs/guides/pager-messages.md` - The user guide of the `vv` commands for the inbox, direct messages, rooms, history and notifications.
+- `docs/guides/remote-engines.md` - The user guide of network access, pairing, permissions, shared workspaces, device certificates, and the local forward.
+- `docs/guides/linux-engine.md` - The user guide of the headless Linux engine: the packages, the user service, the server commands, and the updates.
+- `docs/guides/android.md` - The user guide of the Android app: the installation, pairing with a PC, files and terminals.
 - `docs/core-values.md` - The quality bar, the purpose, the core values in priority order, and the decisions that the owner confirmed.
 - `docs/architecture.md` - The parts of the app and the index of the architecture documents.
 - `docs/architecture/android.md` - The Android connection, workspace, draft and terminal lifetimes.

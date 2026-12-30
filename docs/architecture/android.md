@@ -1,6 +1,6 @@
 # Android client
 
-[Architecture](../architecture.md) / [M36](../roadmap.md#m36-android) / [Build and connect](../../README.md#android-preview)
+[Architecture](../architecture.md) / [M36](../roadmap.md#m36-android) / [Install and connect](../guides/android.md) / [Build](../development.md#android-app)
 
 The Android app is a client of a PC engine.\
 Use it to check a workspace, change a text file or use a running terminal on the PC.\
@@ -91,7 +91,7 @@ The screen of the PCs shows one update notice or none.
 
 ## PC preview
 
-The macOS [preview build](../../README.md#android-preview) uses a separate Tauri identifier.\
+The macOS [preview build](../development.md#macos-preview-app) uses a separate Tauri identifier.\
 The build command sets `VVORKFLOW_PC_PREVIEW` while compiling the app and the engine.\
 The two programs use `vvorkflow-preview` for the engine runtime folder, pairing data, credential store service and default projects root.\
 A release build ignores this flag.\
@@ -291,7 +291,7 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   A PC session that ends MUST disappear from the list without polling.\
   Reuse the desktop terminal renderer, ordered input, screen snapshots and acknowledgments.\
   The top bar of a terminal shows the title that its program sets, as a terminal tab of the desktop does ([Terminals](terminals.md)).
-- The phone and the PC share [one session size](terminals.md#sessions).\
+- The phone and the PC share [one session size](terminals.md#attach-output-and-input).\
   Typing on the phone fits the session to the phone.\
   When the user returns to the PC window or uses its terminal again, the session fits the PC.
 - The soft keyboard of a phone sends text and IME compositions with the key code 229, not the keys of a hardware keyboard.\

@@ -914,7 +914,7 @@ A closed view waits until it opens again.
   Other conversations use different servers, so this client cannot depend on their `account/rateLimits/updated` events.
 - Antigravity uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/).\
   The adapter MUST ignore the token counts of the usage command.
-- The optional [Claude Code adapter](../../README.md#account-usage) sends only numerical status fields from an authenticated workspace terminal on this engine.\
+- The optional [Claude Code adapter](../guides/agents.md#show-the-usage-of-claude-code) sends only numerical status fields from an authenticated workspace terminal on this engine.\
   This adapter also works with a custom start command because the engine only reads the report.\
   The most recent report with limits supplies the balance and session totals.\
   Until the first such report, the view can show the latest session totals alone.\
@@ -994,7 +994,7 @@ Without a change, running sessions cause no notice.
 **Pager** shows the registration and the version for each local agent.\
 A cache alone does not establish registration.\
 If two sources are active, resolve the conflict in the agent.\
-Only a detected default command in a local workspace can run the [install or uninstall command](../../README.md#install-the-pager-plugin).\
+Only a detected default command in a local workspace can run the [install or uninstall command](../guides/pager.md#install-the-pager-plugin).\
 Before installation, the desktop checks the [requirements in the IDE](../../crates/vvorkflow-server/mail/compatibility.json).\
 If the check fails, the app shows the error on hover and keyboard focus and keeps the terminal closed.\
 Uninstall does not require this check.

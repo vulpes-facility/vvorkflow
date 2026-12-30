@@ -144,7 +144,7 @@ The archive contains `vvorkflow-server`, `vvorkflow-engine@.service` and `LICENS
 The versioned package puts the same files in `/usr/lib/vvorkflow/<version>`.
 Each directory and the executable have the mode 0755, and each other file 0644, whatever the umask of the build, and the check of the packages checks these modes.
 Neither package installs a system unit or runs service commands.
-See the [installation instructions](../../README.md#manage-a-headless-engine-on-linux).
+See the [installation instructions](../guides/linux-engine.md#get-the-server).
 
 After both builds pass, one release job checks all six packages again.
 It writes `SHA256SUMS` for the packages and `engine.json` with schema 1, product `vvorkflow-server`, version, protocol and first compatible session protocol.\
