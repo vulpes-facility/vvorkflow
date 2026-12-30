@@ -1,5 +1,6 @@
 import type { ILink, IMarker, Terminal } from '@xterm/xterm'
 import { webUrl } from '../lib/paths/web-address'
+import { primaryModifier } from '../lib/platform'
 import { focusForTyping } from './terminal-input'
 
 /**
@@ -277,6 +278,64 @@ export function pointAt(
   else pointed.delete(terminal)
 }
 
+/**
+ * Decides for each click on a link if it belongs to the app or to the
+ * program (docs/architecture/terminals.md, "Links", rule 12). The press
+ * decides: with Command on macOS or Ctrl elsewhere, on a link that shows its
+ * pointer, the app takes the whole click, and a program that asks for mouse
+ * reports gets no part of it. The program could open the link too, on the
+ * computer of the engine.
+ */
+export function linkClicks(terminal: Terminal, mac: boolean) {
+  let taken = false
+  /** Keeps a press from the program, and gives the terminal the focus. */
+  function keep(event: MouseEvent) {
+    // xterm.js selects text with Shift, except on macOS, and reports nothing.
+    if (terminal.modes.mouseTrackingMode === 'none' || (event.shiftKey && !mac))
+      return
+    // xterm.js finds the link on the screen element, and reports from its
+    // parent, which adds the listeners of the drag and the release only
+    // after a press that it reports.
+    event.stopPropagation()
+    event.preventDefault()
+    terminal.focus()
+  }
+  return {
+    /** Whether the release of a click opens its link. */
+    opens: (event: MouseEvent) => taken && event.button === 0,
+    /** Watches the presses, after the terminal opens. */
+    watch(signal: AbortSignal) {
+      const screen = terminal.screenElement!
+      screen.addEventListener(
+        'mousedown',
+        (event) => {
+          // Another button during the click is a part of the click.
+          if (event.button !== 0) {
+            if (taken && event.buttons & 1) keep(event)
+            return
+          }
+          // The program knows a button that was down before this press, and
+          // gets the release of each button then.
+          taken =
+            !(event.buttons & ~1) &&
+            primaryModifier(event, mac) &&
+            screen.classList.contains('xterm-cursor-pointer')
+          if (taken) keep(event)
+        },
+        { signal },
+      )
+      // After the link of the release opens, or for a release elsewhere.
+      screen.ownerDocument.addEventListener(
+        'mouseup',
+        (event) => {
+          if (event.button === 0) taken = false
+        },
+        { signal },
+      )
+    },
+  }
+}
+
 interface Cell {
   x: number
   y: number
@@ -344,12 +403,12 @@ const onRow =
 
 /**
  * The link of a part of the text of `lineAt`, with the pointer cursor and an
- * underline: a click with the modifier of `activates` calls `open`.
+ * underline: a click that `opens` accepts calls `open`.
  */
 function outputLink(
   cells: Cell[],
   { text, start, end }: TextSpan,
-  activates: (event: MouseEvent) => boolean,
+  opens: (event: MouseEvent) => boolean,
   open: () => void,
   point?: (on: boolean) => void,
 ): ILink {
@@ -362,7 +421,7 @@ function outputLink(
     text,
     decorations: { pointerCursor: true, underline: true },
     activate(event) {
-      if (activates(event)) open()
+      if (opens(event)) open()
     },
     ...(point && {
       hover: () => point(true),
@@ -373,14 +432,14 @@ function outputLink(
 
 /**
  * Makes the web addresses in the output links of the terminal
- * (docs/architecture/terminals.md, "Links"): a click with the modifier of
- * `activates` gives the URL to the function of `opener`, which opens it
- * outside the app. Without that function, a web address is no link.
+ * (docs/architecture/terminals.md, "Links"): a click that `opens` accepts
+ * gives the URL to the function of `opener`, which opens it outside the app.
+ * Without that function, a web address is no link.
  */
 export function linkWebAddresses(
   terminal: Terminal,
   opener: () => ((url: string) => void) | undefined,
-  activates: (event: MouseEvent) => boolean,
+  opens: (event: MouseEvent) => boolean,
 ) {
   return terminal.registerLinkProvider({
     provideLinks(y, callback) {
@@ -389,7 +448,7 @@ export function linkWebAddresses(
       const links = findWebLinks(text)
         .filter(onRow(cells, y))
         .map((link) =>
-          outputLink(cells, link, activates, () => opener()?.(link.url)),
+          outputLink(cells, link, opens, () => opener()?.(link.url)),
         )
       callback(links.length > 0 ? links : undefined)
     },
@@ -562,7 +621,7 @@ export function tapWebLinks(
  * Makes the files that the program names links of the terminal
  * (docs/architecture/terminals.md, "Links"): each reference in the
  * output that `actions` accepts, relative to the current folder, which
- * starts at `folder`. A click with the modifier of `activates` opens it.
+ * starts at `folder`. A click that `opens` accepts opens it.
  * Answers the current folder, for the hyperlinks of the program.
  *
  * xterm.js asks the providers again each time the rows of the link under
@@ -579,7 +638,7 @@ export function linkFiles(
   terminal: Terminal,
   folder: string,
   actions: () => FileLinkActions | undefined,
-  activates: (event: MouseEvent) => boolean,
+  opens: (event: MouseEvent) => boolean,
 ) {
   let current = folder
   const reports = ([7, 9] as const).map((code) =>
@@ -616,7 +675,7 @@ export function linkFiles(
             outputLink(
               cells,
               link,
-              activates,
+              opens,
               () => actions()?.open(link.target, place),
               (on) => pointAt(terminal, on ? accepted.menu : undefined),
             ),
