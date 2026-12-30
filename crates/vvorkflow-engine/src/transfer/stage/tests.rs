@@ -5,20 +5,20 @@ fn setup() -> (tempfile::TempDir, Staging, Destination) {
     let base = tempfile::tempdir().unwrap();
     let path = base.path().canonicalize().unwrap();
     let target = Destination::open(&path).unwrap().mkdir("new").unwrap();
-    let staging = Staging::local(&path).unwrap();
+    let staging = Staging::default();
     (base, staging, target)
 }
 
 #[test]
 fn a_failed_mark_a_changed_stage_and_a_late_collision_cannot_publish() {
     let (_base, mut storage, target) = setup();
-    let mut file = storage.begin(&target, 2, 0).unwrap();
+    let mut file = storage.begin(&target, "new", 2, 0).unwrap();
     file.write(0, b"ok").unwrap();
     file.seal().unwrap();
     assert!(file.mark(|_| Err(EngineError::failed("No mark."))).is_err());
     assert!(file.publish(&target, "failed").is_err());
     assert!(!target.path.join("failed").exists());
-    let mut file = storage.begin(&target, 0, 0).unwrap();
+    let mut file = storage.begin(&target, "new", 0, 0).unwrap();
     file.seal().unwrap();
     assert!(
         file.mark(|path| {
@@ -30,7 +30,7 @@ fn a_failed_mark_a_changed_stage_and_a_late_collision_cannot_publish() {
     );
     assert!(file.publish(&target, "changed").is_err());
     assert!(!target.path.join("changed").exists());
-    let mut file = storage.begin(&target, 0, 0).unwrap();
+    let mut file = storage.begin(&target, "new", 0, 0).unwrap();
     file.seal().unwrap();
     file.mark(|_| Ok(())).unwrap();
     fs::write(target.path.join("used"), b"existing").unwrap();
@@ -45,46 +45,102 @@ fn a_failed_mark_a_changed_stage_and_a_late_collision_cannot_publish() {
 }
 
 #[test]
-fn a_second_stage_reuses_the_record_and_only_a_complete_file_can_move() {
+fn an_occupied_part_name_and_a_replacement_stay_untouched() {
     let (_base, mut storage, target) = setup();
-    let mut first = storage.begin(&target, 3, 0).unwrap();
-    let mut next = storage.begin(&target, 1, 0).unwrap();
-    assert!(Arc::ptr_eq(&first.lease, &next.lease));
-    assert_eq!(first.lease.parent(), storage.home.id);
-    assert_eq!(storage.home.path.read_dir().unwrap().count(), 2);
-    assert_eq!(target.path.read_dir().unwrap().count(), 0);
-    first.write(0, b"ab").unwrap();
-    assert!(first.seal().is_err());
-    assert!(first.write(2, b"c").is_err());
-    assert!(first.publish(&target, "bad").is_err());
-    next.write(0, b"a").unwrap();
-    next.seal().unwrap();
-    assert!(next.publish(&storage.home, "outside").is_err());
-    next.publish(&target, "good").unwrap();
-    assert_eq!(fs::read(target.path.join("good")).unwrap(), b"a");
+    let mine = target.path.join("file.part");
+    fs::write(&mine, b"mine").unwrap();
+    fs::create_dir(target.path.join("file.2.part")).unwrap();
+    let mut file = storage.begin(&target, "file", 3, 0).unwrap();
+    assert_eq!(file.name(), "file.3.part");
+    file.write(0, b"ab").unwrap();
+    let path = file.path();
+    assert_eq!(fs::read(&path).unwrap(), b"ab");
+    fs::rename(&path, target.path.join("moved")).unwrap();
+    fs::write(&path, b"replacement").unwrap();
+    assert!(file.write(2, b"c").is_err());
+    assert!(file.discard().unwrap_err().message.contains("file.3.part"));
+    drop(file);
+    assert_eq!(fs::read(&path).unwrap(), b"replacement");
+    assert_eq!(fs::read(mine).unwrap(), b"mine");
+    assert!(target.path.join("file.2.part").is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_at_a_part_name_cannot_redirect_a_write_or_a_cleanup() {
+    let (_base, mut storage, target) = setup();
+    let other = target.path.join("other");
+    fs::write(&other, b"mine").unwrap();
+    let link = target.path.join("new.part");
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+    for _ in 0..2 {
+        let mut file = storage.begin(&target, "new", 3, 0).unwrap();
+        assert_eq!(file.name(), "new.2.part");
+        file.write(0, b"new").unwrap();
+    }
+    assert!(link.is_symlink());
+    assert_eq!(fs::read(other).unwrap(), b"mine");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_download_has_the_internet_zone_before_the_first_byte() {
+    let (_base, mut storage, target) = setup();
+    let mut file = storage.begin(&target, "setup.exe", 2, 0).unwrap();
+    let part = file.prepare_download().unwrap();
+    let stream = target.path.join("setup.exe.part:Zone.Identifier");
+    for expected in [0, 1] {
+        assert_eq!(fs::metadata(file.path()).unwrap().len(), expected);
+        assert!(
+            fs::read_to_string(&stream)
+                .unwrap()
+                .lines()
+                .any(|line| line == "ZoneId=3")
+        );
+        file.write(expected, b"x").unwrap();
+    }
+    part.discard().unwrap();
+    drop(file);
+    assert!(!target.path.join("setup.exe.part").exists());
 }
 
 #[test]
-fn a_fallback_is_private_to_one_destination_and_removed_with_its_record() {
+fn the_first_empty_part_checks_rename_support_before_data() {
     let (_base, mut storage, target) = setup();
-    let fallback = storage.lease(&target, true).unwrap();
-    let path = fallback.path().to_owned();
-    let home = storage.home.path.clone();
-    assert_eq!(path.parent().unwrap(), target.path);
-    assert!(names::is_copy_stage(path.file_name().unwrap()));
-    let file = storage.begin(&target, 0, 0).unwrap();
-    assert!(Arc::ptr_eq(&fallback, &file.lease));
-    let other = target.mkdir("sibling").unwrap();
-    assert!(!Arc::ptr_eq(
-        &fallback,
-        &storage.lease(&other, true).unwrap()
-    ));
-    drop(fallback);
-    drop(storage);
-    assert!(path.exists());
-    drop(file);
-    assert!(!path.exists());
-    assert_eq!(home.read_dir().unwrap().count(), 0);
+    let result = storage.begin_with(&target, "new", 20, 0, |_, _, file, _, replace| {
+        assert_eq!(file.metadata()?.len(), 0);
+        assert!(!replace);
+        Err(io::ErrorKind::Unsupported.into())
+    });
+    assert!(
+        result
+            .err()
+            .unwrap()
+            .message
+            .contains("without replacement")
+    );
+    assert_eq!(target.path.read_dir().unwrap().count(), 0);
+    let part = storage.begin(&target, "new", 20, 0).unwrap();
+    assert_eq!(part.path(), target.path.join("new.part"));
+}
+
+#[test]
+fn long_names_fit_and_never_take_the_final_name() {
+    let (_base, mut storage, target) = setup();
+    for name in [
+        "x".repeat(255),
+        format!("{}.part", "x".repeat(250)),
+        "가".repeat(85),
+    ] {
+        let mut file = storage.begin(&target, &name, 1, 0).unwrap();
+        assert_ne!(file.name(), name);
+        assert!(file.name().ends_with(".part"));
+        validate_leaf(file.name()).unwrap();
+        file.write(0, &[5]).unwrap();
+        file.seal().unwrap();
+        file.publish(&target, &name).unwrap();
+        assert_eq!(fs::read(target.path.join(name)).unwrap(), [5]);
+    }
 }
 
 #[test]
@@ -122,7 +178,7 @@ fn the_destination_component_rule_refuses_reserved_and_ambiguous_names() {
 fn a_korean_file_name_on_apfs_can_exceed_255_utf8_bytes() {
     let (_base, mut storage, target) = setup();
     let name = format!("{}.png", "그림".repeat(50));
-    let mut file = storage.begin(&target, 1, 0).unwrap();
+    let mut file = storage.begin(&target, &name, 1, 0).unwrap();
     file.write(0, &[7]).unwrap();
     file.seal().unwrap();
     file.publish(&target, &name).unwrap();
@@ -133,6 +189,7 @@ fn a_korean_file_name_on_apfs_can_exceed_255_utf8_bytes() {
 #[test]
 fn upload_execute_bits_require_the_matching_destination_read_bits() {
     use cap_std::fs::PermissionsExt;
+    use std::os::unix::fs::PermissionsExt as _;
     let (_base, mut storage, target) = setup();
     // Model different umasks without changing the mask of the test process.
     for (mode, requested, allowed) in [
@@ -142,13 +199,19 @@ fn upload_execute_bits_require_the_matching_destination_read_bits() {
         (0o604, 0o110, 0o704),
         (0o622, 0o011, 0o622),
     ] {
-        let mut file = storage.begin(&target, 0, requested).unwrap();
+        let name = format!("test-{mode:o}");
+        let mut file = storage.begin(&target, &name, 0, requested).unwrap();
         file.file
             .as_ref()
             .unwrap()
             .set_permissions(cap_std::fs::Permissions::from_mode(mode))
             .unwrap();
         file.seal().unwrap();
+        assert_eq!(
+            fs::metadata(file.path()).unwrap().permissions().mode() & 0o111,
+            0
+        );
+        file.publish(&target, &name).unwrap();
         let mode = file
             .file
             .as_ref()
@@ -171,7 +234,7 @@ fn a_new_file_in_a_shared_folder_keeps_its_group_without_membership() {
     fs::write(shared.path().join("ordinary"), b"file").unwrap();
     let expected = fs::metadata(shared.path().join("ordinary")).unwrap();
     for name in ["first", "second"] {
-        let mut file = storage.begin(&target, 4, 0).unwrap();
+        let mut file = storage.begin(&target, name, 4, 0).unwrap();
         file.write(0, b"file").unwrap();
         file.seal().unwrap();
         file.publish(&target, name).unwrap();
@@ -183,16 +246,15 @@ fn a_new_file_in_a_shared_folder_keeps_its_group_without_membership() {
 
 #[cfg(unix)]
 #[test]
-fn a_private_stage_inherits_the_group_and_access_of_a_new_destination_file() {
+fn parts_inherit_the_group_and_access_of_a_new_destination_file() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let (_base, mut storage, target) = setup();
     fs::set_permissions(&target.path, fs::Permissions::from_mode(0o2770)).unwrap();
-    assert!(system::needs_probe(&target.dir).unwrap());
     fs::write(target.path.join("baseline"), b"").unwrap();
     let expected = fs::metadata(target.path.join("baseline")).unwrap();
     for (name, execute) in [("download", 0), ("upload", 0o101)] {
-        let mut file = storage.begin(&target, 0, execute).unwrap();
-        assert_eq!(fs::metadata(file.lease.path()).unwrap().mode() & 0o077, 0);
+        let mut file = storage.begin(&target, name, 0, execute).unwrap();
+        assert_eq!(fs::metadata(file.path()).unwrap().gid(), expected.gid());
         file.seal().unwrap();
         file.publish(&target, name).unwrap();
         let actual = fs::metadata(target.path.join(name)).unwrap();
@@ -206,21 +268,7 @@ fn a_private_stage_inherits_the_group_and_access_of_a_new_destination_file() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_private_fallback_keeps_the_setgid_bit_that_the_parent_supplied() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let (_base, mut storage, target) = setup();
-    fs::set_permissions(&target.path, fs::Permissions::from_mode(0o2770)).unwrap();
-    let lease = storage.lease(&target, true).unwrap();
-    let meta = fs::metadata(lease.path()).unwrap();
-    assert_eq!(meta.mode() & 0o2777, 0o2700);
-    let file = storage.begin(&target, 0, 0).unwrap();
-    let part = fs::metadata(file.lease.path().join(&file.name)).unwrap();
-    assert_eq!(part.gid(), fs::metadata(&target.path).unwrap().gid());
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn files_inherit_a_named_linux_acl_even_in_a_private_stage() {
+fn files_inherit_a_named_linux_acl() {
     use rustix::fs::{XattrFlags, fgetxattr, fsetxattr};
     use std::os::unix::fs::PermissionsExt;
     let (_base, mut storage, target) = setup();
@@ -250,7 +298,6 @@ fn files_inherit_a_named_linux_acl_even_in_a_private_stage() {
         Err(rustix::io::Errno::OPNOTSUPP) => return,
         result => result.unwrap(),
     }
-    assert!(system::needs_probe(&target.dir).unwrap());
     let acl = |name: &str| {
         let file = target.dir.open(name).unwrap();
         let mut bytes = [0_u8; 128];
@@ -261,7 +308,7 @@ fn files_inherit_a_named_linux_acl_even_in_a_private_stage() {
     let expected = acl("baseline");
     assert_eq!(expected.len(), default_acl.len());
     for name in ["first", "second"] {
-        let mut file = storage.begin(&target, 0, 0).unwrap();
+        let mut file = storage.begin(&target, name, 0, 0).unwrap();
         file.seal().unwrap();
         file.publish(&target, name).unwrap();
         assert_eq!(acl(name), expected);
@@ -270,16 +317,14 @@ fn files_inherit_a_named_linux_acl_even_in_a_private_stage() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn files_inherit_an_extended_destination_acl_even_in_a_private_stage() {
+fn files_inherit_an_extended_destination_acl() {
     let (_base, mut storage, target) = setup();
-    assert!(!system::needs_probe(&target.dir).unwrap());
     let status = crate::process::helper("chmod")
         .args(["+a", "everyone allow readattr,file_inherit"])
         .arg(&target.path)
         .status()
         .unwrap();
     assert!(status.success());
-    assert!(system::needs_probe(&target.dir).unwrap());
     let acl = |path: &Path| {
         let list = crate::process::helper("ls")
             .arg("-led")
@@ -297,7 +342,7 @@ fn files_inherit_an_extended_destination_acl_even_in_a_private_stage() {
     let expected = acl(&target.path.join("baseline"));
     assert!(!expected.is_empty());
     for name in ["first", "second"] {
-        let mut file = storage.begin(&target, 0, 0).unwrap();
+        let mut file = storage.begin(&target, name, 0, 0).unwrap();
         file.seal().unwrap();
         file.publish(&target, name).unwrap();
         assert_eq!(acl(&target.path.join(name)), expected);
@@ -306,7 +351,7 @@ fn files_inherit_an_extended_destination_acl_even_in_a_private_stage() {
 
 #[cfg(windows)]
 #[test]
-fn a_private_windows_stage_keeps_the_destination_acl() {
+fn a_windows_part_keeps_the_destination_acl() {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::null_mut;
     use windows_sys::Win32::Foundation::LocalFree;
@@ -357,10 +402,8 @@ fn a_private_windows_stage_keeps_the_destination_acl() {
 
     let (_base, mut storage, target) = setup();
     fs::write(target.path.join("baseline"), b"").unwrap();
-    let mut file = storage.begin(&target, 0, 0o111).unwrap();
-    let private = acl(file.lease.path());
-    assert!(private.starts_with("D:P"), "{private}");
-    assert_ne!(private, acl(&target.path));
+    let mut file = storage.begin(&target, "received", 0, 0o111).unwrap();
+    assert_eq!(acl(&file.path()), acl(&target.path.join("baseline")));
     file.seal().unwrap();
     file.publish(&target, "received").unwrap();
     drop(file);
@@ -380,7 +423,7 @@ fn begin_refuses_a_non_writable_folder_before_any_byte_even_after_a_successful_b
     }
     let (_base, mut storage, target) = setup();
     fs::write(target.path.join("existing"), b"unchanged").unwrap();
-    let warm = storage.begin(&target, 0, 0).unwrap();
+    let warm = storage.begin(&target, "new", 0, 0).unwrap();
     drop(warm);
     #[cfg(unix)]
     fs::set_permissions(&target.path, fs::Permissions::from_mode(0o555)).unwrap();
@@ -395,11 +438,8 @@ fn begin_refuses_a_non_writable_folder_before_any_byte_even_after_a_successful_b
             io::ErrorKind::PermissionDenied
         );
     }
-    let denied = storage.begin(&target, 1024 * 1024, 0).err();
-    let fresh = Staging::local(&storage.home.path)
-        .unwrap()
-        .begin(&target, 1, 0)
-        .err();
+    let denied = storage.begin(&target, "new", 1024 * 1024, 0).err();
+    let fresh = Staging::default().begin(&target, "fresh", 1, 0).err();
     #[cfg(unix)]
     fs::set_permissions(&target.path, fs::Permissions::from_mode(0o755)).unwrap();
     for refusal in [denied, fresh] {

@@ -138,7 +138,7 @@ impl TransferClient {
         if bytes.len() > SMALL_FILE as usize {
             return Err(EngineError::too_large("The file exceeds 16 KiB."));
         }
-        let TransferStarted { upload } = self
+        let TransferStarted { upload, .. } = self
             .begin(TransferBegin {
                 worktree: tree.into(),
                 path: item.path.clone(),

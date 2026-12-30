@@ -61,7 +61,7 @@ impl Destination {
         Ok(())
     }
 
-    fn current(&self) -> Result<(), EngineError> {
+    pub(super) fn current(&self) -> Result<(), EngineError> {
         if !crate::same_folder(&self.dir, &self.path) {
             return Err(changed());
         }
@@ -361,8 +361,8 @@ mod tests {
                 .any(|item| matches!(item, Err(skip) if skip.name == "link"))
         );
         assert_eq!(file.open().unwrap().part(6, || true).unwrap(), b"picked");
-        let mut stage = Staging::local(&root).unwrap();
-        let mut out = stage.begin(&destination, 3, 0).unwrap();
+        let mut stage = Staging::default();
+        let mut out = stage.begin(&destination, "new", 3, 0).unwrap();
         out.write(0, b"new").unwrap();
         out.seal().unwrap();
         out.publish(&destination, "new").unwrap();
@@ -404,13 +404,15 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let path = base.path().canonicalize().unwrap();
         let dir = Destination::selected(&path).unwrap();
-        let mut stage = Staging::local(&path).unwrap();
+        let mut stage = Staging::default();
         let name = "existing";
         let original = path.join(name);
         assert!(dir.confirmed_save(name).unwrap().is_none());
         fs::write(&original, b"before").unwrap();
         let saved = dir.confirmed_save(name).unwrap().unwrap();
-        let mut file = stage.begin(&dir, 3, 0).unwrap();
+        let mut file = stage
+            .begin(&dir, original.file_name().unwrap().to_str().unwrap(), 3, 0)
+            .unwrap();
         file.write(0, b"new").unwrap();
         file.seal().unwrap();
         assert!(file.replace(&dir, "other", &saved).is_err());
@@ -452,8 +454,10 @@ mod tests {
         readonly.set_readonly(true);
         fs::set_permissions(&original, readonly).unwrap();
         let saved = dir.confirmed_save("read-only").unwrap().unwrap();
-        let mut stage = Staging::local(&path).unwrap();
-        let mut file = stage.begin(&dir, 3, 0).unwrap();
+        let mut stage = Staging::default();
+        let mut file = stage
+            .begin(&dir, original.file_name().unwrap().to_str().unwrap(), 3, 0)
+            .unwrap();
         file.write(0, b"new").unwrap();
         file.seal().unwrap();
         let result = file.replace(&dir, "read-only", &saved);

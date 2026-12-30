@@ -227,12 +227,25 @@ fn a_temporary_copy_and_its_contents_send_no_change() {
         .root
         .join(".vvorkflow-copy-f7299aaaa635470b98415fc1206c157f");
     std::fs::create_dir(&folder).unwrap();
-    std::fs::write(folder.join("part-1-2"), "partial").unwrap();
-    let registry = place.root.join(".vvorkflow/transfer-stages");
-    std::fs::create_dir_all(&registry).unwrap();
-    std::fs::write(registry.join("record.lease"), "record").unwrap();
+    std::fs::write(folder.join("copy.txt"), "copy").unwrap();
     std::fs::write(place.root.join("a.txt"), "changed\n").unwrap();
     assert_eq!(place.paths(1, &["a.txt"]), owned(&["a.txt"]));
+}
+
+#[test]
+fn a_user_part_file_is_an_ordinary_explorer_entry() {
+    let place = Place::new();
+    place.watch(1);
+    std::fs::write(place.root.join("notes.part"), b"mine").unwrap();
+    assert_eq!(place.paths(1, &["notes.part"]), owned(&["notes.part"]));
+    let entries = place
+        .engine
+        .list_directory(vvorkflow_protocol::ListDirectory {
+            worktree: place.worktree.clone(),
+            path: String::new(),
+        })
+        .unwrap();
+    assert!(entries.iter().any(|entry| entry.name == "notes.part"));
 }
 
 #[test]

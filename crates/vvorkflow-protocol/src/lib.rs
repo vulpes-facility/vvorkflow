@@ -209,10 +209,10 @@ pub enum Request {
     /// Creates one new folder without following links. Since protocol 22.
     #[serde(rename = "transfer.mkdir")]
     TransferMkdir(CreateDirectory),
-    /// Reserves one staged file for an upload. Since protocol 22.
+    /// Creates one incomplete file for an upload. Since protocol 22.
     #[serde(rename = "transfer.begin")]
     TransferBegin(TransferBegin),
-    /// Appends one acknowledged part to a stage. Since protocol 22.
+    /// Appends one acknowledged part to an upload. Since protocol 22.
     #[serde(rename = "transfer.write")]
     TransferWrite(TransferWrite),
     /// Publishes one complete file without replacement. Since protocol 22.

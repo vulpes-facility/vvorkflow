@@ -91,7 +91,7 @@ pub struct TransferAbortRead {
     pub token: String,
 }
 
-/// Create a staged regular file. Only the three Unix execute bits can cross.
+/// Create an incomplete file. Only the three Unix execute bits can cross.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct TransferBegin {
     pub worktree: String,
@@ -103,6 +103,9 @@ pub struct TransferBegin {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TransferStarted {
     pub upload: String,
+    /// The actual temporary leaf for a report after a lost connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
 }
 
 /// Data is Base64. The offset is the next byte in decimal text.
@@ -179,6 +182,7 @@ mod tests {
             Response::TransferFiles(TransferFiles { reads: vec![] }),
             Response::TransferStarted(TransferStarted {
                 upload: "id".into(),
+                part: Some("파일.png.part".into()),
             }),
             Response::TransferWritten(TransferWritten {
                 writes: vec![

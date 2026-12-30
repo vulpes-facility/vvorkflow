@@ -6,7 +6,7 @@ A feature stays in testing until the checks for its target platforms finish.
 ## In testing
 
 The engine and the native client can [list, read and write remote Explorer entries](architecture/protocol.md#explorer-transfers) over a second authenticated connection.\
-Protocol 22 includes staged uploads, ordered batches and cleanup after a disconnect.\
+Uploads and downloads use visible [`.part` files](architecture/files.md#transfer-destinations) and ordered batches.\
 The [desktop Explorer](architecture/workbench.md#remote-explorer-transfers) downloads selected entries, uploads files and folders and accepts system drops on remote rows.\
 The status bar shows progress and **Cancel**.\
 The final notice lists skipped and failed entries with their reasons.

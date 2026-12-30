@@ -744,7 +744,8 @@ The engine reads transfer sources separately from the [copies that other apps op
    These controls are for the desktop only.\
    The app does not drag remote items out of the window or paste dropped paths into a remote terminal.
 
-Each upload uses the [staged writer](files.md#transfer-destinations) of the receiver.\
+Explorer shows the [incomplete file](files.md#transfer-destinations) with its `.part` suffix.\
+If the receiver cannot remove it, the report tells the user which file to check.\
 If a final name is in use, the client can give a new name in the same folder or abort.\
 If the decision time ends, the client MUST explain that the file needs a new transfer and offer **Retry**, **Skip** and **Cancel**.\
 If the connection ends before the commit answer arrives, the file can be complete at the destination.\

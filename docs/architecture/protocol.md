@@ -256,7 +256,9 @@ Rule 3 tells the user which side to update.
 6. `transfer.begin` takes the worktree, the relative path, the full size in decimal text and the Unix execute bits.\
    Before it accepts data, the receiver checks write access to the open parent and tests a rename without replacement on the volume.\
    A later change can still prevent the final rename.\
-   It gives an opaque `upload` ID for a [staged file](files.md#transfer-destinations).\
+   It gives an opaque `upload` ID for the [incomplete file](files.md#transfer-destinations).\
+   The optional `part` field gives the actual file name for a report if the connection ends.\
+   The name gives no access to the file.\
    Each later request MUST give the same worktree and ID on the same connection.
 7. `transfer.write` takes the exact next offset in decimal text and `data` in Base64.\
    The first offset is `"0"`.\
@@ -267,15 +269,16 @@ Rule 3 tells the user which side to update.
    Only a name conflict keeps the completed file for another commit.\
    In that case `name` can give one new name in the original folder.\
    A new conflict does not extend the [decision time](limits.md#transfer-limits).
-9. `transfer.abort` discards the staged file.\
+9. `transfer.abort` tries to remove the incomplete file and reports a failure with its name.\
    It is safe to repeat.
 10. `transfer.putSmall` takes an ordered list of paths, Base64 data and execute bits.\
     The desktop first checks the destination of a batch with a zero-length `transfer.begin` and `transfer.abort`.\
     This check also works with only a write grant.\
     Each result in `writes` is `stored` or `failed` with an engine error.\
     The client counts all completed files in the answer before it asks about a name or sends the next group.\
-    A failure leaves no staged file for another commit.\
-    The client can read a small file again if the user chooses another name.
+    Each file uses its own `.part` name.\
+    A failed batch item has no upload ID for another commit.\
+    The client keeps the bytes of the batch for a new name until it resolves the conflicts.
 
 See [Transfer sources](files.md#transfer-sources), [Transfer connections](peers.md#transfer-connections) and [Transfer limits](limits.md#transfer-limits).
 

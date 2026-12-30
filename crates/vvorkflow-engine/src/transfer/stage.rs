@@ -1,8 +1,7 @@
-//! One staged writer for remote uploads and local downloads. Capture the
-//! access of a new file once per destination. Create all parts in private.
+//! Receive uploads and downloads in ordinary .part files next to the
+//! selected destination. Only a complete file gets the final name.
 
 mod local;
-mod recovery;
 pub use local::{LocalEntry, LocalItem, LocalRead, Replacement, SkippedEntry};
 #[cfg(unix)]
 mod unix;
@@ -19,8 +18,7 @@ use cap_std::fs::{Dir, File};
 use vvorkflow_protocol::EngineError;
 
 use super::source::{self, indirect as link};
-use crate::{Engine, files::Entry, io_error, names, sharing};
-use recovery::Lease;
+use crate::{files::Entry, io_error, names, sharing};
 
 fn changed() -> EngineError {
     EngineError::failed("The transfer folder or temporary file changed.")
@@ -115,8 +113,7 @@ impl Destination {
         })
     }
 
-    /// A path approved by the native client, or the canonical path in a
-    /// recovery record. Refuse every changed component before using it.
+    /// Check each component of a path approved by the native client.
     pub fn open(path: &Path) -> Result<Self, EngineError> {
         let _reach = sharing::local();
         if !path.is_absolute() {
@@ -152,20 +149,6 @@ impl Destination {
         Self::pinned(dir, self.path.join(name))
     }
 
-    fn private(&self, name: &str, create: bool) -> Result<Self, EngineError> {
-        if create
-            && let Err(error) = system::directory(&self.dir, name, true)
-            && error.kind() != io::ErrorKind::AlreadyExists
-        {
-            return Err(creation(error, name));
-        }
-        let child = self.child(name)?;
-        if link(&child.dir.dir_metadata().map_err(|_| changed())?) {
-            return Err(changed());
-        }
-        Ok(child)
-    }
-
     pub fn check_free(&self, name: &str) -> Result<(), EngineError> {
         validate_leaf(name)?;
         match self.dir.symlink_metadata(name) {
@@ -178,184 +161,126 @@ impl Destination {
     pub fn mkdir(&self, name: &str) -> Result<Self, EngineError> {
         self.check_free(name)?;
         system::writable(&self.dir, true).map_err(access_error)?;
-        system::directory(&self.dir, name, false).map_err(|e| creation(e, name))?;
+        system::directory(&self.dir, name).map_err(|e| creation(e, name))?;
         self.child(name)
     }
 }
 
-/// The engine keeps records below its private folder. The desktop gives
-/// its own private storage root to the same writer.
+/// Consecutive files share the directory sync and the result of the first
+/// no-replace rename. Each create still checks access and the actual name.
+#[derive(Default)]
 pub struct Staging {
-    home: Destination,
-    primary: Option<Arc<Lease>>,
-    fallback: Option<Arc<Lease>>,
-    access: Option<(Destination, system::Access)>,
+    checked: Option<Entry>,
     pending: Option<(Destination, usize)>,
 }
 
-const REGISTRY: &str = "transfer-stages";
-
-fn registry(engine: &Engine, create: bool) -> Result<Destination, EngineError> {
-    let projects = Destination::pinned(
-        engine
-            .projects
-            .dir
-            .try_clone()
-            .map_err(|e| io_error(e, names::PRIVATE))?,
-        engine.projects.canonical.as_path().to_owned(),
-    )?;
-    projects
-        .private(names::PRIVATE, create)?
-        .private(REGISTRY, create)
-}
-
-pub(crate) fn recover(engine: &Engine) {
-    if let Ok(home) = registry(engine, false) {
-        // A record can name a detached volume or an unresponsive share.
-        // No request or engine startup waits for it to come back.
-        sharing::spawn(move || recovery::recover(&home));
+// Keep complete Unicode scalar values. The system limit is in UTF-16 units
+// on Windows and APFS, and bytes on Linux.
+fn part_name(name: &str, suffix: &str) -> String {
+    let mut end = name.len();
+    let mut left = 255 - suffix.len();
+    for (index, ch) in name.char_indices() {
+        #[cfg(any(windows, target_os = "macos"))]
+        let width = ch.len_utf16();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let width = ch.len_utf8();
+        if width > left {
+            end = index;
+            break;
+        }
+        left -= width;
     }
+    format!("{}{suffix}", &name[..end])
 }
+
+fn candidates(name: &str) -> impl Iterator<Item = String> + '_ {
+    (0..64)
+        .map(move |attempt| match attempt {
+            0 => part_name(name, ".part"),
+            1..=9 => part_name(name, &format!(".{}.part", attempt + 1)),
+            _ => part_name(name, &format!(".{}.part", super::token())),
+        })
+        .filter(|part| !part.eq_ignore_ascii_case(name))
+}
+
+fn occupied(dir: &Dir, name: &str, error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::AlreadyExists
+        || (error.kind() == io::ErrorKind::PermissionDenied && dir.symlink_metadata(name).is_ok())
+}
+
+fn no_name() -> EngineError {
+    EngineError::failed("Cannot find a free name for the incomplete file.")
+}
+
+type Rename = fn(&Dir, &str, &File, &str, bool) -> io::Result<()>;
 
 impl Staging {
-    fn new(home: Destination) -> Self {
-        Self {
-            home,
-            primary: None,
-            fallback: None,
-            access: None,
-            pending: None,
-        }
-    }
-
-    pub(super) fn engine(engine: &Engine) -> Result<Self, EngineError> {
-        registry(engine, true).map(Self::new)
-    }
-
-    pub fn local(private: &Path) -> Result<Self, EngineError> {
-        let home = Destination::open(private)?.private(REGISTRY, true)?;
-        Ok(Self::new(home))
-    }
-
-    pub fn recover_local(private: &Path) {
-        let _reach = sharing::local();
-        let private = private.to_owned();
-        sharing::spawn(move || {
-            if let Ok(home) =
-                Destination::open(&private).and_then(|dir| dir.private(REGISTRY, false))
-            {
-                recovery::recover(&home);
-            }
-        });
-    }
-
-    /// At most one warm lease per location, in addition to those held by
-    /// the files in flight. A fallback belongs to its specific parent.
-    fn lease(&mut self, target: &Destination, fallback: bool) -> Result<Arc<Lease>, EngineError> {
-        let (slot, parent) = if fallback {
-            (&mut self.fallback, target)
-        } else {
-            (&mut self.primary, &self.home)
-        };
-        if let Some(lease) = slot
-            && lease.parent() == parent.id
-        {
-            return Ok(Arc::clone(lease));
-        }
-        let lease = Arc::new(Lease::new(&self.home, parent)?);
-        *slot = Some(Arc::clone(&lease));
-        Ok(lease)
-    }
-
     pub fn begin(
         &mut self,
         target: &Destination,
+        name: &str,
         size: u64,
         execute: u16,
     ) -> Result<StagedFile, EngineError> {
+        self.begin_with(target, name, size, execute, system::move_file)
+    }
+
+    fn begin_with(
+        &mut self,
+        target: &Destination,
+        name: &str,
+        size: u64,
+        execute: u16,
+        move_empty: Rename,
+    ) -> Result<StagedFile, EngineError> {
+        validate_leaf(name)?;
         if execute & !0o111 != 0 {
             return Err(EngineError::invalid(
                 "Only Unix execute bits can be transferred.",
             ));
         }
-        // The cached access template describes a new file's mode or ACL.
-        // The permission to create it can change between any two files.
+        target.current()?;
         system::writable(&target.dir, false).map_err(access_error)?;
-        let fallback = !self.home.id.same_volume(target.id)
-            || !system::same_mount(&self.home.dir, &target.dir)
-            || self
-                .fallback
-                .as_ref()
-                .is_some_and(|lease| lease.parent() == target.id);
-        self.begin_in(target, size, execute, fallback)
-    }
-
-    fn begin_in(
-        &mut self,
-        target: &Destination,
-        size: u64,
-        execute: u16,
-        fallback: bool,
-    ) -> Result<StagedFile, EngineError> {
-        let lease = self.lease(target, fallback)?;
-        if self
-            .access
-            .as_ref()
-            .is_none_or(|(parent, _)| parent.id != target.id)
-        {
-            self.access = Some((target.copy_handle()?, recovery::access(&self.home, target)?));
-        }
-        let (_, access) = self.access.as_ref().ok_or_else(changed)?;
-        // Keep the original handle open until commit or abort. A removed
-        // directory must not give its identity to a replacement in that time.
         let original = target.copy_handle()?;
-        let pending = lease.empty_name();
-        let file = system::create(lease.dir(), pending).map_err(|e| io_error(e, "the new file"))?;
-        let id = crate::files::file_entry(&file).map_err(|e| io_error(e, "the new file"))?;
-        let name = recovery::part(id);
-        if let Err(error) =
-            system::move_file(lease.dir(), pending, &file, lease.dir(), &name, false)
-        {
-            drop(file);
-            remove_file(lease.dir(), pending, id);
-            if unsupported_rename(&error) {
-                return Err(EngineError::failed(
-                    "This volume cannot rename a file safely without replacement. Choose another folder.",
-                ));
+        let first = self.checked != Some(target.id);
+        // Move the first empty file to its .part name before taking data.
+        // Subsequent files in this folder can use exclusive creation alone.
+        let mut names = candidates(name);
+        for _ in 0..64 {
+            let initial = if first {
+                part_name(name, &format!(".{}.part", super::token()))
+            } else {
+                names.next().ok_or_else(no_name)?
+            };
+            let file = match system::create(&target.dir, &initial) {
+                Ok(file) => file,
+                Err(e) if occupied(&target.dir, &initial, &e) => continue,
+                Err(e) => return Err(access_error(e)),
+            };
+            let id = crate::files::file_entry(&file).map_err(|_| leftover(&initial))?;
+            let mut stage = StagedFile {
+                name: initial,
+                id,
+                target: Arc::new(original),
+                cleanup_on_drop: true,
+                file: Some(file),
+                size,
+                written: 0,
+                execute,
+                state: State::Writing,
+            };
+            if first {
+                if let Err(error) = stage.choose_name(name, move_empty) {
+                    return Err(stage.failure(error));
+                }
+                self.checked = Some(target.id);
             }
-            return Err(io_error(error, "the temporary file"));
+            if let Err(error) = stage.check() {
+                return Err(stage.failure(error));
+            }
+            return Ok(stage);
         }
-        let stage = StagedFile {
-            lease,
-            name,
-            id,
-            target: original,
-            file: Some(file),
-            size,
-            written: 0,
-            execute,
-            sealed: false,
-            published: false,
-        };
-        stage.check()?;
-        let file = stage.file.as_ref().ok_or_else(changed)?;
-        if let Err(error) = system::apply(file, access) {
-            // An ordinary create can inherit a group that this account
-            // cannot assign. Retry once there, before taking any bytes.
-            #[cfg(unix)]
-            if !fallback && system::needs_inheritance(&error, file, access) {
-                drop(stage);
-                return self.begin_in(target, size, execute, true);
-            }
-            #[cfg(windows)]
-            if error.kind() == io::ErrorKind::PermissionDenied {
-                return Err(EngineError::denied(
-                    "This volume cannot keep the destination file permissions. Choose another folder.",
-                ));
-            }
-            return Err(io_error(error, "the destination permissions"));
-        }
-        Ok(stage)
+        Err(no_name())
     }
 
     /// File contents have already been synced. Group directory flushes to
@@ -397,34 +322,136 @@ fn matches_file(dir: &Dir, name: &str, id: Entry) -> bool {
         .is_ok_and(|meta| meta.is_file() && !link(&meta) && Entry::of(&meta) == id)
 }
 
-fn remove_file(dir: &Dir, name: &str, id: Entry) {
-    if matches_file(dir, name, id) {
-        let _ = dir.remove_file(name);
+fn leftover(name: &str) -> EngineError {
+    EngineError::denied(format!(
+        "Could not remove {name}. Check the destination folder."
+    ))
+}
+
+/// A missing name needs no action. Leave replacements for the user.
+fn discard(dir: &Dir, name: &str, id: Entry) -> Result<(), EngineError> {
+    match dir.symlink_metadata(name) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Ok(meta) if meta.is_file() && !link(&meta) && Entry::of(&meta) == id => {}
+        _ => return Err(leftover(name)),
     }
+    match dir.remove_file(name) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(leftover(name)),
+    }
+}
+
+#[must_use = "discard an unpublished download on error or cancellation"]
+pub struct DownloadPart {
+    target: Arc<Destination>,
+    name: String,
+    id: Entry,
+}
+
+impl DownloadPart {
+    pub fn discard(self) -> Result<(), PathBuf> {
+        discard(&self.target.dir, &self.name, self.id).map_err(|_| self.target.path.join(self.name))
+    }
+}
+
+#[derive(PartialEq)]
+enum State {
+    Writing,
+    Sealed,
+    Failed,
+    Finished,
 }
 
 /// A failed write invalidates this file. A sealed stage can only be
 /// published in its original parent or discarded.
 pub struct StagedFile {
-    lease: Arc<Lease>,
     name: String,
     id: Entry,
-    target: Destination,
+    target: Arc<Destination>,
+    cleanup_on_drop: bool,
     file: Option<File>,
     size: u64,
     written: u64,
     execute: u16,
-    sealed: bool,
-    published: bool,
+    state: State,
 }
 
 impl StagedFile {
     fn check(&self) -> Result<(), EngineError> {
-        self.lease.check()?;
-        if !matches_file(self.lease.dir(), &self.name, self.id) {
+        self.target.current()?;
+        if !matches_file(&self.target.dir, &self.name, self.id) {
             return Err(changed());
         }
         Ok(())
+    }
+
+    fn choose_name(&mut self, name: &str, move_empty: Rename) -> Result<(), EngineError> {
+        let dir = &self.target.dir;
+        let file = self.file.as_ref().ok_or_else(changed)?;
+        for candidate in candidates(name) {
+            self.check()?;
+            match move_empty(dir, &self.name, file, &candidate, false) {
+                Ok(()) => {
+                    self.name = candidate;
+                    return Ok(());
+                }
+                Err(e) if unsupported_rename(&e) => {
+                    return Err(EngineError::failed(
+                        "This volume cannot rename a file safely without replacement. Choose another folder.",
+                    ));
+                }
+                Err(e) if occupied(dir, &candidate, &e) => continue,
+                Err(e) => return Err(io_error(e, &candidate)),
+            }
+        }
+        Err(no_name())
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn path(&self) -> PathBuf {
+        self.target.path.join(&self.name)
+    }
+
+    pub fn discard(&mut self) -> Result<(), EngineError> {
+        if self.state == State::Finished {
+            return Ok(());
+        }
+        self.state = State::Finished;
+        discard(&self.target.dir, &self.name, self.id)
+    }
+
+    pub(super) fn failure(&mut self, error: EngineError) -> EngineError {
+        match self.discard() {
+            Ok(()) => error,
+            Err(left) => EngineError::new(left.code, format!("{} {}", left.message, error.message)),
+        }
+    }
+
+    /// The async caller owns cleanup while a system service can still
+    /// have the file on a blocking worker.
+    pub fn prepare_download(&mut self) -> Result<DownloadPart, EngineError> {
+        if self.state != State::Writing || self.written != 0 || !self.cleanup_on_drop {
+            return Err(changed());
+        }
+        #[cfg(windows)]
+        {
+            self.check()?;
+            if system::mark_download(&self.target.dir, &self.name, self.id).is_err() {
+                return Err(self.failure(EngineError::failed(
+                    "Cannot mark the download with the Windows Internet zone.",
+                )));
+            }
+        }
+        self.cleanup_on_drop = false;
+        Ok(DownloadPart {
+            target: self.target.clone(),
+            name: self.name.clone(),
+            id: self.id,
+        })
     }
 
     pub fn offset(&self) -> u64 {
@@ -440,9 +467,13 @@ impl StagedFile {
     }
 
     pub fn write(&mut self, offset: u64, bytes: &[u8]) -> Result<(), EngineError> {
-        let mut file = self.file.take().ok_or_else(changed)?;
-        if self.sealed
-            || offset != self.written
+        if self.state != State::Writing {
+            return Err(changed());
+        }
+        // Keep the handle pinned on failure. A replacement must not
+        // acquire this file's identity before the discard check.
+        self.state = State::Failed;
+        if offset != self.written
             || bytes.is_empty()
             || bytes.len() > vvorkflow_protocol::MAX_RANGE as usize
             || bytes.len() as u64 > self.size - self.written
@@ -452,28 +483,30 @@ impl StagedFile {
             ));
         }
         self.check()?;
-        file.write_all(bytes)
+        self.file
+            .as_mut()
+            .ok_or_else(changed)?
+            .write_all(bytes)
             .map_err(|e| io_error(e, "the temporary file"))?;
         self.written += bytes.len() as u64;
-        self.file = Some(file);
+        self.state = State::Writing;
         Ok(())
     }
 
     pub fn seal(&mut self) -> Result<(), EngineError> {
-        if self.sealed {
-            return self.check();
+        match self.state {
+            State::Sealed => return self.check(),
+            State::Writing => self.state = State::Failed,
+            _ => return Err(changed()),
         }
-        let file = self.file.take().ok_or_else(changed)?;
         self.check()?;
+        let file = self.file.as_ref().ok_or_else(changed)?;
         if self.written != self.size || file.metadata().map_err(|_| changed())?.len() != self.size {
             return Err(EngineError::invalid("The transfer is incomplete."));
         }
-        system::permissions(&file, self.execute)
-            .map_err(|e| io_error(e, "the file permissions"))?;
         file.sync_all()
             .map_err(|e| io_error(e, "the temporary file"))?;
-        self.file = Some(file);
-        self.sealed = true;
+        self.state = State::Sealed;
         Ok(())
     }
 
@@ -483,24 +516,24 @@ impl StagedFile {
         &mut self,
         apply: impl FnOnce(&Path) -> Result<(), EngineError>,
     ) -> Result<(), EngineError> {
-        if !self.sealed {
+        if self.state != State::Sealed {
             return Err(changed());
         }
-        let file = self.file.take().ok_or_else(changed)?;
+        self.state = State::Failed;
         self.check()?;
         #[cfg(windows)]
-        drop(file);
-        if !crate::same_folder(self.lease.dir(), self.lease.path()) {
-            return Err(changed());
-        }
-        apply(&self.lease.path().join(&self.name))?;
+        drop(self.file.take());
+        apply(&self.path())?;
         self.check()?;
         #[cfg(windows)]
-        let file = system::reopen(self.lease.dir(), &self.name).map_err(|_| changed())?;
-        if crate::files::file_entry(&file).map_err(|_| changed())? != self.id {
-            return Err(changed());
+        {
+            let file = system::reopen(&self.target.dir, &self.name).map_err(|_| changed())?;
+            if crate::files::file_entry(&file).map_err(|_| changed())? != self.id {
+                return Err(changed());
+            }
+            self.file = Some(file);
         }
-        self.file = Some(file);
+        self.state = State::Sealed;
         Ok(())
     }
 
@@ -525,10 +558,7 @@ impl StagedFile {
         saved: Option<&Replacement>,
     ) -> Result<(), EngineError> {
         self.check_parent(target)?;
-        if !self.sealed
-            || self.published
-            || !crate::same_folder(&self.target.dir, &self.target.path)
-        {
+        if self.state != State::Sealed {
             return Err(changed());
         }
         self.check()?;
@@ -540,33 +570,33 @@ impl StagedFile {
             Some(saved) => saved.check(target, name)?,
             None => target.check_free(name)?,
         }
-        system::move_file(
-            self.lease.dir(),
-            &self.name,
-            file,
-            &target.dir,
-            name,
-            saved.is_some(),
-        )
-        .map_err(|error| {
-            if saved.is_some() && unsupported_rename(&error) {
-                EngineError::conflict("This volume cannot safely replace the selected file.")
-            } else if saved.is_some() && error.kind() == io::ErrorKind::PermissionDenied {
-                EngineError::denied("Cannot replace the selected file. Save with a different name.")
-            } else {
-                creation(error, name)
-            }
-        })?;
-        self.published = true;
+        system::permissions(file, self.execute).map_err(|e| io_error(e, "the file permissions"))?;
+        system::move_file(&target.dir, &self.name, file, name, saved.is_some()).or_else(
+            |error| {
+                if self.execute != 0 {
+                    system::permissions(file, 0)
+                        .map_err(|e| io_error(e, "the file permissions"))?;
+                }
+                Err(if saved.is_some() && unsupported_rename(&error) {
+                    EngineError::conflict("This volume cannot safely replace the selected file.")
+                } else if saved.is_some() && error.kind() == io::ErrorKind::PermissionDenied {
+                    EngineError::denied(
+                        "Cannot replace the selected file. Save with a different name.",
+                    )
+                } else {
+                    creation(error, name)
+                })
+            },
+        )?;
+        self.state = State::Finished;
         Ok(())
     }
 }
 
 impl Drop for StagedFile {
     fn drop(&mut self) {
-        self.file.take();
-        if !self.published {
-            remove_file(self.lease.dir(), &self.name, self.id);
+        if self.cleanup_on_drop {
+            let _ = self.discard();
         }
     }
 }

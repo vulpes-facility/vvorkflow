@@ -150,48 +150,35 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    The receiver MUST check each new name as one component on its own system.\
    It MUST create a new folder for each folder in the source.\
    It MUST NOT merge with an existing folder.
-2. The receiver creates each file in a private folder on the destination volume.\
-   It uses the permissions of a new file in the destination folder.\
-   An ordinary Unix folder needs no probe.\
-   A Unix folder with setgid or an access control list that files inherit needs one empty probe file.\
-   On Windows, a volume that stores access control lists also needs that probe.\
-   The receiver removes the probe and reuses its access rules for consecutive files in that folder.\
-   An upload between Unix systems can also set execute bits from the source, masked with `0111`.\
-   For the owner, group and others separately, the receiver MUST set an execute bit only if a new file in that folder has the read bit for the same class.\
-   For example, with a mask of `077` and no default access control list, an upload of a file with mode `0755` creates a file with mode `0700`.\
+2. For each upload or download, including each file in a batch, the receiver creates a new regular file in the destination folder.\
+   It uses `<name>.part`, for example `photo.png.part`.\
+   If the name is in use, the receiver tries a different name, such as `photo.png.2.part`.\
+   It shortens the base name to keep the suffix within the system limit.\
+   It MUST create the entry exclusively through the open parent and MUST NOT write through a link.\
+   Explorer shows these files like other files.\
+   The reserved `.vvorkflow-copy-` name with 32 hexadecimal digits belongs to `entry.copy`.
+3. The system supplies the same permissions as for any new file in that folder.\
+   These include the group of a setgid folder and inherited access control lists on Unix and Windows.\
+   An incomplete file has no Unix execute bits.\
+   For an upload between Unix systems, publication can add the execute bits from the source, masked with `0111`.\
+   For the owner, group and others separately, the receiver MUST set an execute bit only if the new file has the read bit for that class.\
    Downloads MUST have no Unix execute bits.\
-   Neither direction copies special mode bits, ownership or source timestamps.\
-   File contents stay byte for byte the same.\
-   The new file has the modification time of the transfer.
-3. The engine prefers `.vvorkflow/transfer-stages` in the projects root.\
-   The app core uses its private storage for downloads.\
-   On another volume or Linux mount, the receiver creates a private folder in the chosen destination folder.\
-   It also does this if the user cannot assign the group that a new destination file inherits.\
-   On Linux the private folder keeps the setgid bit from its parent.\
-   The Explorer, Quick Open, Search, Git status and worktree watches omit the reserved name `.vvorkflow-copy-` with exactly 32 hexadecimal digits.\
-   The same rule applies to a temporary entry of `entry.copy`.\
-   External tools can see the optional empty probe and a temporary folder in the destination.\
-   The app does not change Git ignore rules.
-4. Before the first byte the receiver saves and locks a record of the temporary folder and its parent.\
-   Files in the folder use their system identities as part of their names.\
-   The receiver reuses the record for files in the same temporary folder.\
-   Before it creates a probe it also saves the exact random name and parent identity.\
-   At startup a background thread checks that the lock is free and the recorded identities still match.\
-   The app and the engine MUST NOT wait for access to a volume in a record before they start to accept requests.\
-   It removes a probe only if the name and parent match and the file is still empty.\
-   It removes only matching regular files and an empty matching folder.\
-   It MUST NOT remove an entry on the strength of a name prefix.\
-   If a volume is missing, a later start can retry the cleanup.\
-   A crash before the first save of a record can leave an empty record and an empty folder.\
-   A crash during `entry.copy` can leave a hidden copy folder.\
-   That operation has no transfer record for its tree, so the receiver cannot identify those entries for cleanup.
+   Neither direction copies special mode bits, ownership or source timestamps.
+4. On a failure, cancellation or disconnect, the receiver MUST try to remove the unfinished file immediately.\
+   Before deletion it checks the identity of the entry in the original folder.\
+   It leaves a replacement in place and reports the name if cleanup fails.\
+   If the connection ends without confirmation, the desktop reports the path or, if the name is unknown, the folder to check.\
+   After a crash, forced exit or power loss, the user decides what to do with any remaining file.\
+   Startup MUST NOT search for or remove these files.\
+   Other users with access can read or change a growing file.\
+   A writer can change a Unix directory entry between an identity check and a rename or removal.\
+   The suffix cannot prevent an external program from opening the file.
 5. The receiver checks the full size and syncs the file before it publishes a new name.\
    It checks the original parent again and uses a rename through handles that cannot replace an existing name.\
    It releases the worktree lock between parts and during the file sync.\
    A [small download batch](limits.md#transfer-limits) can sync and check the origin of several files together.\
    The receiver MUST publish files and report failures in the order of the batch.\
    A failed origin check discards only that file.\
-   Cancellation, disconnection or a write error discards incomplete files.\
    A system check that returns after cancellation or disconnection MUST NOT publish the file.\
    Files that the receiver published stay in place.\
    The receiver groups directory syncs where the system supports them.\
@@ -199,10 +186,10 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 6. Before the first file byte, the receiver checks permission to add an entry through the open parent.\
    On Unix it checks write and search access.\
    On Windows it requests the right to add a file or a subfolder.\
-   The receiver MUST check access even if it can reuse a permission probe.\
+   The receiver MUST check access before each file.\
    If the folder is not writable, the notice tells the user to select another folder.\
-   The first rename of the empty temporary file tests whether the volume can rename without replacement.\
-   If the volume cannot do this, or a Windows server gives back a different access list, the receiver MUST refuse the file before it reads the content.\
+   The receiver tests a rename without replacement on the first empty file in each destination folder.\
+   If the volume cannot do this, the receiver MUST refuse the file before it receives the content.\
    This can affect removable disks, SMB shares and network storage.\
    The final rename remains the check that prevents replacement.
 7. Only a single file from the system **Save** dialog can replace an existing regular file.\
@@ -212,16 +199,18 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    If the file system refuses the operation, the app MUST keep the old file.\
    If the destination changed, the user MUST choose another name, skip the item or cancel.\
    A new name never gives permission to replace a file.
-8. Before publication the app core marks a completed download with the Internet zone on Windows or quarantine on macOS.\
-   It verifies the mark and checks the identity and size of the staged file again.\
+8. On Windows the app core writes the Internet zone to the empty `.part` file before the first download byte.\
+   It runs Attachment Services on the complete file so the system can check the content for viruses.\
+   On macOS the app core applies quarantine to the complete file.\
+   Before publication it verifies the required mark and checks the identity and size of the file again.\
    On Windows the app MUST call `IAttachmentExecute::Save` even when a policy tells Windows to omit the zone.\
    After a successful call, the app MAY accept a missing stream only if the user or computer policy sets `SaveZoneInformation` to the DWORD `1` and the other setting is absent or agrees.\
    A read error, conflicting settings or a stream with the wrong zone cannot authorize an omission.\
    A Windows volume without named streams cannot keep the zone, so the app refuses that destination before it requests data.\
-   If a required mark fails, the app MUST discard the stage and report the failure.\
+   If a required mark fails, the app MUST stop publication and apply the cleanup rule above.\
    Linux has no such mark.\
    A user can download a program.\
-   The app MUST NOT open or run a download.
+   The transfer MUST NOT open or run a download automatically.
 
 ### Changes
 

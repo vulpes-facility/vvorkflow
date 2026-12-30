@@ -67,6 +67,7 @@ pub(super) struct Job<'a> {
     pub entries: usize,
     pub bytes: u128,
     pub uncertain: Vec<String>,
+    pub uploads: super::upload::Uploads,
     last: Option<Instant>,
 }
 
@@ -84,6 +85,7 @@ impl<'a> Job<'a> {
             entries: 0,
             bytes: 0,
             uncertain: Vec::new(),
+            uploads: Default::default(),
             last: None,
         }
     }

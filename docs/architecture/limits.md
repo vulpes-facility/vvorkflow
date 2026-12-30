@@ -54,12 +54,12 @@ Selected siblings share the open handle of their parent while they wait.\
 The desktop can prepare at most 64 small files in a batch.\
 Within a download batch, it syncs and checks the origin of at most four files at once.\
 It publishes the results and reports errors in batch order.\
-A larger file runs alone. The desktop keeps a bounded part in memory and stages the destination on disk.\
+A larger file runs alone. The desktop keeps a bounded part in memory and writes a `.part` file to disk.\
 The app core reports progress at most once per 120 ms during a file, with immediate updates for questions and queue changes.\
 The notification list shows up to 20 issues per page.
 
 A connection can hold two open uploads, including a file that waits for a name decision.\
-The engine MUST discard an unfinished upload after 60 seconds without use.\
+The engine MUST try to remove an unfinished upload after 60 seconds without use.\
 After a late name conflict it keeps the sealed file for up to 15 minutes from the first conflict.\
 An expired upload needs a new transfer.\
 The file size and each offset use unsigned 64-bit counts.\

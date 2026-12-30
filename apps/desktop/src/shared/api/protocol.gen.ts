@@ -4245,11 +4245,11 @@ export const protocol = z.object({
                 worktree: z.string(),
               })
               .describe(
-                'Create a staged regular file. Only the three Unix execute bits can cross.',
+                'Create an incomplete file. Only the three Unix execute bits can cross.',
               ),
           })
           .describe(
-            'Reserves one staged file for an upload. Since protocol 22.',
+            'Creates one incomplete file for an upload. Since protocol 22.',
           ),
         z
           .object({
@@ -4266,7 +4266,7 @@ export const protocol = z.object({
               ),
           })
           .describe(
-            'Appends one acknowledged part to a stage. Since protocol 22.',
+            'Appends one acknowledged part to an upload. Since protocol 22.',
           ),
         z
           .object({
@@ -6010,7 +6010,7 @@ export const protocol = z.object({
       worktree: z.string(),
     })
     .describe(
-      'Create a staged regular file. Only the three Unix execute bits can cross.',
+      'Create an incomplete file. Only the three Unix execute bits can cross.',
     ),
   transfer_commit: z
     .object({
@@ -6176,7 +6176,26 @@ export const protocol = z.object({
     .describe(
       'Results are in request order. A change or an error fails only its file.',
     ),
-  transfer_started: z.object({ upload: z.string() }),
+  transfer_started: z.object({
+    part: z
+      .union([
+        z
+          .string()
+          .describe(
+            'The actual temporary leaf for a report after a lost connection.',
+          ),
+        z
+          .null()
+          .describe(
+            'The actual temporary leaf for a report after a lost connection.',
+          ),
+      ])
+      .describe(
+        'The actual temporary leaf for a report after a lost connection.',
+      )
+      .optional(),
+    upload: z.string(),
+  }),
   transfer_write: z
     .object({
       data: z.string(),

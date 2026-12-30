@@ -1,11 +1,12 @@
-//! Private download stages. File sync, system origin marks, renames and
-//! abandoned-stage cleanup never run on the webview or an async worker.
+//! Keep the part's name with the job while a worker writes or marks the
+//! file. Cancellation can then discard it without waiting for a scanner.
 
 use super::super::{Result, disk, job::Check, stopped};
 use crate::remote_copies::provenance::Provenance;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use vvorkflow_engine::transfer::{Destination, Replacement, StagedFile, Staging};
+use tokio::sync::mpsc::UnboundedSender;
+use vvorkflow_engine::transfer::{Destination, DownloadPart, Replacement, StagedFile, Staging};
 use vvorkflow_protocol::{EngineError, locks};
 
 type Shared = Arc<Mutex<Staging>>;
@@ -14,36 +15,36 @@ pub(super) struct Receiver {
     stages: Option<Shared>,
     mark: Arc<dyn Provenance>,
     check: Check,
+    left: UnboundedSender<PathBuf>,
 }
 
 impl Receiver {
-    pub async fn new(private: PathBuf, mark: Arc<dyn Provenance>, check: Check) -> Result<Self> {
-        let storage = disk(move || {
-            std::fs::create_dir_all(&private)
-                .map_err(|_| EngineError::failed("Cannot create the private download folder."))?;
-            Staging::local(&private)
-        })
-        .await?;
-        Ok(Self {
-            stages: Some(Arc::new(Mutex::new(storage))),
+    pub fn new(mark: Arc<dyn Provenance>, check: Check, left: UnboundedSender<PathBuf>) -> Self {
+        Self {
+            stages: Some(Shared::default()),
             mark,
             check,
-        })
+            left,
+        }
     }
 
     fn stages(&self) -> Shared {
         self.stages.as_ref().expect("live receiver").clone()
     }
 
-    /// The initial identity rename uses the no-replace primitive. Check
-    /// access, including the read-back of the Windows DACL, before a read.
-    pub async fn begin(&self, parent: Arc<Destination>, size: u64) -> Result<Part> {
+    pub async fn begin(&self, parent: Arc<Destination>, name: String, size: u64) -> Result<Part> {
         let stages = self.stages();
         let check = self.check.clone();
+        let left = self.left.clone();
         disk(move || {
             check.check()?;
-            let stage = locks::lock(&stages).begin(&parent, size, 0)?;
-            Ok(Part(Some(stage)))
+            let mut file = locks::lock(&stages).begin(&parent, &name, size, 0)?;
+            let cleanup = file.prepare_download()?;
+            Ok(Part {
+                file: Some(file),
+                cleanup: Some(cleanup),
+                left,
+            })
         })
         .await
     }
@@ -64,9 +65,8 @@ impl Receiver {
     pub async fn seal(&self, mut part: Part) -> Result<Part> {
         let check = self.check.clone();
         let mark = self.mark.clone();
-        disk(move || {
+        part.work(move |file| {
             check.check()?;
-            let file = part.0.as_mut().ok_or_else(stopped)?;
             file.seal()?;
             check.check()?;
             file.mark(|path| {
@@ -75,10 +75,10 @@ impl Receiver {
                         "Cannot mark the download as a remote file. {reason}"
                     ))
                 })
-            })?;
-            Ok(part)
+            })
         })
-        .await
+        .await?;
+        Ok(part)
     }
 
     pub async fn publish(
@@ -90,21 +90,24 @@ impl Receiver {
     ) -> Result<(Part, Result<()>)> {
         let check = self.check.clone();
         let stages = self.stages();
-        disk(move || {
-            let file = part.0.as_mut().ok_or_else(stopped)?;
-            check.check()?;
-            let result = match saved.as_ref() {
-                Some(approved) => file.replace(&parent, &name, approved),
-                None => parent
-                    .check_download(&name)
-                    .and_then(|()| file.publish(&parent, &name)),
-            };
-            if result.is_ok() {
+        let result = part
+            .work(move |file| {
+                check.check()?;
+                match saved.as_ref() {
+                    Some(approved) => file.replace(&parent, &name, approved)?,
+                    None => {
+                        parent.check_download(&name)?;
+                        file.publish(&parent, &name)?;
+                    }
+                }
                 locks::lock(&stages).published(&parent);
-            }
-            Ok((part, result))
-        })
-        .await
+                Ok(())
+            })
+            .await;
+        if result.is_ok() {
+            part.cleanup = None;
+        }
+        Ok((part, result))
     }
 }
 
@@ -116,25 +119,46 @@ impl Drop for Receiver {
     }
 }
 
-pub(super) struct Part(Option<StagedFile>);
+pub(super) struct Part {
+    file: Option<StagedFile>,
+    cleanup: Option<DownloadPart>,
+    left: UnboundedSender<PathBuf>,
+}
 
 impl Part {
-    pub async fn write(mut self, offset: u64, bytes: Vec<u8>) -> Result<Self> {
-        if bytes.is_empty() {
-            return Ok(self);
-        }
-        disk(move || {
-            self.0.as_mut().ok_or_else(stopped)?.write(offset, &bytes)?;
-            Ok(self)
+    async fn work(
+        &mut self,
+        run: impl FnOnce(&mut StagedFile) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let mut file = self.file.take().ok_or_else(stopped)?;
+        let (file, result) = disk(move || {
+            let result = run(&mut file);
+            Ok((file, result))
         })
-        .await
+        .await?;
+        self.file = Some(file);
+        result
+    }
+
+    pub async fn write(mut self, offset: u64, bytes: Vec<u8>) -> Result<Self> {
+        if !bytes.is_empty() {
+            self.work(move |file| file.write(offset, &bytes)).await?;
+        }
+        Ok(self)
     }
 }
 
 impl Drop for Part {
     fn drop(&mut self) {
-        if let Some(stage) = self.0.take() {
-            tauri::async_runtime::spawn_blocking(move || drop(stage));
+        if let Some(cleanup) = self.cleanup.take() {
+            let left = self.left.clone();
+            let file = self.file.take();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(path) = cleanup.discard() {
+                    let _ = left.send(path);
+                }
+                drop(file);
+            });
         }
     }
 }

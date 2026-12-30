@@ -28,7 +28,7 @@ pub fn is_private(name: &OsStr) -> bool {
     same(name, OsStr::new(PRIVATE))
 }
 
-/// The stage of an entry copy or transfer. Reserve only a complete ID.
+/// The temporary name of an entry copy. Reserve only a complete ID.
 /// A user's ".vvorkflow-copy-notes" stays an ordinary name.
 const COPY: &str = ".vvorkflow-copy-";
 

@@ -1025,7 +1025,7 @@ async fn a_transfer_reads_on_its_own_socket_and_cannot_resume_on_a_new_window_co
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_transfer_publishes_on_its_own_socket_and_discards_stages_on_window_close() {
+async fn a_transfer_publishes_on_its_own_socket_and_discards_parts_on_window_close() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use vvorkflow_protocol::{
         CreateDirectory, SMALL_FILE, SmallPut, SmallWrite, TransferBegin, TransferCommit,
@@ -1109,8 +1109,11 @@ async fn a_transfer_publishes_on_its_own_socket_and_discards_stages_on_window_cl
     channel.commit(commit(Some("b".into()))).await.unwrap();
     assert_eq!(std::fs::read(folder.join("a")).unwrap(), b"old");
     assert_eq!(std::fs::read(folder.join("b")).unwrap(), b"file");
-    let upload = channel.begin(begin("partial")).await.unwrap().upload;
+    let started = channel.begin(begin("partial")).await.unwrap();
+    assert_eq!(started.part.as_deref(), Some("partial.part"));
+    let upload = started.upload;
     channel.write(tree, &upload, 0, b"pa").await.unwrap();
+    assert_eq!(std::fs::read(folder.join("partial.part")).unwrap(), b"pa");
     window.set_remote_enabled(false).await;
     window.set_remote_enabled(true).await;
     window.request(hello()).await.unwrap();
@@ -1124,9 +1127,8 @@ async fn a_transfer_publishes_on_its_own_socket_and_discards_stages_on_window_cl
     assert!(channel.write(tree, &upload, 2, b"rt").await.is_err());
     assert!(next.write(tree, &upload, 2, b"rt").await.is_err());
     assert!(!folder.join("partial").exists());
-    let home = place.root.join(".vvorkflow/transfer-stages");
     tokio::time::timeout(Duration::from_secs(10), async {
-        while home.read_dir().unwrap().next().is_some() {
+        while folder.join("partial.part").exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

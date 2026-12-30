@@ -1244,9 +1244,6 @@ pub fn run() {
             // Start independently of the first window's credential lookup.
             views.base.start(&views.settings);
             app.manage(views);
-            let transfers = app.path().app_local_data_dir()?.join("transfers");
-            vvorkflow_engine::transfer::Staging::recover_local(&transfers);
-            app.manage(transfers::Storage(transfers));
             {
                 use crate::remote_copies::{Limits, RemoteCopies, SystemClock, provenance};
                 app.manage(RemoteCopies::new(

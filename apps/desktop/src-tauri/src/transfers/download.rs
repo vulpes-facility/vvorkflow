@@ -136,8 +136,8 @@ impl Job<'_> {
     pub async fn download<const SEALS: usize>(
         &mut self,
         choice: Choice,
-        storage: PathBuf,
         mark: Arc<dyn Provenance>,
+        left: tokio::sync::mpsc::UnboundedSender<PathBuf>,
     ) -> Result<()> {
         let Choice {
             entries,
@@ -192,7 +192,7 @@ impl Job<'_> {
                 "The selected entry changed. Choose Download again.",
             ));
         }
-        let receiver = Receiver::new(storage, mark, self.check.clone()).await?;
+        let receiver = Receiver::new(mark, self.check.clone(), left);
         let mut stack = vec![Frame {
             parent,
             relative: String::new(),
@@ -388,7 +388,10 @@ impl Job<'_> {
                 }
             }
         }
-        let part = match receiver.begin(frame.parent.clone(), size).await {
+        let part = match receiver
+            .begin(frame.parent.clone(), name.clone(), size)
+            .await
+        {
             Ok(part) => part,
             Err(error) => {
                 // A failed stage preflight affects the destination. Do
