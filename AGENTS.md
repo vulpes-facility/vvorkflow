@@ -88,7 +88,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `crates/vvorkflow-engine/src/names.rs` - The one rule of the names `.git` and `.vvorkflow`, which the engine, the engine process and the app core use.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.
 - `third-party/` - The accepted licenses, the template and the scripts that write the third-party notices of each product, the manifest of the GStreamer plugin of the Linux packages, and the fixtures of the license gates.
-- `apps/desktop/scripts/notices.ts` - The Vite plugin that writes the notices of the web packages of a build and refuses a license outside the list.
+- `apps/desktop/scripts/notices.ts` - The Vite plugins that write the notices of the web packages of a build, with its workers, and refuse a license outside the list.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.
 - `package.json` - The root scripts that run each task with Turborepo and check the format of the documents, and the pinned versions of pnpm and Node.js.
 - `pnpm-workspace.yaml` - The workspace packages, and the packages that may run install scripts.
