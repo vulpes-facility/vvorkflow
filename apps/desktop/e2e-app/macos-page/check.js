@@ -363,6 +363,14 @@ async function windows(first) {
   await invoke('plugin:window|destroy')
 }
 
+/** Whether a worker of the app gets the policy of the block worker. */
+const workerPolicy = () =>
+  new Promise((done) => {
+    const worker = new Worker('block-worker-check.js', { type: 'module' })
+    worker.onmessage = ({ data }) => done(data)
+    worker.onerror = () => done('error')
+  })
+
 async function main() {
   try {
     const folders = await invoke('startup_folders')
@@ -386,6 +394,7 @@ async function main() {
       outerHeight,
       devicePixelRatio,
     })
+    await tell('worker', await workerPolicy())
     const [folder] = folders
     // Settings can be the first view to need the local engine.
     await checkAccess()

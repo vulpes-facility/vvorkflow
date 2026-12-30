@@ -51,7 +51,9 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src-tauri/src/blocking.rs` - The one way of the app core to run work that can wait, such as files and the credential store, off the main thread and the workers of the async runtime.
 - `apps/desktop/src/shared/ui/xterm-internals.ts` - The only module that uses the private parts of xterm.js, with a check of each part.
 - `apps/desktop/src/shared/editor/` - The common CodeMirror theme, indentation, line endings, and the diff of the diff views.
+- `apps/desktop/src/shared/markdown/blocks/` - The worker that draws the formulas of a Markdown document with no way out, its limits, and the port that the preview uses.
 - `apps/desktop/src/shared/file-icon/` - The icon and the color of each file type, with the generated icons of the Material Icon Theme and their MIT license.
+- `apps/desktop/src-tauri/src/worker_policy.rs` - The content security policy that the app core gives to the script of the block worker.
 - `apps/desktop/src-tauri/src/android.rs` - The native commands available to the Android WebView.
 - `apps/desktop/src-tauri/src/android/copies.rs` - Checks a PC file and shares a read-only copy with an Android viewer.
 - `apps/desktop/src-tauri/src/pc_transfers.rs` - Cancels a pending copy when its Android confirmation sheet closes.

@@ -6,6 +6,7 @@ import babel from '@rolldown/plugin-babel'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import { webNotices } from './scripts/notices.ts'
+import { workerPolicy } from './scripts/worker-policy.ts'
 
 // The third-party notices of a build of the app (scripts/notices.ts).
 const notices = webNotices()
@@ -26,8 +27,10 @@ export default defineConfig(({ mode }) => ({
     babel({ presets: [reactCompilerPreset()] }),
     tailwindcss(),
     notices.page,
+    workerPolicy,
   ],
-  worker: { plugins: () => [notices.worker] },
+  // The block worker loads each library in a file of its own.
+  worker: { format: 'es', plugins: () => [notices.worker] },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
