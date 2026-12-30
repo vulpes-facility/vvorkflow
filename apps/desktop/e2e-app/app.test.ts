@@ -1473,6 +1473,25 @@ test(
 )
 
 test(
+  'a formula of a Markdown preview comes from a worker with the policy of the app core',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('formulas')
+    writeFileSync(join(folder, 'math.md'), '# Math\n\n$$\\frac{a}{b}$$\n')
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await openFile(session, 'math.md')
+      await session.keys([Key.control, Key.shift, 'v'])
+      // The worker draws nothing without its policy, which only the app core
+      // gives here (src-tauri/src/worker_policy.rs).
+      await session.wait('[aria-label="Markdown preview"] math mfrac')
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
   'a video of more than one part plays and seeks from the scheme of the app',
   { skip: !app || !video, timeout },
   async () => {

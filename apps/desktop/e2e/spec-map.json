@@ -304,10 +304,12 @@
     {
       "sources": [
         "src/shared/markdown/**",
+        "fixtures/formulas.ts",
         "fixtures/markdown.ts",
         "stories/screens/markdown-preview.stories.tsx"
       ],
       "specs": [
+        "e2e/markdown-formulas.spec.ts",
         "e2e/markdown-preview.spec.ts",
         "e2e/files.spec.ts",
         "e2e/android.spec.ts"

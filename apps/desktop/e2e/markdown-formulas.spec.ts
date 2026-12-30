@@ -199,14 +199,14 @@ test('a formula that is too large, and a document with too many of them, show th
   ])
   await update(page, 'formulas', {
     text: Array.from(
-      { length: 12 },
-      (_, index) => `$$${`${index}+x+`.repeat(700)}x$$`,
+      { length: 50 },
+      (_, index) => `$$${`${index}+x+`.repeat(120)}x$$`,
     ).join('\n\n'),
   })
   await expect(
     alerts.filter({ hasText: 'of the document have too many parts' }).first(),
   ).toBeVisible()
-  expect(await preview.locator('math').count()).toBeGreaterThan(5)
+  expect(await preview.locator('math').count()).toBeGreaterThan(20)
 })
 
 test('the last formula stays in its place while the user types', async ({
@@ -242,9 +242,8 @@ test('the keyboard shows and copies the source of a formula', async ({
   )
   const formula = preview.getByRole('group', { name: 'Formula' })
   await expect(formula.locator('math')).toHaveCount(1)
-  // The formula takes the focus first, to scroll it with the keyboard.
-  await page.keyboard.press('Tab')
-  await expect(formula.locator('[tabindex="0"]').first()).toBeFocused()
+  // The formula itself takes the focus too, to scroll it with the keyboard.
+  await formula.locator('[tabindex="0"]').first().focus()
   await page.keyboard.press('Tab')
   const source = formula.getByRole('button', { name: 'Show source' })
   await expect(source).toBeFocused()

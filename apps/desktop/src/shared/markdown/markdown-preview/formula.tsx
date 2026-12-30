@@ -24,13 +24,19 @@ function useFormula(source: string, display: boolean, element: Element | null) {
   )
   const { answer, retry } = useBlock(job, element)
   const weight = answer?.kind === 'mathml' ? answer.weight : undefined
-  const [room, setRoom] = useState(true)
-  // Before the paint, so that a formula with no room never shows.
+  // The budget tells the room for each weight before the paint. Until then
+  // there is no answer, so a formula with no room never makes its elements.
+  const [told, setTold] = useState<{ weight: number; room: boolean }>()
   useLayoutEffect(
-    () => (weight === undefined ? undefined : budget.take(weight, setRoom)),
+    () =>
+      weight === undefined
+        ? undefined
+        : budget.take(weight, (room) => setTold({ weight, room })),
     [budget, weight],
   )
-  return { answer: weight === undefined || room ? answer : tooMany, retry }
+  if (weight === undefined) return { answer, retry }
+  if (told?.weight !== weight) return { answer: undefined, retry }
+  return { answer: told.room ? answer : tooMany, retry }
 }
 
 const textOf = (children: React.ReactNode) =>

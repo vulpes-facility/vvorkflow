@@ -2,7 +2,7 @@
  * The most weight that the formulas of one document can have together
  * (`markupWeight`), so that a change of the width does not stop the window.
  */
-const documentWeight = 30_000
+const documentWeight = 20_000
 
 interface Claim {
   weight: number

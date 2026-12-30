@@ -260,7 +260,7 @@ test(
     await page.keyboard.press('Control+Home')
     await page.keyboard.press('End')
     await page.keyboard.insertText(
-      ' draft [PC](src/main.ts) [Web](https://example.org/)',
+      ' draft [PC](src/main.ts) [Web](https://example.org/) $\\frac{a}{b}$',
     )
     // Under 360 CSS px, Preview and Edit are the first action of More options.
     const switchView = async (name: 'Preview' | 'Edit') => {
@@ -270,6 +270,8 @@ test(
     await switchView('Preview')
     const preview = page.getByRole('region', { name: 'Markdown preview' })
     await expect(preview.getByRole('heading')).toContainText('Workflow draft')
+    // The worker draws nothing without the policy that the app core gives it.
+    await expect(preview.locator('math mfrac')).toHaveCount(1)
     await preview.getByRole('link', { name: 'Web' }).click()
     await expect(page.getByRole('dialog')).toContainText('example.org')
     await tap('Cancel')

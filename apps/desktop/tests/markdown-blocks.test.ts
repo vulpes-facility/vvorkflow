@@ -198,7 +198,13 @@ describe('the weight of the formulas', () => {
     const fraction = (inner: string) => `<mfrac>${inner}<mi>1</mi></mfrac>`
     expect(markupWeight(fraction('<mi>x</mi>'))).toBe(5)
     expect(markupWeight(fraction(fraction('<mi>x</mi>')))).toBe(13)
-    expect(markupWeight('<mrow>'.repeat(61))).toBeUndefined()
+    expect(markupWeight('<mrow>'.repeat(40))).toBe(40)
+    expect(markupWeight('<mrow>'.repeat(41))).toBeUndefined()
+    const row = (parts: number) => `<mrow>${'<mi>x</mi>'.repeat(parts)}</mrow>`
+    expect(markupWeight(row(500))).toBe(501)
+    expect(markupWeight(row(501))).toBeUndefined()
+    expect(markupWeight(row(499).repeat(10))).toBe(5_000)
+    expect(markupWeight(row(500).repeat(10))).toBeUndefined()
   })
 
   it('gives room to the formulas of a document while there is some', () => {
