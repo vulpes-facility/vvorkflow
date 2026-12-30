@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import { chromium, expect, type Browser, type Page } from '@playwright/test'
+import { print, probeServer } from './probe/server.ts'
 import { until } from './webdriver.ts'
 
 declare const window: {
@@ -36,7 +37,7 @@ test(
   'Android pairs to a PC, edits a workspace and reattaches to its terminal',
   {
     skip: !serial || process.platform === 'win32',
-    timeout: 240_000,
+    timeout: 420_000,
   },
   async (t) => {
     assert.equal(adb('shell', 'getprop', 'ro.kernel.qemu'), '1')
@@ -158,6 +159,24 @@ test(
     await page
       .getByRole('heading', { name: /Your PCs|Connect to a PC/ })
       .waitFor()
+    {
+      const remote = await probeServer()
+      adb('reverse', 'tcp:' + remote.port, 'tcp:' + remote.port)
+      await page.addScriptTag({ url: '/probe/probe.js', type: 'module' })
+      await page.waitForFunction(() => 'vvProbe' in globalThis)
+      const result = await page.evaluate(
+        (base) =>
+          (
+            globalThis as unknown as {
+              vvProbe(base: string): Promise<unknown>
+            }
+          ).vvProbe(base),
+        remote.base,
+      )
+      print('android', result, remote.hits)
+      adb('reverse', '--remove', 'tcp:' + remote.port)
+      remote.close()
+    }
     await expect(button(licenses)).toHaveCount(0)
     await expect(page.getByText(version)).toHaveCount(0)
     // Back must close Settings even on the root screen, where it would

@@ -36,3 +36,6 @@ storybook-static
 
 # Android-only frontend for Tauri
 /dist-android/
+public/probe/
+e2e-app/probe/dist/
+e2e-app/macos-page/probe/

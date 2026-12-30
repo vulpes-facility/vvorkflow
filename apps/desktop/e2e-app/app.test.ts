@@ -37,6 +37,7 @@ import {
   runEnvironment,
   stopRun,
 } from './profile.ts'
+import { print, probeServer } from './probe/server.ts'
 import {
   activePanel,
   activeTitle,
@@ -276,6 +277,115 @@ test(
         )
         assert.ok(label.includes(`· v${earlierVersion}`), label)
       }
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test('PROBE the workers of the web UI', { skip: !app, timeout }, async () => {
+  const remote = await probeServer()
+  const session = await Session.start(
+    driver,
+    app!,
+    [project('probe')],
+    environment(),
+  )
+  try {
+    await ready(session)
+    await session.run(
+      `const s = document.createElement('script'); s.type = 'module'; s.src = '/probe/probe.js'; document.head.append(s)`,
+    )
+    await until(
+      () => session.run<boolean>(`return typeof window.vvProbe === 'function'`),
+      'the check loads',
+    )
+    await session.run(
+      `window.vvProbe(arguments[0]).then((r) => { window.vvResult = r }, (e) => { window.vvResult = String(e) })`,
+      remote.base,
+    )
+    const result = await until(
+      () => session.run<unknown>(`return window.vvResult ?? null`),
+      'the check ends',
+      150_000,
+    )
+    print(process.platform, result, remote.hits)
+  } finally {
+    await session.close()
+    remote.close()
+  }
+})
+
+test(
+  'the Markdown preview shows the images of the worktree, and tells why one is missing',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('images')
+    mkdirSync(join(folder, 'media'))
+    const media = (name: string) =>
+      new URL(`../fixtures/media/${name}`, import.meta.url)
+    copyFileSync(media('photo.jpg'), join(folder, 'media/photo.jpg'))
+    copyFileSync(media('transparent.png'), join(folder, 'media/shape.png'))
+    writeFileSync(
+      join(folder, 'images.md'),
+      [
+        '# Images',
+        '![A photo](./media/photo.jpg)',
+        '![Gone](./media/gone.png)',
+        '<p align="center"><img src="media/shape.png" width="50%" alt="A shape"></p>',
+      ].join('\n\n'),
+    )
+    const session = await Session.start(driver, app!, [folder], environment())
+    interface Shown {
+      images: { alt: string; src: string; width: number }[]
+      reasons: string[]
+    }
+    const shown = () =>
+      session.run<Shown>(
+        `const preview = document.querySelector('[aria-label="Markdown preview"]')
+        return {
+          images: [...(preview?.querySelectorAll('img') ?? [])].map((image) => ({ alt: image.alt, src: image.src, width: image.complete ? image.naturalWidth : 0 })),
+          reasons: [...(preview?.querySelectorAll('span[role="img"]') ?? [])].map((place) => place.getAttribute('aria-label')),
+        }`,
+      )
+    try {
+      await openFile(session, 'images.md')
+      await session.keys([Key.control, Key.shift, 'v'])
+      const first = await until(async () => {
+        const state = await shown()
+        return state.images.length === 2 &&
+          state.images.every(({ width }) => width > 0) &&
+          state.reasons.length === 1
+          ? state
+          : undefined
+      }, 'the preview shows two images and one reason').catch(
+        async (thrown: unknown) => {
+          throw new Error(
+            `${String(thrown)}: ${JSON.stringify(await shown())} ${await describe(session)}`,
+          )
+        },
+      )
+      print(`${process.platform} preview`, first, [])
+      assert.deepEqual(first.reasons, ['Gone (Not found: media/gone.png)'])
+      for (const { src } of first.images)
+        assert.match(src, /^(vvfile:|http:\/\/vvfile\.localhost)/)
+      // The place of the missing file shows the file when it arrives, and a
+      // changed file shows its new state.
+      copyFileSync(media('photo.jpg'), join(folder, 'media/gone.png'))
+      copyFileSync(media('photo.jpg'), join(folder, 'media/shape.png'))
+      const before = first.images.find(({ alt }) => alt === 'A shape')!
+      await until(async () => {
+        const { images, reasons } = await shown()
+        const after = images.find(({ alt }) => alt === 'A shape')
+        return (
+          reasons.length === 0 &&
+          images.length === 3 &&
+          images.every(({ width }) => width > 0) &&
+          after?.src !== before.src
+        )
+      }, 'the preview shows the new files').catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${JSON.stringify(await shown())}`)
+      })
     } finally {
       await session.close()
     }

@@ -386,12 +386,31 @@ async function main() {
       outerHeight,
       devicePixelRatio,
     })
+    await import('/probe/probe.js')
+    await tell('probe', await globalThis.vvProbe(server))
     const [folder] = folders
     // Settings can be the first view to need the local engine.
     await checkAccess()
     const { worktrees } = await request('folder.open', { path: folder })
     const worktree = worktrees[0].path
     await checkDrop(worktree)
+    const { revision } = await request('file.readRange', {
+      worktree,
+      path: 'photo.jpg',
+      offset: 0,
+      length: 0,
+    })
+    const photo = new Image()
+    photo.src = `${convertFileSrc('', 'vvfile')}?${new URLSearchParams({ worktree, path: 'photo.jpg', revision })}`
+    document.body.append(photo)
+    await tell(
+      'photo',
+      await photo.decode().then(
+        () => `${photo.naturalWidth}x${photo.naturalHeight}`,
+        (error) => String(error),
+      ),
+    )
+    photo.remove()
     await tell('clip.webm', await video(worktree, 'clip.webm', false))
     await tell('long.webm', await video(worktree, 'long.webm', true))
     await checkExternalTerminal(worktree)

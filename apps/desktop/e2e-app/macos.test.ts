@@ -18,6 +18,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { print } from './probe/server.ts'
 import { until } from './webdriver.ts'
 
 /** The app core, built with the page of the check. */
@@ -164,6 +165,11 @@ test(
       join(folder, 'clip.webm'),
     )
     copyFileSync(video!, join(folder, 'long.webm'))
+    copyFileSync(
+      new URL('../fixtures/media/photo.jpg', import.meta.url),
+      join(folder, 'photo.jpg'),
+    )
+    const hits: string[] = []
     writeFileSync(join(folder, 'notes.md'), '# media\n')
 
     const reports = new Map<string, unknown>()
@@ -172,6 +178,12 @@ test(
     const server = createServer((request, response) => {
       const url = new URL(request.url ?? '/', `http://127.0.0.1:${port}`)
       response.setHeader('Access-Control-Allow-Origin', '*')
+      if (url.pathname.startsWith('/hit/')) {
+        hits.push(url.pathname.slice(5))
+        response.setHeader('Content-Type', 'text/javascript')
+        response.end('export const remote = 1')
+        return
+      }
       if (url.pathname === '/report') {
         let body = ''
         request.on('data', (chunk: Buffer) => (body += chunk.toString()))
@@ -200,6 +212,10 @@ test(
       response.setHeader('Content-Type', 'text/html; charset=utf-8')
       response.end(child)
     })
+    server.on('upgrade', (request, socket) => {
+      hits.push(String(request.url).slice(5))
+      socket.destroy()
+    })
     await new Promise<void>((resolve) =>
       server.listen(port, '127.0.0.1', resolve),
     )
@@ -221,12 +237,14 @@ test(
             return reports.has(name)
           },
           `the page tells ${name}`,
-          60_000,
+          170_000,
         )
         return reports.get(name) as T
       }
 
       const window = await report<Window>('window')
+      print('macos', await report('probe'), hits)
+      print('macos photo', await report('photo'), [])
       for (const [name, played] of [
         ['clip.webm', false],
         ['long.webm', true],

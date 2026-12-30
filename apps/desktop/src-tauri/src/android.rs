@@ -192,6 +192,10 @@ pub fn run() {
                 remote_copies::provenance::system(),
             ));
             app.manage(Computers::load(root).map_err(std::io::Error::other)?);
+            let config = app.config().app.windows[0].clone();
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .on_web_resource_request(crate::worker_policy::add)
+                .build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
