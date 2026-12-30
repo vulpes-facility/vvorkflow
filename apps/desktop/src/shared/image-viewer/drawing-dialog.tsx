@@ -1,5 +1,7 @@
+import { X } from 'lucide-react'
+import { useRef } from 'react'
 import { cn } from '@/shared/lib'
-import { Dialog, DialogContent, DialogTitle } from '@/shared/ui'
+import { Dialog, DialogContent, DialogTitle, IconButton } from '@/shared/ui'
 import { ImageViewer } from './image-viewer'
 
 /** A drawing that the app made, such as a diagram of a document. */
@@ -25,6 +27,7 @@ export function DrawingDialog({
   /** On Android: a sheet of the full window, with touch targets. */
   sheet?: boolean
 }) {
+  const content = useRef<HTMLDivElement>(null)
   return (
     <Dialog
       open={drawing !== undefined}
@@ -33,6 +36,13 @@ export function DrawingDialog({
       }}
     >
       <DialogContent
+        ref={content}
+        // The keys scroll and zoom the drawing at once.
+        initialFocus={() =>
+          content.current?.querySelector<HTMLElement>('[data-viewer-focus]') ??
+          true
+        }
+        showCloseButton={!sheet}
         className={cn(
           'grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0',
           sheet
@@ -40,9 +50,24 @@ export function DrawingDialog({
             : 'h-full sm:max-w-[calc(100%-2*var(--vv-dialog-inset))]',
         )}
       >
-        <DialogTitle className="truncate px-4 py-3 pr-12">
-          {drawing?.name}
-        </DialogTitle>
+        <div className="flex items-center">
+          <DialogTitle
+            className={cn(
+              'min-w-0 flex-1 truncate px-4 py-3',
+              sheet ? 'text-lg' : 'pr-12',
+            )}
+          >
+            {drawing?.name}
+          </DialogTitle>
+          {sheet && (
+            <IconButton
+              icon={X}
+              label="Close"
+              onClick={onClose}
+              className="mr-2 size-12"
+            />
+          )}
+        </div>
         {drawing && (
           <ImageViewer
             src={drawing.url}
