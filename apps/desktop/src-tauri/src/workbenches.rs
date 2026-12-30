@@ -547,12 +547,11 @@ fn build(
         views.base.start(&views.settings);
         open.insert(label.clone(), view);
     }
-    let result = tauri::WebviewWindowBuilder::from_config(app, &config)
-        .and_then(|b| {
-            b.on_web_resource_request(crate::worker_policy::add)
-                .enable_clipboard_access()
-                .build()
-        });
+    let result = tauri::WebviewWindowBuilder::from_config(app, &config).and_then(|b| {
+        b.on_web_resource_request(crate::worker_policy::add)
+            .enable_clipboard_access()
+            .build()
+    });
     match result {
         // The page takes the zoom of the settings before it loads, so it
         // does not show at another zoom first.

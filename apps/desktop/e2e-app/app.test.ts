@@ -368,7 +368,8 @@ test(
       print(`${process.platform} preview`, first, [])
       assert.deepEqual(first.reasons, ['Gone (Not found: media/gone.png)'])
       for (const { src } of first.images)
-        assert.match(src, /^(vvfile:|http:\/\/vvfile\.localhost)/)
+        // On Linux the media come from a server of the app on the loopback address.
+        assert.match(src, /^http:\/\/(vvfile\.localhost\/|127\.0\.0\.1:\d+\/)/)
       // The place of the missing file shows the file when it arrives, and a
       // changed file shows its new state.
       copyFileSync(media('photo.jpg'), join(folder, 'media/gone.png'))

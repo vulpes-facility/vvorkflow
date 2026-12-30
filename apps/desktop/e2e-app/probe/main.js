@@ -90,6 +90,48 @@ function math() {
     root: height('<msqrt><mfrac><mi>a</mi><mi>b</mi></mfrac></msqrt>'),
   }
 }
+// Nested math at the planned limits, and at twice the depth: each entry is the
+// opening, the end, and the elements of one level.
+const wraps = {
+  msqrt: ['<msqrt>', '</msqrt>', 1],
+  mroot: ['<mroot><mrow>', '</mrow><mn>3</mn></mroot>', 2],
+  mrow: ['<mrow>', '</mrow>', 1],
+  mpadded: ['<mpadded>', '</mpadded>', 1],
+  munder: ['<munder>', '<mo>_</mo></munder>', 1],
+  msup: ['<msup>', '<mi>b</mi></msup>', 1],
+  mtable: ['<mtable><mtr><mtd>', '</mtd></mtr></mtable>', 3],
+  mixed: ['<mrow><msqrt><munder>', '<mo>_</mo></munder></msqrt></mrow>', 3],
+}
+const fractions = (n) =>
+  n
+    ? `<mfrac><mrow>${fractions(n - 1)}</mrow><mrow>${fractions(n - 1)}</mrow></mfrac>`
+    : '<mi>x</mi>'
+function nested() {
+  const time = (inner) => {
+    const box = document.createElement('div')
+    box.innerHTML = `<math display="block">${inner}</math>`
+    const started = performance.now()
+    document.body.append(box)
+    box.getBoundingClientRect()
+    const took = Math.round(performance.now() - started)
+    box.remove()
+    return took
+  }
+  const result = {}
+  for (const depth of [40, 80])
+    for (const [name, [open, end, size]] of Object.entries(wraps)) {
+      const n = Math.floor(depth / size)
+      result[`${name} ${depth}`] = time(
+        open.repeat(n) + '<mi>x</mi>' + end.repeat(n),
+      )
+    }
+  for (const n of [6, 8]) result[`fractions ${n}`] = time(fractions(n))
+  for (const n of [8, 12, 14])
+    result[`mfrac ${n}`] = time(
+      '<mfrac>'.repeat(n) + '<mi>x</mi>' + '<mi>b</mi></mfrac>'.repeat(n),
+    )
+  return result
+}
 export async function run(base) {
   const result = {
     agent: navigator.userAgent,
@@ -111,6 +153,7 @@ export async function run(base) {
   result.hostile = await image(hostile(`${base}/hit/svg`))
   result.pwned = globalThis.pwned ?? null
   result.math = math()
+  result.nested = nested()
   // The control of the server: this request must arrive, or no result counts.
   result.loaded = performance
     .getEntriesByType('resource')
