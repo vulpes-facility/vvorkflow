@@ -1373,6 +1373,8 @@ export const TerminalLinks: Story = {
         terminals={[terminal]}
         files={files}
         looseFiles={loose}
+        // A window of a remote engine changes no file outside the worktrees.
+        remoteLooseFiles={{ ...loose, local: undefined }}
         changes={files.changes}
       />
     )

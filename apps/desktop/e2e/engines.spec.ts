@@ -272,6 +272,12 @@ test('a pairing preset replaces the selection and lets the user edit it before c
     await expect(checked).toHaveCount(selected.length)
     for (const label of selected)
       await expect(grants.getByLabel(label, { exact: true })).toBeChecked()
+    // The owner reads what a terminal reaches before the codes match.
+    await expect(
+      grants.getByText(
+        'so it can also read and change files outside the shared projects',
+      ),
+    ).toHaveCount(name === 'Full' || name === 'Work' ? 1 : 0)
     await expect(connections.getByText('8501 1934')).toBeVisible()
     await expect(
       connections.getByRole('button', { name: 'Manage permissions' }),
@@ -526,6 +532,9 @@ test('incoming devices need a grant and a phone needs Read files', async ({
       await expect(dialog.getByLabel('Change files')).not.toBeChecked()
       await expect(dialog.getByLabel('Run terminals')).not.toBeChecked()
       await dialog.getByLabel('Run terminals').check()
+      await expect(
+        dialog.getByText('files outside the shared projects'),
+      ).toBeVisible()
     }
     await dialog.getByLabel('Read files').uncheck()
     if (name === 'Studio') {

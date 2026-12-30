@@ -93,8 +93,8 @@ export function Grants({
       </p>
       {value.includes('terminal') && (
         <p className="text-xs font-medium">
-          Terminal access lets this device run commands with your account,
-          including outside the workspace.
+          Terminal access lets this device run commands with your account, so it
+          can also read and change files outside the shared projects.
         </p>
       )}
     </fieldset>

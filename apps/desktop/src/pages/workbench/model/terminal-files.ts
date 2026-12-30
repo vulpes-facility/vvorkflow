@@ -127,9 +127,10 @@ export interface TerminalFileHost {
   /** Whether the engine runs on another computer. */
   remote?: boolean
   /**
-   * Opens a file outside the open worktrees in a tab, after the question of
-   * the workbench, at a line and a column from 1. Only a window of the local
-   * engine has it; each other host tells why such a file does not open.
+   * Opens a file outside the open worktrees in a tab, at a line and a column
+   * from 1: after the question of the workbench in a window of the local
+   * engine, and only to read in a window of a remote one. A host with none,
+   * such as a story, tells why such a file does not open.
    */
   openLoose?: (token: string, line?: number, column?: number) => void
   /**

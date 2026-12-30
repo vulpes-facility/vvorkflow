@@ -22,7 +22,11 @@ import { appSettings } from './app-settings'
 import { appUpdates } from './app-updates'
 import { browserPages } from './browser-pages'
 import { engineConnections } from './engine-connections'
-import { engineFiles, engineLooseFiles } from './engine-files'
+import {
+  engineFiles,
+  engineLooseFiles,
+  engineRemoteLooseFiles,
+} from './engine-files'
 import {
   engineLaunches,
   engineMail,
@@ -66,6 +70,7 @@ export function nativePorts(platform: Platform): NativePorts | undefined {
     files: {
       source: engineFiles,
       loose: engineLooseFiles,
+      remoteLoose: engineRemoteLooseFiles,
       chooseSavePath,
       git: gitSource,
       changes: worktreeWatch,

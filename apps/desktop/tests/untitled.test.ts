@@ -86,20 +86,25 @@ function ports(
       },
     },
     loose: {
-      open: async (token) => void calls.push(`open ${token}`),
+      open: async (token) => {
+        calls.push(`open ${token}`)
+        return '/home/me/notes.txt'
+      },
       close: async (token) => void calls.push(`close ${token}`),
       read: async (token) => {
         calls.push(`read ${token}`)
         return text(token)
       },
-      write: async (token, next, expected) => {
-        calls.push(`write ${token}`)
-        return writeAt(token, next, expected)
-      },
-      create: async (path, next, worktrees) => {
-        calls.push(`create ${path} ${worktrees.length}`)
-        disk['new-token'] = next
-        return { token: 'new-token', name: 'notes.txt', version: `v:${next}` }
+      local: {
+        write: async (token, next, expected) => {
+          calls.push(`write ${token}`)
+          return writeAt(token, next, expected)
+        },
+        create: async (path, next, worktrees) => {
+          calls.push(`create ${path} ${worktrees.length}`)
+          disk['new-token'] = next
+          return { token: 'new-token', name: 'notes.txt', version: `v:${next}` }
+        },
       },
     },
     locate: async (path) => {

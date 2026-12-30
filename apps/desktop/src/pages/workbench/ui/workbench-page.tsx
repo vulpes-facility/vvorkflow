@@ -294,9 +294,13 @@ function Page(ports: WorkbenchPorts) {
       about,
       reconnecting: ports.connection.reconnecting,
     })
-  // Only a window of the local engine opens a file outside the worktrees in
-  // a tab (docs/architecture/files.md, "Files outside the worktrees").
-  const looseFiles = local ? ports.files.loose : undefined
+  // A window of a remote engine only reads a file outside the worktrees
+  // (docs/architecture/files.md, "Files outside the worktrees").
+  const looseFiles = local
+    ? ports.files.loose
+    : remote
+      ? ports.files.remoteLoose
+      : undefined
   const engine = useActiveEngine()
   const refreshExplorer = (worktree: string) =>
     void queryCache.invalidateQueries({
@@ -792,6 +796,7 @@ function Page(ports: WorkbenchPorts) {
     navigation,
     worktrees,
     clearTerminal: activeTerminal?.clear,
+    readOnly: !!content.loose && !looseFiles?.local,
   })
   const commandContext: CommandContext = {
     platform,
@@ -1347,9 +1352,8 @@ function Page(ports: WorkbenchPorts) {
     </SideBar>
   )
 
-  // The panels open the files outside the worktrees and the home of the
-  // agents only on the local engine. The React Compiler keeps each value while
-  // its inputs stay.
+  // The panels open the home of the agents only on the local engine. The
+  // React Compiler keeps each value while its inputs stay.
   const panelFiles = { ...ports.files, loose: looseFiles }
   const panelAgents = {
     ...ports.agents,

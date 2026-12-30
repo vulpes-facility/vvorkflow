@@ -54,6 +54,7 @@ describe('the ports of the workbench stories', () => {
       onAddWorktree: arg('onAddWorktree'),
       files: arg('files'),
       looseFiles: arg('looseFiles'),
+      remoteLooseFiles: arg('remoteLooseFiles'),
       chooseSavePath: arg('chooseSavePath'),
       git: arg('git'),
       changes: arg('changes'),

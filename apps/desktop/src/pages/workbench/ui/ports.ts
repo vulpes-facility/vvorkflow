@@ -193,6 +193,11 @@ export interface FilePort {
    */
   loose?: LooseFileSource
   /**
+   * The files outside the open worktrees of a remote engine, which a window
+   * of that engine only reads.
+   */
+  remoteLoose?: LooseFileSource
+  /**
    * The save dialog of the system, for the save of an untitled tab in a
    * window of the local engine; the dialog asks before it replaces a file.
    *

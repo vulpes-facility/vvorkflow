@@ -17,6 +17,7 @@ import { BrowserView } from '../browser/browser-view'
 import { FileView } from '../file/file-view'
 import { MarkdownFile } from '../file/markdown-file'
 import { MediaFile } from '../file/media-file'
+import { OutsideFileBar } from '../file/outside-file-bar'
 import {
   AgentPorts,
   AppPorts,
@@ -142,10 +143,19 @@ export function TerminalPanel({
 
 /** A file, a diff or a review in a tab, with the word wrap of the tab. */
 export function FilePanel(panel: IDockviewPanelProps<EditorTabParams>) {
-  return (
-    <TabWordWrap value={panel.params.wordWrap}>
+  const { loose: looseFiles } = useContext(FilePorts)
+  const { wordWrap, loose, path } = panel.params
+  const content = (
+    <TabWordWrap value={wordWrap}>
       <FileContent {...panel} />
     </TabWordWrap>
+  )
+  if (loose === undefined || !looseFiles || !path) return content
+  return (
+    <div className="flex h-full flex-col">
+      <OutsideFileBar path={path} readOnly={!looseFiles.local} />
+      <div className="min-h-0 flex-1">{content}</div>
+    </div>
   )
 }
 

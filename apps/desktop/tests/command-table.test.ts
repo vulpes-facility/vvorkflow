@@ -270,6 +270,11 @@ describe('the command table of the window', () => {
     expect(instruction).toContain('go-to-line')
     expect(instruction).toContain('find')
     expect(instruction).not.toContain('replace')
+    const readOnly = runnable(
+      commandTable(context({ tab: tab({ code: 'file', readOnly: true }) })),
+    )
+    expect(readOnly).toContain('find')
+    expect(readOnly).not.toContain('replace')
     const untitled = runnable(
       commandTable(context({ tab: tab({ kind: 'untitled' }) })),
     )
