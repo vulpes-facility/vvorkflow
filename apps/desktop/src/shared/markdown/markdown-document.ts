@@ -5,6 +5,7 @@ import remarkRehype from 'remark-rehype'
 import { unified } from 'unified'
 import { markInlineLinks } from './markdown-links'
 import { classifyImageSource, type ImageSource } from './markdown-urls'
+import { mathSyntax } from './math-syntax'
 import { rawImages } from './raw-images'
 
 /** The HTML tree of a Markdown text, which the preview renders. */
@@ -40,6 +41,7 @@ export function parseMarkdown(text: string, prefix: string): MarkdownDocument {
   const processor = unified()
     .use(remarkParse)
     .use(remarkGfm)
+    .use(mathSyntax)
     .use(rawImages)
     .use(remarkRehype, { clobberPrefix: prefix })
     .use(markInlineLinks)
