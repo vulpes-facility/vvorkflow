@@ -86,3 +86,21 @@ describe('the same settings in another order', () => {
     expect(kept.associations).toEqual({})
   })
 })
+
+it('an ordinary settings edit cannot replace Explorer choices from another window', () => {
+  const stale = {
+    ...base,
+    explorerViews: [
+      {
+        engine: 'local',
+        workspace: '/ws',
+        repository: 'repo',
+        rows: [{ path: '/app', hidden: true }],
+      },
+    ],
+  }
+  expect(settingsPatch(stale, { ...base, editorTabSize: 6 })).toEqual({
+    editorTabSize: 6,
+  })
+  expect(settingsPatch(base, stale)).toEqual({})
+})

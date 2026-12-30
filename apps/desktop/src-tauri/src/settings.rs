@@ -1,6 +1,8 @@
 //! The settings of the app (`docs/architecture.md`, "Tools", "Settings"), in
 //! `settings.json` of the config folder of the app.
 
+mod explorer;
+
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -49,6 +51,8 @@ const WINDOW_ZOOM: std::ops::RangeInclusive<i8> = -4..=5;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) explorer_views: Vec<explorer::View>,
     pub associations: std::collections::BTreeMap<String, String>,
     pub agent_commands: std::collections::BTreeMap<String, AgentCommand>,
     pub hotkeys: std::collections::BTreeMap<String, String>,
@@ -88,6 +92,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            explorer_views: Vec::new(),
             associations: Default::default(),
             agent_commands: Default::default(),
             hotkeys: Default::default(),
@@ -125,7 +130,9 @@ impl Settings {
             let single = serde_json::json!({(key):value});
             serde_json::from_value::<Self>(single).is_ok_and(|item| item.validate().is_ok())
         });
-        serde_json::from_value(serde_json::Value::Object(fields)).ok()
+        let mut settings: Self = serde_json::from_value(serde_json::Value::Object(fields)).ok()?;
+        explorer::bound(&mut settings.explorer_views);
+        Some(settings)
     }
 
     fn validate(&self) -> Result<(), EngineError> {
@@ -330,19 +337,24 @@ impl SettingsFile {
 
     /// Applies the patch of a window to the settings of now, so that a
     /// window with an older copy changes only the settings that it changed
-    /// (`docs/architecture/workbench.md`, "Settings", rule 2). The patch is
-    /// a JSON Merge Patch. Refuse an unknown member (`invalidArgument`).
+    /// (`docs/architecture/workbench.md`, "Settings", rule 2). The patch
+    /// contains Explorer actions and a JSON Merge Patch for other settings.
     pub fn update(
         &self,
-        patch: serde_json::Value,
+        mut patch: serde_json::Value,
         writer: Writer<'_>,
     ) -> Result<Settings, EngineError> {
-        if !patch.is_object() {
-            return Err(EngineError::invalid(
-                "Send the changes of the settings as an object.",
-            ));
-        }
+        let fields = patch.as_object_mut().ok_or_else(|| {
+            EngineError::invalid("Send the changes of the settings as an object.")
+        })?;
+        let views = fields.remove("explorerViews");
         self.change(writer, |settings| {
+            if let Some(changes) = views {
+                explorer::apply(&mut settings.explorer_views, changes)?;
+            }
+            if patch.as_object().is_some_and(|fields| fields.is_empty()) {
+                return Ok(());
+            }
             let mut value = serde_json::to_value(&*settings)
                 .map_err(|e| EngineError::invalid(e.to_string()))?;
             merge(&mut value, patch.clone());
@@ -360,10 +372,22 @@ impl SettingsFile {
         })
     }
 
-    /// Forgets the agent commands of a removed engine.
+    /// Remove only this device's view of a forgotten workspace.
+    pub fn forget_workspace(&self, engine: Option<&str>, key: &str) -> Result<(), EngineError> {
+        self.change(None, |settings| {
+            settings
+                .explorer_views
+                .retain(|view| view.engine != engine.unwrap_or("local") || view.workspace != key);
+            Ok(())
+        })
+        .map(drop)
+    }
+
+    /// Forgets the commands and views of a removed engine.
     pub fn forget_engine(&self, id: &str) -> Result<(), EngineError> {
         let prefix = format!("{id}:");
         self.change(None, |settings| {
+            settings.explorer_views.retain(|view| view.engine != id);
             settings
                 .agent_commands
                 .retain(|key, _| !key.starts_with(&prefix));

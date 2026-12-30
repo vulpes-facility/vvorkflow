@@ -26,6 +26,7 @@ export type SampleEntry =
   | { kind: 'folder'; id: string; name: string; children: SampleEntry[] }
 
 export interface SampleRepository {
+  project?: string
   id: string
   name: string
   worktrees: {
@@ -208,6 +209,8 @@ export function sampleRepositories(
 ): ExplorerRepository[] {
   return samples.map((sample) => ({
     name: sample.name,
+    project: sample.project,
+    repositoryId: sample.project,
     git: true,
     worktrees: sample.worktrees.map(({ path, branch, current }) => ({
       path,

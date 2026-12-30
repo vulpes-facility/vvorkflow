@@ -232,7 +232,11 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    Explorer reads the folders and shows the change marks of expanded worktrees only.\
    Tabs, drafts, the worktrees of live terminals, Agent files and the worktree selected in Source Control keep their full watches.\
    The desktop starts up to four watches at once.\
-   Quick Open and Search keep full watches for their scope.\
+   A file tab, the status of an expanded row and Source Control that wait for a watch MUST get a free place before queued search watches.\
+   When the worktree already has a queued search watch, the desktop moves that request forward.\
+   Quick Open and Search keep full watches only for the visible worktrees in their scope.\
+   Hiding a worktree also releases its recent search watch, even if it is still in the queue.\
+   A tab, a terminal or the registration of the project can still need a watch of that worktree.\
    When the user closes either view, the window keeps up to 32 recent search watches for 5 minutes, the idle time of a file list ([Tools](tools.md#search), rule 3).\
    For other watches the desktop waits 750 ms after the last reader leaves, so that a row can open again without another watch.\
    The app stops the watches for checkouts that leave the active workspace.\

@@ -1,4 +1,5 @@
 import type { ColorTheme } from '@/shared/lib'
+import type { ExplorerChange, ExplorerPreference } from './explorer-layout'
 
 export type { ColorTheme }
 
@@ -48,6 +49,7 @@ export type EditorPatch = {
 export type PagerAgentGrouping = 'workspace' | 'machine' | 'none'
 
 export interface Settings extends EditorOptions {
+  explorerViews?: ExplorerPreference[]
   editorFontFamily?: string | null
   editorFontSize?: number | null
   editorLineHeight?: number | null
@@ -142,7 +144,9 @@ type Patch<T> = T extends readonly unknown[]
  * has only its changed entries and `null` takes a setting or an entry away.
  */
 export type SettingsPatch = {
-  [K in keyof Settings]?: Patch<NonNullable<Settings[K]>> | null
+  [K in Exclude<keyof Settings, 'explorerViews'>]?: Patch<
+    NonNullable<Settings[K]>
+  > | null
 }
 
 /** Where the settings stay, such as the app core. */
@@ -150,6 +154,8 @@ export interface SettingsSource {
   /** Another window or the app core changed the settings. Read them again. */
   subscribe?: (changed: () => void) => () => void
   read: () => Promise<Settings>
+  /** Send actions under the settings lock. A snapshot could lose another window's edits. */
+  editExplorer?: (changes: ExplorerChange[]) => Promise<void>
   /**
    * Applies a change to the settings of now, and gives the settings back.
    * Rejects with the reason.
@@ -192,6 +198,7 @@ export function settingsPatch(base: Settings, next: Settings): SettingsPatch {
   const before = base as unknown as Record<string, unknown>
   const after = next as unknown as Record<string, unknown>
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (key === 'explorerViews') continue
     const old = before[key]
     const now = after[key]
     if (same(old, now)) continue

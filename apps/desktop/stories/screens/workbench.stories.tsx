@@ -15,6 +15,8 @@ import {
 } from '../../src/pages/workbench/model/switch-progress'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import { sampleTransfers } from '../../fixtures/transfers'
+import { explorerSettings } from '../../fixtures/explorer-layout'
+import { moveBeside } from '../../src/pages/workbench/model/explorer-layout'
 import {
   expandedPaths,
   largeExpandedPaths,
@@ -98,6 +100,8 @@ declare global {
   interface Window {
     externalEntries?: string[][]
     handlerRequests?: number
+    /** The worktrees retained by the Search and Quick Open views in the test. */
+    searchWatchPaths?: string[]
     /** The time that the open of a recent workspace takes, in ms. */
     openDelay?: number
   }
@@ -536,6 +540,74 @@ export const LinkedWorktree: Story = {
     })
     return <SampleWorkbench {...args} files={files} changes={files.changes} />
   },
+}
+
+/** The local presentation of two real project groups, including a hidden main checkout. */
+function worktreeStory(hidden: boolean, writable = true): Story {
+  const workspace = { key: '/code/team.vvorkflow-workspace', save: fn() }
+  return {
+    args: { workspace, onOpenSettings: undefined },
+    render: function Render(args) {
+      const [projects, setProjects] = useState(() =>
+        fileRepositories.map((repo) => ({
+          ...repo,
+          project: repo.worktrees[0]!.path,
+        })),
+      )
+      const [settings] = useState(() =>
+        explorerSettings(workspace.key, projects, hidden),
+      )
+      const [files] = useState(() => {
+        const sample = sampleFiles()
+        sample.changes.retain = (paths, use) => {
+          if (use === 'search') window.searchWatchPaths?.push(...paths)
+          return () => {}
+        }
+        return sample
+      })
+      const [git] = useState(sampleGit)
+      return (
+        <SampleWorkbench
+          {...args}
+          repositories={projects}
+          settings={settings}
+          files={files}
+          changes={files.changes}
+          git={git}
+          onMoveProject={
+            writable
+              ? async (move) => {
+                  setProjects((current) =>
+                    moveBeside(
+                      current.map((repo) => repo.project),
+                      move,
+                    ).map((path) =>
+                      current.find((repo) => repo.project === path)!,
+                    ),
+                  )
+                }
+              : undefined
+          }
+        />
+      )
+    },
+  }
+}
+
+export const WorktreeOrder = worktreeStory(false)
+export const WorktreeOrderLight: Story = { ...WorktreeOrder, ...MacosLight }
+export const WorktreeReadOnly = worktreeStory(false, false)
+export const WorktreesHidden = worktreeStory(true)
+export const WorktreesHiddenLight: Story = { ...WorktreesHidden, ...MacosLight }
+export const WorktreesRevealed: Story = {
+  ...WorktreesHidden,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByTitle(/^Show hidden worktrees/))
+  },
+}
+export const WorktreesRevealedLight: Story = {
+  ...WorktreesRevealed,
+  ...MacosLight,
 }
 
 /** The same tree on another computer, with its native transfer controls. */

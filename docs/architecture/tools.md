@@ -4,7 +4,7 @@
 
 ## Search
 
-1. The Search view of the side bar finds a text in the files of each open worktree, with the request `search.text`.\
+1. The Search view of the side bar finds text in each open worktree that the user has kept in [Explorer](workbench.md#worktree-visibility-and-order), with the request `search.text`.\
    Its params are `{worktree, query, matchCase, wholeWord, regex, folder, include, exclude, includeIgnored}`, and its answer is the first page of the search, `{search, matches, done, truncated}`.\
    The search goes on after the first page, and `search.more {search}` answers the next page, until the page with `done`.\
    A page answers when the search ends, or when it has matches and 100 ms passed since the page before it, so the first matches show before the search ends.\
@@ -29,6 +29,7 @@
    A list that no request used for 5 minutes goes, and so does a list of more than 64 MiB after its requests ([Limits](limits.md)).\
    The engine drops the file list when the last full watch ends.\
    A desktop window keeps up to 32 recent worktree watches for 5 minutes after Quick Open or Search closes, so a second search can reuse unchanged lists.\
+   Hidden worktrees MUST NOT get or keep a search watch, also while Explorer shows their rows for restore.\
    The first list and the first page of matches MUST NOT wait for the watch to start.\
    Until the first answer, the desktop starts a search watch only for the first worktree.\
    It then starts the others in the background.\
@@ -48,7 +49,7 @@
    It leaves out a file that has a NUL byte in its first 8 KiB, and it decodes the rest as UTF-8, with a replacement for each byte that is not.
 4. The engine stops at 2,000 matches, and then sets `truncated`.
    A search has no limit of files: the limit of the matches, the limit of the size of a file, and the stop of a search bound its work.
-5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file, as each page comes.\
+5. The web UI searches the selected worktrees one after the other, and shows the matches in a tree, by worktree and by file, as each page comes.\
    A new search makes the answers of the last one stale, and stops it.\
    A match opens its file in a tab, with the match selected.\
    A click opens the preview tab of the active group, a double-click keeps the tab, and a click with Alt, or Option on macOS, opens a normal tab to the side ([Tabs](workbench.md#tabs), rules 8 to 10 and 21).\
@@ -77,7 +78,7 @@
    An empty or a longer selection keeps the query, which the view selects with no new search.\
    **Replace in files** (`mod+Shift+H`, the key of VS Code) does the same and opens Replace; the focus goes to **Replace with** when the query has text, and else to the query.\
    **Clear search results**, in the header of the view and in the palette, with no default key, stops the search, and clears the query, the results and the report; the filters stay, and the query gets the focus.
-9. Quick Open lists the best files of the open worktrees of the workspace for its text, with one request, `search.files {worktrees, query}`.\
+9. Quick Open lists the best files of the same visible worktrees for its text, with one request, `search.files {worktrees, query}`.\
    Its answer is `{files}`: at most 100 files of all the worktrees, the best first, each with `{worktree, path, score}`.\
    The engine ranks each file of the search of each worktree, as rule 3 gives them, with no limit of files.\
    The score is 0 for the name, 1 for the start of the name, 2 for a part of the name, 3 for a part of the path, and 4 and the place after the last letter, in UTF-16 code units, for the letters of the text in order in the path.\
@@ -99,7 +100,8 @@ The engine MUST keep the input, output, and errors of these commands.\
 This rule does not apply to a terminal session or to **Open in external terminal**.\
 The console setting does not change device access or the behavior on macOS and Linux.
 
-The Source Control view reads `git.state` for one open worktree.
+The Source Control view reads `git.state` for one open worktree.\
+Its list MUST leave out hidden worktrees even when a tab of one is active.
 The response includes the current branch, HEAD and the index and working tree status of each changed path.
 Each list of paths from Git, which are `git.state`, `git.status`, `git.commitFiles` and the files of a search, has only the paths of the worktree.
 So it leaves out a path with a `.git` name, each path in a nested checkout, and, when the projects root is the worktree, each path in `.vvorkflow`.

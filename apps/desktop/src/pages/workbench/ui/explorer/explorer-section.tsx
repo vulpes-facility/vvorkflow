@@ -35,6 +35,8 @@ interface ExplorerSectionProps {
   onRevealed: () => void
   onFindInFolder?: ViewProps['onFindInFolder']
   onMove: NonNullable<ViewProps['onMove']>
+  onWorktree?: ViewProps['onWorktree']
+  onMoveProject?: ViewProps['onMoveProject']
   onRemoveRepository?: ViewProps['onRemoveRepository']
   onOpenInTerminal?: ViewProps['onOpenInTerminal']
   /** The user chose a row: its worktree, and the folder for a save. */

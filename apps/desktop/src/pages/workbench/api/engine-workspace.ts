@@ -1,4 +1,5 @@
 import { editWorkspace, ProfileConflict } from './workspace-edit'
+import type { RowMove } from '../model/explorer-layout'
 import { greeting, workspaceWatch } from './engine-stream'
 import { resumeOn } from './engine-resume'
 import { projectQuery } from './engine-explorer'
@@ -387,6 +388,14 @@ export function useEngineWorkspace(
       })
   }
 
+  /** Only the workspace watch replaces the project list, also after a conflict.
+   * There is no switch, tab restore or terminal detach for a move. */
+  async function moveProject(move: RowMove, group: string[]) {
+    const now = current?.workspace
+    if (!now?.file || !now.version) return
+    await editWorkspace(now, { move, group }).finally(workspaceWatch.changed)
+  }
+
   /** Writes new settings to the workspace file. Rejects with the reason. */
   async function writeSettings(settings: WorkspaceSettings) {
     const now = current?.workspace
@@ -486,6 +495,7 @@ export function useEngineWorkspace(
         openWorkspace: () => void openFromDialog(false),
         addProject: () => void addProject(),
         addFolder: addProject,
+        moveProject,
         removeProject: current?.workspace.file ? removeProject : undefined,
         writeSettings: current?.workspace.file ? writeSettings : undefined,
         saveState,
@@ -506,6 +516,7 @@ export function useEngineWorkspace(
         openWorkspace: undefined,
         addProject: undefined,
         addFolder: undefined,
+        moveProject: undefined,
         removeProject: undefined,
         writeSettings: undefined,
         saveState,

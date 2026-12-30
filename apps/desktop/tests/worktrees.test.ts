@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { directoryQuery, statusQuery } from '@/pages/workbench/model/explorer'
+import { fileQuery, worktreeFile } from '@/pages/workbench/model/files'
 import type { StreamMessage } from '@/shared/api'
 
 // The process boundary: the IPC of Tauri, which the watch does not reach here.
@@ -143,6 +144,91 @@ describe('desktop worktree watches on demand', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('gives the next free starts to a file tab and a status read in a full search queue', async () => {
+    const paths = Array.from({ length: 30 }, (_, i) => '/tree/' + i)
+    const fileTree = paths[29]!
+    const statusTree = paths[28]!
+    const starts: string[] = []
+    const gates = new Map(paths.map((path) => [path, deferred()]))
+    const watch = new WorktreeWatch({
+      async watch(path) {
+        starts.push(path)
+        await gates.get(path)!.promise
+      },
+    })
+    watch.sync(new Set(paths), new Set())
+    // Pick a result and close Quick Open while four requests are busy.
+    watch.retain(paths, 'search')()
+    expect(starts).toEqual(paths.slice(0, 4))
+    const client = new QueryClient()
+    const read = vi.fn(async () => ({ text: 'hello', version: 'v1' }))
+    const file = worktreeFile(
+      { id: 'app', read, write: vi.fn() },
+      fileTree,
+      'a.txt',
+      watch,
+    )
+    const contents = client.fetchQuery(fileQuery('local', file))
+    const readStatus = vi.fn(async () => [])
+    const status = client.fetchQuery(
+      statusQuery('local', { id: 'app', readStatus }, watch, statusTree),
+    )
+    // Repeated readers share one start. The next ordinary row was hidden
+    // in another window and must leave the queue before any slot opens.
+    const again = watch.watch(fileTree)
+    watch.dropSearch([paths[4]!])
+    expect(starts).toHaveLength(4)
+    gates.get(paths[0]!)!.resolve()
+    await flush()
+    expect(starts.slice(4)).toEqual([fileTree])
+    expect(read).not.toHaveBeenCalled()
+    gates.get(paths[1]!)!.resolve()
+    await flush()
+    expect(starts.slice(4)).toEqual([fileTree, statusTree])
+    expect(readStatus).not.toHaveBeenCalled()
+    gates.get(fileTree)!.resolve()
+    gates.get(statusTree)!.resolve()
+    await Promise.all([contents, status, again])
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(readStatus).toHaveBeenCalledTimes(1)
+    for (const gate of gates.values()) gate.resolve()
+    await flush()
+    expect(starts.slice(6)).toEqual(paths.slice(5, 28))
+    watch.sync(new Set(), new Set())
+    client.clear()
+  })
+
+  it('drops the search hold on hide and preserves the registry and other readers', async () => {
+    const active = new Map<string, boolean>()
+    const watch = new WorktreeWatch({
+      async watch(path, light = false) {
+        active.set(path, light)
+      },
+      async unwatch(path) {
+        active.delete(path)
+      },
+    })
+    const paths = ['/main', '/tab', '/hidden', '/visible']
+    watch.sync(new Set(paths), new Set(['/main']))
+    const stopTab = watch.retain(['/tab'])
+    const closeSearch = watch.retain(paths, 'search')
+    await flush()
+    closeSearch()
+    watch.dropSearch(['/main', '/tab', '/hidden'])
+    await flush()
+    expect(active).toEqual(
+      new Map([
+        ['/main', true],
+        ['/tab', false],
+        ['/visible', false],
+      ]),
+    )
+    stopTab()
+    watch.sync(new Set(), new Set())
+    await flush()
+    expect(active.size).toBe(0)
   })
 
   it('bounds idle search watches, keeps active tabs and drops removed paths', async () => {

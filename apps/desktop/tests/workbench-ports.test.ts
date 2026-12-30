@@ -46,6 +46,7 @@ describe('the ports of the workbench stories', () => {
       onAddProject: arg('onAddProject'),
       onAddFolder: arg('onAddFolder'),
       onOpenPath: arg('onOpenPath'),
+      onMoveProject: arg('onMoveProject'),
       onRemoveProject: arg('onRemoveProject'),
       onOpenProject: arg('onOpenProject'),
       onCreateProject: arg('onCreateProject'),

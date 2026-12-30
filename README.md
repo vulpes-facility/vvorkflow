@@ -144,6 +144,13 @@ CI builds the debug APK for ARM64 devices and runs this check on an x86_64 emula
   A new checkout starts collapsed.\
   Expand it to read its files and see its Git status.\
   A remote window shows only checkouts that the device can access.
+- Use the eye on a worktree or **Hide from Explorer** to leave it out of Explorer, Search, Quick Open and the Source Control list.\
+  Open files, drafts and terminals stay open.\
+  Select the crossed-out eye on the project to see its hidden worktrees.\
+  Select the crossed-out eye on one worktree to bring it back.
+- Drag a worktree above or below another in the same project, or use **Move up** or **Move down** in its menu.\
+  You can also move projects in a writable workspace file.\
+  Each computer keeps its own worktree order and visibility, including for a single folder.
 - Press `Ctrl+Shift+G` to open Source Control.
   Select a worktree, inspect each diff, stage or unstage files, and commit the staged changes.
   Select a file under **Changes** to compare the index with the saved file.

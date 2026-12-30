@@ -5,9 +5,13 @@ import {
   type Workspace,
   type WorkspaceSettings,
 } from '@/shared/api'
+import { moveBeside, type RowMove } from '../model/explorer-layout'
 
 type Edit =
-  { add: string } | { remove: string } | { settings: WorkspaceSettings }
+  | { add: string }
+  | { remove: string }
+  | { move: RowMove; group: string[] }
+  | { settings: WorkspaceSettings }
 
 export class ProfileConflict extends Error {}
 
@@ -25,12 +29,25 @@ export async function editWorkspace(
       throw new Error(
         'The workspace file changed location. Reopen it to continue.',
       )
+    if (
+      'move' in edit &&
+      (!current.version ||
+        current.projects.length !== before.projects.length ||
+        current.projects.some((path, i) => path !== before.projects[i]))
+    )
+      throw new Error(
+        'The workspace changed. Check the current project order and try again.',
+      )
     if (current.version === null)
       throw new Error(
         'Some projects are unavailable to this device. The workspace file is read-only.',
       )
     let { projects, settings } = current
-    if ('add' in edit) {
+    if ('move' in edit) {
+      projects = moveBeside(projects, edit.move, edit.group)
+      if (projects.every((path, i) => path === current.projects[i]))
+        return current
+    } else if ('add' in edit) {
       if (projects.includes(edit.add)) return current
       projects = [...projects, edit.add]
     } else if ('remove' in edit) {
