@@ -886,6 +886,95 @@ process.stdin.on('data', (data) => {
 )
 
 test(
+  'a program that asks for the mouse gets no part of a Ctrl+click on a link that the app opens',
+  { skip: !app || process.platform === 'darwin', timeout },
+  async (t) => {
+    const folder = project('terminal-mouse')
+    // The program keeps the bytes of its input, as Claude Code gets them.
+    writeFileSync(
+      join(folder, 'mouse.js'),
+      `const { appendFileSync } = require('node:fs')
+process.stdin.setRawMode(true)
+process.stdin.on('data', (data) => {
+  appendFileSync('mouse.log', data)
+  if (!data.includes('q')) return
+  process.stdout.write('\\x1b[?1002l\\x1b[?1006l')
+  process.exit(0)
+})
+appendFileSync('mouse.log', '')
+process.stdout.write(
+  '\\x1b[2J\\x1b[H\\x1b[?1002h\\x1b[?1006h\\x1b[>0q' +
+    'notes.md:1 is a link\\r\\nmouse-ready\\r\\n',
+)
+`,
+    )
+    const received = () => readFileSync(join(folder, 'mouse.log'), 'latin1')
+    const reports = () => received().match(/<\d+;\d+;\d+[Mm]/g) ?? []
+    const session = await Session.start(driver, app!, [folder], environment())
+    /** Points at the link of the program, until it shows as a link. */
+    async function pointAtLink() {
+      const at = await until(
+        () =>
+          session.run<{ x: number; y: number } | null>(
+            `const row = [...document.querySelectorAll('.dv-active-group .xterm-rows > div')].find((row) => row.textContent.startsWith('notes.md:1'))
+             const box = row?.getBoundingClientRect()
+             return box?.width ? { x: box.x + 12, y: box.y + box.height / 2 } : null`,
+          ),
+        'the link of the program shows',
+      )
+      await until(async () => {
+        await session.pointAt(at.x, at.y + 60)
+        await session.pointAt(at.x, at.y)
+        return session.find('.xterm-screen.xterm-cursor-pointer')
+      }, 'the link takes the pointer')
+    }
+    try {
+      await opened(session, 'notes.md')
+      const { panel } = await runInNewTerminal(
+        session,
+        'node mouse.js',
+        'mouse-ready',
+      )
+      await pointAtLink()
+      await session.clickThere([Key.control])
+      await until(
+        () => session.findText('[role="tab"][aria-selected="true"]', 'notes.md'),
+        'the link opens in a tab',
+      )
+      t.diagnostic(`after Ctrl+click: ${JSON.stringify(received())}`)
+      await (await session.wait(`[data-tab-panel-id="${panel}"]`)).click()
+      await pointAtLink()
+      await session.clickThere()
+      await until(
+        async () => reports().some((report) => report.startsWith('<0;')),
+        'the program gets the click with no modifier',
+      ).finally(() =>
+        t.diagnostic(`after a click: ${JSON.stringify(received())}`),
+      )
+      assert.deepEqual(
+        reports().map((report) => report.replace(/;.*(?=[Mm])/, '')),
+        ['<0M', '<0m'],
+      )
+    } catch (thrown) {
+      throw new Error(`${String(thrown)}: ${await screen(session)}`)
+    } finally {
+      const selector = '.dv-active-group textarea[aria-label="Terminal input"]'
+      const input = await session.find(selector)
+      if (input) {
+        await input.type('q')
+        await until(async () => received().includes('q'), 'the program ends')
+        await input.type(`exit${Key.enter}`)
+        await until(
+          async () => !(await session.find(selector)),
+          'the test shell exits',
+        )
+      }
+      await session.close()
+    }
+  },
+)
+
+test(
   'clear keeps the terminal usable and the cleared lines stay gone after reattach',
   { skip: !app, timeout },
   async () => {

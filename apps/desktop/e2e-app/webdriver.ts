@@ -546,6 +546,46 @@ export class Session {
       ],
     })
   }
+
+  /** Moves the mouse to a point of the page. */
+  pointAt(x: number, y: number): Promise<void> {
+    return this.mouse([
+      { type: 'pointerMove', x: Math.round(x), y: Math.round(y) },
+    ])
+  }
+
+  /** Clicks where the mouse is, with the `held` keys down. */
+  async clickThere(held: string[] = []): Promise<void> {
+    const press = (type: string) =>
+      command(`${this.url}/actions`, 'POST', {
+        actions: [
+          {
+            type: 'key',
+            id: 'keyboard',
+            actions: held.map((value) => ({ type, value })),
+          },
+        ],
+      })
+    if (held.length) await press('keyDown')
+    await this.mouse([
+      { type: 'pointerDown', button: 0 },
+      { type: 'pointerUp', button: 0 },
+    ])
+    if (held.length) await press('keyUp')
+  }
+
+  private mouse(actions: object[]): Promise<void> {
+    return command(`${this.url}/actions`, 'POST', {
+      actions: [
+        {
+          type: 'pointer',
+          id: 'mouse',
+          parameters: { pointerType: 'mouse' },
+          actions,
+        },
+      ],
+    })
+  }
 }
 
 /**
