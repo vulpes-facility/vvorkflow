@@ -34,10 +34,12 @@ export function remoteLooseFiles({
 }: RemoteLooseReads): LooseFileSource {
   const tabs = new Map<string, Kept>()
 
-  async function find(tab: Kept, reason: unknown) {
+  async function find(name: string, tab: Kept, reason: unknown) {
     const found = await locatePath(locate, tab.path, [])
     if (found.kind !== 'loose') throw reason
-    if ((await engine.open(found.token)) !== tab.path) {
+    const path = await engine.open(found.token)
+    // The tab can close during the search, and then nobody ends this token.
+    if (path !== tab.path || tabs.get(name) !== tab) {
       void engine.close(found.token).catch(() => {})
       throw reason
     }
@@ -56,7 +58,7 @@ export function remoteLooseFiles({
     } catch (error) {
       if (!gone(error)) throw error
       if (tab.token === token) {
-        tab.search ??= find(tab, error).finally(() => {
+        tab.search ??= find(name, tab, error).finally(() => {
           tab.search = undefined
         })
         await tab.search

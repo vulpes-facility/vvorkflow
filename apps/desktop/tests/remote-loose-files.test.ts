@@ -93,6 +93,27 @@ describe('the files outside the worktrees of a remote engine', () => {
     expect((await source.read(tab)).text).toBe('back')
   })
 
+  it('closes the new token of a tab that closed during the search', async () => {
+    const { source, open, disconnect, close, locate } = engine({
+      '/a.md': { text: 'one' },
+    })
+    const tab = await open('/a.md')
+    disconnect()
+    let answer = () => {}
+    const find = locate.getMockImplementation()!
+    locate.mockImplementationOnce(async (links) => {
+      await new Promise<void>((resolve) => (answer = resolve))
+      return find(links)
+    })
+    const read = source.read(tab)
+    await vi.waitFor(() => expect(locate).toHaveBeenCalledTimes(2))
+    await source.close(tab)
+    expect(close.mock.calls).toEqual([['t1']])
+    answer()
+    await expect(read).rejects.toBe(gone)
+    expect(close.mock.calls).toEqual([['t1'], ['t2']])
+  })
+
   it('looks up no path for another error', async () => {
     const { locate } = engine({})
     const failed = new Error('The engine does not answer.')
