@@ -416,7 +416,12 @@ describe('the commands in the menus of the system', () => {
     entries.map((entry) => entry.shortcut)
 
   it('keeps each key on Windows and Linux', () => {
-    const focus = { recording: true, terminal: true, editor: false }
+    const focus = {
+      recording: true,
+      textField: true,
+      terminal: true,
+      editor: false,
+    }
     expect(menuEntries('windows', table, focus)).toEqual(table)
   })
 
@@ -425,6 +430,7 @@ describe('the commands in the menus of the system', () => {
       shortcuts(
         menuEntries('macos', table, {
           recording: false,
+          textField: false,
           terminal: false,
           editor: false,
         }),
@@ -434,6 +440,7 @@ describe('the commands in the menus of the system', () => {
       shortcuts(
         menuEntries('macos', table, {
           recording: false,
+          textField: false,
           terminal: true,
           editor: false,
         }),
@@ -443,6 +450,7 @@ describe('the commands in the menus of the system', () => {
       shortcuts(
         menuEntries('macos', table, {
           recording: false,
+          textField: false,
           terminal: false,
           editor: true,
         }),
@@ -450,11 +458,43 @@ describe('the commands in the menus of the system', () => {
     ).toEqual(['cmd+shift+p', undefined, 'cmd+alt+f', undefined, 'ctrl+-'])
   })
 
+  it('leaves the Markdown key to text fields and selection paste to a focused terminal on macOS', () => {
+    const file = context({ platform: 'macos', tab: tab({ markdown: 'file' }) })
+    const entries = commandTable(file)
+    const focus = {
+      recording: false,
+      textField: false,
+      terminal: false,
+      editor: false,
+    }
+    const key = (change: Partial<typeof focus>) =>
+      byId(menuEntries('macos', entries, { ...focus, ...change })).get(
+        'markdown-preview',
+      )?.shortcut
+    expect(key({ editor: true })).toBe('mod+shift+v')
+    expect(key({})).toBe('mod+shift+v')
+    expect(key({ textField: true })).toBeUndefined()
+    expect(key({ editor: true, textField: true })).toBeUndefined()
+    expect(key({ terminal: true })).toBeUndefined()
+
+    // A user could already have assigned this key to another menu item.
+    const custom = commandTable({
+      ...file,
+      hotkeys: { 'go-back': 'mod+shift+v' },
+    })
+    const menu = byId(
+      menuEntries('macos', custom, { ...focus, terminal: true }),
+    )
+    expect(byId(custom).get('go-back')?.shortcut).toBe('mod+shift+v')
+    expect(menu.get('go-back')?.shortcut).toBeUndefined()
+  })
+
   it('shows no key on macOS while the user records a key', () => {
     expect(
       shortcuts(
         menuEntries('macos', table, {
           recording: true,
+          textField: false,
           terminal: false,
           editor: true,
         }),

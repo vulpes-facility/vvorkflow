@@ -4,6 +4,14 @@ import { terminalKeyTarget } from './terminal-keys'
 
 export { commandKey, localKey } from '@/shared/lib'
 
+/** Text fields keep their editing keys in both the webview and native menus. */
+export function isTextField(target: Element | null) {
+  return (
+    !!target?.closest('input,textarea,select,[contenteditable=true]') &&
+    !target.closest('.cm-content,.xterm')
+  )
+}
+
 /**
  * A modal dialog. A popover is a dialog that is not modal: it never blocks
  * the shortcuts of the window or the input of a terminal

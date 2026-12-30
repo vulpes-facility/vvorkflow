@@ -126,7 +126,7 @@ import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
 import { useLayout, pendingFocusRequest } from '../model/layout'
 import { CloseGuard, type CloseRequest } from '../model/close-guard'
-import { localKey, hasModal } from '../model/command-input'
+import { localKey, hasModal, isTextField } from '../model/command-input'
 import { LiveDocuments } from '../model/tab-actions'
 import type { ExplorerRepository } from '../model/explorer'
 import { terminalWorktree, worktreeOf } from '../model/terminal-owner'
@@ -891,6 +891,7 @@ function Page(ports: WorkbenchPorts) {
   const removing = removal.removing
   const [editorFocused, setEditorFocused] = useState(false)
   const [recording, setRecording] = useState(false)
+  const [textField, setTextField] = useState(false)
   const { table, commands, runCommand, action, menus, chordNotice } =
     useCommandTable({
       context: commandContext,
@@ -898,7 +899,12 @@ function Page(ports: WorkbenchPorts) {
       panel: activePanel,
       workspace: workspace?.key,
       recent: recent.items,
-      focus: { recording, terminal: terminalFocused, editor: editorFocused },
+      focus: {
+        recording,
+        textField,
+        terminal: terminalFocused,
+        editor: editorFocused,
+      },
       menuBar: ports.app.menuBar,
     })
 
@@ -1398,6 +1404,7 @@ function Page(ports: WorkbenchPorts) {
           inert={removing || update.installing}
           onFocus={(event) => {
             setRecording(!!event.target.closest('[data-record-key]'))
+            setTextField(isTextField(event.target))
             setTerminalFocused(event.target.closest('[data-terminal]') !== null)
             setEditorFocused(event.target.closest('.cm-editor') !== null)
           }}
@@ -1406,6 +1413,7 @@ function Page(ports: WorkbenchPorts) {
             if (!event.currentTarget.contains(event.relatedTarget)) {
               setTerminalFocused(false)
               setEditorFocused(false)
+              setTextField(false)
             }
           }}
           activityBar={

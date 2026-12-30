@@ -440,7 +440,7 @@ The [terminal session](architecture/terminals.md#terminal-sessions) determines h
 ## Editor and viewer requirements
 
 - **M12** The Markdown preview MUST use the available width with small side margins.\
-  Ctrl+Shift+V MUST switch between the source and its preview without saving the file or losing edits.\
+  Cmd+Shift+V on macOS and Ctrl+Shift+V on Windows and Linux MUST switch between the source and its preview without saving the file or losing edits.\
   The user MAY open the preview beside the source.\
   The preview MUST follow unsaved edits, highlight recognized fenced code and preserve the existing link and image policy.\
   Settings MUST support changing and resetting keyboard shortcuts and report conflicts.
@@ -453,7 +453,8 @@ The [terminal session](architecture/terminals.md#terminal-sessions) determines h
   It MUST explain any missing local dependency or unsupported file.
 - The workspace MUST restore language overrides and the page, scroll position and zoom of an open viewer where applicable.
 
-In a Markdown tab, Ctrl+Shift+V opens the preview and returns to the source from the preview.\
+In a Markdown tab, press Cmd+Shift+V on macOS or Ctrl+Shift+V on Windows and Linux to open the preview.\
+Press the same keys again to return to the source.\
 The file tab menu also has **Open Markdown preview to the side**.\
 In **Settings**, select **Hotkeys** and search for a command or key combination.\
 Focus the hotkey field in the command's row and press the keys.\
