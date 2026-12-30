@@ -9,14 +9,15 @@ interface Node {
   children?: Node[]
 }
 
-/** The formulas of a text: `[source, display]`. */
+/** The formulas of a text: the source, and where it shows. */
 function formulas(text: string) {
-  const found: [string, boolean][] = []
+  const found: [string, string][] = []
   const walk = (node: Node) => {
-    if (node.tagName === 'formula')
+    const alone = node.tagName === 'formula-block'
+    if (alone || node.tagName === 'formula')
       found.push([
         node.children?.[0]?.value ?? '',
-        node.properties?.display === 'block',
+        alone ? 'alone' : (node.properties?.display ?? ''),
       ])
     else node.children?.forEach(walk)
   }
@@ -35,32 +36,35 @@ function shown(text: string) {
 // math").
 describe('formulas in Markdown text', () => {
   it.each([
-    ['The root $x_1 + x_2$ is real.', 'x_1 + x_2', false],
-    ['($a$)', 'a', false],
-    ['$`a_1 $ b`$', 'a_1 $ b', false],
-    ['In a line $$x^2$$ of text', 'x^2', true],
-    ['$$x$$', 'x', true],
-    ['$$ x = 1 $$', 'x = 1', true],
-    ['$$\nx = 1\n$$', 'x = 1', true],
-    ['$$\na &= b \\\\\n  &= c\n$$  ', 'a &= b \\\\\n  &= c', true],
-    ['> $$\n> x\n> $$', 'x', true],
-    ['- $$\n  x\n  $$', 'x', true],
-    ['$$\\text{if $x$ is}$$', '\\text{if $x$ is}', true],
-    ['cost $\\$5$ now', '\\$5', false],
-    ['값은 $x$, 그리고', 'x', false],
-    ['*with $a*b$ in it*', 'a*b', false],
-  ])('finds the formula of %j', (text, source, display) => {
-    expect(formulas(text)).toEqual([[source, display]])
+    ['The root $x_1 + x_2$ is real.', 'x_1 + x_2', 'inline'],
+    ['($a$)', 'a', 'inline'],
+    ['$`a_1 $ b`$', 'a_1 $ b', 'inline'],
+    ['In a line $$x^2$$ of text', 'x^2', 'block'],
+    ['$$x$$', 'x', 'alone'],
+    ['$$ x = 1 $$', 'x = 1', 'alone'],
+    ['$$\nx = 1\n$$', 'x = 1', 'alone'],
+    ['$$\na &= b \\\\\n  &= c\n$$  ', 'a &= b \\\\\n  &= c', 'alone'],
+    ['> $$\n> x\n> $$', 'x', 'alone'],
+    ['- $$\n  x\n  $$', 'x', 'block'],
+    ['$$\\text{if $x$ is}$$', '\\text{if $x$ is}', 'alone'],
+    ['cost $\\$5$ now', '\\$5', 'inline'],
+    ['값은 $x$, 그리고', 'x', 'inline'],
+    ['*with $a*b$ in it*', 'a*b', 'inline'],
+  ])('finds the formula of %j', (text, source, place) => {
+    expect(formulas(text)).toEqual([[source, place]])
   })
 
-  it('finds each formula of a line and of a table', () => {
+  it('finds each formula of a line and of a table, and keeps the text', () => {
+    expect(shown('Of $a$ and $b$, or `c` and $$d$$ too.')).toBe(
+      'Of a and b, or c and d too.',
+    )
     expect(formulas('$a$ and $b$')).toEqual([
-      ['a', false],
-      ['b', false],
+      ['a', 'inline'],
+      ['b', 'inline'],
     ])
     expect(formulas('| $a$ | b |\n| - | - |\n| $c$ | $5 |')).toEqual([
-      ['a', false],
-      ['c', false],
+      ['a', 'inline'],
+      ['c', 'inline'],
     ])
   })
 
@@ -86,6 +90,12 @@ describe('formulas in Markdown text', () => {
   ])('keeps the text %j', (text) => {
     expect(formulas(text)).toEqual([])
     expect(shown(text)).toContain('$')
+  })
+
+  it('takes a fence with the language math as a formula', () => {
+    expect(formulas('```math\na_1\n+ b\n```')).toEqual([['a_1\n+ b', 'alone']])
+    expect(formulas('~~~Math\nx\n~~~')).toEqual([['x', 'alone']])
+    expect(formulas('```math\n```\n\n```mathematica\nx\n```')).toEqual([])
   })
 
   it('keeps the dollar signs of code', () => {

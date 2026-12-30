@@ -175,18 +175,33 @@ const math: Construct = {
   },
 }
 
+/** A formula in the Markdown tree, which `remark-rehype` makes an element. */
+interface FormulaNode {
+  type: 'formula'
+  children: []
+  data: {
+    hName: 'formula'
+    hProperties: { display: 'block' | 'inline' }
+    hChildren: { type: 'text'; value: string }[]
+  }
+}
+
 /** Makes one element `formula` of the HTML tree from each formula. */
 const tree: TreeSyntax = {
   enter: {
     [formula](token) {
       const block = this.sliceSerialize(token).startsWith('$$')
-      const display = block ? 'block' : 'inline'
-      const node = {
-        type: 'text' as const,
-        value: '',
-        data: { hName: 'formula', hProperties: { display } },
+      const node: FormulaNode = {
+        type: 'formula',
+        children: [],
+        data: {
+          hName: 'formula',
+          hProperties: { display: block ? 'block' : 'inline' },
+          hChildren: [],
+        },
       }
-      this.enter(node, token)
+      // The types know only the nodes of plain Markdown.
+      this.enter(node as never, token)
       this.buffer()
     },
   },
@@ -197,13 +212,8 @@ const tree: TreeSyntax = {
     },
     [formula](token) {
       const value = this.resume().trim()
-      const node = this.stack.at(-1)
-      if (node?.type === 'text') {
-        node.value = value
-        Object.assign(node.data ?? {}, {
-          hChildren: [{ type: 'text', value }],
-        })
-      }
+      const node = this.stack.at(-1) as unknown as FormulaNode
+      node.data.hChildren = [{ type: 'text', value }]
       this.exit(token)
     },
   },

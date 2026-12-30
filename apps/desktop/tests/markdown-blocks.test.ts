@@ -3,6 +3,8 @@ import type {
   BlockAnswer,
   BlockJob,
 } from '../src/shared/markdown/blocks/block-renderer'
+import { BlockCache } from '../src/shared/markdown/blocks/block-cache'
+import { markupWeight } from '../src/shared/markdown/blocks/markup-weight'
 import { RenderGuard } from '../src/shared/markdown/blocks/render-guard'
 import {
   TIMES,
@@ -10,16 +12,21 @@ import {
   type BlockWorker,
   type WorkerMessage,
 } from '../src/shared/markdown/blocks/worker-renderer'
+import { WeightBudget } from '../src/shared/markdown/markdown-preview/weight-budget'
 
 const job = (source: string): BlockJob => ({
   kind: 'math',
   source,
   display: false,
 })
-const shown: BlockAnswer = { kind: 'mathml', markup: '<math></math>' }
+const shown: BlockAnswer = {
+  kind: 'mathml',
+  markup: '<math></math>',
+  weight: 1,
+}
 
 /** The renderer with workers that answer only when the test says so. */
-function renderer() {
+function renderer(guard = new RenderGuard()) {
   const workers: {
     jobs: BlockJob[]
     ended: boolean
@@ -43,89 +50,175 @@ function renderer() {
     }
     workers.push(state)
     return worker
-  })
+  }, guard)
   return { blocks, workers }
 }
-const forever = new AbortController().signal
 
 describe('the worker that renders the blocks', () => {
   beforeEach(() => void vi.useFakeTimers())
   afterEach(() => void vi.useRealTimers())
 
-  it('starts with the first job, renders one at a time, and ends when it is idle', async () => {
+  it('starts with the first job, renders one at a time, and ends when it is idle', () => {
     const { blocks, workers } = renderer()
     expect(workers).toHaveLength(0)
-    const first = blocks.render(job('a'), forever)
-    const second = blocks.render(job('b'), forever)
+    blocks.request(job('a'))
+    blocks.request(job('b'))
     expect(workers[0]!.jobs).toEqual([job('a')])
+    expect(blocks.answer(job('a'))).toBeUndefined()
     workers[0]!.send({ kind: 'started' })
     workers[0]!.send({ kind: 'done', answer: shown })
-    expect(await first).toEqual(shown)
+    expect(blocks.answer(job('a'))).toBe(shown)
     expect(workers[0]!.jobs).toEqual([job('a'), job('b')])
     workers[0]!.send({ kind: 'done', answer: shown })
-    await second
     vi.advanceTimersByTime(TIMES.idle - 1)
     expect(workers[0]!.ended).toBe(false)
     vi.advanceTimersByTime(1)
     expect(workers[0]!.ended).toBe(true)
-    void blocks.render(job('c'), forever)
+    blocks.request(job('c'))
     expect(workers).toHaveLength(2)
   })
 
-  it('ends a worker that renders too long, and gives the next job a new one', async () => {
+  it('renders the same source one time, and tells each block that shows it', () => {
     const { blocks, workers } = renderer()
-    const endless = blocks.render(job('endless'), forever)
-    const next = blocks.render(job('next'), forever)
+    const changed = vi.fn()
+    const gone = vi.fn()
+    blocks.watch(job('a'), changed)
+    blocks.watch(job('a'), changed)
+    blocks.watch(job('a'), gone)()
+    blocks.watch(job('b'), gone)
+    blocks.request(job('a'))
+    blocks.request(job('a'))
+    workers[0]!.send({ kind: 'done', answer: shown })
+    expect(workers[0]!.jobs).toEqual([job('a')])
+    expect(changed).toHaveBeenCalled()
+    expect(gone).not.toHaveBeenCalled()
+  })
+
+  it('ends a worker that renders too long, and gives the next job a new one', () => {
+    const { blocks, workers } = renderer()
+    blocks.request(job('endless'))
+    blocks.request(job('next'))
     // The time of the render starts after the library is there.
     vi.advanceTimersByTime(TIMES.render * 2)
     expect(workers[0]!.ended).toBe(false)
     workers[0]!.send({ kind: 'started' })
     vi.advanceTimersByTime(TIMES.render)
-    expect(await endless).toMatchObject({ kind: 'problem', reason: 'limit' })
+    expect(blocks.answer(job('endless'))).toEqual({
+      kind: 'problem',
+      reason: 'time',
+    })
     expect(workers[0]!.ended).toBe(true)
     // A late answer of the old worker reaches no job.
     workers[0]!.send({ kind: 'done', answer: shown })
+    expect(blocks.answer(job('next'))).toBeUndefined()
     expect(workers[1]!.jobs).toEqual([job('next')])
     workers[1]!.send({ kind: 'done', answer: shown })
-    expect(await next).toEqual(shown)
+    expect(blocks.answer(job('next'))).toBe(shown)
   })
 
-  it('tells that a worker that fails or does not load gives no picture', async () => {
+  it('renders again after a failure only when the user asks', () => {
     const { blocks, workers } = renderer()
-    const fails = blocks.render(job('a'), forever)
+    const changed = vi.fn()
+    blocks.watch(job('a'), changed)
+    blocks.request(job('a'))
     workers[0]!.worker.onerror?.({} as ErrorEvent)
-    expect(await fails).toEqual({ kind: 'problem', reason: 'failed' })
-    const hangs = blocks.render(job('b'), forever)
+    const failed = { kind: 'problem', reason: 'failed' }
+    expect(blocks.answer(job('a'))).toEqual(failed)
+    blocks.request(job('a'))
+    expect(workers).toHaveLength(1)
+    changed.mockClear()
+    blocks.allow(job('a'))
+    expect(blocks.answer(job('a'))).toBeUndefined()
+    expect(changed).toHaveBeenCalled()
+    blocks.request(job('a'))
+    expect(workers[1]!.jobs).toEqual([job('a')])
+    // The library does not load.
     vi.advanceTimersByTime(TIMES.load)
-    expect(await hangs).toEqual({ kind: 'problem', reason: 'failed' })
+    expect(blocks.answer(job('a'))).toEqual(failed)
   })
 
-  it('drops a job that is not needed before it starts', async () => {
+  it('drops a job that the block takes back before it starts', () => {
     const { blocks, workers } = renderer()
-    void blocks.render(job('a'), forever)
-    const gone = new AbortController()
-    const dropped = blocks.render(job('typed'), gone.signal)
-    gone.abort()
-    expect(await dropped).toBeUndefined()
-    void blocks.render(job('b'), forever)
+    blocks.request(job('a'))
+    blocks.request(job('typed'))()
+    blocks.request(job('b'))
     workers[0]!.send({ kind: 'done', answer: shown })
-    await Promise.resolve()
     expect(workers[0]!.jobs).toEqual([job('a'), job('b')])
-    expect(await blocks.render(job('c'), gone.signal)).toBeUndefined()
+  })
+
+  it('does not run a source that ended the window before the user asks', () => {
+    const marks = storage()
+    renderer(new RenderGuard(marks)).blocks.request(job('bomb'))
+    // The window ended here, and starts again.
+    const { blocks, workers } = renderer(new RenderGuard(marks))
+    expect(blocks.answer(job('bomb'))).toEqual({
+      kind: 'problem',
+      reason: 'stopped',
+    })
+    blocks.request(job('bomb'))
+    expect(workers).toHaveLength(0)
+    blocks.allow(job('bomb'))
+    blocks.request(job('bomb'))
+    workers[0]!.send({ kind: 'done', answer: shown })
+    expect(marks.text()).not.toBe('[]')
+    vi.advanceTimersByTime(TIMES.show)
+    expect(marks.text()).toBe('[]')
+  })
+})
+
+/** A storage that the windows share. */
+function storage() {
+  let text: string | null = null
+  return {
+    getItem: () => text,
+    setItem: (_key: string, value: string) => void (text = value),
+    text: () => text,
+  }
+}
+
+describe('the cache of the answers', () => {
+  it('drops the oldest answers over its limit', () => {
+    const cache = new BlockCache(100)
+    const big: BlockAnswer = { ...shown, markup: 'x'.repeat(45) }
+    cache.set('a', big)
+    cache.set('b', big)
+    cache.set('c', big)
+    expect(cache.get('a')).toBeUndefined()
+    expect(cache.get('c')).toBe(big)
+    cache.set('c', shown)
+    cache.set('d', big)
+    expect(cache.get('b')).toBeUndefined()
+    expect(cache.get('c')).toBe(shown)
+  })
+})
+
+describe('the weight of the formulas', () => {
+  it('counts the parts of a fraction two times more for each level', () => {
+    expect(markupWeight('<math><mi>x</mi><mspace/></math>')).toBe(3)
+    const fraction = (inner: string) => `<mfrac>${inner}<mi>1</mi></mfrac>`
+    expect(markupWeight(fraction('<mi>x</mi>'))).toBe(5)
+    expect(markupWeight(fraction(fraction('<mi>x</mi>')))).toBe(13)
+    expect(markupWeight('<mrow>'.repeat(61))).toBeUndefined()
+  })
+
+  it('gives room to the formulas of a document while there is some', () => {
+    const budget = new WeightBudget(10)
+    const told: string[] = []
+    const take = (name: string, weight: number) =>
+      budget.take(weight, (room) => told.push(`${name} ${room}`))
+    const first = take('a', 6)
+    const second = take('b', 6)
+    take('c', 4)
+    expect(told).toEqual(['a true', 'b false', 'c true'])
+    first()
+    expect(told.at(-1)).toBe('b true')
+    second()
+    take('d', 6)
+    expect(told.at(-1)).toBe('d true')
   })
 })
 
 describe('the mark of a render', () => {
-  /** A storage that the windows share. */
-  function storage() {
-    let text: string | null = null
-    return {
-      getItem: () => text,
-      setItem: (_key: string, value: string) => void (text = value),
-      text: () => text,
-    }
-  }
-
   it('stops a source that ended the window, until the user renders it again', () => {
     const shared = storage()
     new RenderGuard(shared).enter(job('secret bomb'))
@@ -134,8 +227,9 @@ describe('the mark of a render', () => {
     const again = new RenderGuard(shared)
     expect(again.stops(job('secret bomb'))).toBe(true)
     expect(again.stops(job('good'))).toBe(false)
-    again.enter(job('secret bomb'))()
+    again.forget()
     expect(again.stops(job('secret bomb'))).toBe(false)
+    again.enter(job('secret bomb'))()
     expect(new RenderGuard(shared).stops(job('secret bomb'))).toBe(false)
   })
 

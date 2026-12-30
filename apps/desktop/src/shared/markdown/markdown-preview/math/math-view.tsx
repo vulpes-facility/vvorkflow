@@ -1,3 +1,4 @@
+import { createElement } from 'react'
 import { mathElements } from './math-elements'
 
 /** The props of a formula from the worker. */
@@ -20,14 +21,14 @@ export default function MathView({
 }: MathViewProps) {
   const content = mathElements(markup)
   if (content === undefined) return fallback
-  return (
-    <math
-      display={display ? 'block' : undefined}
-      // @ts-expect-error -- React knows no attribute of MathML by its type.
-      alttext={source}
-      className="font-math"
-    >
-      {content}
-    </math>
+  // The types of React do not know the elements of MathML.
+  return createElement(
+    'math',
+    {
+      display: display ? 'block' : undefined,
+      alttext: source,
+      className: 'font-math',
+    },
+    content,
   )
 }

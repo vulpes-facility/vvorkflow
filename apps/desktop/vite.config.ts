@@ -27,7 +27,8 @@ export default defineConfig(({ mode }) => ({
     tailwindcss(),
     notices.page,
   ],
-  worker: { plugins: () => [notices.worker] },
+  // The block worker loads each library in a file of its own.
+  worker: { format: 'es', plugins: () => [notices.worker] },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

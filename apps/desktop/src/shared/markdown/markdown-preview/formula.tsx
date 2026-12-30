@@ -26,12 +26,10 @@ function useFormula(source: string, display: boolean, element: Element | null) {
   const weight = answer?.kind === 'mathml' ? answer.weight : undefined
   const [room, setRoom] = useState(true)
   // Before the paint, so that a formula with no room never shows.
-  useLayoutEffect(() => {
-    if (weight === undefined) return
-    const giveBack = budget.take(weight)
-    setRoom(giveBack !== undefined)
-    return giveBack
-  }, [budget, weight])
+  useLayoutEffect(
+    () => (weight === undefined ? undefined : budget.take(weight, setRoom)),
+    [budget, weight],
+  )
   return { answer: weight === undefined || room ? answer : tooMany, retry }
 }
 

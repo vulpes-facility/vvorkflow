@@ -4,25 +4,44 @@
  */
 const documentWeight = 30_000
 
-/** Counts the weight of the formulas that a preview shows. */
+interface Claim {
+  weight: number
+  tell: (room: boolean) => void
+}
+
+/** Shares the weight that a document can have between its formulas. */
 export class WeightBudget {
   private left: number
+  private readonly waiting = new Set<Claim>()
 
   constructor(weight = documentWeight) {
     this.left = weight
   }
 
   /**
-   * Takes the weight of a formula.
+   * Takes the weight of a formula, and tells whether the document has room
+   * for it, at once and again when another formula gives its weight back.
    *
-   * @returns The function that gives it back, or undefined when the document
-   *   has no room for the formula.
+   * @returns The function that gives the weight back.
    */
-  take(weight: number): (() => void) | undefined {
-    if (weight > this.left) return undefined
-    this.left -= weight
+  take(weight: number, tell: (room: boolean) => void): () => void {
+    const claim = { weight, tell }
+    this.waiting.add(claim)
+    this.share()
+    if (this.waiting.has(claim)) tell(false)
     return () => {
+      if (this.waiting.delete(claim)) return
       this.left += weight
+      this.share()
+    }
+  }
+
+  private share() {
+    for (const claim of this.waiting) {
+      if (claim.weight > this.left) continue
+      this.waiting.delete(claim)
+      this.left -= claim.weight
+      claim.tell(true)
     }
   }
 }
