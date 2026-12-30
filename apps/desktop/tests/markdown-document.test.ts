@@ -32,11 +32,12 @@ it('parses a text once into the tree that the preview shows and the images of th
   )
   expect(document.images).toEqual([
     { kind: 'local', path: 'img/a.png' },
-    expect.objectContaining({ kind: 'remote', host: 'example.com' }),
+    expect.objectContaining({ url: 'https://example.com/b.png' }),
+    // The image of raw HTML is a Markdown image, and its HTML is gone.
+    expect.objectContaining({ url: 'https://example.com/raw.png' }),
   ])
   const tree = elements(document.tree)
-  // Raw HTML is gone, as in the preview.
-  expect(tree.filter(({ tagName }) => tagName === 'img')).toHaveLength(2)
+  expect(tree.filter(({ tagName }) => tagName === 'img')).toHaveLength(3)
   // The ids of the text have the prefix of the preview.
   expect(
     tree.some(({ properties }) => String(properties.id).startsWith('md-a-fn')),

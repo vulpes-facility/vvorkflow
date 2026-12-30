@@ -47,8 +47,8 @@ export type SampleFiles = FileSource & {
    */
   change: (path: string, text: string, watched?: boolean) => void
   /**
-   * Makes an image appear or go away, as another program does, and tells the
-   * change.
+   * Writes an image or removes it, as another program does, and tells the
+   * change. Each write gives the image a new URL.
    */
   setImage: (worktree: string, path: string, present: boolean) => void
   gitChanged: (worktree: string) => void
@@ -81,7 +81,9 @@ export function sampleFiles(): SampleFiles {
       for (const listener of listeners) listener({ worktree, paths: [path] })
     }, 100)
   }
-  const images = new Map<string, boolean>()
+  // The revision of each image that a story wrote, or 0 for a removed one.
+  const images = new Map<string, number>()
+  let writes = 0
   // Like a content hash, the same bytes always give the same version.
   const versions = new Map<string, string>()
   const snapshot = (text: string) => {
@@ -126,12 +128,13 @@ export function sampleFiles(): SampleFiles {
       tell(worktree, path)
       return Promise.resolve(written.version)
     },
-    mediaUrl: (_worktree, path) =>
-      (images.get(path) ?? !path.startsWith('missing/'))
-        ? Promise.resolve(`/media/${path.split('/').at(-1)}`)
-        : Promise.reject(
-            new EngineRequestError('notFound', `${path} does not exist.`),
-          ),
+    mediaUrl: async (_worktree, path) => {
+      const revision = images.get(path)
+      if (revision === 0 || (!revision && path.startsWith('missing/')))
+        throw new EngineRequestError('notFound', `${path} does not exist.`)
+      const url = `/media/${path.split('/').at(-1)}`
+      return revision ? `${url}?revision=${revision}` : url
+    },
     head: (_worktree, path) => {
       if (path.endsWith('.md')) return Promise.resolve(null)
       const text = path.endsWith('.json')
@@ -147,7 +150,7 @@ export function sampleFiles(): SampleFiles {
         }
     },
     setImage: (worktree, path, present) => {
-      images.set(path, present)
+      images.set(path, present ? ++writes : 0)
       tell(worktree, path)
     },
     gitChanged: (worktree) => {

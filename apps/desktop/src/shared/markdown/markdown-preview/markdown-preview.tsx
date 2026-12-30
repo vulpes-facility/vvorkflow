@@ -2,7 +2,7 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { ImageDown } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
-import { cn } from '@/shared/lib'
+import { cn, usePageColorScheme } from '@/shared/lib'
 import { IconButton } from '@/shared/ui'
 import type { LocalImage } from '../image-view'
 import type { MarkdownDocument } from '../markdown-document'
@@ -128,10 +128,12 @@ export function MarkdownPreview({
       }),
     [markdown.tree],
   )
+  const scheme = usePageColorScheme()
   const context = useMemo<PreviewState>(
     () => ({
       region,
       touch,
+      scheme,
       prefix,
       remoteImages,
       resolveImage,
@@ -141,6 +143,7 @@ export function MarkdownPreview({
     }),
     [
       touch,
+      scheme,
       prefix,
       remoteImages,
       resolveImage,

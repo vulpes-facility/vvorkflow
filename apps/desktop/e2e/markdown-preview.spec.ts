@@ -63,8 +63,8 @@ test.describe('security', () => {
     await region(page).waitFor()
     await page.waitForLoadState('networkidle')
     // The inline, the reference-style, and the protocol-relative image, and
-    // the raw <img> of the document: none of them makes a request. The raw
-    // <img> is removed. Capitals are a remote image too. The forms that only a
+    // the raw <img> of the document: none of them makes a request. Capitals
+    // are a remote image too. The forms that only a
     // decode makes remote (a leading space and backslashes), and the form with
     // two readings (`https:name.png`), are blocked.
     await page.waitForTimeout(500)
@@ -72,7 +72,7 @@ test.describe('security', () => {
     // Each blocked image is a placeholder with its host.
     await expect(
       region(page).getByRole('img', { name: /remote-images\.test/ }),
-    ).toHaveCount(5)
+    ).toHaveCount(6)
   })
 
   test('the same images load when remoteImages is true (the counter works)', async ({
@@ -89,12 +89,13 @@ test.describe('security', () => {
       .toEqual([
         '/dragged.png',
         '/inline.png',
+        '/raw.png',
         '/reference.png',
         '/relative.png',
         '/upper.png',
       ])
-    // The raw <img> of the document never loads, also when images are allowed.
-    expect(requests).not.toContain('/raw.png')
+    // The raw <img> is one Markdown image, with one request.
+    expect(requests.filter((path) => path === '/raw.png')).toHaveLength(1)
     expect(requests).not.toContain('/same-scheme.png')
     // Forms that only a decode makes remote are blocked, and make no request.
     expect(requests).not.toContain('/space.png')
@@ -486,6 +487,91 @@ test.describe('an image that does not show', () => {
     await expect(
       place(page, 'Badge (Remote image did not load: images.example.com)'),
     ).toBeVisible()
+  })
+})
+
+test.describe('an image of raw HTML', () => {
+  const image = (page: Page, name: string) =>
+    region(page).getByRole('img', { name, exact: true })
+  /** Waits until each image on the screen has its pixels. */
+  const loaded = (page: Page) =>
+    page.waitForFunction(() =>
+      [...document.images].every((image) => image.naturalWidth > 0),
+    )
+  const boxOf = async (page: Page, name: string) => {
+    const { width, height } = (await image(page, name).boundingBox())!
+    return { width: Math.round(width), height: Math.round(height) }
+  }
+
+  test('has the size of the document, and keeps its proportions', async ({
+    page,
+  }) => {
+    await page.goto(story('raw-images'))
+    await region(page).waitFor()
+    await region(page).evaluate((element) => element.scrollTo(0, 1e6))
+    await loaded(page)
+    // The photo has 640 by 400 pixels.
+    expect(await boxOf(page, 'Logo')).toEqual({ width: 160, height: 100 })
+    expect(await boxOf(page, 'Height')).toEqual({ width: 144, height: 90 })
+    expect(await boxOf(page, 'Box')).toEqual({ width: 120, height: 120 })
+    const percent = await boxOf(page, 'Percent')
+    const line = await region(page)
+      .locator('p')
+      .first()
+      .evaluate((element) => element.clientWidth)
+    expect(percent.width).toBe(Math.round(line / 2))
+    expect(percent.width / percent.height).toBeCloseTo(1.6, 1)
+    await expect(image(page, 'Box')).toHaveCSS('object-fit', 'contain')
+
+    // The link of raw HTML, the comment and the fence give no element.
+    await expect(region(page).getByRole('link')).toHaveCount(0)
+    await expect(image(page, 'Comment')).toHaveCount(0)
+    await expect(image(page, 'Code')).toHaveCount(0)
+    await expect(region(page).locator('pre')).toContainText('alt="Code"')
+  })
+
+  test('shrinks to a narrow preview, and hides no text', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.goto(story('raw-images-320'))
+    await region(page).waitFor()
+    await region(page).evaluate((element) => element.scrollTo(0, 1e6))
+    await loaded(page)
+    expect(
+      await region(page).evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0)
+    const wide = (await image(page, 'Wide').boundingBox())!
+    expect(wide.width / wide.height).toBeCloseTo(4, 1)
+    const text = (await region(page)
+      .getByText('The line after the wide image.')
+      .boundingBox())!
+    expect(text.y).toBeGreaterThanOrEqual(wide.y + wide.height)
+    // The place of a missing image has the size of its reason.
+    const missing = await boxOf(
+      page,
+      'Missing (Not found: ./media/missing.png)',
+    )
+    expect(missing.height).toBeLessThan(100)
+  })
+
+  test('loads only the image of the color scheme of the page', async ({
+    page,
+  }) => {
+    const requests = await countRemoteRequests(page)
+    await page.goto(story('raw-images'))
+    await region(page).waitFor()
+    await update(page, 'raw-images', {
+      remoteImages: true,
+      text: '<picture><source media="(prefers-color-scheme: dark)" srcset="https://remote-images.test/dark.png 1x, https://remote-images.test/large.png 2x"><img src="https://remote-images.test/light.png" alt="Logo"></picture>',
+    })
+    const logo = image(page, 'Logo')
+    await expect(logo).toHaveAttribute('src', /dark\.png$/)
+    await expect.poll(() => requests).toEqual(['/dark.png'])
+    // A new theme of the app shows the other image at once.
+    await page.evaluate(() => document.documentElement.classList.remove('dark'))
+    await expect(logo).toHaveAttribute('src', /light\.png$/)
+    await expect.poll(() => requests).toEqual(['/dark.png', '/light.png'])
   })
 })
 

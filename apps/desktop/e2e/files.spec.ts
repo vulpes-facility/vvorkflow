@@ -603,9 +603,43 @@ test('an image of the preview tells why it is missing, and shows when its file a
   await expect(shown).toBeVisible()
   await setImage(false)
   await expect(missing).toBeVisible()
-  // The same state of the file has the same URL, and gets a new try.
   await setImage(true)
   await expect(shown).toBeVisible()
+
+  // A program that writes the file in many steps gives one new image after
+  // the last step. Until then the last image stays in its place.
+  const seen = await preview.evaluate(async (region, worktree) => {
+    const states = new Set<string>()
+    const look = () => {
+      const image = region.querySelector('img')
+      const { width, height } = image?.getBoundingClientRect() ?? {}
+      states.add(`${image?.getAttribute('src')} ${width}x${height}`)
+    }
+    const observer = new MutationObserver(look)
+    observer.observe(region, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+    })
+    look()
+    for (let write = 0; write < 12; write += 1) {
+      window.sampleFiles!.setImage(worktree, 'missing/photo.jpg', true)
+      await new Promise((done) => setTimeout(done, 100))
+      look()
+    }
+    const during = states.size
+    await new Promise((done) => setTimeout(done, 1000))
+    look()
+    observer.disconnect()
+    return { during, states: [...states] }
+  }, worktree)
+  expect(seen).toEqual({
+    during: 1,
+    states: [
+      '/media/photo.jpg?revision=2 640x400',
+      '/media/photo.jpg?revision=14 640x400',
+    ],
+  })
 })
 
 test('a file that the Explorer opens in the drawer of a narrow window closes the drawer', async ({

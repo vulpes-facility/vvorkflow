@@ -1,5 +1,6 @@
 import { ImageOff } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { imageBox, type DocumentSize } from '../image-size'
 import { imageView, loadFailure } from '../image-view'
 import { classifyImageSource, type ImageSource } from '../markdown-urls'
 import { usePreview } from './preview-context'
@@ -11,18 +12,34 @@ import { usePreview } from './preview-context'
  * show, its place tells the reason with the path, the host or the scheme as
  * data. An image far from the visible part of the preview gives its element
  * back, so that the browser can release its pixels, and its place keeps the
- * size of the image.
+ * size of the image. An image for one color scheme shows only in that scheme.
  */
-export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
-  const { touch } = usePreview()
-  if (!src) return null
+export function MarkdownImage({
+  src,
+  alt,
+  width,
+  height,
+  'data-scheme': scheme,
+}: React.ComponentProps<'img'> & { 'data-scheme'?: string }) {
+  const { touch, scheme: shown } = usePreview()
+  if (typeof src !== 'string' || !src) return null
+  if (scheme && scheme !== shown) return null
   const source = classifyImageSource(src)
   // The phone asks the PC for no image of a document.
   if (touch && source.kind === 'local') return <span>{alt || source.path}</span>
-  return <ImagePlace source={source} alt={alt ?? ''} />
+  const size = { width, height: height as DocumentSize['height'] }
+  return <ImagePlace source={source} alt={alt ?? ''} size={size} />
 }
 
-function ImagePlace({ source, alt }: { source: ImageSource; alt: string }) {
+function ImagePlace({
+  source,
+  alt,
+  size,
+}: {
+  source: ImageSource
+  alt: string
+  size: DocumentSize
+}) {
   const preview = usePreview()
   const { nearness, onImageError } = preview
   // The URL that failed, so that a new URL gets a new try.
@@ -30,6 +47,9 @@ function ImagePlace({ source, alt }: { source: ImageSource; alt: string }) {
   // Near at first: the browser loads only the images near the screen
   // (`loading="lazy"`), and the far ones give their elements back at once.
   const [near, setNear] = useState(true)
+  // One question for each run of failures, so that a file that changes during
+  // each load is not read again and again.
+  const asked = useRef(false)
   const [element, setElement] = useState<Element | null>(null)
   useEffect(
     () => (element ? nearness?.watch(element, setNear) : undefined),
@@ -68,19 +88,14 @@ function ImagePlace({ source, alt }: { source: ImageSource; alt: string }) {
       </span>
     )
   }
-  const size = nearness?.sizes.get(view.url)
+  const box = imageBox(size, nearness?.sizes.get(view.url))
   if (!near)
     return (
       <span
         ref={setElement}
         role="img"
         aria-label={alt}
-        style={
-          size && {
-            width: size.width,
-            aspectRatio: `${size.width} / ${size.height}`,
-          }
-        }
+        style={box}
         className="inline-block max-w-full rounded-sm align-middle"
       />
     )
@@ -90,23 +105,25 @@ function ImagePlace({ source, alt }: { source: ImageSource; alt: string }) {
       ref={setElement}
       src={view.url}
       alt={alt}
-      width={size?.width}
-      height={size?.height}
+      style={box}
       loading="lazy"
       decoding="async"
       referrerPolicy="no-referrer"
       onLoad={(event) => {
+        asked.current = false
         const { naturalWidth: width, naturalHeight: height } =
           event.currentTarget
         if (width && height) nearness?.sizes.set(view.url, { width, height })
       }}
       onError={() => {
         setFailedUrl(view.url)
-        if (source.kind === 'local') onImageError?.(source.path)
+        if (source.kind === 'local' && !asked.current)
+          onImageError?.(source.path)
+        asked.current = true
       }}
       draggable={false}
       onDragStart={(event) => event.preventDefault()}
-      className="inline-block h-auto max-w-full rounded-sm align-middle"
+      className="inline-block h-auto max-w-full rounded-sm object-contain align-middle"
     />
   )
 }

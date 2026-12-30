@@ -1,9 +1,12 @@
 import { createContext, useContext } from 'react'
+import type { ColorScheme } from '@/shared/lib'
 import type { ImageHost } from '../image-view'
 import type { Nearness } from './nearness'
 
 /** What the elements of a document read from the preview that holds them. */
 export interface PreviewState extends ImageHost {
+  /** The color scheme that the page shows. */
+  scheme: ColorScheme
   /** The scroll region of the preview. */
   region: React.RefObject<HTMLDivElement | null>
   /** A prefix for the ids of the footnotes, so that two previews do not share an id. */

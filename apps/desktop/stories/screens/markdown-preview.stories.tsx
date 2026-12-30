@@ -6,6 +6,7 @@ import {
   hostile,
   longLines,
   missingImagesDocument,
+  rawImagesDocument,
   remoteImagesDocument,
 } from '../../fixtures/markdown'
 import {
@@ -133,6 +134,18 @@ export const MissingImagesLight: Story = {
 
 /** The reasons at 320 CSS pixels wide: a long path wraps in its place. */
 export const MissingImages320: Story = { ...MissingImages }
+
+/** The images of raw HTML, with the sizes and the dark image that it gives. */
+export const RawImages: Story = { args: { text: rawImagesDocument } }
+
+/** The same document in the light theme, with the other image of the logo. */
+export const RawImagesLight: Story = {
+  ...RawImages,
+  globals: { colorScheme: 'light' },
+}
+
+/** The same document at 320 CSS pixels wide: each image shrinks to its line. */
+export const RawImages320: Story = { ...RawImages }
 
 /** A hostile document: raw HTML, scripts, and unsafe schemes have no effect. */
 export const Hostile: Story = { args: { text: hostile } }

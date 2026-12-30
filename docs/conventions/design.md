@@ -639,7 +639,8 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 1. The preview reads GitHub Flavored Markdown with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
    `parseMarkdown` parses each change of the text once into one HTML tree.
    The preview renders that tree with `hast-util-to-jsx-runtime`, and the images of the document, the count of the remote images and the paths of the local images, come from the same tree.\
-   The parse removes raw HTML, and MUST NOT keep it (`allowDangerousHtml` or `rehype-raw`).\
+   The parse MUST drop each raw HTML node, and MUST NOT keep it (`allowDangerousHtml` or `rehype-raw`).\
+   It first makes a Markdown image from each `img` of raw HTML (rule 13).\
    The preview of a file reads the draft of its editor after the draft has stayed the same for 300 ms, as the preview of VS Code does.\
    One worker for each window parses each text (`MarkdownParser`), and the preview keeps its last tree until the next one comes, which renders in a React transition, so a key never waits for a parse or a render.\
    When the worker cannot start or fails, each text parses on the main thread.\
@@ -662,7 +663,7 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 6. The preview is a focusable scroll region with the width of the panel and 1 rem of padding on each side and selectable text.\
    A table and a code block scroll inside themselves.\
    An image keeps its element only near the visible part of the preview (`Nearness`): it becomes near within one height of the scroll region above or below, and gives its element back beyond three heights, so that the browser can release its decoded pixels.\
-   The place of a far image keeps the size of the image when it loaded, so the text does not move.
+   The place of a far image keeps the box of the image (`imageBox`), so the text does not move.
 7. The image viewer fits the view and never enlarges.\
    Its buttons and the keys `+`, `-`, and `0` zoom, and its pixel size shows as data.\
    The wheel with Ctrl, or with Option on macOS, zooms one step for each wheel event around the point under the pointer, with the keys of the image preview of VS Code.\
@@ -703,8 +704,28 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
     | Blocked address                          | The scheme or the form of the address is blocked (rule 2).                                                    |
     | Blocked address, only https images load  | The content security policy of the app stops an image from `http:`.                                           |
 
-    An image shows by itself when its file appears or changes, and its place shows the reason when the file goes away ([Ranges](../architecture/files.md#ranges), rule 3).\
+    An image shows by itself when its file appears or changes, and its place shows the reason when the file goes away ([Changes](../architecture/files.md#changes), rule 6).\
+    After a failed load, the preview asks once for the state of the file, and then waits for a change or for the focus of the window.\
     On Android, a local image keeps its alternative text or its path ([Android](../architecture/android.md#markdown-preview)).
+
+13. An `img` of raw HTML shows as a Markdown image (`rawImages`).\
+    The parse reads only `src`, `alt`, `width` and `height` of an `img`, and `srcset` and `media` of a `source` in a `picture`.\
+    No element, other attribute or text of the HTML goes on, so a link around the image makes no link, and `align` moves nothing.\
+    The address goes through rules 2 and 3 as the address of a Markdown image, so an error in the reading can give a wrong image and never an element.
+    - The reader (`HtmlTagReader`) finds the tags as a browser does.\
+      It skips comments and the content of an element that a browser does not show as elements, such as `script`, `style`, `textarea` and `template`.\
+      A tag, a comment or a quote that does not end drops the rest of its block.\
+      Its work grows in step with the text.
+    - A size is a whole number of 1 to 10,000 CSS pixels, with or without `px`, and for the width also 1 to 100 percent of the line.\
+      Each other value does not count.\
+      With one side, the other side follows the file.\
+      With both sides, the image fits inside them and keeps its proportions.\
+      An image never becomes wider than its line.
+    - A `picture` gives one image for each color scheme of the page: the first `source` with `media` of `(prefers-color-scheme: dark)` or `(prefers-color-scheme: light)`, or else its `img`.\
+      Of a `srcset`, only the first address counts, also when it has a density or a width.\
+      The preview loads only the image of the color scheme that shows.\
+      The addresses of both schemes count for the permission of the remote images.\
+      It does not read a `source` with another `media` or with none, or the `srcset` of an `img`.
 
 Known gaps:
 
