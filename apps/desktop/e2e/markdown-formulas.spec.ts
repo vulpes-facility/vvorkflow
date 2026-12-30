@@ -242,7 +242,9 @@ test('the keyboard shows and copies the source of a formula', async ({
   )
   const formula = preview.getByRole('group', { name: 'Formula' })
   await expect(formula.locator('math')).toHaveCount(1)
-  await formula.focus()
+  // The formula takes the focus first, to scroll it with the keyboard.
+  await page.keyboard.press('Tab')
+  await expect(formula.locator('[tabindex="0"]').first()).toBeFocused()
   await page.keyboard.press('Tab')
   const source = formula.getByRole('button', { name: 'Show source' })
   await expect(source).toBeFocused()

@@ -97,16 +97,14 @@ export function FormulaBlock({ children }: { children?: React.ReactNode }) {
       place={setElement}
       picture={
         last && (
-          <div className="overflow-x-auto py-1">
-            <Suspense fallback={code}>
-              <MathView
-                markup={last.answer.markup}
-                source={last.source}
-                display
-                fallback={code}
-              />
-            </Suspense>
-          </div>
+          <Suspense fallback={code}>
+            <MathView
+              markup={last.answer.markup}
+              source={last.source}
+              display
+              fallback={code}
+            />
+          </Suspense>
         )
       }
     />

@@ -47,17 +47,27 @@ export function BlockFrame({
       ref={place}
       role="group"
       aria-label={name}
-      tabIndex={0}
       onPointerLeave={reset}
-      className="group/block relative my-4 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      className="group/block relative my-4"
     >
-      {drawn ? (
-        picture
-      ) : (
-        <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-normal">
-          <code>{source}</code>
-        </pre>
-      )}
+      <div
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The block scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
+        tabIndex={0}
+        className={cn(
+          'overflow-x-auto rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring',
+          // The space takes the ink outside the box of a formula, which
+          // would scroll else.
+          drawn ? 'py-2' : 'bg-muted p-3',
+        )}
+      >
+        {drawn ? (
+          picture
+        ) : (
+          <pre className="font-mono text-xs leading-normal">
+            <code>{source}</code>
+          </pre>
+        )}
+      </div>
       {problem && (
         <div
           role="alert"
