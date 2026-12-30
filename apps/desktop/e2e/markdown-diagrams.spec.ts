@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { diagramSources, fence, refusedDiagrams } from '../fixtures/diagrams.js'
 
 const id = (name: string) => `screens-markdownpreview--${name}`
 const story = (name: string) =>
@@ -85,4 +86,168 @@ test.describe('a picture of the worker', () => {
       expect(await page.evaluate('globalThis.owned')).toBeUndefined()
       expect(hits.filter((url) => /hit/.test(url))).toEqual([])
     })
+})
+
+/** The text of the picture of a diagram. */
+const drawn = async (page: Page, index = 0) => {
+  const url = await diagram(page).nth(index).locator('img').getAttribute('src')
+  expect(url).toMatch(/^data:image\/svg\+xml,/)
+  return decodeURIComponent(url!.replace('data:image/svg+xml,', ''))
+}
+
+/** Opens a document in the place of the one of the story. */
+async function open(page: Page, text: string) {
+  await page.goto(story('document'))
+  await expect(
+    page.getByRole('heading', { name: 'Release notes' }),
+  ).toBeVisible()
+  await update(page, 'document', { text })
+}
+
+const blockWorker = (page: Page) =>
+  page.workers().find((worker) => worker.url().includes('block-worker'))
+
+test('a document shows its diagrams, and tells why a source has no picture', async ({
+  page,
+}) => {
+  await page.goto(story('diagrams'))
+  await expect(diagram(page)).toHaveCount(6)
+  await expect(
+    diagram(page).getByRole('img', { name: 'The way of a request' }),
+  ).toBeVisible()
+  await diagram(page).last().scrollIntoViewIfNeeded()
+  await expect(page.getByRole('alert')).toHaveText([
+    'The preview does not draw the type venn.',
+    /^Line 2: /,
+  ])
+})
+
+test('each type that the preview draws has a picture with its text', async ({
+  page,
+}) => {
+  test.slow()
+  const all = Object.entries(diagramSources)
+  await open(page, all.map(([, source]) => fence(source)).join('\n\n'))
+  await expect(diagram(page)).toHaveCount(all.length)
+  for (const [index, [name]] of all.entries()) {
+    await diagram(page).nth(index).scrollIntoViewIfNeeded()
+    const image = diagram(page).nth(index).locator('img')
+    await expect(image, name).toBeVisible()
+    await expect
+      .poll(() =>
+        image.evaluate(
+          (element: HTMLImageElement) =>
+            element.complete && element.naturalWidth > 0,
+        ),
+      )
+      .toBe(true)
+    const picture = await drawn(page, index)
+    expect(picture, name).toContain('<text')
+    expect(picture, name).not.toMatch(/<(script|style|a|use|image|foreignO)\b/)
+  }
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+for (const [source, reason] of refusedDiagrams)
+  test(`the preview tells "${reason}"`, async ({ page }) => {
+    await open(page, fence(source))
+    await expect(page.getByRole('alert')).toContainText(reason)
+    await expect(diagram(page).locator('img')).toHaveCount(0)
+    await expect(diagram(page).locator('code')).toBeVisible()
+  })
+
+test('a diagram sets no theme, no limit, no font, no link and no style', async ({
+  page,
+}) => {
+  const hits: string[] = []
+  page.on('request', (request) => hits.push(request.url()))
+  const plain = 'flowchart LR\n  A[One] --> B[Two]'
+  await open(page, fence(plain))
+  await expect(diagram(page).locator('img')).toBeVisible()
+  const expected = await drawn(page)
+  for (const source of [
+    `%%{init: {"theme": "forest", "look": "handDrawn", "layout": "elk", "fontFamily": "Zapf", "themeVariables": {"primaryColor": "#ff0000"}, "themeCSS": "* { fill: red }"}}%%\n${plain}`,
+    `---\nconfig:\n  theme: forest\n  securityLevel: loose\n  fontFamily: "Zapf"\n---\n${plain}`,
+    `%% a comment that the picture hides\n${plain}`,
+    `${plain}\n  click A href "https://example.com/hit" _blank\n  click B call owned()`,
+  ]) {
+    await update(page, 'document', { text: `${fence(source)}\n\nNew` })
+    await expect(page.getByText('New')).toBeVisible()
+    // The link of a node leaves a group with nothing else.
+    await expect
+      .poll(async () => (await drawn(page)).replaceAll(/<\/?g>/g, ''))
+      .toBe(expected.replaceAll(/<\/?g>/g, ''))
+    await expect(diagram(page).locator('code')).toHaveCount(0)
+    await update(page, 'document', { text: 'Nothing' })
+    await expect(diagram(page)).toHaveCount(0)
+  }
+  expect(hits.filter((url) => /hit|example\.com/.test(url))).toEqual([])
+})
+
+test('a document with no diagram loads nothing for them, and a diagram only the code of its type', async ({
+  page,
+}) => {
+  const loaded: string[] = []
+  page.on('request', (request) => loaded.push(new URL(request.url()).pathname))
+  await open(page, 'A text.\n\n```sh\nmermaid --help\n```\n\nThe end.')
+  await expect(page.getByText('The end.')).toBeVisible()
+  await page.waitForTimeout(300)
+  expect(blockWorker(page)).toBeUndefined()
+  expect(loaded.filter((path) => /block-worker|mermaid/i.test(path))).toEqual(
+    [],
+  )
+  for (const type of ['Flowchart', 'Sequence', 'Gantt']) {
+    const before = loaded.length
+    const text = `${type}\n\n${fence(diagramSources[type]!)}`
+    await update(page, 'document', { text })
+    await expect(page.getByText(type, { exact: true })).toBeVisible()
+    await expect(diagram(page).locator('img')).toBeVisible()
+    await expect.poll(() => loaded.length, type).toBeGreaterThan(before)
+  }
+})
+
+test('the last diagram stays in its place while the user types', async ({
+  page,
+}) => {
+  const text = (source: string) => `Before\n\n${fence(source)}\n\nAfter`
+  await open(page, text('flowchart LR\n  A --> B'))
+  await expect(diagram(page).locator('img')).toBeVisible()
+  const first = await drawn(page)
+  const after = page.getByText('After')
+  const place = await after.boundingBox()
+  await update(page, 'document', { text: text('flowchart LR\n  A --') })
+  await expect(page.getByRole('alert')).toBeVisible()
+  expect(await drawn(page)).toBe(first)
+  expect(await after.boundingBox()).toEqual(place)
+  await update(page, 'document', { text: text('flowchart LR\n  A --> C') })
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect.poll(() => drawn(page)).toContain('>C<')
+})
+
+test('a diagram far from the visible part gives its picture back and keeps its place', async ({
+  page,
+}) => {
+  const lines = Array.from({ length: 200 }, (_, index) => `Line ${index}.`)
+  await open(
+    page,
+    [fence('flowchart TD\n  A --> B --> C'), ...lines].join('\n\n'),
+  )
+  const image = diagram(page).locator('img')
+  await expect(image).toBeVisible()
+  const { height } = (await diagram(page).boundingBox())!
+  await page.getByText('Line 199.').scrollIntoViewIfNeeded()
+  await expect(image).toHaveCount(0)
+  expect((await diagram(page).boundingBox())!.height).toBe(height)
+  await page.getByText('Line 0.').scrollIntoViewIfNeeded()
+  await expect(image).toBeVisible()
+})
+
+test('a change of the theme draws the diagrams again', async ({ page }) => {
+  await open(page, fence('flowchart LR\n  A --> B'))
+  await expect(diagram(page).locator('img')).toBeVisible()
+  const dark = await drawn(page)
+  await page.evaluate(() => {
+    document.documentElement.classList.remove('dark')
+  })
+  await expect.poll(() => drawn(page)).not.toBe(dark)
 })

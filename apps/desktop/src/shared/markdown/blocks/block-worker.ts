@@ -7,11 +7,16 @@ import type { WorkerMessage } from './worker-renderer'
 const tell = (message: WorkerMessage) => self.postMessage(message)
 
 /** Loads the library of a job, and gives the function that renders it. */
-async function load(job: BlockJob): Promise<() => BlockAnswer> {
+async function load(
+  job: BlockJob,
+): Promise<() => BlockAnswer | Promise<BlockAnswer>> {
   if (!(await policyHolds)) throw new Error('The worker has no policy.')
-  if (job.kind !== 'math') throw new Error('TODO')
-  const { renderMath } = await import('./math')
-  return () => renderMath(job)
+  if (job.kind === 'math') {
+    const { renderMath } = await import('./math')
+    return () => renderMath(job)
+  }
+  const { loadDiagram } = await import('./mermaid-diagram')
+  return loadDiagram(job)
 }
 
 self.onmessage = async ({ data }: MessageEvent<BlockJob>) => {
@@ -19,7 +24,7 @@ self.onmessage = async ({ data }: MessageEvent<BlockJob>) => {
   try {
     const render = await load(data)
     tell({ kind: 'started' })
-    answer = render()
+    answer = await render()
   } catch {
     // The library broke or did not load, which the first answer tells.
   }

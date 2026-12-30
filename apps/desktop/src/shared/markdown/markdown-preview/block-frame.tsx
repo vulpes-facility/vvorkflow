@@ -93,7 +93,8 @@ export function BlockFrame({
             strokeWidth={1.75}
             aria-hidden
           />
-          <span className="min-w-0 wrap-anywhere whitespace-pre-wrap">
+          {/* The font makes one arrow of the characters `-->` of a source. */}
+          <span className="min-w-0 wrap-anywhere whitespace-pre-wrap [font-variant-ligatures:none]">
             {problemText(problem)}
           </span>
         </div>

@@ -2459,6 +2459,40 @@ test.describe('Android Markdown', () => {
     await expect(block.locator('code')).toBeVisible()
   })
 
+  test('a diagram opens in a sheet with touch targets, which Back closes', async ({
+    page,
+  }) => {
+    await page.goto(markdown)
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    const editor = page.getByRole('textbox', { name: 'README.md' })
+    await editor.focus()
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.insertText(
+      '```mermaid\nflowchart LR\n  accTitle: Two boxes\n  A --> B\n```\n\n',
+    )
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
+    const block = page.getByRole('group', { name: 'Diagram' })
+    await expect(block.getByRole('img', { name: 'Two boxes' })).toBeVisible()
+    await block.locator('[tabindex="0"]').first().focus()
+    const open = block.getByRole('button', { name: 'Open larger' })
+    await open.click()
+    const sheet = page.getByRole('dialog', { name: 'Two boxes' })
+    await expect(sheet.getByRole('img', { name: 'Two boxes' })).toBeVisible()
+    // A sheet can still move in its place.
+    await expect
+      .poll(() => sheet.boundingBox())
+      .toEqual({ x: 0, y: 0, width: 390, height: 844 })
+    for (const name of ['Zoom in', 'Fit to view', 'Close']) {
+      const target = (await sheet.getByRole('button', { name }).boundingBox())!
+      expect(target.width, name).toBeGreaterThanOrEqual(48)
+      expect(target.height, name).toBeGreaterThanOrEqual(48)
+    }
+    await sheet.getByRole('button', { name: 'Zoom in' }).click()
+    await page.evaluate(() => window.phoneLink!.back())
+    await expect(sheet).toHaveCount(0)
+    await expect(block.getByRole('img', { name: 'Two boxes' })).toBeVisible()
+  })
+
   test('a heading scrolls only the preview and images make no request', async ({
     page,
   }) => {

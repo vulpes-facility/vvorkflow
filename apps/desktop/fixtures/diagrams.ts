@@ -1,5 +1,7 @@
 /** The sample documents with diagrams of the Markdown preview stories. */
-const fence = (source: string) => `${'```'}mermaid\n${source}\n${'```'}`
+
+/** A fenced block with the language `mermaid`. */
+export const fence = (source: string) => `${'```'}mermaid\n${source}\n${'```'}`
 
 /** One diagram of each type that the preview draws, by the name of the type. */
 export const diagramSources: Record<string, string> = {
