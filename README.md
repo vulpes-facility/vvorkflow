@@ -140,11 +140,10 @@ CI builds the debug APK for ARM64 devices and runs this check on an x86_64 emula
   Review the matches before you confirm **Replace All**.
   The app skips files with unsaved edits or changes since the search.
 - Create and remove linked worktrees with Git or another external tool.\
-  Explorer automatically opens registered worktrees inside the project, including `.claude/worktrees/<name>`, and under `.worktrees` in the projects root.\
-  Change the local folder in **Settings** under **Git worktrees**.\
-  For a checkout elsewhere, select **Open linked worktree…** in Explorer and confirm the path.\
-  Use **Forget** in Settings to stop opening that path automatically.\
-  A remote engine excludes paths outside its projects root.
+  Explorer shows each available checkout under its project, including checkouts in other folders.\
+  A new checkout starts collapsed.\
+  Expand it to read its files and see its Git status.\
+  A remote window shows only checkouts that the device can access.
 - Press `Ctrl+Shift+G` to open Source Control.
   Select a worktree, inspect each diff, stage or unstage files, and commit the staged changes.
   Select a file under **Changes** to compare the index with the saved file.

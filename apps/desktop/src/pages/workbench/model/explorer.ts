@@ -27,7 +27,6 @@ export interface ExplorerWorktree {
 /** An open folder: a repository and its worktrees, or a plain folder. */
 export interface ExplorerRepository {
   repositoryId?: string | null
-  pending?: string[]
   name: string
   /** The path of the project of the workspace that opened it. */
   project?: string
@@ -43,8 +42,8 @@ export interface DirectoryItem {
 
 /**
  * The query of the entries of a folder, which the Explorer, the Agents view,
- * and the file links of the terminals share. It watches the worktree before
- * the read, so that a change reads the folder again.
+ * and the file links of the terminals share. Start the first read and
+ * the watch together so the folder can show before its git status.
  */
 export function directoryQuery(
   engine: string,
@@ -55,8 +54,15 @@ export function directoryQuery(
 ) {
   return queryOptions({
     queryKey: engineKeys.directory(engine, source.id, worktree, path),
-    queryFn: async () => {
-      await changes?.watch(worktree)
+    queryFn: ({ client, queryKey, signal }) => {
+      void changes?.watch(worktree, async () => {
+        // Invalidation during the first fetch would only join that fetch.
+        // Wait for its result before asking for the watched listing.
+        const query = client.getQueryCache().find({ queryKey })
+        await query?.promise?.catch(() => {})
+        if (!signal.aborted)
+          await client.invalidateQueries({ queryKey, exact: true })
+      })
       return source.listDirectory(worktree, path)
     },
   })
@@ -93,7 +99,6 @@ export interface ChangedItem {
  * so a new source with a new id reads everything again.
  */
 export interface ExplorerSource {
-  approveWorktree?: (project: string, path: string) => Promise<void>
   id: string
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
   /**
@@ -268,8 +273,6 @@ export function uniqueRepositories(
       previous.worktrees = [...previous.worktrees, { ...tree, current: false }]
       paths.add(tree.path)
     }
-    if (previous.pending)
-      previous.pending = previous.pending.filter((path) => !paths.has(path))
   }
   return repositories
 }

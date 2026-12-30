@@ -510,7 +510,10 @@ mod tests {
             Request::ReadMailHistory(ReadMailHistory::default()),
             Request::ReadAgentCatalog(ReadAgentCatalog::default()),
             Request::CancelSearch(SearchRef { search: 1 }),
-            Request::WatchWorktree(worktree()),
+            Request::WatchWorktree(vvorkflow_protocol::WatchWorktree {
+                worktree: "w".into(),
+                ..Default::default()
+            }),
         ] {
             assert!(work(request).takes_place());
         }

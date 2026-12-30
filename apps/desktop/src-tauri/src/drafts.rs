@@ -398,8 +398,6 @@ mod tests {
         let resume = |device: Drafts| async move {
             let request = Request::ResumeWorkspace(ResumeWorkspace {
                 target: ResumeTarget::Last,
-                worktree_root: None,
-                approvals: Vec::new(),
             });
             device
                 .request(request, |_| async {

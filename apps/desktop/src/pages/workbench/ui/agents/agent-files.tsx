@@ -4,7 +4,7 @@ import { useContext, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { FileText } from 'lucide-react'
 import { useActiveEngine } from '@/shared/lib'
-import { ChangesContext } from '../../model/changes'
+import { ChangesContext, useWorktreeWatches } from '../../model/changes'
 import {
   directoryQuery,
   type ExplorerRepository,
@@ -110,6 +110,7 @@ function Folder({
   folder: string
 }) {
   const changes = useContext(ChangesContext)
+  useWorktreeWatches(changes, folder ? [] : [tree])
   const listing = useQuery({
     ...directoryQuery(useActiveEngine(), source, changes, tree, folder),
     retry: false,

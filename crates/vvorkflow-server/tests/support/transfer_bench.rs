@@ -442,7 +442,6 @@ async fn measure_transfer() {
                     .unwrap()
                     .to_string_lossy()
                     .into_owned(),
-                ..Default::default()
             }))
             .await
             .unwrap();

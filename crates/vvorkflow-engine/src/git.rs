@@ -90,42 +90,7 @@ pub fn common_dir(git_dir: &Path, worktree: &Path) -> Result<PathBuf, EngineErro
     Ok(line_path(&output))
 }
 
-/// The worktrees of the repository of `top`, the main worktree first, each
-/// with its branch, as real paths. A bare repository has no files, so it is
-/// left out, and so is a worktree that is gone or whose path is not UTF-8:
-/// no request of the protocol can name a path in it.
-pub fn worktrees(top: &Path) -> Result<Vec<(RealPath, Option<String>)>, EngineError> {
-    let output = git(top, &["worktree", "list", "--porcelain", "-z"])?;
-    let mut list = Vec::new();
-    let mut path: Option<PathBuf> = None;
-    let mut branch = None;
-    let mut bare = false;
-    for field in output.split(|byte| *byte == 0) {
-        if field.is_empty() {
-            // An empty field ends a worktree.
-            // A stale registration or an unresolved link cannot grant access.
-            if let Some(path) = path
-                .take()
-                .filter(|_| !bare)
-                .and_then(|path| RealPath::resolve(path).ok())
-            {
-                list.push((path, branch.take()));
-            }
-            branch = None;
-            bare = false;
-        } else if let Some(value) = field.strip_prefix(b"worktree ") {
-            path = Some(path_of(value));
-        } else if let Some(value) = field.strip_prefix(b"branch ") {
-            // The branch goes to the answer, so only as exact UTF-8.
-            branch = std::str::from_utf8(value)
-                .ok()
-                .map(|name| name.strip_prefix("refs/heads/").unwrap_or(name).to_owned());
-        } else if field == b"bare" {
-            bare = true;
-        }
-    }
-    Ok(list)
-}
+pub(crate) mod worktrees;
 
 /// Git with the git directory and the worktree of an opened folder, so that
 /// it does not look for a repository on its own.

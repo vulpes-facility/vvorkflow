@@ -1,6 +1,7 @@
 import { Check, ChevronDown } from 'lucide-react'
 import { localKey } from '../../model/command-input'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useSearchWatches } from '../../model/changes'
 import { flushSync } from 'react-dom'
 import { FileTypeIcon } from '@/shared/file-icon'
 import { cn, errorText, useQuickOpen } from '@/shared/lib'
@@ -172,6 +173,7 @@ function Palette({
     text,
     list: files?.list,
   })
+  useSearchWatches(files?.worktrees ?? [], listed.pending)
   const notice = listed.pending
     ? 'Finding files…'
     : listed.error

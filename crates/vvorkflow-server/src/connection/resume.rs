@@ -184,29 +184,17 @@ impl Access {
         request: ResumeWorkspace,
         last: Arc<Mutex<LastOpen>>,
     ) -> Result<Option<ResumedWorkspace>, EngineError> {
-        let ResumeWorkspace {
-            target,
-            worktree_root,
-            approvals,
-        } = request;
+        let ResumeWorkspace { target } = request;
         let Some(workspace) = self
             .worker(move |access| access.workspace(target, &last))
             .await?
         else {
             return Ok(None);
         };
-        let mut approved = std::collections::HashMap::new();
-        for hint in approvals {
-            approved.insert(hint.project, hint.paths);
-        }
         let projects = stream::iter(0..workspace.projects.len())
             .map(|i| {
                 let path = &workspace.projects[i];
-                let open = OpenFolder {
-                    path: path.clone(),
-                    approved: approved.remove(path).unwrap_or_default(),
-                    worktree_root: worktree_root.clone(),
-                };
+                let open = OpenFolder { path: path.clone() };
                 async move {
                     self.worker(move |access| {
                         let value = match access.read(Request::OpenFolder(open)) {

@@ -257,7 +257,6 @@ fn revocation_prevents_publication_of_bytes_already_received() {
     let outside = engine
         .open_folder(OpenFolder {
             path: text(&place.outside),
-            ..Default::default()
         })
         .unwrap()
         .worktrees[0]
@@ -393,10 +392,7 @@ fn restart_after_exit_retains_only_completed_files_and_prior_entries() {
         fs::create_dir(&dir).unwrap();
         let engine = Engine::new(&root).unwrap();
         let tree = engine
-            .open_folder(OpenFolder {
-                path: text(&dir),
-                ..Default::default()
-            })
+            .open_folder(OpenFolder { path: text(&dir) })
             .unwrap()
             .worktrees[0]
             .path

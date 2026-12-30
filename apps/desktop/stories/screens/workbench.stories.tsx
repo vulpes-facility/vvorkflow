@@ -7,21 +7,19 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { fn } from 'storybook/test'
-import { WorkbenchPage, type WorkspaceTabs } from '../../src/pages/workbench'
+import type { WorkspaceTabs } from '../../src/pages/workbench'
 import { CloseDialog } from '../../src/pages/workbench/ui/editor-area/close-dialog'
 import {
   SwitchProgress,
   type Switching,
 } from '../../src/pages/workbench/model/switch-progress'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
-import { workbenchPorts } from '../../fixtures/workbench-ports'
 import { sampleTransfers } from '../../fixtures/transfers'
 import {
   expandedPaths,
   largeExpandedPaths,
   largeRepositories,
   repositories,
-  sampleSource,
 } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import {
@@ -501,45 +499,42 @@ export const LargeFolder: Story = {
   args: { repositories: largeRepositories, expandedPaths: largeExpandedPaths },
 }
 
-/** A linked checkout waits for the user's approval before the Explorer opens it. */
+/** A linked checkout appears beside the selected tree on first open. */
 export const LinkedWorktree: Story = {
-  args: { onOpenSettings: undefined },
-  render: function Render(args) {
-    const [allowed, allow] = useState(false)
-    const [settings] = useState(() => ({
-      ...sampleSettings(),
-      chooseWorktreeRoot: async () => '/code/linked',
-    }))
-    const project = '/code/app'
-    const path = '/outside/review'
-    const [source] = useState(() => ({
-      ...sampleSource([]),
-      approveWorktree: async (folder: string, chosen: string) => {
-        if (folder === project && chosen === path) allow(true)
+  args: {
+    settings: sampleSettings(),
+    onOpenSettings: undefined,
+    repositories: [
+      {
+        name: 'app',
+        id: 'app',
+        worktrees: [
+          {
+            id: 'app-main',
+            path: '/code/app',
+            branch: 'main',
+            current: true,
+            children: [{ id: 'readme', name: 'README.md', kind: 'file' }],
+          },
+          {
+            id: 'app-review',
+            path: '/outside/review',
+            branch: 'review',
+            current: false,
+            children: [{ id: 'other', name: 'notes.txt', kind: 'file' }],
+          },
+        ],
       },
-    }))
-    const trees = [
-      { path: project, branch: 'main', current: true },
-      ...(allowed ? [{ path, branch: 'review', current: false }] : []),
-    ]
-    return (
-      <WorkbenchPage
-        {...workbenchPorts({
-          ...args,
-          settings,
-          explorer: source,
-          repositories: [
-            {
-              name: 'app',
-              project,
-              git: true,
-              worktrees: trees,
-              pending: allowed ? [] : [path],
-            },
-          ],
-        })}
-      />
-    )
+    ],
+  },
+  render: function Render(args) {
+    // Even a watch that never answers cannot block a folder or search.
+    const [files] = useState(() => {
+      const sample = sampleFiles()
+      sample.changes.watch = () => new Promise<void>(() => {})
+      return sample
+    })
+    return <SampleWorkbench {...args} files={files} changes={files.changes} />
   },
 }
 

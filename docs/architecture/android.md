@@ -134,7 +134,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   Use paths from the PC and the protocol's relative paths for entries.\
   Each row, top bar and option shows a path of a PC on Windows in its plain form, without `\\?\` ([Engineering](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 6).
 - On selection, the workspace port sends one [workspace resume](protocol.md#workspace-resume) request with the selected path.\
-  The app core MUST reject a last-workspace target, approval, picker identity, worktree root or linked-worktree approvals from the phone.\
+  The app core MUST reject a last-workspace target, workspace approval or picker identity from the phone.\
   It restores the local backup by PC and returned workspace key.\
   Keep project order, list unavailable projects and open only deferred projects separately.\
   A new connection invalidates an unfinished open.

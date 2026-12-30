@@ -3289,23 +3289,9 @@
       "description": "Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.",
       "type": "object",
       "properties": {
-        "approved": {
-          "description": "Exact linked worktree paths approved for this project.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
         "path": {
           "description": "An absolute path on the machine of the engine.",
           "type": "string"
-        },
-        "worktreeRoot": {
-          "description": "The user-selected base for linked worktrees on this machine.",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -4224,15 +4210,8 @@
           "type": "boolean"
         },
         "name": {
-          "description": "The name of the folder of the main worktree.",
+          "description": "The name of the main worktree, or the selected one if the main is absent.",
           "type": "string"
-        },
-        "pending": {
-          "description": "Git lists these paths, but the engine has not opened them.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         },
         "repositoryId": {
           "description": "Stable group key even if the main checkout is not open.",
@@ -4965,23 +4944,9 @@
               "description": "Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.",
               "type": "object",
               "properties": {
-                "approved": {
-                  "description": "Exact linked worktree paths approved for this project.",
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
                 "path": {
                   "description": "An absolute path on the machine of the engine.",
                   "type": "string"
-                },
-                "worktreeRoot": {
-                  "description": "The user-selected base for linked worktrees on this machine.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
                 }
               },
               "required": [
@@ -6915,9 +6880,14 @@
               "const": "worktree.watch"
             },
             "params": {
-              "description": "Names an open worktree.",
+              "description": "Replaces the watch of this worktree on this connection.",
               "type": "object",
               "properties": {
+                "registrationsOnly": {
+                  "description": "Watch only the Git registrations while no file view needs the tree.",
+                  "type": "boolean",
+                  "default": false
+                },
                 "worktree": {
                   "description": "The absolute path of the worktree, as `folder.open` answered it.",
                   "type": "string"
@@ -7273,28 +7243,6 @@
               "description": "Resumes one workspace on the current connection, without changing its watch.",
               "type": "object",
               "properties": {
-                "approvals": {
-                  "type": "array",
-                  "items": {
-                    "description": "Exact linked worktree approvals for one project of this engine.",
-                    "type": "object",
-                    "properties": {
-                      "paths": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
-                      "project": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "project",
-                      "paths"
-                    ]
-                  }
-                },
                 "target": {
                   "description": "The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].",
                   "oneOf": [
@@ -7340,12 +7288,6 @@
                         "path"
                       ]
                     }
-                  ]
-                },
-                "worktreeRoot": {
-                  "type": [
-                    "string",
-                    "null"
                   ]
                 }
               },
@@ -8039,28 +7981,6 @@
       "description": "Resumes one workspace on the current connection, without changing its watch.",
       "type": "object",
       "properties": {
-        "approvals": {
-          "type": "array",
-          "items": {
-            "description": "Exact linked worktree approvals for one project of this engine.",
-            "type": "object",
-            "properties": {
-              "paths": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "project": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "project",
-              "paths"
-            ]
-          }
-        },
         "target": {
           "description": "The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].",
           "oneOf": [
@@ -8107,12 +8027,6 @@
               ]
             }
           ]
-        },
-        "worktreeRoot": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "additionalProperties": false,
@@ -8152,15 +8066,8 @@
                                     "type": "boolean"
                                   },
                                   "name": {
-                                    "description": "The name of the folder of the main worktree.",
+                                    "description": "The name of the main worktree, or the selected one if the main is absent.",
                                     "type": "string"
-                                  },
-                                  "pending": {
-                                    "description": "Git lists these paths, but the engine has not opened them.",
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
                                   },
                                   "repositoryId": {
                                     "description": "Stable group key even if the main checkout is not open.",
@@ -9459,6 +9366,24 @@
         }
       }
     },
+    "watch_worktree": {
+      "description": "Replaces the watch of this worktree on this connection.",
+      "type": "object",
+      "properties": {
+        "registrationsOnly": {
+          "description": "Watch only the Git registrations while no file view needs the tree.",
+          "type": "boolean",
+          "default": false
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree"
+      ]
+    },
     "welcome": {
       "description": "The answer to [`Hello`] when the engine speaks the protocol of the client.",
       "type": "object",
@@ -9884,6 +9809,7 @@
     "rename_entry",
     "delete_entry",
     "worktree_ref",
+    "watch_worktree",
     "file_list",
     "search_text",
     "replace_matches",

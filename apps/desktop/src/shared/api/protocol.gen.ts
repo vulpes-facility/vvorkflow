@@ -2097,30 +2097,9 @@ export const protocol = z.object({
   }),
   open_folder: z
     .object({
-      approved: z
-        .array(z.string())
-        .describe('Exact linked worktree paths approved for this project.')
-        .optional(),
       path: z
         .string()
         .describe('An absolute path on the machine of the engine.'),
-      worktreeRoot: z
-        .union([
-          z
-            .string()
-            .describe(
-              'The user-selected base for linked worktrees on this machine.',
-            ),
-          z
-            .null()
-            .describe(
-              'The user-selected base for linked worktrees on this machine.',
-            ),
-        ])
-        .describe(
-          'The user-selected base for linked worktrees on this machine.',
-        )
-        .optional(),
     })
     .describe(
       'Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.',
@@ -2786,11 +2765,11 @@ export const protocol = z.object({
       git: z
         .boolean()
         .describe('False for a plain folder, which has no git status.'),
-      name: z.string().describe('The name of the folder of the main worktree.'),
-      pending: z
-        .array(z.string())
-        .describe('Git lists these paths, but the engine has not opened them.')
-        .optional(),
+      name: z
+        .string()
+        .describe(
+          'The name of the main worktree, or the selected one if the main is absent.',
+        ),
       repositoryId: z
         .union([
           z
@@ -3227,32 +3206,9 @@ export const protocol = z.object({
             method: z.literal('folder.open'),
             params: z
               .object({
-                approved: z
-                  .array(z.string())
-                  .describe(
-                    'Exact linked worktree paths approved for this project.',
-                  )
-                  .optional(),
                 path: z
                   .string()
                   .describe('An absolute path on the machine of the engine.'),
-                worktreeRoot: z
-                  .union([
-                    z
-                      .string()
-                      .describe(
-                        'The user-selected base for linked worktrees on this machine.',
-                      ),
-                    z
-                      .null()
-                      .describe(
-                        'The user-selected base for linked worktrees on this machine.',
-                      ),
-                  ])
-                  .describe(
-                    'The user-selected base for linked worktrees on this machine.',
-                  )
-                  .optional(),
               })
               .describe(
                 'Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.',
@@ -4440,13 +4396,21 @@ export const protocol = z.object({
             method: z.literal('worktree.watch'),
             params: z
               .object({
+                registrationsOnly: z
+                  .boolean()
+                  .describe(
+                    'Watch only the Git registrations while no file view needs the tree.',
+                  )
+                  .default(false),
                 worktree: z
                   .string()
                   .describe(
                     'The absolute path of the worktree, as `folder.open` answered it.',
                   ),
               })
-              .describe('Names an open worktree.'),
+              .describe(
+                'Replaces the watch of this worktree on this connection.',
+              ),
           })
           .describe(
             'The connection watches an open worktree: each change of it comes as\nthe event `worktree.changed`. Answers [`Done`] when the engine\nwatches it, so a read after the answer loses no change.',
@@ -4684,18 +4648,6 @@ export const protocol = z.object({
             method: z.literal('workspace.resume'),
             params: z
               .object({
-                approvals: z
-                  .array(
-                    z
-                      .object({
-                        paths: z.array(z.string()),
-                        project: z.string(),
-                      })
-                      .describe(
-                        'Exact linked worktree approvals for one project of this engine.',
-                      ),
-                  )
-                  .optional(),
                 target: z
                   .any()
                   .superRefine((x, ctx) => {
@@ -4752,7 +4704,6 @@ export const protocol = z.object({
                   .describe(
                     'The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].',
                   ),
-                worktreeRoot: z.union([z.string(), z.null()]).optional(),
               })
               .strict()
               .describe(
@@ -5238,15 +5189,6 @@ export const protocol = z.object({
     ),
   resume_workspace: z
     .object({
-      approvals: z
-        .array(
-          z
-            .object({ paths: z.array(z.string()), project: z.string() })
-            .describe(
-              'Exact linked worktree approvals for one project of this engine.',
-            ),
-        )
-        .optional(),
       target: z
         .any()
         .superRefine((x, ctx) => {
@@ -5301,7 +5243,6 @@ export const protocol = z.object({
         .describe(
           'The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].',
         ),
-      worktreeRoot: z.union([z.string(), z.null()]).optional(),
     })
     .strict()
     .describe(
@@ -5328,14 +5269,8 @@ export const protocol = z.object({
                             name: z
                               .string()
                               .describe(
-                                'The name of the folder of the main worktree.',
+                                'The name of the main worktree, or the selected one if the main is absent.',
                               ),
-                            pending: z
-                              .array(z.string())
-                              .describe(
-                                'Git lists these paths, but the engine has not opened them.',
-                              )
-                              .optional(),
                             repositoryId: z
                               .union([
                                 z
@@ -6323,6 +6258,21 @@ export const protocol = z.object({
     .describe(
       'Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.',
     ),
+  watch_worktree: z
+    .object({
+      registrationsOnly: z
+        .boolean()
+        .describe(
+          'Watch only the Git registrations while no file view needs the tree.',
+        )
+        .default(false),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe('Replaces the watch of this worktree on this connection.'),
   welcome: z
     .object({
       buildLabel: z

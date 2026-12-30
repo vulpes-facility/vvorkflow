@@ -1364,8 +1364,6 @@ mod tests {
             .handle_remote(
                 vvorkflow_protocol::Request::OpenFolder(vvorkflow_protocol::OpenFolder {
                     path: outside.to_str().unwrap().to_owned(),
-                    worktree_root: None,
-                    approved: Vec::new(),
                 }),
                 &[7; 32],
             )
@@ -1381,7 +1379,14 @@ mod tests {
         let admission = engine.admission();
         engine
             .admitted(admission, || {
-                engine.watch_worktree(&worktree, 1, wake.clone())
+                engine.watch_worktree(
+                    &vvorkflow_protocol::WatchWorktree {
+                        worktree: worktree.clone(),
+                        ..Default::default()
+                    },
+                    1,
+                    wake.clone(),
+                )
             })
             .unwrap();
         assert!(engine.watches.generation(&worktree).is_some());
@@ -1391,7 +1396,14 @@ mod tests {
         std::thread::scope(|scope| {
             let watching = scope.spawn(|| {
                 engine.admitted(admission, || {
-                    engine.watch_worktree(&worktree, 2, wake.clone())
+                    engine.watch_worktree(
+                        &vvorkflow_protocol::WatchWorktree {
+                            worktree: worktree.clone(),
+                            ..Default::default()
+                        },
+                        2,
+                        wake.clone(),
+                    )
                 })
             });
             gate.reached.wait();

@@ -167,6 +167,40 @@ async fn ended(stream: &mut mpsc::UnboundedReceiver<Vec<u8>>, id: &str) {
     .expect("the session ends");
 }
 
+/// The last release with worktree approvals. Both versions receive
+/// the same resume data. Only the old engine needs the hints.
+fn linked_project(project: &Path) -> Value {
+    let git = |args: &[&str]| {
+        let result = Command::new("git")
+            .current_dir(project)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args([
+                "-c",
+                "user.name=vvorkflow",
+                "-c",
+                "user.email=vvorkflow@example.com",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    std::fs::write(project.join("notes.txt"), "saved").unwrap();
+    git(&["add", "notes.txt"]);
+    git(&["commit", "-qm", "start"]);
+    git(&["worktree", "add", "-q", "--detach", "../linked"]);
+    git(&["worktree", "add", "-q", "--detach", "../another"]);
+    let root = project.parent().unwrap();
+    json!({"target":{"kind":"path","path":project},"worktreeRoot":root.join("elsewhere"),
+        "approvals":[{"project":project,"paths":[root.join("linked")]}]})
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
     let Some(program) = std::env::var_os("VVORKFLOW_EARLIER_ENGINE") else {
@@ -182,6 +216,7 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
     let project = place.root.join("project");
     std::fs::create_dir(&project).unwrap();
     let key = project.to_str().unwrap();
+    let resume = (protocol == 21).then(|| linked_project(&project));
     let mut params = json!({"columns":80,"rows":24});
     if protocol >= 5 {
         send(
@@ -191,6 +226,17 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
         .await;
         assert_eq!(answer(&mut app, 3).await["result"]["key"], key);
         params["workspace"] = json!(key);
+        if let Some(hints) = &resume {
+            send(
+                &mut app,
+                json!({"id":5,"method":"workspace.resume","params":hints}),
+            )
+            .await;
+            let prior = answer(&mut app, 5).await;
+            let repo = &prior["result"]["opened"]["projects"]["entries"][0]["value"];
+            assert_eq!(repo["worktrees"].as_array().unwrap().len(), 2, "{prior}");
+            assert_eq!(repo["pending"], json!([place.root.join("another")]));
+        }
     }
     send(
         &mut app,
@@ -201,8 +247,19 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
         .as_str()
         .expect("the earlier engine starts a session")
         .to_owned();
+    let mut state = json!({"groups":[{"tabs":[{"kind":"terminal","sessionId":old}]}]});
+    if resume.is_some() {
+        state["groups"][0]["tabs"].as_array_mut().unwrap().push(json!({
+            "kind":"file","worktree":place.root.join("linked"),"path":"notes.txt",
+            "editor":{"anchor":0,"head":0,"top":0,"left":0,"draft":{"text":"unsaved","expected":"before"}}
+        }));
+    }
     if protocol >= 5 {
-        send(&mut app,json!({"id":4,"method":"workspace.saveState","params":{"key":key,"state":{"groups":[{"tabs":[{"kind":"terminal","sessionId":old}]}]}}})).await;
+        send(
+            &mut app,
+            json!({"id":4,"method":"workspace.saveState","params":{"key":key,"state":state}}),
+        )
+        .await;
         assert!(answer(&mut app, 4).await.get("result").is_some());
     }
     drop(app);
@@ -243,7 +300,29 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
             .await
             .unwrap();
         assert_eq!(active[0]["workspace"], key);
-        assert_eq!(opened["state"]["groups"][0]["tabs"][0]["sessionId"], old);
+        assert_eq!(opened["state"], state);
+        if let Some(params) = resume {
+            let request =
+                serde_json::from_value(json!({"method":"workspace.resume","params":params}))
+                    .unwrap();
+            let restored = router.request(request).await.unwrap();
+            let opened = &restored["opened"];
+            assert_eq!(opened["workspace"]["state"], state);
+            let repo = &opened["projects"]["entries"][0]["value"];
+            assert!(repo.get("pending").is_none());
+            let trees = repo["worktrees"].as_array().unwrap();
+            assert_eq!(trees.len(), 3);
+            assert!(
+                trees
+                    .iter()
+                    .any(|t| t["path"] == json!(place.root.join("linked")))
+            );
+            assert!(
+                trees
+                    .iter()
+                    .any(|t| t["path"] == json!(place.root.join("another")))
+            );
+        }
         // The engine of this version keeps the workspace in its list while
         // the terminal of the earlier engine runs there.
         let refused = router

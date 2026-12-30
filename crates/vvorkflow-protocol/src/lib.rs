@@ -240,7 +240,7 @@ pub enum Request {
     /// the event `worktree.changed`. Answers [`Done`] when the engine
     /// watches it, so a read after the answer loses no change.
     #[serde(rename = "worktree.watch")]
-    WatchWorktree(WorktreeRef),
+    WatchWorktree(WatchWorktree),
     /// The connection no longer watches a worktree. Answers [`Done`].
     #[serde(rename = "worktree.unwatch")]
     UnwatchWorktree(WorktreeRef),
@@ -481,12 +481,6 @@ pub struct CreateProject {
 pub struct OpenFolder {
     /// An absolute path on the machine of the engine.
     pub path: String,
-    /// The user-selected base for linked worktrees on this machine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worktree_root: Option<String>,
-    /// Exact linked worktree paths approved for this project.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub approved: Vec<String>,
 }
 
 /// Reads one folder of the computer of the engine for the folder picker of
@@ -558,14 +552,11 @@ pub struct Repository {
     /// Stable group key even if the main checkout is not open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_id: Option<String>,
-    /// The name of the folder of the main worktree.
+    /// The name of the main worktree, or the selected one if the main is absent.
     pub name: String,
     /// False for a plain folder, which has no git status.
     pub git: bool,
     pub worktrees: Vec<Worktree>,
-    /// Git lists these paths, but the engine has not opened them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending: Vec<String>,
 }
 
 /// One worktree of a repository.
@@ -1253,14 +1244,29 @@ pub struct SessionLaunch {
 }
 
 /// Resumes one workspace on the current connection, without changing its watch.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResumeWorkspace {
     pub target: ResumeTarget,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worktree_root: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub approvals: Vec<ProjectApprovals>,
+}
+
+// Accept the two obsolete hints during a handover from 0.21 without
+// relaxing the check of any other member or sending the hints again.
+impl<'de> Deserialize<'de> for ResumeWorkspace {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Params {
+            target: ResumeTarget,
+            #[serde(default, rename = "worktreeRoot", alias = "worktree_root")]
+            _base: Option<serde::de::IgnoredAny>,
+            #[serde(default, rename = "approvals")]
+            _approvals: Option<serde::de::IgnoredAny>,
+        }
+        Ok(Self {
+            target: Params::deserialize(input)?.target,
+        })
+    }
 }
 
 /// The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].
@@ -1280,13 +1286,6 @@ pub enum ResumeTarget {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         picked_folder_version: Option<String>,
     },
-}
-
-/// Exact linked worktree approvals for one project of this engine.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ProjectApprovals {
-    pub project: String,
-    pub paths: Vec<String>,
 }
 
 /// The workspace is absent only when there was no accessible recent workspace.
@@ -2324,6 +2323,17 @@ pub struct SearchMatch {
     pub length: u32,
 }
 
+/// Replaces the watch of this worktree on this connection.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchWorktree {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// Watch only the Git registrations while no file view needs the tree.
+    #[serde(default)]
+    pub registrations_only: bool,
+}
+
 /// Names an open worktree.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -2546,6 +2556,7 @@ pub fn schema() -> schemars::Schema {
         rename_entry: RenameEntry,
         delete_entry: DeleteEntry,
         worktree_ref: WorktreeRef,
+        watch_worktree: WatchWorktree,
         file_list: FileList,
         search_text: SearchText,
         replace_matches: ReplaceMatches,
@@ -2761,6 +2772,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_resume_from_021_drops_only_the_old_worktree_hints() {
+        let target = json!({"kind":"path","path":"/code/app"});
+        for name in ["worktreeRoot", "worktree_root"] {
+            let resume:ResumeWorkspace=serde_json::from_value(json!({
+                "target":target, (name):"/code/base", "approvals":[{"project":"/code/app","paths":["/other"]}]
+            })).unwrap();
+            assert_eq!(
+                serde_json::to_value(resume).unwrap(),
+                json!({"target":target})
+            );
+        }
+        assert!(
+            serde_json::from_value::<ResumeWorkspace>(json!({"target":target,"other":true}))
+                .is_err()
+        );
+        let folder: OpenFolder = serde_json::from_value(json!({
+            "path":"/code/app","worktreeRoot":"/base","approved":["/other"]
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(folder).unwrap(),
+            json!({"path":"/code/app"})
+        );
+    }
+
     /// The envelope keeps `method` and `params` next to `id`, as
     /// `docs/architecture.md` shows.
     #[test]
@@ -2769,7 +2806,6 @@ mod tests {
             id: 7,
             request: Request::OpenFolder(OpenFolder {
                 path: "/code/app".to_owned(),
-                ..Default::default()
             }),
         };
         let text = json!({"id": 7, "method": "folder.open", "params": {"path": "/code/app"}});

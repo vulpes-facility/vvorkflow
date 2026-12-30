@@ -775,13 +775,7 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
     assert_eq!(from(a).state, Some(state("from a").state));
     let root = text(&place.root);
     engine
-        .handle_remote(
-            Request::OpenFolder(OpenFolder {
-                path: root.clone(),
-                ..Default::default()
-            }),
-            a,
-        )
+        .handle_remote(Request::OpenFolder(OpenFolder { path: root.clone() }), a)
         .unwrap();
     let listing = engine
         .list_directory(vvorkflow_protocol::ListDirectory {
@@ -818,11 +812,7 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
         &place.root.join(".vvorkflow"),
         &place.root.join(".vvorkflow/state"),
     ] {
-        let open = Request::OpenFolder(OpenFolder {
-            path: text(folder),
-            worktree_root: None,
-            approved: vec![],
-        });
+        let open = Request::OpenFolder(OpenFolder { path: text(folder) });
         assert_eq!(
             engine.handle_remote(open, a).unwrap_err().code,
             ErrorCode::PermissionDenied

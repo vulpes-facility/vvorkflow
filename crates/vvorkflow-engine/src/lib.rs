@@ -155,10 +155,9 @@ struct Root {
     /// this handle, so a path that changes later, for example to a symbolic
     /// link, cannot lead a read out of the folder.
     dir: Dir,
-    /// The git directory of the worktree, as git named it when the folder
-    /// opened, or None for a plain folder. Git runs with it, so git never
-    /// looks for a repository above the folder.
-    git_dir: Option<PathBuf>,
+    /// The Git directory and the common directory at open. Git commands
+    /// stay bound to this repository and watches reuse the same locations.
+    git: Option<(PathBuf, PathBuf)>,
 }
 
 fn is_private_folder(relative: &Path) -> bool {
@@ -496,7 +495,7 @@ impl Engine {
                 ..
             })
             | Request::SearchText(SearchText { worktree, .. })
-            | Request::WatchWorktree(WorktreeRef { worktree })
+            | Request::WatchWorktree(vvorkflow_protocol::WatchWorktree { worktree,.. })
             | Request::UnwatchWorktree(WorktreeRef { worktree })
             | Request::CreateSession(CreateSession {
                 worktree: Some(worktree),
@@ -1123,87 +1122,51 @@ impl Engine {
                 if remote {
                     self.remote_project(&top, &request.path)?;
                 }
-                // Compare canonical checkout paths to the base selected earlier.
-                // Do not follow a replacement symlink at the managed base: the
-                // app core wrote its text from a resolved path, and a text in
-                // another form matches no worktree.
-                let managed = match request.worktree_root.as_deref() {
-                    Some(text) => RealPath::issued(text),
-                    None => self.projects.canonical.child(".worktrees"),
-                };
-                let approved: Vec<RealPath> = request
-                    .approved
-                    .iter()
-                    .filter_map(|text| RealPath::issued(text))
-                    .collect();
-                let entries = git::worktrees(top.as_path())?;
-                // Each registered worktree, also one that this open leaves
-                // out or keeps pending, stays out of the requests of the
-                // worktrees around it.
-                let registered: Vec<RealPath> =
-                    entries.iter().map(|(path, _)| path.clone()).collect();
-                let main = entries.first().map_or(&top, |entry| &entry.0);
-                let common = git::common_dir(&git::git_dir(top.as_path())?, top.as_path())?;
+                files::refuse_reserved_name(top.as_path(), &request.path)?;
+                let git_dir = git::git_dir(top.as_path())?;
+                let common = git::common_dir(&git_dir, top.as_path())?;
+                let entries = git::worktrees::discover(&top, git_dir, &common, |path| {
+                    !self.lexically_private(path) && (!remote || self.lexically_reached(path))
+                });
                 let mut repository = Repository {
                     repository_id: Some(files::version(common.as_os_str().as_encoded_bytes())),
-                    name: name_of(if remote && !main.starts_with(&self.projects.canonical) {
-                        top.as_path()
-                    } else {
-                        main.as_path()
-                    }),
+                    name: name_of(top.as_path()),
                     git: true,
                     worktrees: Vec::new(),
-                    pending: Vec::new(),
                 };
+                let mut registered = Vec::new();
                 let mut roots = Vec::new();
-                for (path, branch) in entries {
-                    let shown = path.as_str().to_owned();
-                    if (remote && self.remote_project(&path, &request.path).is_err())
-                        || files::refuse_reserved_name(path.as_path(), &shown).is_err()
-                        || !path.as_path().is_dir()
+                for checkout in entries {
+                    let path = &checkout.path;
+                    if (*path != top && self.lexically_private(path.as_path()))
+                        || (remote && self.remote_project(path, &request.path).is_err())
                     {
                         continue;
                     }
-                    if !path.starts_with(&top)
-                        && !managed.as_ref().is_some_and(|base| path.starts_with(base))
-                        && !approved.contains(&path)
-                    {
-                        repository.pending.push(shown);
+                    registered.push(path.clone());
+                    if roots.last().is_some_and(|root: &Root| root.path == *path) {
                         continue;
                     }
-                    // A stale registration can now point at a different checkout.
-                    let open = || -> Result<Root, EngineError> {
-                        let dir = open_dir(path.as_path())?;
-                        sharing::check_volume(&dir, &shown)?;
-                        let git_dir = git::git_dir(path.as_path())?;
-                        if path != top
-                            && (git::toplevel(path.as_path()).as_ref() != Some(&path)
-                                || git::common_dir(&git_dir, path.as_path())? != common)
-                        {
-                            return Err(EngineError::denied(
-                                "The worktree no longer belongs to this repository.",
-                            ));
-                        }
-                        Ok(Root {
-                            private: self.private_in(&path),
-                            dir,
-                            git_dir: Some(git_dir),
-                            path: path.clone(),
-                            nested: Vec::new(),
-                        })
+                    let (dir, branch) = match checkout.open() {
+                        Ok(open) => open,
+                        Err(error) if *path == top => return Err(error),
+                        Err(_) => continue,
                     };
-                    match open() {
-                        Ok(root) => {
-                            roots.push(root);
-                            repository.worktrees.push(Worktree {
-                                current: path == top,
-                                path: shown,
-                                branch,
-                            });
-                        }
-                        Err(error) if path == top => return Err(error),
-                        Err(_) => {}
+                    if checkout.main {
+                        repository.name = name_of(path.as_path());
                     }
+                    repository.worktrees.push(Worktree {
+                        current: *path == top,
+                        path: path.as_str().to_owned(),
+                        branch,
+                    });
+                    roots.push(Root {
+                        private: self.private_in(path),
+                        dir,
+                        git: Some((checkout.git_dir, common.clone())),
+                        path: checkout.path,
+                        nested: Vec::new(),
+                    });
                 }
                 for root in &mut roots {
                     root.nested = registered
@@ -1222,14 +1185,13 @@ impl Engine {
                     private: self.private_in(&folder),
                     nested: Vec::new(),
                     dir,
-                    git_dir: None,
+                    git: None,
                     path: folder.clone(),
                 };
                 let repository = Repository {
                     repository_id: None,
                     name: name_of(folder.as_path()),
                     git: false,
-                    pending: Vec::new(),
                     worktrees: vec![Worktree {
                         path: folder.as_str().to_owned(),
                         branch: None,
@@ -1365,7 +1327,7 @@ impl Engine {
     pub fn read_status(&self, request: ReadStatus) -> Result<Vec<ChangedPath>, EngineError> {
         let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
-        let Some(git_dir) = &root.git_dir else {
+        let Some((git_dir, _)) = &root.git else {
             return Ok(Vec::new());
         };
         // Git takes a path, not the handle: check that the path is still the
@@ -1429,7 +1391,7 @@ impl Engine {
     ) -> Result<Vec<vvorkflow_protocol::FileMatch>, EngineError> {
         let root = self.root(worktree)?;
         let shown = quick_open::SHOWN;
-        let Some(git_dir) = &root.git_dir else {
+        let Some((git_dir, _)) = &root.git else {
             // A plain folder gives only regular files.
             let paths = self.candidates(&root, &SearchText::default(), stop)?;
             return Ok(quick_open::best(needle, worktree, paths, shown, stop));
@@ -1473,7 +1435,7 @@ impl Engine {
         stop: &'a AtomicBool,
     ) -> Result<Box<dyn Iterator<Item = String> + Send + 'a>, EngineError> {
         let filter = search::Filter::new(options)?;
-        let Some(git_dir) = &root.git_dir else {
+        let Some((git_dir, _)) = &root.git else {
             let paths = search::PlainFiles::new(&root.dir, filter, stop);
             return Ok(Box::new(
                 paths.filter(|shown| !root.private_path(Path::new(shown))),
@@ -1511,12 +1473,22 @@ impl Engine {
         let (key, generation) = if include_ignored {
             (format!("{name}\0ignored"), None)
         } else {
-            (name.clone(), self.watches.generation(&name))
+            match self.watches.listing_generation(&name) {
+                Some(generation) => (name, Some(generation)),
+                // A late unguarded request must not replace the list of a
+                // watch that started after the generation check.
+                None => (format!("{name}\0unwatched"), None),
+            }
         };
         let (git_dir, worktree) = (git_dir.to_path_buf(), root.path.as_path().to_path_buf());
-        self.file_lists.get(&key, generation, stop, move |process| {
+        let result = self.file_lists.get(&key, generation, stop, move |process| {
             git::file_list(&git_dir, &worktree, include_ignored, process)
-        })
+        });
+        // The last watcher can leave between the generation and the build.
+        if generation.is_some() {
+            self.release_list(&key);
+        }
+        result
     }
 
     /// Finds a text in the files of an opened worktree (`docs/architecture.md`,
@@ -1719,7 +1691,7 @@ impl Engine {
     ) -> Result<FileText, EngineError> {
         let root = self.root(worktree)?;
         root.check_git_path(shown)?;
-        let Some(git_dir) = &root.git_dir else {
+        let Some((git_dir, _)) = &root.git else {
             return Err(EngineError::not_found(format!(
                 "{} is not in a git repository.",
                 root.path.for_external().display()
@@ -1865,18 +1837,15 @@ impl Engine {
     /// the system refuses goes to the log, and the client then gets no change.
     pub fn watch_worktree(
         &self,
-        worktree: &str,
+        request: &vvorkflow_protocol::WatchWorktree,
         client: watch::ClientId,
         wake: watch::Waker,
     ) -> Result<(), EngineError> {
         let _reach = crate::sharing::local();
+        let worktree = request.worktree.as_str();
         let root = self.root(worktree)?;
-        let git = root.git_dir.as_ref().map(|git_dir| {
-            let common =
-                git::common_dir(git_dir, root.path.as_path()).unwrap_or_else(|_| git_dir.clone());
-            (git_dir.clone(), common)
-        });
         let spot = watch::Spot {
+            registrations_only: request.registrations_only,
             worktree: root.path.as_str().to_owned(),
             root: root.path.as_path().to_path_buf(),
             private: root.private.clone(),
@@ -1884,13 +1853,23 @@ impl Engine {
                 .dir
                 .try_clone()
                 .map_err(|error| io_error(error, worktree))?,
-            git,
+            git: root.git.clone(),
         };
         sharing::check_volume(&spot.dir, worktree)?;
         self.watches.watch(spot, client, wake);
+        if request.registrations_only {
+            self.release_list(worktree);
+        } else if let Some((git_dir, _)) = &root.git
+            && self.watches.take_early_list(root.path.as_str())
+        {
+            // A search already used an unguarded list. Build a fresh one
+            // on this watch worker. A concurrent search shares the build.
+            // An error here must never prevent delivery of watch events.
+            let _ = self.git_files(&root, git_dir, false, &AtomicBool::new(false));
+        }
         // A remote watch that a contraction came during does not stay.
         if let Err(refused) = self.check_admission() {
-            self.watches.unwatch(root.path.as_str(), client);
+            self.unwatch_worktree(root.path.as_str(), client);
             return Err(refused);
         }
         Ok(())
@@ -1902,12 +1881,20 @@ impl Engine {
         // The same name as the watch: the path of the root.
         let name = absolute(worktree).map_or_else(|_| worktree.to_owned(), |path| display(&path));
         self.watches.unwatch(&name, client);
+        self.release_list(&name);
+    }
+
+    fn release_list(&self, worktree: &str) {
+        self.file_lists
+            .release(worktree, || self.watches.generation(worktree).is_some());
     }
 
     /// Removes a client from each watch, as at the end of its connection.
     pub fn forget_watches(&self, client: watch::ClientId) {
         let _reach = crate::sharing::local();
-        self.watches.forget(client);
+        for path in self.watches.forget(client) {
+            self.release_list(&path);
+        }
     }
 
     /// Takes the changes of the worktrees that wait for a client: at most one
@@ -1966,7 +1953,7 @@ impl Engine {
             .collect();
         let roots: Vec<Arc<Root>> = locks::lock(&self.roots).values().cloned().collect();
         let common = |root: &Root| {
-            let git_dir = root.git_dir.as_ref()?;
+            let (git_dir, _) = root.git.as_ref()?;
             git::common_dir(git_dir, root.path.as_path()).ok()
         };
         let shared: Vec<PathBuf> = roots
@@ -2185,7 +2172,6 @@ mod tests {
         engine
             .open_folder(OpenFolder {
                 path: worktree.clone(),
-                ..Default::default()
             })
             .unwrap();
         let root = engine.root(&worktree).unwrap();

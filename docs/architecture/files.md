@@ -22,7 +22,7 @@ an image, a video ──► the app core reads the file in ranges for the web UI
 | `entry.rename`     | `{worktree, from, to}`                        | `{}`                     |
 | `entry.delete`     | `{worktree, path}`                            | `{}`                     |
 | `entry.resolve`    | `{worktree, path}`                            | `{path, kind}`           |
-| `worktree.watch`   | `{worktree}`                                  | `{}`                     |
+| `worktree.watch`   | `{worktree, registrationsOnly?}`              | `{}`                     |
 | `worktree.unwatch` | `{worktree}`                                  | `{}`                     |
 
 M5 adds three error codes: `conflict`, the state is not the state that the client read; `notText`, the file is not text; and `tooLarge`, the file is larger than the limit of the request.
@@ -226,13 +226,24 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 ### Changes
 
 1. `worktree.watch` tells the engine that this connection watches an open worktree, and `worktree.unwatch` ends that; each one is safe to repeat.\
+   The desktop keeps one registration watch for each open Git project, also when the user closes Explorer or collapses all the rows.\
+   With `registrationsOnly: true` the engine watches the common directory and the registration files without a status read or a watch of the files of the checkout.\
+   A full watch of the same worktree replaces that watch and includes its events.\
+   Explorer reads the folders and shows the change marks of expanded worktrees only.\
+   Tabs, drafts, the worktrees of live terminals, Agent files and the worktree selected in Source Control keep their full watches.\
+   The desktop starts up to four watches at once.\
+   Quick Open and Search keep full watches for their scope.\
+   When the user closes either view, the window keeps up to 32 recent search watches for 5 minutes, the idle time of a file list ([Tools](tools.md#search), rule 3).\
+   For other watches the desktop waits 750 ms after the last reader leaves, so that a row can open again without another watch.\
    The app stops the watches for checkouts that leave the active workspace.\
    The end of the connection ends its watches.\
-   The web UI watches a worktree before it reads it, so that no change is lost between the read and the watch.\
+   Quick Open, Search and folder reads MUST start without a wait for the watch or Git status.\
+   If a folder read starts before its watch is ready, the web UI reads that folder again after both finish, so that a change in the interval shows.\
+   File tabs and Git status wait for their watch before the first read.\
    After `connection.closed`, a new engine can have no open folders.\
    When the engine answers, the desktop MUST wait for `folder.open` for the projects of the current workspace before it restores the watches.\
    The web UI then reads each path again because the changes in between are lost ([Protocol](protocol.md#protocol), rule 14).
-2. The engine watches a worktree while a connection watches it, with one watch of the system for all its connections.\
+2. The engine shares each type of watch of a worktree between its connections.\
    It does not watch the folders that git ignores.\
    On Linux, the engine removes the watches of a folder and its children when the folder moves, disappears or becomes ignored.\
    A new folder at the same path gets new watches.\
@@ -306,7 +317,8 @@ Open changes in the menu of a tab of a text file opens its diff with the text of
 Open preview opens the preview of a Markdown file, with its local images.\
 `file.readRange` and the scheme `vvfile` are done (Ranges, rules 1 to 6): an image, a video, or a sound of the Explorer opens in the media viewer.\
 `directory.create`, `entry.copy`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder and renames an entry, and a cut, a copy, a paste, a drag and a move to the trash act on the selected entries, the move to the trash after a question ([Explorer](../conventions/design.md#explorer), rule 9).\
-The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/watch.rs`, the connection sends `worktree.changed`, and the web UI watches each worktree before its first read, in `apps/desktop/src/shared/api/worktrees.ts`, and reads again after each change, in `apps/desktop/src/pages/workbench/model/changes.ts`.\
+The engine watches the worktrees in `crates/vvorkflow-engine/src/watch.rs` and sends `worktree.changed`.\
+The web UI starts and ends watches in `apps/desktop/src/shared/api/worktrees.ts` and reads again after each change in `apps/desktop/src/pages/workbench/model/changes.ts`.\
 A link of the Markdown preview with the scheme `http`, `https`, or `mailto` opens outside the app, through the command `open_link` of the app core, which checks the link again (`apps/desktop/src-tauri/src/links.rs`); the web UI has no permission of the opener plugin.\
 The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tauri/src/media_listener.rs`, and the `app` job of CI checks an image, a video of one part, and a video of more than one part in the real app on Linux.\
 The `app-windows` job checks the same media from the scheme in the real app on Windows: WebView2 plays them, so Windows needs no listener.\

@@ -115,7 +115,6 @@ fn temporary_copy_names_are_private_in_plain_folders_and_repositories() {
         engine
             .open_folder(OpenFolder {
                 path: worktree.clone(),
-                ..Default::default()
             })
             .unwrap();
         let list = |path: &str| {
@@ -159,7 +158,6 @@ fn a_repository_leaves_out_the_ignored_binary_large_and_linked_files() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         })
         .unwrap();
     let result = search(&engine, &worktree, "job");
@@ -192,7 +190,6 @@ fn a_plain_folder_leaves_out_the_git_entry_but_not_the_ignore_rules() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         })
         .ok();
     let result = search(&engine, &worktree, "job");
@@ -218,7 +215,6 @@ fn the_search_stops_at_2000_matches() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         })
         .unwrap();
     let result = search(&engine, &worktree, "job");
@@ -238,7 +234,6 @@ fn one_match_of_a_file_past_the_limit_is_replaced_but_not_all_of_them() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         })
         .unwrap();
     // The search stops at 2,000 of the 2,500 matches of the file.
@@ -287,7 +282,6 @@ fn filters_and_confirmed_multiline_replacement_keep_other_bytes_and_refuse_stale
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         })
         .unwrap();
     let mut search = SearchText {
@@ -386,7 +380,6 @@ fn a_search_gives_the_matches_of_each_file_as_it_reads_it_and_stops_when_asked()
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         })
         .unwrap();
     let request = SearchText {
@@ -424,7 +417,6 @@ fn quick_open_ranks_in_the_engine_and_a_listed_file_that_is_gone_gives_its_place
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         })
         .unwrap();
     assert_eq!(
@@ -490,7 +482,6 @@ fn quick_open_ranks_the_files_of_each_worktree_in_one_list() {
         engine
             .open_folder(OpenFolder {
                 path: worktree.clone(),
-                ..Default::default()
             })
             .unwrap();
         worktrees.push(worktree);
@@ -525,14 +516,16 @@ fn a_watched_worktree_keeps_its_list_until_a_change_and_an_unwatched_one_lists_e
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         })
         .unwrap();
     let (wake, woken) = std::sync::mpsc::channel();
     let wake = std::sync::Mutex::new(wake);
     engine
         .watch_worktree(
-            &worktree,
+            &vvorkflow_protocol::WatchWorktree {
+                worktree: worktree.clone(),
+                ..Default::default()
+            },
             1,
             std::sync::Arc::new(move || {
                 let _ = wake.lock().unwrap().send(());

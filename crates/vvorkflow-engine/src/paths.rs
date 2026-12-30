@@ -52,8 +52,7 @@ impl RealPath {
     }
 
     /// The value of a text that this code wrote from [`RealPath::as_str`],
-    /// such as the base of the linked worktrees or a worktree that the user
-    /// approved, with no call to the file system. A link at the path after
+    /// such as a workspace key or a shared project, with no call to the file system. A link at the path after
     /// it was written is not followed, so it cannot widen any access.
     ///
     /// Refuses a text that is not in that form: a relative path, on Windows
