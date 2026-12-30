@@ -210,7 +210,7 @@ Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_serv
 
 ### Linux user service
 
-1. The [service commands](../../README.md#run-the-engine-as-a-user-service) run under the login account.
+1. The [service commands](../guides/linux-engine.md#run-the-engine-as-a-user-service) run under the login account.
    The shell and the systemd user manager MUST agree on the profile and runtime folders.\
    The first install writes the canonical projects root to `%E/vvorkflow/engine.env` with mode 0600.
    Later installs MUST preserve an existing file and report a different value.\
@@ -261,7 +261,7 @@ Status: done, in `crates/vvorkflow-server/src/service.rs` and `crates/vvorkflow-
 
 ### Linux engine updates
 
-The [update commands](../../README.md#update-the-linux-user-service) run only in the server CLI.
+The [update commands](../guides/linux-engine.md#update-the-service) run only in the server CLI.
 Each command checks the signed release against the current binary, the release folders of both installation formats, the user record and each running engine.
 The CLI requests a fresh greeting from every local host.
 The target protocol MUST reach the first session protocol of the CLI.
@@ -281,7 +281,7 @@ Its supported range MUST include the protocol of every host, including those wit
 
 ### Automatic Linux engine updates
 
-1. The [automatic update commands](../../README.md#automatic-updates-of-the-linux-user-service) MUST default to off.\
+1. The [automatic update commands](../guides/linux-engine.md#update-automatically) MUST default to off.\
    Only the selected user archive with a managed, enabled engine instance and the same private projects root configuration can enable the timer.\
    The CLI MUST refuse root, a preview profile, an unmanaged command or unit, and a Debian installation.\
    For Debian, the status MUST explain the manual update.

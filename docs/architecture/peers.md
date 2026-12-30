@@ -166,7 +166,7 @@ The engine tests in `crates/vvorkflow-engine/tests/browse.rs` cover the browse a
 The unit tests in `crates/vvorkflow-engine/src/sharing.rs` cover the commit after a contraction, a watch that a contraction comes during, the spellings of a hidden key and the volume checks on Windows, macOS and Linux, and the unit test in `crates/vvorkflow-server/src/connection.rs` covers a watch that a worker registers while its connection ends.\
 The unit tests in `crates/vvorkflow-server/src/hidden.rs` cover the rules of the list and its marker, the lock with eight stores of one root, a late reset, two roots and the watch of an engine; the unit test in `crates/vvorkflow-server/src/sharing.rs` covers the wait for the connections that a change ends, the one in `crates/vvorkflow-server/src/direct/access/primary.rs` covers the refusal of a secondary engine, the one in `crates/vvorkflow-server/src/connection.rs` covers the stop of the writer before the end of its connection, and `crates/vvorkflow-server/tests/server.rs` covers a hide and a show on the local access endpoint with a remote client.\
 The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover the row and the dialog of Settings and the menu of the Workspaces view, and the unit tests in `apps/desktop/tests/sharing.test.ts` cover the numbers of the row.\
-The [workspace commands](../../README.md#manage-workspace-visibility-from-the-terminal) run against a disposable engine in `crates/vvorkflow-server/tests/admin.rs`.
+The [workspace commands](../guides/linux-engine.md#manage-workspace-visibility) run against a disposable engine in `crates/vvorkflow-server/tests/admin.rs`.
 
 ### Permissions for workspace resume
 
@@ -185,7 +185,7 @@ The desktop owns those backups by peer and canonical workspace key.
 
 ### Local administration
 
-The [server CLI](../../README.md#manage-a-headless-engine-on-linux) and the desktop app use the same local access client.\
+The [server CLI](../guides/linux-engine.md#connect-another-device) and the desktop app use the same local access client.\
 Only the primary of the selected profile can change the listener, pair devices or change permissions.\
 The CLI checks the endpoint lock, primary status, profile header and `hello` release, protocol and projects root.\
 It then requests the managed state from `/access/v1`.\
@@ -256,7 +256,7 @@ The update preserves the device identity, permissions and routes.
    Older engines can omit the snapshot.\
    The manager MUST distinguish missing status from a disconnected link.
 7. For the current remote connection, compare the stable `engineVersion` from the current authenticated greeting with the release of the app.\
-   If the engine is older, **Server update available** takes the place of the engine icon and opens the [Linux update commands](../../README.md#update-the-linux-user-service) over the list.\
+   If the engine is older, **Server update available** takes the place of the engine icon and opens the [Linux update commands](../guides/linux-engine.md#update-the-service) over the list.\
    The header of the section of that engine in the [Workspaces view](workbench.md#workspaces-view) (rule 12) has the same button.\
    Each command has its own copy button.\
    The app MUST NOT use a display label for the comparison, query a release feed for this notice or run a command on the server.\
@@ -317,7 +317,7 @@ An open remote workbench keeps its edits and pauses its transport.\
 When connections resume, the workbench MUST restore file watches and terminal attachments without replaying writes.\
 It MUST NOT end terminal sessions.
 
-The owner opens a two-minute window for one incoming [pairing request](../../README.md#pair-two-computers).\
+The owner opens a two-minute window for one incoming [pairing request](../guides/remote-engines.md#pair-two-computers).\
 A pairing socket has a separate prefix and MUST NOT carry workbench or mail requests.\
 Both devices exchange public certificates and prove possession with mutual TLS 1.3.\
 The temporary pins only apply to this socket.\
@@ -378,7 +378,7 @@ The pairing exchange MUST use the final permission list and keep the same code c
 
 #### How the engine checks permissions
 
-The [setup guide](../../README.md#connect-directly-with-device-certificates) shows how to exchange public certificates.\
+The [setup guide](../guides/remote-engines.md#connect-with-device-certificates) shows how to exchange public certificates.\
 For manual setup, `VVORKFLOW_DIRECT_ADDR` selects the listener.\
 The app stores the expected engine certificate in the OS credential store.\
 The local app and daemon share a device identity per OS account.\
