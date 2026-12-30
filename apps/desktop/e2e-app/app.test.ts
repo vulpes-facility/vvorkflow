@@ -37,6 +37,7 @@ import {
   runEnvironment,
   stopRun,
 } from './profile.ts'
+import { documents, memory, meter, scroll, state } from './probe-diagrams.ts'
 import {
   activePanel,
   activeTitle,
@@ -1502,6 +1503,67 @@ test(
     }
   },
 )
+
+const probed = [
+  'small',
+  'text120',
+  'boxes120',
+  'chain120',
+  'flow120',
+  'requirement40',
+  'mathtext200',
+  'math200',
+  'math40',
+]
+for (const name of probed)
+  test(
+    `PROBE memory of ${name}`,
+    { skip: !app, timeout: 330_000 },
+    async () => {
+      const text = documents[name]!
+      const folder = project(`probe-${name}`)
+      writeFileSync(join(folder, 'probe.md'), text)
+      const session = await Session.start(driver, app!, [folder], environment())
+      const wait = (time: number) =>
+        new Promise((done) => setTimeout(done, time))
+      try {
+        await openFile(session, 'probe.md')
+        const before = memory()
+        await session.run(meter)
+        await session.keys([Key.control, Key.shift, 'v'])
+        let last = ''
+        let same = 0
+        for (let count = 0; count < 120 && same < 8; count += 1) {
+          await wait(500)
+          const now = JSON.stringify(await session.run(state))
+          same = now === last && now !== 'null' ? same + 1 : 0
+          last = now
+        }
+        console.log(
+          `PROBE ${process.platform} ${name}: ${last}; before ${before}; rest ${memory()}`,
+        )
+        await session.run(scroll)
+        for (let count = 0; count < 140; count += 1) {
+          await wait(1000)
+          const now = (await session.run(state)) as { scrolls: number } | null
+          if (now?.scrolls === 0) break
+        }
+        console.log(
+          `PROBE ${process.platform} ${name}: scrolled ${JSON.stringify(await session.run(state))}; ${memory()}`,
+        )
+        // Only the WebDriver of Edge can collect the garbage of the page.
+        let collected = 'waited'
+        if (process.platform === 'win32')
+          collected = await session.collect().catch(String)
+        await wait(process.platform === 'win32' ? 5_000 : 30_000)
+        console.log(
+          `PROBE ${process.platform} ${name}: ${collected} ${memory()}`,
+        )
+      } finally {
+        await session.close()
+      }
+    },
+  )
 
 test(
   'a video of more than one part plays and seeks from the scheme of the app',

@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import { chromium, expect, type Browser, type Page } from '@playwright/test'
+import { documents, meter, scroll, state } from './probe-diagrams.ts'
 import { until } from './webdriver.ts'
 
 declare const window: {
@@ -36,7 +37,7 @@ test(
   'Android pairs to a PC, edits a workspace and reattaches to its terminal',
   {
     skip: !serial || process.platform === 'win32',
-    timeout: 240_000,
+    timeout: 1_800_000,
   },
   async (t) => {
     assert.equal(adb('shell', 'getprop', 'ro.kernel.qemu'), '1')
@@ -292,6 +293,75 @@ test(
     await tap('Discard changes')
     await expect(readme).not.toContainText('Workflow draft')
     await back()
+    await expect(button('README.md')).toBeVisible()
+    const androidNames = [
+      'small',
+      'text120',
+      'boxes120',
+      'chain120',
+      'flow120',
+      'requirement40',
+      'mathtext200',
+      'math200',
+      'math40',
+    ]
+    for (const name of androidNames)
+      writeFileSync(join(pc.project, `probe-${name}.md`), documents[name]!)
+    const renderers = () =>
+      adb('shell', 'ps', '-A', '-o', 'PID,NAME')
+        .split('\n')
+        .filter((line) => /webview.*sandboxed|SandboxedProcess/i.test(line))
+        .map((line) => line.trim().split(/\s+/)[0]!)
+    const pss = () =>
+      renderers()
+        .map((id) =>
+          Math.round(
+            Number(
+              /TOTAL PSS:\s+(\d+)/.exec(
+                adb('shell', 'dumpsys', 'meminfo', id),
+              )?.[1] ?? 0,
+            ) / 1024,
+          ),
+        )
+        .join('+')
+    for (const name of androidNames) {
+      const file = button(`probe-${name}.md`)
+      await expect(file).toBeVisible({ timeout: 15_000 })
+      await file.click()
+      await page.getByRole('textbox', { name: `probe-${name}.md` }).waitFor()
+      const before = pss()
+      await page.evaluate(`(() => {${meter}})()`)
+      const start = performance.now()
+      await switchView('Preview')
+      const seen = [before]
+      let last = ''
+      let same = 0
+      while (same < 5 && performance.now() - start < 60_000) {
+        seen.push(pss())
+        const now = JSON.stringify(await page.evaluate(`(() => {${state}})()`))
+        same = now === last && now !== 'null' ? same + 1 : 0
+        last = now
+      }
+      console.log(
+        `PROBE android ${name}: ${last} after ${Math.round(performance.now() - start)} ms; PSS ${seen.join(' ')}`,
+      )
+      await page.evaluate(`(() => {${scroll}})()`)
+      const moving = []
+      for (let count = 0; count < 60; count += 1) {
+        await page.waitForTimeout(1_500)
+        moving.push(pss())
+        if ((await page.evaluate('window.vvScrolls')) === 0) break
+      }
+      console.log(
+        `PROBE android ${name}: scrolled ${JSON.stringify(await page.evaluate(`(() => {${state}})()`))}; PSS ${moving.join(' ')}`,
+      )
+      const devtools = await page.context().newCDPSession(page)
+      await devtools.send('HeapProfiler.collectGarbage')
+      await page.waitForTimeout(5_000)
+      console.log(`PROBE android ${name}: collected PSS ${pss()}`)
+      await switchView('Edit')
+      await back()
+    }
     await expect(button('README.md')).toBeVisible()
     await tap('Terminal')
     await expect(page.getByRole('combobox')).toHaveValue(/\/sample$/)
