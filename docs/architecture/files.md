@@ -436,7 +436,10 @@ It MUST NOT join or expand such a path itself, because only the engine knows the
    - `loose`: a regular file outside the worktrees of the request, by an opaque token and the name of the file, only for a request with `outside`; the token reaches that one file, never its folder, its other files, git, a search or a watch;
    - `none`: one answer for each other path, such as one that does not exist outside the worktrees, that the client does not reach, that has a `.git` name, that is in the private folder `.vvorkflow` of the projects root, or that is not a file or a folder;
    - `late`: the engine did not find the place in time.\
-     A client MUST NOT keep it as an answer: the next request asks again, and a click tells the reason.
+     A client MUST NOT keep it as an answer: the next request asks again, and a click tells the reason.\
+     A preview asks again by itself for a late image, after 2, 4 and 8 seconds, and then tells that it cannot read the image.\
+     After that, only a new question for another reason asks again, so a drive that never answers gets no endless questions.\
+     An image that has its place keeps it when a later answer is late.
 
    The answer never holds the absolute path that the engine found, so it never tells the home folder or a folder out of the reach of the client.\
    `entry.openLoose` tells the real path of the file that the user opens, which its tab shows.
