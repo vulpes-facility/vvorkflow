@@ -1,6 +1,6 @@
 // The worker of `WorkerRenderer`. The first import takes the network and each
 // other way out from the scope, before the code of a library runs.
-import './lock-down'
+import { policyHolds } from './lock-down'
 import type { BlockAnswer, BlockJob } from './block-renderer'
 import type { WorkerMessage } from './worker-renderer'
 
@@ -8,6 +8,7 @@ const tell = (message: WorkerMessage) => self.postMessage(message)
 
 /** Loads the library of a job, and gives the function that renders it. */
 async function load(job: BlockJob): Promise<() => BlockAnswer> {
+  if (!(await policyHolds)) throw new Error('The worker has no policy.')
   const { renderMath } = await import('./math')
   return () => renderMath(job)
 }

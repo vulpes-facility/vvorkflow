@@ -4,6 +4,9 @@
 // a storage or to another worker, and cannot make code from text
 // (docs/architecture/limits.md, "Security rules"). A name that is new in a
 // later browser goes too, because the list has the names that stay.
+//
+// The content security policy of the worker closes the same ways, and
+// `import()` of an address, which is not a name.
 const kept = new Set(
   `Object Function Array Number parseFloat parseInt Infinity NaN undefined
   Boolean String Symbol Date Promise RegExp Error AggregateError EvalError
@@ -61,3 +64,18 @@ function removeNames(scope: object) {
 
 refuseCodeFromText(self)
 removeNames(self)
+
+/** Code that is not a file of the app, which the policy refuses. */
+const elsewhere = 'data:text/javascript,'
+
+/**
+ * Whether the policy of the worker holds. The app core and the servers of Vite
+ * send it with the script of the worker, and the worker renders nothing
+ * without it, so that a change there cannot take it away unseen.
+ */
+export const policyHolds: Promise<boolean> = import(
+  /* @vite-ignore */ elsewhere
+).then(
+  () => false,
+  () => true,
+)
