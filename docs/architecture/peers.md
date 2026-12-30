@@ -38,6 +38,11 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    `folder.browse` reads the folders of one folder for the folder picker of a window on another computer, and never its files.\
    For a device with no terminal permission, it reads only in the reach of this rule.\
    A device with the terminal permission, or a client with the token of the loopback listener, can already run each command on the engine computer, so it reads each folder of a volume of that computer, except the private folder of the projects root.\
+   The same device, with the read permission, can also open one file outside the shared projects, from a link that the user clicks in a terminal ([Files outside the worktrees](files.md#files-outside-the-worktrees)), because a command in that terminal can read the same file.\
+   It only reads the file, and gets no reach to the folder of the file.\
+   For `entry.locate` too, the private folder, a `.git` name, a share, a place that is not on a volume of the engine computer, and an entry that is not a regular file give the answer of a path that does not exist, for each device.\
+   A device with the terminal permission alone gets no file, and a device with the read permission alone keeps the reach of the shared projects, with the same answer for a file that is not there and a file out of its reach.\
+   So the app and `vvorkflow-server pair` MUST tell, where the owner grants the terminal permission, that such a device can read and change files outside the shared projects.\
    The engine process gives that grant to the engine through a port (`vvorkflow_engine::Grant`), and a request with no grant has the reach of a device with no terminal.\
    A browse needs the read permission, and answers the real path of the folder, the folder above it when the device reaches that folder too, its folders by name up to the [limit](limits.md#memory-limits), whether the folder can open as a workspace, why not, and whether that open shares it.\
    A link counts only when it leads to a folder in the reach, on a volume of the engine computer, so an answer never names a link that leads out.\
@@ -101,7 +106,9 @@ The owner decides which workspaces the other devices see, and which projects out
 5. The reach of a remote client is the projects root, except its private folder `.vvorkflow`, and the approved projects of the visible workspaces.\
    Hiding hides the workspace, not the files: a folder of the projects root stays in the reach when the owner hides its workspace.\
    A workspace file outside the reach is usable only through the requests of rule 1, and its watch reports only that file, never its folder.\
-   A shared folder that holds the projects root keeps the private folder of the root out of each request, also through a link, and refuses a copy, a move or a delete of a folder that holds it.
+   A shared folder that holds the projects root keeps the private folder of the root out of each request, also through a link, and refuses a copy, a move or a delete of a folder that holds it.\
+   Two requests have a larger reach for a device with the terminal permission, because it can already run each command as the user: the folder picker, and a file that the user opens from a link of a terminal ([Remote engine](#remote-engine), rule 5).\
+   No other request does.
 6. A remote `workspace.write` can list only projects in the reach, and it never adds an approved project: the engine keeps only the approved projects that the file still lists.\
    Under the lock of the changes, just before the write lands, the engine reads the hidden list, the approvals and the recent workspaces again, and refuses the write when the workspace is no longer visible.\
    A write of a client on the computer of the engine approves what the owner wrote.\
@@ -285,7 +292,7 @@ vvorkflow MUST NOT open router ports, change firewall rules or require a specifi
 3. The engine MUST enforce device permissions on each request.\
    Separate mail, file reads, file writes, terminal control and administration.\
    The `mail` permission alone MUST NOT allow file access, shell input or engine shutdown.\
-   Terminal access can run commands with the OS user's permissions.\
+   Terminal access can run commands with the OS user's permissions, and so read and change files outside the shared projects.\
    Revocation MUST close active connections and reject new ones.
 4. Keep existing loopback connections during migration.\
    A direct connection MUST NOT fall back to a plain WebSocket or send an old bearer token to a new address.\

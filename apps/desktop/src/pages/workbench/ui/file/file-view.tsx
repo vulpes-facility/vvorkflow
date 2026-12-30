@@ -173,8 +173,8 @@ export function FileView({
     memory: journal && { id: panel.id, journal, initial },
     text: file.disk?.text ?? '',
     version: file.disk?.version ?? UNAVAILABLE_VERSION,
-
     platform,
+    readOnly: !tabFile.write,
     onDirtyChange: (dirty) => {
       journal?.changed()
       guard.mark(

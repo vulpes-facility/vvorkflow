@@ -26,7 +26,7 @@ export interface TerminalFilesInputs {
   worktrees: string[]
   /** The window uses the engine of this computer. */
   local: boolean
-  /** The files outside the worktrees, on the local engine only. */
+  /** The files outside the worktrees. */
   looseFiles?: LooseFileSource
   /** The extensions that a link opens in the default app of the system. */
   defaultAppExtensions?: readonly string[]
@@ -54,7 +54,8 @@ function revealAt(line: number | undefined, column?: number) {
  * workspace (docs/architecture/terminals.md, "Links"), and the question for
  * a file outside the open worktrees: its tab shows when it is open, and
  * else the question asks with the full path of the file. Nothing keeps the
- * answer, so each new file asks again.
+ * answer, so each new file asks again. A window that only reads such a file
+ * opens it with no question.
  */
 export function useTerminalFiles({
   engine,
@@ -76,14 +77,17 @@ export function useTerminalFiles({
   }>()
   const openOutside = (token: string, line?: number, column?: number) => {
     if (!looseFiles) return
-    void looseFiles
-      .resolve(token)
+    const { open, close, local: asks } = looseFiles
+    const path = asks ? asks.resolve(token) : open(token)
+    void path
       .then((resolved) => {
         const path = displayPath(resolved)
         const reveal = revealAt(line, column)
         const kept = opener.looseToken(path)
-        if (kept) opener.loose(path, kept, reveal)
-        else setOutside({ token, path, reveal })
+        if (!kept && asks) return setOutside({ token, path, reveal })
+        opener.loose(path, kept ?? token, reveal)
+        // The open tab has its own token.
+        if (kept && !asks) return close(token)
       })
       .catch((error: unknown) => reportError('Files', error))
   }

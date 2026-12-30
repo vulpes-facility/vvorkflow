@@ -56,6 +56,7 @@ export interface WorkbenchArgs {
   onAddWorktree?: WorkspacePort['addWorktree']
   files?: FilePort['source']
   looseFiles?: FilePort['loose']
+  remoteLooseFiles?: FilePort['remoteLoose']
   chooseSavePath?: FilePort['chooseSavePath']
   git?: FilePort['git']
   changes?: FilePort['changes']
@@ -143,6 +144,7 @@ export function workbenchPorts(args: WorkbenchArgs): WorkbenchPorts {
     files: {
       source: args.files,
       loose: args.looseFiles,
+      remoteLoose: args.remoteLooseFiles,
       chooseSavePath: args.chooseSavePath,
       git: args.git,
       changes: args.changes,

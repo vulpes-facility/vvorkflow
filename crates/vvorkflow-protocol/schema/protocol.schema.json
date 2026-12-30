@@ -2803,7 +2803,7 @@
       ]
     },
     "loose_ref": {
-      "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+      "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.",
       "type": "object",
       "properties": {
         "token": {
@@ -5121,7 +5121,7 @@
           ]
         },
         {
-          "description": "Keeps the loose file of a token of [`Location::Loose`] for a tab of a\nlocal desktop, until [`Request::CloseLoose`]. Answers [`Done`]. Since\nprotocol 20.",
+          "description": "Keeps the loose file of a token of [`Location::Loose`] for a tab,\nuntil [`Request::CloseLoose`]. Answers the [`ResolvedEntry`] of the\nfile. Since protocol 20; for a client on another computer, and with\nthe entry in the answer, since protocol 22.",
           "type": "object",
           "properties": {
             "method": {
@@ -5129,7 +5129,7 @@
               "const": "entry.openLoose"
             },
             "params": {
-              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.",
               "type": "object",
               "properties": {
                 "token": {
@@ -5155,7 +5155,7 @@
               "const": "entry.closeLoose"
             },
             "params": {
-              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.",
               "type": "object",
               "properties": {
                 "token": {
@@ -6081,7 +6081,7 @@
               "const": "file.readLoose"
             },
             "params": {
-              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.",
               "type": "object",
               "properties": {
                 "token": {

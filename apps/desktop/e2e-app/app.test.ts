@@ -207,6 +207,25 @@ async function runInNewTerminal(
   return { title: await activeTitle(session), panel }
 }
 
+/** Points at the link that starts a line of the terminal, until it shows. */
+async function pointAtLink(session: Session, text: string) {
+  const at = await until(async () => {
+    // Each time that the terminal shows, WebGL draws its text again.
+    await screen(session)
+    return session.run<{ x: number; y: number } | null>(
+      `const row = [...document.querySelectorAll('.dv-active-group .xterm-rows > div')].find((row) => row.textContent.startsWith(arguments[0]))
+       const box = row?.getBoundingClientRect()
+       return box?.width ? { x: box.x + 12, y: box.y + box.height / 2 } : null`,
+      text,
+    )
+  }, 'the link of the program shows')
+  await until(async () => {
+    await session.pointAt(at.x, at.y + 60)
+    await session.pointAt(at.x, at.y)
+    return session.find('.xterm-screen.xterm-cursor-pointer')
+  }, 'the link takes the pointer')
+}
+
 /** Opens a file of the Explorer with the keyboard. */
 async function openFile(session: Session, name: string) {
   await ready(session)
@@ -912,23 +931,6 @@ process.stdout.write(
     const received = () => readFileSync(log, 'latin1')
     const reports = () => received().match(/<\d+;\d+;\d+[Mm]/g) ?? []
     const session = await Session.start(driver, app!, [folder], environment())
-    /** Points at the link of the program, until it shows as a link. */
-    async function pointAtLink() {
-      const at = await until(async () => {
-        // Each time that the terminal shows, WebGL draws its text again.
-        await screen(session)
-        return session.run<{ x: number; y: number } | null>(
-          `const row = [...document.querySelectorAll('.dv-active-group .xterm-rows > div')].find((row) => row.textContent.startsWith('notes.md:1'))
-           const box = row?.getBoundingClientRect()
-           return box?.width ? { x: box.x + 12, y: box.y + box.height / 2 } : null`,
-        )
-      }, 'the link of the program shows')
-      await until(async () => {
-        await session.pointAt(at.x, at.y + 60)
-        await session.pointAt(at.x, at.y)
-        return session.find('.xterm-screen.xterm-cursor-pointer')
-      }, 'the link takes the pointer')
-    }
     try {
       await opened(session, 'notes.md')
       const { panel } = await runInNewTerminal(
@@ -936,7 +938,7 @@ process.stdout.write(
         'node mouse.js',
         'mouse-ready',
       )
-      await pointAtLink()
+      await pointAtLink(session, 'notes.md:1')
       await session.clickThere([Key.control])
       await until(
         () =>
@@ -944,7 +946,7 @@ process.stdout.write(
         'the link opens in a tab',
       )
       await (await session.wait(`[data-tab-panel-id="${panel}"]`)).click()
-      await pointAtLink()
+      await pointAtLink(session, 'notes.md:1')
       await session.clickThere()
       // The first reports are of the click without a modifier.
       await until(
@@ -1970,6 +1972,10 @@ async function remoteGate(port: number) {
         else upstream.resume()
       }
     },
+    /** Ends each connection, as a network that is gone for a moment. */
+    drop() {
+      for (const upstream of connections) upstream.destroy()
+    },
     close() {
       for (const socket of connections) socket.destroy()
       proxy.close()
@@ -2085,6 +2091,109 @@ async function checkWarmRows(session: Session) {
     frames.length >= 6 && frames.every(Boolean),
     'both workspace lists and counts on every visible frame: ' +
       JSON.stringify(frames),
+  )
+}
+
+/** An image of 2 x 2 pixels. */
+const IMAGE = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR42mNoAAMGCAUAKg4GAQj2DKEAAAAASUVORK5CYII=',
+  'base64',
+)
+
+/** A file outside the folders of the remote engine opens in a tab from a
+ * link of its terminal, which only reads it (docs/architecture/files.md,
+ * "Files outside the worktrees"), also after its connection was lost. */
+async function openOutsideFiles(
+  session: Session,
+  outside: string,
+  drop: () => void,
+) {
+  mkdirSync(outside, { recursive: true })
+  const path = (name: string) => join(realpathSync.native(outside), name)
+  writeFileSync(path('hosts.txt'), 'far text\n')
+  writeFileSync(path('plan.md'), '# Far plan\n')
+  writeFileSync(path('shot.png'), IMAGE)
+  const names = ['hosts.txt', 'plan.md', 'shot.png']
+  writeFileSync(
+    path('links.cjs'),
+    `process.stdout.write('\\x1b[2J\\x1b[H' + ${JSON.stringify([
+      ...names.map(path),
+      'links-ready',
+    ])}.join('\\r\\n') + '\\r\\n')`,
+  )
+  const { panel } = await runInNewTerminal(
+    session,
+    `node "${path('links.cjs').replaceAll('\\', '/')}"`,
+    'links-ready',
+  )
+  const show = async (title: string) =>
+    (
+      await until(
+        () => session.findText('[role="tab"][data-tab-panel-id]', title),
+        `the tab ${title} is there`,
+      )
+    ).click()
+  const showTerminal = async () =>
+    (await session.wait(`[data-tab-panel-id="${panel}"]`)).click()
+  /** The text of the active tab, whose rows are not of the terminal. */
+  const shown = () =>
+    session.run<string>(
+      `return document.querySelector('.dv-active-group .cm-content')?.textContent ?? ''`,
+    )
+  for (const name of names) {
+    await showTerminal()
+    await pointAtLink(session, path(name))
+    await session.clickThere([Key.control])
+    await until(
+      () => session.findText('[role="tab"][aria-selected="true"]', name),
+      `the link opens ${name} in a tab`,
+    )
+    assert.equal(await session.find('[role="dialog"]'), undefined)
+    await until(
+      () =>
+        session.findText(
+          '.dv-active-group p',
+          `Read-only: outside the open folders${path(name)}`,
+        ),
+      `the tab of ${name} tells its path and that it only reads`,
+    )
+  }
+  await until(
+    () =>
+      session.run<boolean>(
+        `const image = document.querySelector('.dv-active-group img[alt="shot.png"]')
+         return image?.naturalWidth === 2`,
+      ),
+    'the image of the remote engine shows',
+  )
+  await show('plan.md')
+  await until(
+    async () => (await shown()).includes('# Far plan'),
+    'the Markdown file shows',
+  )
+  await show('hosts.txt')
+  await until(
+    async () => (await shown()).includes('far text'),
+    'the text file shows',
+  )
+
+  // The token of the tab ends with its connection, and a read finds the
+  // file again.
+  drop()
+  writeFileSync(path('hosts.txt'), 'far text after the loss\n')
+  await until(
+    async () => {
+      await showTerminal()
+      await show('hosts.txt')
+      await pause(500)
+      return (await shown()).includes('far text after the loss')
+    },
+    'the tab reads its file again after the connection was lost',
+    60_000,
+  )
+  assert.equal(
+    readFileSync(path('hosts.txt'), 'utf8'),
+    'far text after the loss\n',
   )
 }
 
@@ -2263,6 +2372,7 @@ test(
         // The window opens the last workspace of the remote engine again.
         await showRemoteFile(session)
         await runInNewTerminal(session, printLine('-far'), '42-far')
+        await openOutsideFiles(session, join(far, 'outside'), gate.drop)
       } finally {
         await session.close()
       }

@@ -137,6 +137,9 @@ pub(crate) struct Shared {
     pub(crate) remotes: Arc<crate::sharing::Remotes>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
+    /// The blocking threads of the lookups of the paths that terminals name
+    /// (`LOOKUPS` of `host.rs`).
+    pub(crate) lookups: Arc<Semaphore>,
     pub(crate) places: Places,
     /// The time with no byte from a network client after which its
     /// connection ends ([`crate::Limits::silent`]).

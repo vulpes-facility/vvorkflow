@@ -10,7 +10,8 @@ use vvorkflow_protocol::locks;
 
 use vvorkflow_protocol::{EngineError, EntryKind, FileText, FileVersion};
 
-use crate::{Engine, RealPath, Root, files, is_private_folder, sharing};
+use crate::browse::{Reader, names_a_drive};
+use crate::{Engine, Grant, RealPath, Root, files, is_private_folder, lookup, sharing};
 
 /// Where a located path is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,64 +107,91 @@ fn expand_in(text: &str, home: Option<&Path>) -> Option<PathBuf> {
 
 /// The path that `text` names, in the home folder as the engine resolved
 /// it: the checks by text then use the real form of a linked home folder.
-fn expand(text: &str) -> Option<PathBuf> {
-    let home = home().and_then(|home| RealPath::resolve(home).ok());
+/// The home folder can be on another computer, so its lookup has the rule of
+/// each other one, with the open worktrees `open`.
+fn expand(text: &str, open: &[&RealPath]) -> Option<PathBuf> {
+    let home = text
+        .starts_with('~')
+        .then(home)
+        .flatten()
+        .and_then(|home| lookup::resolve(&home, open));
     expand_in(text, home.as_ref().map(RealPath::as_path))
 }
 
 impl Engine {
-    /// Finds where `text` is, for a remote request only in its reach. A path
-    /// in an open worktree of `worktrees`, the worktrees that the client
-    /// knows, is an entry of it when the rules of an entry allow it; a
-    /// regular file outside them is a loose file; each other path, a path
-    /// with a `.git` name, and a path in the private folder of the projects
-    /// root are no link.
+    /// Finds where `text` is, for a remote request only in the reach that
+    /// `grant`, the grant of its device, gives: each file of a volume of this
+    /// computer for a device that may run terminals, and else the reach of
+    /// each remote request. A path in an open worktree of `worktrees`, the
+    /// worktrees that the client knows, is an entry of it when the rules of
+    /// an entry allow it; a regular file outside them is a loose file; each
+    /// other path, a path with a `.git` name, and a path in the private
+    /// folder of the projects root are no link.
     ///
     /// The engine decides from the text before it looks a path up, as the
-    /// rules of a remote request say (`sharing.rs`), and then checks the
-    /// entry that the path leads to.
-    pub fn locate_entry(&self, text: &str, worktrees: &[String]) -> Location {
+    /// rules of a remote request say (`sharing.rs`), looks it up with no
+    /// access to another computer (`lookup.rs`), and then checks the entry
+    /// that the path leads to. It holds no lock of the changes for a lookup,
+    /// which can take long.
+    pub fn locate_entry(
+        &self,
+        text: &str,
+        worktrees: &[String],
+        grant: Option<&dyn Grant>,
+    ) -> Location {
+        self.located(text, worktrees, grant)
+            .unwrap_or(Location::Nothing)
+    }
+
+    fn located(
+        &self,
+        text: &str,
+        worktrees: &[String],
+        grant: Option<&dyn Grant>,
+    ) -> Option<Location> {
         let _reach = crate::sharing::local();
-        let Ok(remote) = sharing::remote_request(text) else {
-            return Location::Nothing;
+        let reader = Reader::of_thread(grant, text).ok()?;
+        let mut open = self.known_roots(worktrees);
+        // A remote client uses only the worktrees in the reach of each of
+        // its requests, also when it may run terminals.
+        open.retain(|root| reader == Reader::Owner || self.reaches(&root.path));
+        let known: Vec<&RealPath> = open.iter().map(|root| &root.path).collect();
+        let path = expand(text, &known)?;
+        let reached = match reader {
+            Reader::Owner => true,
+            Reader::Terminal => names_a_drive(&path),
+            Reader::Files => self.lexically_reached(&path),
         };
-        let _reads = self.reads();
-        let Some(path) = expand(text) else {
-            return Location::Nothing;
-        };
-        if self.lexically_private(&path) || (remote && !self.lexically_reached(&path)) {
-            return Location::Nothing;
+        if !reached || self.lexically_private(&path) {
+            return None;
         }
-        let Ok(real) = RealPath::resolve(&path) else {
-            return Location::Nothing;
-        };
+        let real = lookup::resolve(&path, &known)?;
         let private = real
             .relative_to(&self.projects.canonical)
             .is_some_and(is_private_folder);
         if private || files::refuse_reserved_name(real.as_path(), text).is_err() {
-            return Location::Nothing;
+            return None;
         }
-        if let Some(root) = self.known_root(&real, worktrees) {
-            if remote && self.remote_project(&root.path, text).is_err() {
-                return Location::Nothing;
-            }
-            return worktree_entry(&root, &real, text).unwrap_or(Location::Nothing);
+        if let Some(root) = deepest_root(&open, &real) {
+            return worktree_entry(root, &real, text);
         }
-        if remote && self.remote_project(&real, text).is_err() {
-            return Location::Nothing;
+        if reader == Reader::Files && !self.reaches(&real) {
+            return None;
         }
-        match loose_file(&real) {
-            Some(file) => Location::Loose(file),
-            None => Location::Nothing,
-        }
+        loose_file(&real).map(Location::Loose)
     }
 
     /// Whether `file` is still the loose file that the engine found, in the
     /// reach of the request and outside the worktrees of the client.
-    pub fn loose_file_holds(&self, file: &LooseFile, worktrees: &[String]) -> bool {
+    pub fn loose_file_holds(
+        &self,
+        file: &LooseFile,
+        worktrees: &[String],
+        grant: Option<&dyn Grant>,
+    ) -> bool {
         let _reach = crate::sharing::local();
         matches!(
-            self.locate_entry(file.path.as_str(), worktrees),
+            self.locate_entry(file.path.as_str(), worktrees, grant),
             Location::Loose(now) if now == *file
         )
     }
@@ -172,9 +200,14 @@ impl Engine {
     /// the file system, in the reach of the request and outside the
     /// worktrees of the client: a token that a tab keeps follows a change of
     /// the bytes of its file, and ends with a new file at its path.
-    pub fn loose_file_now(&self, file: &LooseFile, worktrees: &[String]) -> Option<LooseFile> {
+    pub fn loose_file_now(
+        &self,
+        file: &LooseFile,
+        worktrees: &[String],
+        grant: Option<&dyn Grant>,
+    ) -> Option<LooseFile> {
         let _reach = crate::sharing::local();
-        match self.locate_entry(file.path.as_str(), worktrees) {
+        match self.locate_entry(file.path.as_str(), worktrees, grant) {
             Location::Loose(now) if now.path == file.path && now.entry == file.entry => Some(now),
             _ => None,
         }
@@ -278,7 +311,7 @@ impl Engine {
                 "Save {name} on a drive of this computer."
             )));
         }
-        if self.known_root(&real, worktrees).is_some() {
+        if deepest_root(&self.known_roots(worktrees), &real).is_some() {
             return Err(EngineError::invalid(format!(
                 "{name} is in an open folder of the workspace."
             )));
@@ -297,16 +330,23 @@ impl Engine {
         Ok((file, version))
     }
 
-    /// The deepest open root of `worktrees` that holds `real`.
-    fn known_root(&self, real: &RealPath, worktrees: &[String]) -> Option<Arc<Root>> {
+    /// The open roots of `worktrees`.
+    fn known_roots(&self, worktrees: &[String]) -> Vec<Arc<Root>> {
         let roots = locks::lock(&self.roots);
         worktrees
             .iter()
             .filter_map(|worktree| RealPath::issued(worktree))
             .filter_map(|worktree| roots.get(&worktree).cloned())
-            .filter(|root| real.starts_with(&root.path))
-            .max_by_key(|root| root.path.depth())
+            .collect()
     }
+}
+
+/// The deepest of the open roots `open` that holds `real`.
+fn deepest_root<'a>(open: &'a [Arc<Root>], real: &RealPath) -> Option<&'a Root> {
+    open.iter()
+        .map(Arc::as_ref)
+        .filter(|root| real.starts_with(&root.path))
+        .max_by_key(|root| root.path.depth())
 }
 
 /// The entry of `root` at `real`, when the rules of an entry allow it: a
@@ -337,9 +377,13 @@ fn worktree_entry(root: &Root, real: &RealPath, text: &str) -> Option<Location> 
     })
 }
 
-/// The loose file at `path` as it is now: a regular file, which the engine
-/// opens with no wait for a pipe, and its revision.
+/// The loose file at `path` as it is now, and its revision. The kind of the
+/// entry comes before its open, because the open of a device can already
+/// change it.
 fn loose_file(path: &RealPath) -> Option<LooseFile> {
+    if !std::fs::symlink_metadata(path.as_path()).ok()?.is_file() {
+        return None;
+    }
     let parent = path.parent()?;
     let name = path.as_path().file_name()?.to_str()?.to_owned();
     let dir =

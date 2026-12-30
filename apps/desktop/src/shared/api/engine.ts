@@ -158,7 +158,10 @@ export const methods = {
     result: types.resolved_entry,
   },
   'entry.locate': { params: types.locate_entry, result: types.located },
-  'entry.openLoose': { params: types.loose_ref, result: types.done },
+  'entry.openLoose': {
+    params: types.loose_ref,
+    result: types.resolved_entry,
+  },
   'entry.closeLoose': { params: types.loose_ref, result: types.done },
   'file.readLoose': { params: types.loose_ref, result: types.file_text },
   'file.writeLoose': { params: types.write_loose, result: types.file_version },
@@ -721,19 +724,24 @@ export async function locateEntry(
 }
 
 /**
- * The files outside the open worktrees of the local engine, each by the
- * token that `entry.locate` gave the window (docs/architecture/files.md,
- * "Files outside the worktrees"). The engine answers each of them only for
- * the local app, on the connection that got the token. Since protocol 20.
+ * The files outside the open worktrees, each by the token that
+ * `entry.locate` gave the window (docs/architecture/files.md, "Files outside
+ * the worktrees"). The engine answers only on the connection that got the
+ * token, and `resolve`, `write` and `create` only for the local app. Since
+ * protocol 20, and the reads for a remote window since protocol 22.
  */
 export const looseFiles = {
   /** The path of the file of a token on this computer, for the question. */
   async resolve(token: string): Promise<string> {
     return (await request('entry.resolveLoose', { token })).path
   },
-  /** Keeps a token for a tab, with no time, until {@link looseFiles.close}. */
-  async open(token: string): Promise<void> {
-    await request('entry.openLoose', { token })
+  /**
+   * Keeps a token for a tab, with no time, until {@link looseFiles.close}.
+   *
+   * @returns The path of its file on the computer of the engine.
+   */
+  async open(token: string): Promise<string> {
+    return (await request('entry.openLoose', { token })).path
   },
   async close(token: string): Promise<void> {
     await request('entry.closeLoose', { token })

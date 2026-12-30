@@ -208,7 +208,7 @@ describe('the default app of terminal file links', () => {
       refuse,
       openFile,
       remote,
-      openLoose: remote ? undefined : openLoose,
+      openLoose,
     })
     return { actions, external, classify, refuse, openFile, openLoose }
   }
@@ -237,7 +237,7 @@ describe('the default app of terminal file links', () => {
   )
 
   it.each([false, true])(
-    'uses the loose token and offers a tab only on the local engine (remote %s)',
+    'uses the loose token and offers a tab (remote %s)',
     async (remote) => {
       const { actions, external, classify, openLoose } = links(
         'report.htm',
@@ -251,13 +251,9 @@ describe('the default app of terminal file links', () => {
       expect(classify).toHaveBeenCalledWith({ token: 'outside' })
       expect(openLoose).not.toHaveBeenCalled()
       const menu = await actions.check(target, '/repo')
-      expect(menu?.menu[0]?.label).toBe(
-        remote ? 'Open in default app' : 'Open in tab',
-      )
-      if (!remote) {
-        menu?.menu[0]?.run?.()
-        expect(openLoose).toHaveBeenCalledWith('outside', 4, undefined)
-      }
+      expect(menu?.menu[0]?.label).toBe('Open in tab')
+      menu?.menu[0]?.run?.()
+      expect(openLoose).toHaveBeenCalledWith('outside', 4, undefined)
     },
   )
 

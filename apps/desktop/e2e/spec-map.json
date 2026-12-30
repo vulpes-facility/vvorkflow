@@ -119,6 +119,8 @@
     {
       "sources": [
         "src/pages/workbench/ui/terminal/**",
+        "src/pages/workbench/model/remote-loose-files.ts",
+        "src/pages/workbench/ui/file/outside-file-bar.tsx",
         "src/pages/workbench/ui/file/outside-file-dialog.tsx",
         "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/terminal-*.ts",

@@ -1,6 +1,8 @@
 import type { FileSource, LooseFileSource } from '../model/files'
+import { remoteLooseFiles } from '../model/remote-loose-files'
 import {
   EngineRequestError,
+  locateEntry,
   looseFiles,
   mediaUrl,
   readDocument,
@@ -47,19 +49,32 @@ export const engineFiles: FileSource = {
  * conflict of the save, as for a file of a worktree.
  */
 export const engineLooseFiles: LooseFileSource = {
-  resolve: looseFiles.resolve,
   open: looseFiles.open,
   close: looseFiles.close,
   read: looseFiles.read,
   mediaUrl: looseFiles.mediaUrl,
-  create: looseFiles.create,
-  async write(token, text, expected) {
-    try {
-      return { version: await looseFiles.write(token, text, expected) }
-    } catch (thrown) {
-      if (thrown instanceof EngineRequestError && thrown.code === 'conflict')
-        return { conflict: true }
-      throw thrown
-    }
+  local: {
+    resolve: looseFiles.resolve,
+    create: looseFiles.create,
+    async write(token, text, expected) {
+      try {
+        return { version: await looseFiles.write(token, text, expected) }
+      } catch (thrown) {
+        if (thrown instanceof EngineRequestError && thrown.code === 'conflict')
+          return { conflict: true }
+        throw thrown
+      }
+    },
   },
 }
+
+/** The files outside the open worktrees of a remote engine, only to read. */
+export const engineRemoteLooseFiles = remoteLooseFiles({
+  open: looseFiles.open,
+  close: looseFiles.close,
+  read: looseFiles.read,
+  mediaUrl: looseFiles.mediaUrl,
+  locate: locateEntry,
+  gone: (error) =>
+    error instanceof EngineRequestError && error.code === 'notFound',
+})

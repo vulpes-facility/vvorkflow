@@ -1335,6 +1335,93 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     server.await.unwrap().unwrap();
 }
 
+/// A file outside the shared projects takes both permissions of a device:
+/// files.read and terminal. A device with files.read only gets one answer
+/// for a file that it does not reach and for no file, a device with terminal
+/// only gets nothing, and a change of the grant ends the access of a tab.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_reads_a_file_outside_the_shared_projects_only_with_its_terminal() {
+    use vvorkflow_protocol::{LocateEntry, LooseRef};
+    use vvorkflow_server::{Device, DirectClient, DirectListener, serve_with_direct};
+    let place = place();
+    let outside = place.root.parent().unwrap();
+    let notes = outside.join("device-notes.md");
+    std::fs::write(&notes, "outside\n").unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = endpoint(&place);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let host = Device::generate().unwrap();
+    let cert = host.certificate().to_owned();
+    let [files, terminal, both, admin] = std::array::from_fn(|_| Device::generate().unwrap());
+    let grant = |device: &Device, permissions: Value| json!({"certificate": device.certificate(), "permissions": permissions});
+    let dir = tempfile::tempdir().unwrap();
+    let trusted = dir.path().join("trusted.json");
+    let kept = [
+        grant(&files, json!(["files.read"])),
+        grant(&terminal, json!(["terminal"])),
+        grant(&admin, json!(["admin"])),
+    ];
+    let mut grants = kept.to_vec();
+    grants.push(grant(&both, json!(["files.read", "terminal"])));
+    std::fs::write(&trusted, json!(grants).to_string()).unwrap();
+    let direct = DirectListener::new(listener, host, trusted.clone()).unwrap();
+    let server = tokio::spawn(async move {
+        serve_with_direct(&endpoint, engine, Limits::default(), None, Some(direct)).await
+    });
+    let connect = |device: &Device| {
+        let address = vvorkflow_server::DirectAddress::try_from(address).unwrap();
+        EngineClient::direct(DirectClient::new(device, address, &cert).unwrap())
+    };
+    let locate = |path: &std::path::Path| {
+        Request::LocateEntry(LocateEntry {
+            path: path.to_str().unwrap().to_owned(),
+            worktrees: Vec::new(),
+        })
+    };
+
+    let reader = connect(&files);
+    let denied = reader.request(locate(&notes)).await.unwrap();
+    let missing = reader
+        .request(locate(&outside.join("missing.md")))
+        .await
+        .unwrap();
+    assert_eq!(denied, json!({"located": {"kind": "none"}}));
+    assert_eq!(denied, missing);
+    let refused = connect(&terminal).request(locate(&notes)).await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::PermissionDenied);
+
+    let device = connect(&both);
+    let mut events = stream_of(&device);
+    let located = device.request(locate(&notes)).await.unwrap();
+    let token = || LooseRef {
+        token: located["located"]["token"].as_str().unwrap().to_owned(),
+    };
+    let opened = device.request(Request::OpenLoose(token())).await.unwrap();
+    assert_eq!(opened["path"], json!(notes.canonicalize().unwrap()));
+    let read = device.request(Request::ReadLoose(token())).await.unwrap();
+    assert_eq!(read["text"], "outside\n");
+
+    // The device loses its terminal, and then its tab and a new lookup.
+    grants = kept.to_vec();
+    grants.push(grant(&both, json!(["files.read"])));
+    let next_grants = dir.path().join("new");
+    std::fs::write(&next_grants, json!(grants).to_string()).unwrap();
+    std::fs::rename(next_grants, &trusted).unwrap();
+    assert!(String::from_utf8_lossy(&next(&mut events).await).contains("connection.closed"));
+    let again = connect(&both);
+    let lost = again.request(Request::ReadLoose(token())).await;
+    assert_eq!(lost.unwrap_err().code, ErrorCode::NotFound);
+    let located = again.request(locate(&notes)).await.unwrap();
+    assert_eq!(located, missing);
+
+    connect(&admin)
+        .request(Request::Shutdown(Shutdown { force: Some(true) }))
+        .await
+        .unwrap();
+    server.await.unwrap().unwrap();
+}
+
 /// A device keeps one workspace state across its connections. Each TLS
 /// session has a new exporter key, so the state follows the certificate.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

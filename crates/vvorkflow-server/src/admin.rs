@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 use vvorkflow_engine::RealPath;
 use vvorkflow_server::{
-    Endpoint, Permissions, Prompt,
+    Endpoint, Permission, Permissions, Prompt,
     access::{self, Action, Review, ShareStatus, SharingAction, SharingState, State},
     direct_address, listen_address,
 };
@@ -242,6 +242,10 @@ async fn choose(addresses: &[String]) -> Result<String, String> {
         .ok_or_else(|| "No address selected.".into())
 }
 
+/// What the terminal permission gives, which the app also tells
+/// (`docs/architecture/peers.md`, "Remote engine", rule 5).
+const TERMINAL_ACCESS: &str = "Terminal access lets the other device run commands as your OS user, so it can also read and change files outside the shared projects.";
+
 async fn confirm(
     prompt: Prompt,
     grant: Option<PairGrant>,
@@ -265,6 +269,10 @@ async fn confirm(
             selected.check_client()?;
         }
         let list = serde_json::to_string(selected).map_err(|e| e.to_string())?;
+        if selected.0.contains(&Permission::Terminal) {
+            line.push_str(TERMINAL_ACCESS);
+            line.push('\n');
+        }
         line.push_str(&format!("Grant on this computer: {list}\n"));
     }
     line.push_str("Codes match? [y/N]");
@@ -276,7 +284,7 @@ async fn confirm(
         return Ok(selected);
     }
     let permissions = grants(
-        &input("Grant on this computer (files.read, files.write, terminal, mail, admin or none):")
+        &input(&format!("{TERMINAL_ACCESS}\nGrant on this computer (files.read, files.write, terminal, mail, admin or none):"))
             .await?,
     )?;
     if prompt.client_only {
@@ -504,7 +512,6 @@ pub(super) async fn run(group: &str, args: impl Iterator<Item = OsString>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vvorkflow_server::Permission;
 
     #[test]
     fn only_an_explicit_address_can_turn_on_a_listener_without_a_question() {
@@ -631,6 +638,10 @@ mod tests {
         };
         let selected = confirm(device, grant, async |line| {
             assert!(line.contains("0001 0002"));
+            assert_eq!(
+                line.contains(TERMINAL_ACCESS),
+                expected.0.contains(&Permission::Terminal)
+            );
             assert!(line.ends_with(&format!(
                 "Grant on this computer: {shown}\nCodes match? [y/N]"
             )));

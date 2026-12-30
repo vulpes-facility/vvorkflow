@@ -37,7 +37,7 @@ On both computers, open **Settings > Engine**.
    On each computer, select what to share from that computer.\
    All permissions start off.\
    You can select a [preset](#permissions) and then edit the checkboxes.\
-   Terminal access lets the other device run commands with your OS account.
+   Terminal access lets the other device run commands with your OS account, so it can also read and change files outside the shared projects.
 4. If the codes match, select **Codes match** on each computer within 90 seconds.
 
 For Pager, select **Pager** on both computers and keep the local workspaces open.\

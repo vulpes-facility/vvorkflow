@@ -15,6 +15,7 @@ mod git;
 pub mod input_trace;
 mod locale;
 pub mod locate;
+mod lookup;
 pub mod names;
 pub mod paths;
 pub use paths::RealPath;
@@ -435,14 +436,10 @@ impl Engine {
             Request::ResolveEntry(_) | Request::ResolveLoose(_) => {
                 return Err(EngineError::denied("Only the local app can ask for a system path."));
             }
-            // A tab of a file outside the worktrees is only of the local app
+            // A tab of a remote window only reads a file outside the worktrees
             // (`docs/architecture/files.md`, "Files outside the worktrees").
-            Request::OpenLoose(_)
-            | Request::CloseLoose(_)
-            | Request::ReadLoose(_)
-            | Request::WriteLoose(_)
-            | Request::CreateLoose(_) => {
-                return Err(EngineError::denied("Only the local app can open a file outside the open folders."));
+            Request::WriteLoose(_) | Request::CreateLoose(_) => {
+                return Err(EngineError::denied("Only the local app can change a file outside the open folders."));
             }
             Request::OpenFolder(open) => {
                 return self
@@ -567,6 +564,9 @@ impl Engine {
             // tells nothing of a path out of it (`locate.rs`). A token of a
             // loose file holds only in that reach.
             Request::LocateEntry(_)
+            | Request::OpenLoose(_)
+            | Request::ReadLoose(_)
+            | Request::CloseLoose(_)
             | Request::ReadCopyRange(ReadCopyRange {
                 source: CopySource::Loose { .. },
                 ..

@@ -106,6 +106,8 @@ export interface ActiveTab {
   kind?: string
   /** The tab shows a text file (`file`) or a diff in a code editor. */
   code?: 'file' | 'diff'
+  /** The code editor of the tab only shows its file. */
+  readOnly?: boolean
   /** The tab shows an instruction file of an agent, which no worktree has. */
   instruction: boolean
   /** The tab shows a review of a file. */
@@ -359,7 +361,7 @@ export function commandTable(context: CommandContext): CommandEntry[] {
           : undefined,
     ),
     ...command('terminal-clear', tab?.clearTerminal),
-    ...command('replace', code ? edit('replace') : undefined),
+    ...command('replace', code && !tab.readOnly ? edit('replace') : undefined),
     ...command(
       'toggle-word-wrap',
       code || tab?.instruction || tab?.review

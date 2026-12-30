@@ -3,6 +3,7 @@ import { absoluteName, displayPath, relativeParent } from '@/shared/lib'
 import type {
   FileSource,
   FileText,
+  LocalLooseFiles,
   LooseFileSource,
   WriteAnswer,
 } from './files'
@@ -85,7 +86,9 @@ export interface UntitledWrites {
   files: Pick<FileSource, 'read' | 'write'> &
     Required<Pick<FileSource, 'create'>>
   /** The files outside the worktrees; only a window of the local engine. */
-  loose?: Pick<LooseFileSource, 'open' | 'close' | 'read' | 'write' | 'create'>
+  loose?: Pick<LooseFileSource, 'open' | 'close' | 'read'> & {
+    local?: Pick<LocalLooseFiles, 'write' | 'create'>
+  }
   /** Finds where an absolute path is, as for a terminal link. */
   locate?: (path: string, worktrees: readonly string[]) => Promise<Location>
   /** The token of the tab of a file outside the worktrees that is open. */
@@ -133,10 +136,11 @@ export async function saveUntitled(
   }
   const shown = displayPath(target.chosen)
   const name = absoluteName(shown)
-  const kept = loose && writes.keptToken?.(shown)
-  if (loose && kept) {
+  const local = loose?.local
+  const kept = local && writes.keptToken?.(shown)
+  if (local && kept) {
     const write = (next: string, expected: string) =>
-      loose.write(kept, next, expected)
+      local.write(kept, next, expected)
     await writeOver(() => loose.read(kept), write, text, name)
     return { loose: kept, path: shown }
   }
@@ -149,12 +153,12 @@ export async function saveUntitled(
     await writeOver(() => files.read(worktree, path), write, text, name)
     return { worktree, path }
   }
-  if (located?.kind === 'loose' && loose) {
+  if (located?.kind === 'loose' && local) {
     const { token } = located
     await loose.open(token)
     try {
       const write = (next: string, expected: string) =>
-        loose.write(token, next, expected)
+        local.write(token, next, expected)
       await writeOver(() => loose.read(token), write, text, name)
     } catch (error) {
       void loose.close(token).catch(() => {})
@@ -168,8 +172,8 @@ export async function saveUntitled(
     await files.create(place.worktree, place.path, text)
     return place
   }
-  if (!loose?.create)
+  if (!local?.create)
     throw new Error(`Save ${name} in an open folder of the workspace.`)
-  const made = await loose.create(place.outside, text, worktrees)
+  const made = await local.create(place.outside, text, worktrees)
   return { loose: made.token, path: shown }
 }

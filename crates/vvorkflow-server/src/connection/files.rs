@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use vvorkflow_engine::Engine;
+use vvorkflow_engine::locate::LooseFile;
 use vvorkflow_protocol::{
     CreateLoose, Done, EngineError, LocateEntry, LooseRef, ReadCopyRange, Request, ResolveLoose,
     Response, WriteLoose,
@@ -11,6 +12,7 @@ use vvorkflow_protocol::{
 
 use super::dispatch::{Handled, Reader};
 use super::{Lifetime, admitted};
+use crate::loose::Holder;
 
 /// A request of a file outside the worktrees, or of a copy of a file.
 pub(super) enum FileWork {
@@ -30,6 +32,11 @@ pub(super) enum LooseTab {
 }
 
 impl LooseTab {
+    /// Whether the request changes a file, which only the local app does.
+    fn changes(&self) -> bool {
+        matches!(self, LooseTab::Write(_) | LooseTab::Create(_))
+    }
+
     /// The request of the protocol, for the check of the reach of the client.
     fn into_request(self) -> Request {
         match self {
@@ -47,16 +54,20 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: FileWork) -> 
     let engine = Arc::clone(&shared.engine);
     let loose = Arc::clone(&attached.loose);
     let (lifetime, admission) = (attached.lifetime.clone(), attached.admission);
+    let grant = Arc::new(attached.grant());
     let remote = attached.remote.is_some();
     match work {
-        FileWork::Locate(locate) => reader.on_worker(id, move || {
+        FileWork::Locate(locate) => reader.on_lookup(id, move || {
             let location = admitted(&engine, admission, || {
-                engine.locate_entry(&locate.path, &locate.worktrees)
+                engine.locate_entry(&locate.path, &locate.worktrees, Some(&*grant))
             });
             let issue = crate::loose::Issue {
                 engine: &engine,
-                admission,
-                worktrees: locate.worktrees,
+                holder: Holder {
+                    admission,
+                    grant,
+                    worktrees: locate.worktrees,
+                },
                 now: std::time::Instant::now(),
             };
             Ok(Response::Located(loose.answer(location, issue)))
@@ -69,31 +80,26 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: FileWork) -> 
                 .await
         }
         FileWork::Resolve(resolve) => reader.on_worker(id, move || {
-            // The open commits only while the connection is active: its
-            // cleanup runs after its end.
             let now = std::time::Instant::now();
-            let file = lifetime
-                .while_open(|| loose.file(&resolve.token, &engine, now))
-                .flatten();
-            loose_entry(file)
+            let file = loose
+                .file(&resolve.token, &engine, now)
+                .ok_or_else(loose_gone)?;
+            commit(&lifetime, || Ok(loose_entry(file)))
         }),
-        // A tab of a file outside the worktrees is only of the local app.
-        FileWork::Tab(tab) if remote => {
+        // A remote tab only reads a file outside the worktrees.
+        FileWork::Tab(tab) if remote && tab.changes() => {
             let value = engine.refuse_outside_projects(&tab.into_request());
             reader
                 .answer(id, value.map(|()| Response::Done(Done {})))
                 .await
         }
         FileWork::Tab(tab) => reader.on_worker(id, move || {
-            // Each request commits only while the connection is active: its
-            // cleanup runs after its end.
-            let now = std::time::Instant::now();
-            lifetime
-                .while_open(|| loose_tab(&engine, &loose, tab, now))
-                .unwrap_or_else(|| {
-                    let message = "The connection ended.".to_owned();
-                    Err(EngineError::failed(message))
-                })
+            let holder = Holder {
+                admission,
+                grant,
+                worktrees: Vec::new(),
+            };
+            loose_tab(&engine, &loose, &lifetime, tab, holder)
         }),
         FileWork::CopyRange(read) => {
             // The worktree of an entry is in the reach of a remote client, as
@@ -113,69 +119,81 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: FileWork) -> 
     }
 }
 
-/// The answer of `entry.resolveLoose` for the loose file of a token, or
-/// the error of a token that no longer holds.
-fn loose_entry(file: Option<vvorkflow_engine::locate::LooseFile>) -> Result<Response, EngineError> {
-    let file = file.ok_or_else(loose_gone)?;
-    let path = file
-        .path
-        .as_path()
-        .to_str()
-        .ok_or_else(|| EngineError::invalid("The path is not UTF-8."))?;
-    Ok(Response::Entry(vvorkflow_protocol::ResolvedEntry {
-        path: path.to_owned(),
-        kind: vvorkflow_protocol::EntryKind::File,
-    }))
+/// Runs the use of a file only while the connection is active, because the
+/// cleanup of a connection runs after its end. The lookup of a token comes
+/// before it, so a slow one does not hold the other requests.
+fn commit<T>(
+    lifetime: &Lifetime,
+    run: impl FnOnce() -> Result<T, EngineError>,
+) -> Result<T, EngineError> {
+    lifetime
+        .while_open(run)
+        .unwrap_or_else(|| Err(EngineError::failed("The connection ended.")))
 }
 
-/// The answer of a request of a tab of a loose file of the local app
+/// The path of the loose file of a token.
+fn loose_entry(file: LooseFile) -> Response {
+    Response::Entry(vvorkflow_protocol::ResolvedEntry {
+        path: file.path.as_str().to_owned(),
+        kind: vvorkflow_protocol::EntryKind::File,
+    })
+}
+
+/// The answer of a request of a tab of a loose file
 /// (`docs/architecture/files.md`, "Files outside the worktrees"): the open
 /// and the close of its token, and the read and the write of its text, only
-/// through a token that the tab opened.
+/// through a token that the tab opened. `holder` is the client, which knows
+/// no worktree for this request.
 fn loose_tab(
     engine: &Engine,
     loose: &crate::loose::LooseFiles,
+    lifetime: &Lifetime,
     tab: LooseTab,
-    now: std::time::Instant,
+    holder: Holder,
 ) -> Result<Response, EngineError> {
-    let done = Response::Done(Done {});
+    let now = std::time::Instant::now();
     match tab {
         LooseTab::Open(open) => {
-            loose
-                .open(&open.token, engine, now)
-                .ok_or_else(loose_gone)?;
-            Ok(done)
+            let file = loose.open(&open.token, engine, now);
+            Ok(loose_entry(file.ok_or_else(loose_gone)?))
         }
         LooseTab::Close(close) => {
             loose.end(&close.token);
-            Ok(done)
+            Ok(Response::Done(Done {}))
         }
         LooseTab::Read(read) => {
-            let file = loose
-                .opened(&read.token, engine, now)
-                .ok_or_else(tab_gone)?;
-            Ok(Response::Text(engine.read_loose(&file)?))
+            let file = loose.opened(&read.token, engine, now);
+            let file = file.ok_or_else(tab_gone)?;
+            commit(lifetime, || {
+                admitted(engine, holder.admission, || engine.read_loose(&file))
+            })
+            .map(Response::Text)
         }
         LooseTab::Write(write) => {
-            let file = loose
-                .opened(&write.token, engine, now)
-                .ok_or_else(tab_gone)?;
-            let version = engine.write_loose(&file, &write.text, &write.expected)?;
-            Ok(Response::Version(version))
+            let file = loose.opened(&write.token, engine, now);
+            let file = file.ok_or_else(tab_gone)?;
+            commit(lifetime, || {
+                engine.write_loose(&file, &write.text, &write.expected)
+            })
+            .map(Response::Version)
         }
-        LooseTab::Create(create) => {
+        LooseTab::Create(create) => commit(lifetime, || {
             let (file, version) =
                 engine.create_loose(&create.path, &create.text, &create.worktrees)?;
             let name = file.name.clone();
+            let holder = Holder {
+                worktrees: create.worktrees,
+                ..holder
+            };
             let token = loose
-                .keep_created(file, create.worktrees, now)
+                .keep_created(file, holder, now)
                 .ok_or_else(|| EngineError::failed("The connection ended."))?;
             Ok(Response::LooseCreated(vvorkflow_protocol::LooseCreated {
                 token,
                 name,
                 version: version.version,
             }))
-        }
+        }),
     }
 }
 
@@ -196,26 +214,22 @@ fn copy_range(
         length: read.length,
         revision: read.revision.as_deref(),
     };
-    let now = std::time::Instant::now();
-    lifetime
-        .while_open(|| match &read.source {
-            vvorkflow_protocol::CopySource::Entry { worktree, path } => {
-                admitted(engine, admission, || {
-                    let file = CopyFile::Entry { worktree, path };
-                    engine.read_copy_range(file, part(), generation)
-                })
-            }
-            vvorkflow_protocol::CopySource::Loose { token } => {
-                let file = loose.file(token, engine, now).ok_or_else(loose_gone)?;
-                admitted(engine, admission, || {
-                    engine.read_copy_range(CopyFile::Loose(&file), part(), generation)
-                })
-            }
+    let found;
+    let file = match &read.source {
+        vvorkflow_protocol::CopySource::Entry { worktree, path } => {
+            CopyFile::Entry { worktree, path }
+        }
+        vvorkflow_protocol::CopySource::Loose { token } => {
+            let now = std::time::Instant::now();
+            found = loose.file(token, engine, now).ok_or_else(loose_gone)?;
+            CopyFile::Loose(&found)
+        }
+    };
+    commit(lifetime, || {
+        admitted(engine, admission, || {
+            engine.read_copy_range(file, part(), generation)
         })
-        .unwrap_or_else(|| {
-            let message = "The connection ended.".to_owned();
-            Err(EngineError::failed(message))
-        })
+    })
 }
 
 /// The error of a token of a loose file that no longer holds.

@@ -115,7 +115,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 3. Compare all eight digits and approve on both screens.\
    The PC MUST grant **Read files**.\
    The owner MAY also grant **Change files** and **Run terminals**.\
-   Terminal access lets the peer run commands as the PC user, including commands that change files.
+   Terminal access lets the peer run commands as the PC user, so it can also read and change files outside the shared projects.
 4. Read the [permissions](protocol.md) again on each connection.\
    Without `files.write`, keep the editor read-only and preserve local drafts.\
    Without `terminal`, disable the terminal view and detach from the session.\

@@ -392,25 +392,32 @@ The web UI has no direct permission to start an external app.
 
 ### Files outside the worktrees
 
-A window of the local engine opens a file outside the open worktrees in a tab, from a link of a terminal ([Links](terminals.md#links), rules 11 and 16), and from the save of an [untitled tab](workbench.md#untitled-files).\
+A window opens a file outside the open worktrees in a tab from a link of a terminal ([Links](terminals.md#links), rules 11 and 16), and a window of the local engine also from the save of an [untitled tab](workbench.md#untitled-files).\
+A window of a remote engine only reads such a file, and a device reaches it only as [Remote engine](peers.md#remote-engine), rule 5, says.\
 The tab reaches that one file by the token of `entry.locate` or `file.createLoose`, and never its folder, its other files, git, a search or a watch.
 
 | Method             | Params                    | Result                   |
 | ------------------ | ------------------------- | ------------------------ |
-| `entry.openLoose`  | `{token}`                 | `{}`                     |
+| `entry.openLoose`  | `{token}`                 | `{path, kind}`           |
 | `entry.closeLoose` | `{token}`                 | `{}`                     |
 | `file.readLoose`   | `{token}`                 | `{text, version}`        |
 | `file.writeLoose`  | `{token, text, expected}` | `{version}`              |
 | `file.createLoose` | `{path, text, worktrees}` | `{token, name, version}` |
 
-1. A link that opens a tab, by a click or by **Open in tab** in its menu, MUST first show one question with the full path of the file as plain text, and **Open** and **Cancel**.\
+1. In a window of the local engine, a link that opens a tab, by a click or by **Open in tab** in its menu, MUST first show one question with the full path of the file as plain text, and **Open** and **Cancel**.\
    The web UI gets the path with `entry.resolveLoose`, and the question shows its plain form.\
    **Cancel** has the focus first, so a key that the user meant for the terminal opens nothing.\
    Nothing keeps the answer: each new file asks again in the window.\
-   A file that a tab of the window shows already shows in that tab, with no question.
+   A file that a tab of the window shows already shows in that tab, with no question.\
+   A window of a remote engine opens the file with no question, because its tab only reads.\
+   Only a click of the user opens a file outside the worktrees: an image of a Markdown document and a command of an agent never do.
 2. **Open** sends `entry.openLoose`, and then opens the file in a tab by its type: the editor for a text file, with **Toggle Markdown preview** for a Markdown file, and the media viewer for an image, a video or a sound.\
    A PDF and an Office document do not open in a tab. Their links follow [Links](terminals.md#links), rules 11 and 16.
-3. The engine answers these methods only for a client on its computer, on the connection that got the token, and refuses each of them for a remote client (`permissionDenied`).\
+3. The engine answers these methods only on the connection that got the token.\
+   For a client on another computer, it answers `entry.openLoose`, `file.readLoose` and `entry.closeLoose`, and refuses `file.writeLoose` and `file.createLoose` (`permissionDenied`).\
+   The editor of that client is thus read-only, also for a device that may change files, and has no **Replace** and no save.\
+   A change of the grants of a device ends its connection, and each token with it.\
+   The engine also checks the grant and the file of a token again at each read.\
    `file.readLoose` and `file.writeLoose` take only a token that `entry.openLoose` opened, and answer `notFound` for each other token.\
    They have the limits and the errors of `file.read` and `file.write` ([Text](#text)): a write needs `expected`, writes into the file that is there, and refuses a file with more than one name.\
    The engine opens the file through its folder, and refuses a file that is not the file of its check (`conflict`).
@@ -419,7 +426,10 @@ The tab reaches that one file by the token of `entry.locate` or `file.createLoos
    The token holds while its path leads to the same entry of the file system, by its volume and file index or its device and inode, outside the worktrees that the client named.\
    So a change of the bytes keeps it: the tab reads the file again, and a save after a change by another program asks as for a file of a worktree ([Text](#text), rule 7).\
    The token ends with `entry.closeLoose`, which the web UI sends when the last pane of the file closes, with a new file at the path, also when the old file comes back later, and with the connection.\
-   A tab whose token ended tells that it no longer reaches its file, and the user opens the file again from the terminal.
+   In a window of the local engine, a tab whose token ended tells that it no longer reaches its file, and the user opens the file again from the terminal.\
+   A window of a remote engine loses its connection more often, so a read of its tab that finds no token looks up the path of the tab again with `entry.locate`, with each check of a new link and the grants of that time.\
+   The tab then shows the file that is there, also a new one, because it only reads.\
+   A path that leads to another real path or to nothing keeps the error.
 5. The app core reads an image, a video or a sound of such a tab with `file.readCopyRange` of the token, from a URL of the scheme `vvfile` that names the token, the name and the revision, as it reads a file of a worktree ([Ranges](#ranges), rules 3 to 5).\
    The name gives only the media type.
 6. No watch reaches the file: the tab reads it again when its tab shows and when the window gets the focus.\
@@ -427,7 +437,9 @@ The tab reaches that one file by the token of `entry.locate` or `file.createLoos
 7. The state of the workspace does not keep such a tab, and no [workspace backup](workspaces.md#workspace-backups) keeps its edits: the tab drops at a restart, and **Reopen closed tab** does not open it again.\
    So a switch of the workspace and a close of the window MUST ask about its unsaved edits, also when the backup keeps the other edits.\
    The tab closes with its workspace.
-8. Of the path items of a tab menu, the tab has only **Copy path**, as a user instruction has ([Tabs](workbench.md#tabs), rule 16).
+8. A line above the content of the tab MUST show the full real path of the file, because the text of a link can name another place, such as through a symbolic link.\
+   In a window of a remote engine, it starts with "Read-only: outside the open folders".\
+   Of the path items of a tab menu, the tab has only **Copy path**, as a user instruction has ([Tabs](workbench.md#tabs), rule 16).
 9. `file.createLoose` makes a new file with the text at an absolute path that the user chose in the save dialog of the system for an [untitled tab](workbench.md#untitled-files), and keeps its token as `entry.openLoose` keeps one (rule 4).\
    The engine MUST make the file only when no entry is at the path (`conflict`), also no link with no target.\
    It refuses a relative path, a name that the engine does not take ([Paths](#paths)), a `.git` name, a folder that does not exist (`notFound`), the private folder of the projects root, and a folder that is not on a drive of this computer, such as a share or a network drive, by the rules of a shared project (`permissionDenied`).\
@@ -437,9 +449,11 @@ The tab reaches that one file by the token of `entry.locate` or `file.createLoos
 
 Known limit: a program that puts a new file in the place of the file, as an editor that saves to a temporary file and renames it does, ends the token.
 
-`OutsideFileDialog` in `apps/desktop/src/pages/workbench/ui/file/outside-file-dialog.tsx` asks, `looseFile` in `apps/desktop/src/pages/workbench/model/files.ts` reads and writes through the token, and `apps/desktop/src/pages/workbench/ui/workbench-page.tsx` opens and closes the tabs.\
+`OutsideFileDialog` in `apps/desktop/src/pages/workbench/ui/file/outside-file-dialog.tsx` asks, `OutsideFileBar` in `apps/desktop/src/pages/workbench/ui/file/outside-file-bar.tsx` shows the path, `remoteLooseFiles` in `apps/desktop/src/pages/workbench/model/remote-loose-files.ts` finds the file again after a lost connection, `looseFile` in `apps/desktop/src/pages/workbench/model/files.ts` reads and writes through the token, and `apps/desktop/src/pages/workbench/ui/workbench-page.tsx` opens and closes the tabs.\
 `LooseFiles` in `crates/vvorkflow-server/src/loose.rs` keeps the tokens, and `Engine::read_loose`, `Engine::write_loose` and `Engine::create_loose` in `crates/vvorkflow-engine/src/locate.rs` read, write and make the file.\
-`apps/desktop/e2e/terminal-links.spec.ts` checks the question, the tab, its save and its close, and `crates/vvorkflow-engine/tests/locate.rs` and `crates/vvorkflow-server/tests/server.rs` check the rules of a new file.
+`apps/desktop/e2e/terminal-links.spec.ts` checks the question, the tab, its save and its close, and the tab of a remote window.\
+`crates/vvorkflow-engine/tests/locate.rs`, `crates/vvorkflow-server/tests/server.rs` and `crates/vvorkflow-server/tests/client.rs` check the reach of each client and the rules of a new file.\
+`apps/desktop/e2e-app/app.test.ts` opens a text, a Markdown file and an image of a remote engine in the real app.
 
 ### Copies of remote files
 

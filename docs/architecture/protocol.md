@@ -207,7 +207,9 @@ The primary engine does not send `entry.locate` to an earlier engine, because an
 
 Protocol 20 adds `entry.openLoose`, `entry.closeLoose`, `file.readLoose` and `file.writeLoose`, with which a tab of the local app opens, reads, writes and closes the loose file of a token of `entry.locate` ([Files outside the worktrees](files.md#files-outside-the-worktrees)).\
 It also adds `file.createLoose`, which makes a new file outside the worktrees for the save of an [untitled tab](workbench.md#untitled-files), and answers the token that its tab keeps.\
-The engine answers them only for a client on its computer, on the connection that got the token.\
+The engine answers them only on the connection that got the token.\
+Since protocol 22, a client on another computer can use `entry.openLoose`, `file.readLoose` and `entry.closeLoose`, and `entry.openLoose` answers the real path of the file, which the tab shows.\
+`file.writeLoose` and `file.createLoose` stay only for a client on the computer of the engine.\
 `file.readCopyRange` of the loose file of an opened token reads the file as it is now, for the media viewer of the tab.\
 A client MUST greet an engine of protocol 20 with protocol 20.\
 The primary engine does not send these methods to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).

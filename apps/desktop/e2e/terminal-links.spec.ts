@@ -91,6 +91,7 @@ for (const remote of [false, true]) {
     )
     const point = { force: true, position: { x: 12, y: 6 } }
     const opened = () => page.evaluate(() => window.externalEntries)
+    await askForMouse(page)
     await hover(page, 'Report link')
     await expect(pointer(page)).toHaveCount(1)
     await line(page, 'Report link').click({ ...point, modifiers: ['Control'] })
@@ -103,6 +104,9 @@ for (const remote of [false, true]) {
       ['', 'report', 'open'],
       ['/code/vvorkflow.terminal-tabs', 'page.HTML', 'open'],
     ])
+    // The program could open them too, on the computer of the engine.
+    expect(await mouseReports(page)).toEqual([])
+    await page.evaluate(() => window.terminalOutput!('\x1b[?1002l'))
     const tab = page.getByRole('tab', { name: /^page\.HTML/ })
     await expect(tab).toHaveCount(0)
     await line(page, 'page.HTML').click({ ...point, button: 'right' })
@@ -115,6 +119,78 @@ for (const remote of [false, true]) {
     ).toHaveText('3')
   })
 }
+
+test('a window of a remote engine opens a file outside the open folders to read, with no question', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux', true)
+  await expect(
+    page.locator('footer').getByRole('button', { name: /^Build box/ }),
+  ).toBeVisible()
+  await page.evaluate(() =>
+    window.terminalOutput!(
+      '\x1b[2J\x1b[3;1H/etc/hosts:1\r\n~/notes/plan.md\r\n/tmp/shot.png',
+    ),
+  )
+  const calls = () => page.evaluate(() => window.looseCalls)
+  const terminal = page.getByRole('tab', { name: /^zsh/ })
+  /** Opens the file of a link, whose tab tells its path and that it only reads. */
+  async function open(text: string, path: string, name: RegExp) {
+    await terminal.click()
+    await hover(page, text)
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, text).click({
+      force: true,
+      position: { x: 12, y: 6 },
+      modifiers: ['Control'],
+    })
+    await expect(page.getByRole('tab', { name })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    const bar = page.locator('p:visible', { hasText: path })
+    await expect(bar).toHaveText(`Read-only: outside the open folders${path}`)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+
+  await open('/etc/hosts', '/etc/hosts', /^hosts/)
+  const editor = page.locator('.cm-content:visible')
+  await expect(editor).toHaveText('127.0.0.1 localhost')
+  await expect(editor).toHaveAttribute('aria-readonly', 'true')
+  await editor.click()
+  await page.keyboard.type('edited')
+  await page.keyboard.press('Control+s')
+  await expect(editor).toHaveText('127.0.0.1 localhost')
+  await expect(
+    page.getByRole('tab', { name: /^hosts/ }),
+  ).toHaveAccessibleDescription('')
+  await audit(page)
+  expect(await calls()).toEqual(['open hosts'])
+
+  // Markdown shows as text and as its preview, and an image in its viewer.
+  await open('plan.md', '/home/dev/notes/plan.md', /^plan\.md/)
+  await expect(editor).toHaveText('# Plan')
+  await page.keyboard.press('Control+Shift+V')
+  await expect(page.getByRole('heading', { name: 'Plan' })).toBeVisible()
+  await expect(
+    page.locator('p:visible', { hasText: 'Read-only' }),
+  ).toBeVisible()
+  await open('shot.png', '/tmp/shot.png', /^shot\.png/)
+  await expect(page.getByRole('img', { name: 'shot.png' })).toBeVisible()
+
+  // A second click shows the open tab, and ends its own token.
+  await open('/etc/hosts', '/etc/hosts', /^hosts/)
+  await expect(page.getByRole('tab', { name: /^hosts/ })).toHaveCount(1)
+  await expect
+    .poll(calls)
+    .toEqual([
+      'open hosts',
+      'open plan',
+      'open shot',
+      'open hosts',
+      'close hosts',
+    ])
+})
 
 test('the app setting changes terminal links in a running session and can be cleared or reset', async ({
   page,
@@ -340,6 +416,7 @@ for (const [platform, modifier] of [
     await expect(tab).toBeVisible()
     const editor = page.locator('.cm-content:visible')
     await expect(editor).toContainText(windows ? '16-bit' : 'localhost')
+    await expect(page.locator('p', { hasText: file })).toHaveText(file)
     expect(await calls()).toEqual([`open ${token}`])
 
     // The tab of an open file shows with no question.

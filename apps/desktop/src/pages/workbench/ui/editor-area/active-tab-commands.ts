@@ -39,6 +39,8 @@ export interface ActiveTabInputs {
   content: TabContent
   /** The active tab has unsaved edits. */
   unsaved: boolean
+  /** The tab only reads its file. */
+  readOnly?: boolean
   /** The editor area has more than one group. */
   split: boolean
   guard: CloseGuard
@@ -60,6 +62,7 @@ export function activeTabCommands(
   {
     content,
     unsaved,
+    readOnly,
     split,
     guard,
     journal,
@@ -74,6 +77,7 @@ export function activeTabCommands(
   const tab: ActiveTab = {
     kind: active.kind,
     code: code && (code.kind === 'diff' ? 'diff' : 'file'),
+    readOnly,
     instruction,
     review: file?.kind === 'review',
     markdown: markdown && (markdown.kind === 'file' ? 'file' : 'preview'),

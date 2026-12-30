@@ -17,6 +17,7 @@ export function sampleLooseFiles(): LooseFileSource {
   const files = new Map([
     ['hosts', { path: '/etc/hosts', text: '127.0.0.1 localhost\n' }],
     ['plan', { path: '/home/dev/notes/plan.md', text: '# Plan\n' }],
+    ['shot', { path: '/tmp/shot.png', text: '' }],
     ['report', { path: '/tmp/report.htm', text: '<h1>Report</h1>\n' }],
     [
       'win',
@@ -39,11 +40,11 @@ export function sampleLooseFiles(): LooseFileSource {
   // The text stands for its hash.
   const version = (text: string) => `v:${text}`
   return {
-    resolve: async (token) => fileOf(token, false).path,
     async open(token) {
-      fileOf(token, false)
+      const { path } = fileOf(token, false)
       opened.add(token)
       record(`open ${token}`)
+      return path
     },
     async close(token) {
       opened.delete(token)
@@ -53,13 +54,21 @@ export function sampleLooseFiles(): LooseFileSource {
       const { text } = fileOf(token)
       return { text, version: version(text) }
     },
-    async write(token, text, expected) {
-      const file = fileOf(token)
-      if (version(file.text) !== expected) return { conflict: true }
-      file.text = text
-      record(`write ${token}`)
-      return { version: version(text) }
+    mediaUrl: async (token) => {
+      fileOf(token)
+      const shape = '<rect width="64" height="48" fill="gray"/>'
+      const image = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48">${shape}</svg>`
+      return `data:image/svg+xml,${encodeURIComponent(image)}`
     },
-    mediaUrl: () => Promise.reject(new Error('The story has no media.')),
+    local: {
+      resolve: async (token) => fileOf(token, false).path,
+      async write(token, text, expected) {
+        const file = fileOf(token)
+        if (version(file.text) !== expected) return { conflict: true }
+        file.text = text
+        record(`write ${token}`)
+        return { version: version(text) }
+      },
+    },
   }
 }
