@@ -62,6 +62,8 @@ A connection can hold two open uploads, including a file that waits for a name d
 The engine MUST try to remove an unfinished upload after 60 seconds without use.\
 After a late name conflict it keeps the sealed file for up to 15 minutes from the first conflict.\
 An expired upload needs a new transfer.\
+If removal fails at expiry, the connection keeps up to two error messages for the next requests with those upload IDs.\
+It releases the file handles and MUST NOT retry removal.\
 The file size and each offset use unsigned 64-bit counts.\
 There is no smaller limit on the full size of a file.
 

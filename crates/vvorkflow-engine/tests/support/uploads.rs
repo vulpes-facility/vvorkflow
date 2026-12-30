@@ -163,6 +163,30 @@ fn abort_names_a_replaced_part_and_leaves_both_user_files() {
 }
 
 #[test]
+fn an_expired_upload_reports_a_failed_removal_to_its_owner() {
+    let (place, tree) = open();
+    let root = Path::new(&tree);
+    let mut writes = TransferWrites::default();
+    for (name, cancel) in [("cancel", true), ("retry", false)] {
+        let id = start(&place.engine, &mut writes, &tree, name, 1);
+        let part = format!("{name}.part");
+        fs::rename(root.join(&part), root.join(format!("{name}-moved"))).unwrap();
+        fs::write(root.join(&part), b"replacement").unwrap();
+        writes.expire(Instant::now() + Duration::from_secs(61));
+        assert!(writes.deadline().is_none());
+        let request = if cancel {
+            abort(&tree, &id)
+        } else {
+            commit(&tree, &id, None)
+        };
+        let error = send(&place.engine, &mut writes, request).unwrap_err();
+        assert!(error.message.contains(&part), "{error:?}");
+        send(&place.engine, &mut writes, abort(&tree, &id)).unwrap();
+        assert_eq!(fs::read(root.join(part)).unwrap(), b"replacement");
+    }
+}
+
+#[test]
 fn invalid_parts_and_early_commits_discard_the_upload() {
     let (place, tree) = open();
     let engine = &place.engine;

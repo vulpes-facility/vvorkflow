@@ -74,6 +74,9 @@ impl Pending {
 #[derive(Default)]
 pub struct TransferWrites {
     open: HashMap<String, Pending>,
+    /// One reply per timed-out upload, bounded like the open handles.
+    /// The error owns no file and never causes a second removal.
+    failures: Vec<(TransferAbort, EngineError)>,
     staging: Option<Staging>,
     idle: Option<Instant>,
 }
@@ -123,7 +126,16 @@ impl TransferWrites {
     }
 
     pub fn expire(&mut self, now: Instant) {
-        self.open.retain(|_, entry| now < entry.until);
+        for (upload, mut entry) in self.open.extract_if(|_, entry| now >= entry.until) {
+            if let Err(error) = entry.stage.discard() {
+                if self.failures.len() >= OPEN {
+                    self.failures.remove(0);
+                }
+                let worktree = entry.worktree;
+                self.failures
+                    .push((TransferAbort { worktree, upload }, error));
+            }
+        }
         if self.idle.is_some_and(|at| at <= now) {
             self.staging = None;
             self.idle = None;
@@ -191,7 +203,9 @@ impl TransferWrites {
                 return Ok(Response::TransferStarted(TransferStarted { upload, part }));
             }
             Upload::Write(write) => {
-                let mut pending = self.take(&write.worktree, &write.upload)?;
+                let mut pending = self
+                    .take(&write.worktree, &write.upload)?
+                    .ok_or_else(expired)?;
                 if let Err(error) = pending.write(engine, &write) {
                     return Err(pending.stage.failure(error));
                 }
@@ -199,7 +213,9 @@ impl TransferWrites {
                 self.open.insert(write.upload, pending);
             }
             Upload::Commit(commit) => {
-                let mut pending = self.take(&commit.worktree, &commit.upload)?;
+                let mut pending = self
+                    .take(&commit.worktree, &commit.upload)?
+                    .ok_or_else(expired)?;
                 if let Some(name) = commit.name
                     && let Err(error) = pending.rename(&name)
                 {
@@ -225,7 +241,7 @@ impl TransferWrites {
             }
             Upload::Abort(arg) => {
                 engine.shared_root(&arg.worktree)?;
-                if let Ok(mut pending) = self.take(&arg.worktree, &arg.upload) {
+                if let Some(mut pending) = self.take(&arg.worktree, &arg.upload)? {
                     pending.stage.discard()?;
                 }
             }
@@ -238,15 +254,23 @@ impl TransferWrites {
         Ok(Response::Done(Done {}))
     }
 
-    fn take(&mut self, tree: &str, id: &str) -> Result<Pending, EngineError> {
-        if !self
+    fn take(&mut self, tree: &str, id: &str) -> Result<Option<Pending>, EngineError> {
+        if let Some(i) = self
+            .failures
+            .iter()
+            .position(|(arg, _)| arg.worktree == tree && arg.upload == id)
+        {
+            return Err(self.failures.remove(i).1);
+        }
+        if self
             .open
             .get(id)
             .is_some_and(|entry| entry.worktree == tree)
         {
-            return Err(expired());
+            Ok(self.open.remove(id))
+        } else {
+            Ok(None)
         }
-        self.open.remove(id).ok_or_else(expired)
     }
 
     fn begin(
