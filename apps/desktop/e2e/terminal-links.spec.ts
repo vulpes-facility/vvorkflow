@@ -91,6 +91,7 @@ for (const remote of [false, true]) {
     )
     const point = { force: true, position: { x: 12, y: 6 } }
     const opened = () => page.evaluate(() => window.externalEntries)
+    await askForMouse(page)
     await hover(page, 'Report link')
     await expect(pointer(page)).toHaveCount(1)
     await line(page, 'Report link').click({ ...point, modifiers: ['Control'] })
@@ -103,6 +104,9 @@ for (const remote of [false, true]) {
       ['', 'report', 'open'],
       ['/code/vvorkflow.terminal-tabs', 'page.HTML', 'open'],
     ])
+    // The program could open them too, on the computer of the engine.
+    expect(await mouseReports(page)).toEqual([])
+    await page.evaluate(() => window.terminalOutput!('\x1b[?1002l'))
     const tab = page.getByRole('tab', { name: /^page\.HTML/ })
     await expect(tab).toHaveCount(0)
     await line(page, 'page.HTML').click({ ...point, button: 'right' })
