@@ -207,23 +207,30 @@ async function runInNewTerminal(
   return { title: await activeTitle(session), panel }
 }
 
-/** Points at the link that starts a line of the terminal, until it shows. */
+/**
+ * Points at the link that starts a line of the terminal, until it shows. The
+ * pointer stays on the line for the answer of the engine, because the terminal
+ * drops the answer when the pointer reaches a line with no path.
+ */
 async function pointAtLink(session: Session, text: string) {
-  const at = await until(async () => {
+  await until(async () => {
     // Each time that the terminal shows, WebGL draws its text again.
     await screen(session)
-    return session.run<{ x: number; y: number } | null>(
+    const at = await session.run<{ x: number; y: number } | null>(
       `const row = [...document.querySelectorAll('.dv-active-group .xterm-rows > div')].find((row) => row.textContent.startsWith(arguments[0]))
        const box = row?.getBoundingClientRect()
        return box?.width ? { x: box.x + 12, y: box.y + box.height / 2 } : null`,
       text,
     )
-  }, 'the link of the program shows')
-  await until(async () => {
+    if (!at) throw new Error('No line starts with the path.')
     await session.pointAt(at.x, at.y + 60)
     await session.pointAt(at.x, at.y)
-    return session.find('.xterm-screen.xterm-cursor-pointer')
-  }, 'the link takes the pointer')
+    return until(
+      () => session.find('.xterm-screen.xterm-cursor-pointer'),
+      'the link takes the pointer',
+      2_000,
+    )
+  }, `the link ${text} shows`)
 }
 
 /** Opens a file of the Explorer with the keyboard. */
