@@ -353,6 +353,19 @@ describe('the table of the keys', () => {
     expect(commandOf('alt+ArrowLeft', 'windows')).toBe('go-back')
   })
 
+  it('keeps personal keys and the terminal selection paste on macOS', () => {
+    const key = 'mod+shift+v'
+    const preview = 'markdown-preview'
+    expect(commandOf('ctrl+shift+v', 'macos')).toBeUndefined()
+    expect(commandOf('mod+v', 'macos')).toBeUndefined()
+    expect(terminalKeyTarget(press(key, 'macos'), 'macos')).toBe('selection')
+    expect(terminalKeyTarget(press('mod+v', 'macos'), 'macos')).toBe('paste')
+    const saved = { [preview]: 'ctrl+shift+v', 'go-back': key }
+    expect(commandOf('ctrl+shift+v', 'macos', saved)).toBe(preview)
+    expect(commandOf(key, 'macos', saved)).toBe('go-back')
+    expect(shortcutOf(preview, 'macos', { 'go-back': key })).toBeUndefined()
+  })
+
   it('gives Replace the key of VS Code on each system', () => {
     expect(shortcutOf('replace', 'macos')).toBe('cmd+alt+f')
     expect(shortcutOf('replace', 'windows')).toBe('ctrl+h')
@@ -364,6 +377,7 @@ describe('the table of the keys', () => {
   // The default keys of VS Code on each system: its keymaps for Windows,
   // Linux and macOS, and the keys of its source where a keymap lists none.
   it.each([
+    ['markdown-preview', 'mod+shift+v', 'mod+shift+v', 'mod+shift+v'],
     ['reopen-closed-tab', 'mod+shift+t', 'mod+shift+t', 'mod+shift+t'],
     ['new-terminal', 'ctrl+shift+~', 'ctrl+shift+~', 'ctrl+shift+~'],
     ['split-editor-right', 'mod+\\', 'mod+\\', 'mod+\\'],

@@ -25,6 +25,78 @@ async function openScratch(page: Page, platform: Platform) {
   return editor
 }
 
+for (const platform of ['macos', 'windows', 'linux'] as const)
+  test(`the Markdown key switches once in each direction without pasting (${platform})`, async ({
+    page,
+  }) => {
+    const editor = await openScratch(page, platform)
+    const preview = page.getByRole('region', { name: 'Markdown preview' })
+    const before = await editor.textContent()
+    const key = platform === 'macos' ? 'Meta+Shift+v' : 'Control+Shift+v'
+    // An empty clipboard could hide a paste. Check the key and the event.
+    const events = await page.evaluateHandle(() => {
+      const presses: KeyboardEvent[] = []
+      let pastes = 0
+      window.addEventListener(
+        'keydown',
+        (event) => {
+          if (event.code === 'KeyV') presses.push(event)
+        },
+        true,
+      )
+      window.addEventListener('paste', () => pastes++, true)
+      return () => ({
+        taken: presses.map((press) => press.defaultPrevented),
+        pastes,
+      })
+    })
+    await editor.press(key)
+    await expect(preview).toBeFocused()
+    await expect(
+      preview.getByRole('heading', { name: 'Job queue' }),
+    ).toBeVisible()
+    await preview.press(key)
+    await expect(editor).toBeFocused()
+    await expect(preview).toHaveCount(0)
+    expect(await editor.textContent()).toBe(before)
+    expect(await events.evaluate((read) => read())).toEqual({
+      taken: [true, true],
+      pastes: 0,
+    })
+  })
+
+test('on macOS the editor keeps Paste and the Find field keeps Command+Shift+V', async ({
+  page,
+}) => {
+  const editor = await openScratch(page, 'macos')
+  // A synthetic key checks cancellation without reading the system clipboard.
+  const passes = (
+    modifiers: Pick<KeyboardEventInit, 'ctrlKey' | 'shiftKey' | 'metaKey'>,
+  ) =>
+    page.evaluate(
+      (modifiers) =>
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'v',
+            code: 'KeyV',
+            bubbles: true,
+            cancelable: true,
+            ...modifiers,
+          }),
+        ),
+      modifiers,
+    )
+  expect(await passes({ metaKey: true })).toBe(true)
+  expect(await passes({ ctrlKey: true, shiftKey: true })).toBe(true)
+  await expect(editor).toBeFocused()
+  await editor.press('Meta+f')
+  await expect(page.getByRole('textbox', { name: 'Find' })).toBeFocused()
+  expect(await passes({ metaKey: true, shiftKey: true })).toBe(true)
+  await expect(
+    page.getByRole('region', { name: 'Markdown preview' }),
+  ).toHaveCount(0)
+})
+
 const replaceKey = (platform: Platform) =>
   platform === 'macos' ? 'Meta+Alt+f' : 'Control+h'
 const menuTrigger = (page: Page) =>

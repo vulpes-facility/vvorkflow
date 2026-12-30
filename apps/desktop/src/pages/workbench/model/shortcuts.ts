@@ -51,7 +51,7 @@ export interface CommandSpec {
 export const assignable = {
   'markdown-preview': {
     name: 'Toggle Markdown preview',
-    keys: ['ctrl+shift+v'],
+    keys: ['mod+shift+v'],
   },
   'go-to-line': { name: 'Go to line', keys: ['ctrl+g'] },
   // The keys of VS Code on each system. Shift with - prints _.

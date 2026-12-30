@@ -346,6 +346,11 @@ mod tests {
             ),
             ("mod+shift+t", Modifiers::empty(), Code::KeyT),
             (
+                "mod+shift+v",
+                muda::accelerator::CMD_OR_CTRL | Modifiers::SHIFT,
+                Code::KeyV,
+            ),
+            (
                 "ctrl+shift+~",
                 Modifiers::CONTROL | Modifiers::SHIFT,
                 Code::Backquote,

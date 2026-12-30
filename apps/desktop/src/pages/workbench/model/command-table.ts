@@ -10,6 +10,7 @@ import {
   type Bindings,
   type CommandId,
 } from './shortcuts'
+import { macTerminalShortcut } from './terminal-keys'
 import { views, type ViewId } from './views'
 
 /** A palette that a command opens. */
@@ -378,15 +379,15 @@ export function commandTable(context: CommandContext): CommandEntry[] {
 export interface MenuFocus {
   /** The user records a key in the Keyboard Shortcuts editor. */
   recording: boolean
+  textField: boolean
   terminal: boolean
   editor: boolean
 }
 
 /**
- * The entries of the commands as the menus of the system show them. macOS
- * processes menu accelerators before the web view gets the key, so a key of
- * the editor is an accelerator only while a code editor has the focus:
- * elsewhere Option+Z makes text. A menu of the system shows no chord.
+ * A macOS menu accelerator can take a key that the focused control needs.
+ * Leave the terminal its clipboard keys, a text field its text input and
+ * Option+Z to text outside a code editor. A native menu shows no chord.
  */
 export function menuEntries(
   platform: Platform,
@@ -397,7 +398,8 @@ export function menuEntries(
   return table.map((entry) =>
     focus.recording ||
     entry.shortcut?.includes(' ') ||
-    (focus.terminal && entry.shortcut?.startsWith('ctrl+')) ||
+    (focus.textField && entry.id === 'markdown-preview') ||
+    (focus.terminal && macTerminalShortcut(entry.shortcut) !== 'workbench') ||
     (!focus.terminal && bindings[entry.id]?.terminal) ||
     (!focus.editor && bindings[entry.id]?.editor)
       ? { ...entry, shortcut: undefined }

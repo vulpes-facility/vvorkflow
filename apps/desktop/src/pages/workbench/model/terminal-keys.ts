@@ -32,6 +32,18 @@ export function windowsKeyboard(folder: string | undefined): boolean {
   return isWindowsPath(folder ?? '')
 }
 
+/** The native menu must leave the same keys to xterm as the window.
+ * A user can also bind a different command to the selection paste key. */
+export function macTerminalShortcut(shortcut?: string) {
+  if (!shortcut) return 'workbench'
+  if (shortcut.startsWith('ctrl+')) return 'terminal'
+  const key = normalize(shortcut, 'macos')
+  if (key === 'mod+shift+v') return 'selection'
+  if (key === 'mod+v') return 'paste'
+  if (key === 'mod+c') return 'copy'
+  return 'workbench'
+}
+
 /**
  * The window sees keydown before xterm. Only a matching workbench command
  * can consume a workbench candidate. The rest reach the terminal.
@@ -39,6 +51,8 @@ export function windowsKeyboard(folder: string | undefined): boolean {
 export function terminalKeyTarget(event: KeyPress, platform: Platform) {
   if (imeKey(event)) return 'ime'
   const { ctrlKey, shiftKey, metaKey, altKey } = event
+  if (platform === 'macos' && metaKey)
+    return macTerminalShortcut(chord(event, platform))
   // The text of AltGr has no key here, so it reaches the program as text.
   const key = shortcutKey(event, platform)?.toLowerCase() ?? ''
   // The terminals of the systems keep these keys for their tabs: Windows
@@ -46,15 +60,7 @@ export function terminalKeyTarget(event: KeyPress, platform: Platform) {
   // Terminal.app Ctrl+Tab.
   if (ctrlKey && !metaKey && !altKey && /^(tab|pageup|pagedown)$/.test(key))
     return 'workbench'
-  if (platform === 'macos') {
-    if (!metaKey) return 'terminal'
-    if (!ctrlKey && !altKey) {
-      if (key === 'v') return shiftKey ? 'selection' : 'paste'
-      if (key === 'c' && !shiftKey) return 'copy'
-    }
-    return 'workbench'
-  }
-  if (metaKey || altKey) return 'terminal'
+  if (platform === 'macos' || metaKey || altKey) return 'terminal'
   if (zoomKey(event, platform)) return 'workbench'
   if (platform === 'linux') {
     // WebKitGTK can delay window blur until its native paste completes.

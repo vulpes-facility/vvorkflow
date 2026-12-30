@@ -107,7 +107,7 @@ test('a workspace restores the current Markdown view of the same tab', async ({
       vvorkflow,
     )
   await expect.poll(kind).toBe('file')
-  await editor.press('Control+Shift+v')
+  await editor.press('Meta+Shift+v')
   await expect(preview).toBeFocused()
   await expect.poll(kind).toBe('preview')
   await openRecent(page, 'atlas-api')
@@ -115,7 +115,7 @@ test('a workspace restores the current Markdown view of the same tab', async ({
   await openRecent(page, 'vvorkflow')
   await expect(tab(page, 'README.md (preview)')).toBeVisible()
   await expect(preview).toContainText('Job queue')
-  await preview.press('Control+Shift+v')
+  await preview.press('Meta+Shift+v')
   await expect(editor).toBeFocused()
   await expect.poll(kind).toBe('file')
 })

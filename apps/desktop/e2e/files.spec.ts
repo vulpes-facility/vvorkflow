@@ -644,7 +644,7 @@ test('renaming a Markdown file updates the title of its in-place preview', async
   page,
 }) => {
   const editor = await openScratch(page)
-  await editor.press('Control+Shift+v')
+  await editor.press('Meta+Shift+v')
   await expect(
     page.getByRole('region', { name: 'Markdown preview' }),
   ).toBeFocused()
@@ -665,7 +665,7 @@ test('Open preview focuses the in-place preview of the same file across groups',
   page,
 }) => {
   const editor = await openScratch(page)
-  await editor.press('Control+Shift+v')
+  await editor.press('Meta+Shift+v')
   const preview = page.getByRole('region', { name: 'Markdown preview' })
   await expect(preview).toBeFocused()
   await page.keyboard.press('Meta+Backslash')
@@ -674,7 +674,7 @@ test('Open preview focuses the in-place preview of the same file across groups',
   await expect(
     page.getByRole('tab', { name: 'scratch.md (preview)', exact: true }),
   ).toBeVisible()
-  await page.keyboard.press('Control+Shift+v')
+  await page.keyboard.press('Meta+Shift+v')
   await expect(editor).toBeFocused()
   await page
     .getByRole('tab', { name: 'scratch.md', exact: true })
@@ -697,7 +697,7 @@ for (const scheme of ['light', 'dark']) {
     const editor = page.getByRole('textbox', { name: 'scratch.md' })
     await expect(editor).toBeFocused()
     const preview = page.getByRole('region', { name: 'Markdown preview' })
-    const toggle = () => page.keyboard.press('Control+Shift+v')
+    const toggle = () => page.keyboard.press('Meta+Shift+v')
     const reads = await page.evaluateHandle(() => {
       const files = window.sampleFiles!
       const read = files.read
@@ -774,7 +774,7 @@ for (const scheme of ['light', 'dark']) {
   })
 }
 
-test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async ({
+test('Command+Shift+V toggles a full-width live preview and keeps the draft', async ({
   page,
 }) => {
   const editor = await openScratch(page)
@@ -783,7 +783,7 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
   await page.keyboard.insertText(
     '# Unsaved draft\n\n~~~js\nconst value = 4\n~~~',
   )
-  await editor.press('Control+Shift+v')
+  await editor.press('Meta+Shift+v')
   const preview = page.getByRole('region', { name: 'Markdown preview' })
   await expect(
     preview.getByRole('heading', { name: 'Unsaved draft' }),
@@ -799,7 +799,7 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
       node.getBoundingClientRect().left,
   )
   expect(inset).toBeLessThanOrEqual(17)
-  await preview.press('Control+Shift+v')
+  await preview.press('Meta+Shift+v')
   await expect(editor).toBeVisible()
   await expect(preview).toHaveCount(0)
   expect(await groups(page)).toEqual([['Welcome', 'scratch.md']])
@@ -894,6 +894,7 @@ test('a shortcut can be changed and reset without stealing Save', async ({
     name: 'Hotkey for Toggle Markdown preview',
   })
   await page.getByRole('textbox', { name: 'Search hotkeys' }).fill('markdown')
+  await expect(shortcut).toHaveValue('⇧⌘V')
   await shortcut.press('Meta+s')
   await expect(shortcut).toHaveAccessibleDescription(/reserved for/)
   await shortcut.press('Control+Shift+k')
@@ -903,7 +904,7 @@ test('a shortcut can be changed and reset without stealing Save', async ({
   ).toHaveCount(0)
   await expect(shortcut).toHaveValue(/K$/)
   await tab(page).click()
-  await editor.press('Control+Shift+v')
+  await editor.press('Meta+Shift+v')
   await expect(
     page.getByRole('region', { name: 'Markdown preview' }),
   ).toHaveCount(0)
@@ -915,12 +916,12 @@ test('a shortcut can be changed and reset without stealing Save', async ({
     .getByRole('button', { name: 'Reset hotkey for Toggle Markdown preview' })
     .click()
   await expect(shortcut).toBeFocused()
-  await expect(shortcut).toHaveValue(/V$/)
+  await expect(shortcut).toHaveValue('⇧⌘V')
   await page.getByRole('tab', { name: 'scratch.md (preview)' }).click()
   await expect(preview).toBeFocused()
-  await preview.press('Control+Shift+v')
+  await preview.press('Meta+Shift+v')
   await expect(editor).toBeFocused()
-  await editor.press('Control+Shift+v')
+  await editor.press('Meta+Shift+v')
   await expect(preview).toBeVisible()
 })
 
