@@ -222,6 +222,24 @@ describe('the weight of the formulas', () => {
     take('d', 6)
     expect(told.at(-1)).toBe('d true')
   })
+
+  it('tells that a block waits for room', () => {
+    const budget = new WeightBudget(10)
+    const seen: boolean[] = []
+    const stop = budget.watch(() => seen.push(budget.crowded()))
+    const first = budget.take(6, () => {})
+    const second = budget.take(6, () => {})
+    expect(seen.at(-1)).toBe(true)
+    second()
+    expect(seen.at(-1)).toBe(false)
+    budget.take(6, () => {})
+    first()
+    expect(seen.at(-1)).toBe(false)
+    stop()
+    const { length } = seen
+    budget.take(6, () => {})
+    expect(seen).toHaveLength(length)
+  })
 })
 
 describe('the mark of a render', () => {

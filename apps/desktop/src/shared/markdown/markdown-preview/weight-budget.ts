@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 
 interface Claim {
   weight: number
@@ -9,6 +9,7 @@ interface Claim {
 export class WeightBudget {
   private left: number
   private readonly waiting = new Set<Claim>()
+  private readonly watchers = new Set<() => void>()
 
   constructor(weight: number) {
     this.left = weight
@@ -26,9 +27,19 @@ export class WeightBudget {
     this.share()
     if (this.waiting.has(claim)) tell(false)
     return () => {
-      if (this.waiting.delete(claim)) return
-      this.left += weight
+      if (!this.waiting.delete(claim)) this.left += weight
       this.share()
+    }
+  }
+
+  /** Whether a block waits for room. */
+  readonly crowded = () => this.waiting.size > 0
+
+  /** Calls `changed` when `crowded` can be another one, until the return. */
+  readonly watch = (changed: () => void) => {
+    this.watchers.add(changed)
+    return () => {
+      this.watchers.delete(changed)
     }
   }
 
@@ -39,6 +50,7 @@ export class WeightBudget {
       this.left -= claim.weight
       claim.tell(true)
     }
+    for (const changed of [...this.watchers]) changed()
   }
 }
 
@@ -53,19 +65,25 @@ export const documentBudgets = (): Budgets => ({
   formulas: new WeightBudget(20_000),
   // The characters of the pictures that are near the visible part. Each one
   // takes about 60 bytes in the memory of the window.
-  diagrams: new WeightBudget(1_500_000),
+  diagrams: new WeightBudget(1_000_000),
 })
 
+/** What a budget told for a weight. */
+interface Told {
+  weight: number
+  room: boolean
+}
+
 /**
- * Whether the document has room for a block of this weight; undefined for no
- * weight, and until the budget tells, which is before the paint. So a block
- * with no room never makes its elements.
+ * What the budget told last for a block; undefined before that. The answer for
+ * a new weight comes before the paint, so a block that makes no element
+ * without room never makes one for nothing.
  */
 export function useRoom(
   budget: WeightBudget,
   weight: number | undefined,
-): boolean | undefined {
-  const [told, setTold] = useState<{ weight: number; room: boolean }>()
+): Told | undefined {
+  const [told, setTold] = useState<Told>()
   useLayoutEffect(
     () =>
       weight === undefined
@@ -73,5 +91,9 @@ export function useRoom(
         : budget.take(weight, (room) => setTold({ weight, room })),
     [budget, weight],
   )
-  return weight !== undefined && told?.weight === weight ? told.room : undefined
+  return weight === undefined ? undefined : told
 }
+
+/** Whether a block of the document waits for room in this budget. */
+export const useCrowded = (budget: WeightBudget) =>
+  useSyncExternalStore(budget.watch, budget.crowded)

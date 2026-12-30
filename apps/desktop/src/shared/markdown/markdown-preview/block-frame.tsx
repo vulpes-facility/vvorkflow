@@ -13,6 +13,9 @@ import type { BlockAnswer } from '../blocks/block-renderer'
 import { canRetry, problemText } from './block-problem'
 import { usePreview } from './preview-context'
 
+/** The largest height of a diagram and of a source, in pixels. */
+export const maxBlockHeight = 720
+
 /** The props of the frame of a block. */
 interface BlockFrameProps {
   /** The kind of the block, such as `Formula`, for assistive technology. */
@@ -65,6 +68,9 @@ export function BlockFrame({
       <div
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The block scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
         tabIndex={0}
+        // A long source scrolls inside itself, so that the page moves little when
+        // the picture takes its place.
+        style={{ maxHeight: drawn ? undefined : maxBlockHeight }}
         className={cn(
           'overflow-x-auto rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring',
           // The space takes the ink outside the box of a formula, which

@@ -24,13 +24,11 @@ function useFormula(source: string, display: boolean, element: Element | null) {
     [source, display],
   )
   const { answer, retry } = useBlock(job, element)
-  const room = useRoom(
-    budgets.formulas,
-    answer?.kind === 'mathml' ? answer.weight : undefined,
-  )
-  if (answer?.kind !== 'mathml') return { answer, retry }
-  if (room === undefined) return { answer: undefined, retry }
-  return { answer: room ? answer : tooMany, retry }
+  const weight = answer?.kind === 'mathml' ? answer.weight : undefined
+  const told = useRoom(budgets.formulas, weight)
+  if (weight === undefined) return { answer, retry }
+  if (told?.weight !== weight) return { answer: undefined, retry }
+  return { answer: told.room ? answer : tooMany, retry }
 }
 
 /** A formula in a line of text. */

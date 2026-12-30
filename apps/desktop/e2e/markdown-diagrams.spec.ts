@@ -242,7 +242,20 @@ test('a diagram far from the visible part gives its picture back and keeps its p
   await expect(image).toBeVisible()
 })
 
-test('only some very large diagrams show near each other', async ({ page }) => {
+test('only some very large diagrams show near each other, and the page comes to rest', async ({
+  page,
+}) => {
+  // Counts the jobs of the worker.
+  await page.addInitScript(() => {
+    const target = globalThis as unknown as { jobs: number }
+    target.jobs = 0
+    const post = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (message: { kind?: string }) {
+      if (message.kind === 'mermaid') target.jobs += 1
+      post.call(this, message)
+    }
+  })
+  const jobs = () => page.evaluate('globalThis.jobs')
   const chain = (name: string) =>
     Array.from(
       { length: 340 },
@@ -250,20 +263,34 @@ test('only some very large diagrams show near each other', async ({ page }) => {
     ).join('\n')
   await open(
     page,
-    Array.from({ length: 12 }, (_, index) =>
+    Array.from({ length: 24 }, (_, index) =>
       fence(`flowchart LR\n${chain(`n${index + 10}`)}`),
     ).join('\n\n'),
   )
   const crowded = page.getByText('Too many large diagrams are near this one.')
-  await expect(crowded).not.toHaveCount(0)
-  await expect
-    .poll(async () => {
-      const shown = await diagram(page).locator('img').count()
-      return shown > 2 && shown + (await crowded.count()) === 12
-    })
-    .toBe(true)
-  // Each one keeps its small place, also with no picture.
-  expect((await diagram(page).last().boundingBox())!.height).toBeLessThan(60)
+  /** Waits until no more diagrams draw. */
+  const rest = async () => {
+    await expect(crowded).not.toHaveCount(0)
+    await expect
+      .poll(
+        async () => {
+          const before = await jobs()
+          await page.waitForTimeout(1_000)
+          return (await jobs()) === before
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true)
+    const shown = await diagram(page).locator('img').count()
+    expect(shown).toBeGreaterThan(1)
+    expect(shown).toBeLessThan(8)
+  }
+  await rest()
+  // A drawn diagram is much smaller than its source, so a jump moves the page.
+  await preview(page).evaluate((region) => {
+    region.scrollTop = region.scrollHeight / 2
+  })
+  await rest()
 })
 
 test('a change of the theme draws the diagrams again', async ({ page }) => {

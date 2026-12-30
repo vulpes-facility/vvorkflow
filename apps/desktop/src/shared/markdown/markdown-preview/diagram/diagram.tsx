@@ -1,15 +1,12 @@
 import { useMemo, useState } from 'react'
 import type { BlockAnswer, BlockJob } from '../../blocks/block-renderer'
 import type { ImageSize } from '../../image-size'
-import { BlockFrame } from '../block-frame'
+import { BlockFrame, maxBlockHeight } from '../block-frame'
 import { usePreview } from '../preview-context'
 import { textOf, useBlock } from '../use-block'
-import { useRoom } from '../weight-budget'
+import { useCrowded, useRoom } from '../weight-budget'
 import { diagramColors } from './diagram-colors'
 import { diagramPicture, type DiagramPicture } from './diagram-picture'
-
-/** The largest height of a diagram in the document, in pixels. */
-const maxHeight = 720
 
 const limit = (message: string): BlockAnswer => ({
   kind: 'problem',
@@ -17,11 +14,11 @@ const limit = (message: string): BlockAnswer => ({
   message,
 })
 const refusal = limit('The picture has a part that the preview does not show.')
-const crowded = limit('Too many large diagrams are near this one.')
+const noRoom = limit('Too many large diagrams are near this one.')
 
 /** The box of a picture, which shrinks to the width of the document. */
 const boxOf = ({ width, height }: ImageSize) => ({
-  width: Math.min(width, (maxHeight * width) / height),
+  width: Math.min(width, (maxBlockHeight * width) / height),
   aspectRatio: width / height,
 })
 
@@ -44,7 +41,9 @@ export function Diagram({ children }: { children?: React.ReactNode }) {
     () => ({ kind: 'mermaid', source, colors: diagramColors(scheme) }),
     [source, scheme],
   )
-  const { answer: rendered, near, retry } = useBlock(job, element)
+  // One more large diagram would only take the time of the worker.
+  const crowded = useCrowded(budgets.diagrams)
+  const { answer: rendered, near, retry } = useBlock(job, element, crowded)
   const markup = rendered?.kind === 'svg' ? rendered.markup : undefined
   // The last picture stays while the user types or changes the theme. Far
   // from the visible part, only its size stays, which gives its memory back.
@@ -60,12 +59,15 @@ export function Diagram({ children }: { children?: React.ReactNode }) {
   }
 
   const { url: made, title, ...size } = drawn.picture ?? { width: 0, height: 0 }
-  const room = useRoom(budgets.diagrams, made?.length)
-  // An image without room goes before the paint, and has not loaded then.
-  const url = room === false ? undefined : made
-  let answer = rendered
-  if (drawn.refused && drawn.markup === markup) answer = refusal
-  else if (room === false) answer = crowded
+  // The image element stays while a new picture asks for its room.
+  const room = useRoom(budgets.diagrams, made?.length)?.room
+  const url = room ? made : undefined
+  let answer = drawn.refused && drawn.markup === markup ? refusal : rendered
+  // Without room the place keeps its size. The source is often much higher,
+  // so it would push the other diagrams away, which changes the room again.
+  const fails = answer?.kind === 'problem'
+  if (!fails && (room === false || (crowded && near && !rendered)))
+    answer = noRoom
   const name = title ?? 'Diagram'
   let picture: React.ReactNode
   if (url !== undefined)
@@ -82,7 +84,7 @@ export function Diagram({ children }: { children?: React.ReactNode }) {
         className="mx-auto h-auto max-w-full"
       />
     )
-  else if (drawn.picture && (made || answer?.kind !== 'problem'))
+  else if (drawn.picture && !fails)
     picture = <div style={boxOf(size)} className="mx-auto max-w-full" />
   return (
     <BlockFrame
