@@ -58,7 +58,7 @@ async function hover(page: Page, text: string) {
 const pointer = (page: Page) =>
   page.locator('.xterm-screen.xterm-cursor-pointer')
 
-/** Asks for presses, releases and drags with SGR reports, as Claude Code does. */
+/** Asks for the presses, the releases and the drags, in SGR reports. */
 const askForMouse = (page: Page) =>
   page.evaluate(() => window.terminalOutput!('\x1b[?1002h\x1b[?1006h'))
 
@@ -489,7 +489,7 @@ for (const [platform, modifier] of [
       .toEqual([wiki, `https://example.com/${'a'.repeat(300)}/end`])
   })
 
-  test(`on ${platform}, a program that asks for the mouse gets no part of a ${modifier}+click on a link, and each other click`, async ({
+  test(`on ${platform}, a program that asks for the mouse gets each click except a ${modifier}+click on a link`, async ({
     page,
   }) => {
     await openTerminal(page, platform)
@@ -508,42 +508,41 @@ for (const [platform, modifier] of [
     const wiki = 'https://en.wikipedia.org/wiki/Rust_(programming_language)'
     await click(wiki)
     await expect.poll(opened).toEqual([wiki])
-    expect.soft(await mouseReports(page), 'web address').toEqual([])
+    expect(await mouseReports(page), 'web address').toEqual([])
     await expect(page.locator('.xterm-helper-textarea:visible')).toBeFocused()
     await click('Public report')
     await expect.poll(opened).toEqual([wiki, 'https://example.com/a%20b'])
-    expect.soft(await mouseReports(page), 'web hyperlink').toEqual([])
+    expect(await mouseReports(page), 'web hyperlink').toEqual([])
     await click('scratch.md')
     await expect(page.getByRole('tab', { name: /^scratch\.md/ })).toBeVisible()
-    expect.soft(await mouseReports(page), 'file hyperlink').toEqual([])
+    expect(await mouseReports(page), 'file hyperlink').toEqual([])
     await terminal.click()
     await click(path('apps/desktop/src/pages/workbench/editor-area.tsx:3:5'))
     await expect(
       page.getByRole('tab', { name: /^editor-area\.tsx/ }),
     ).toBeVisible()
-    expect.soft(await mouseReports(page), 'path').toEqual([])
+    expect(await mouseReports(page), 'path').toEqual([])
     await terminal.click()
 
     // Ctrl is 16 in a report, and a report cannot tell Command.
     const held = modifier === 'Control' ? 16 : 0
     await hover(page, wiki)
     await line(page, wiki).click(point)
-    await expect
-      .poll(() => mouseReports(page), 'no modifier')
-      .toEqual(['0M', '0m'])
+    expect(await mouseReports(page), 'no modifier').toEqual(['0M', '0m'])
     await line(page, 'pnpm test').click({ ...point, modifiers: [modifier] })
-    await expect
-      .poll(() => mouseReports(page), 'no link')
-      .toEqual([`${held}M`, `${held}m`])
+    expect(await mouseReports(page), 'no link').toEqual([
+      `${held}M`,
+      `${held}m`,
+    ])
     expect(await opened()).toHaveLength(2)
   })
 
-  test(`on ${platform}, a program gets a press and its release together or none of them when a link changes during a ${modifier}+click`, async ({
+  test(`on ${platform}, a program gets a whole ${modifier}+click or no part of it when the link changes during the click`, async ({
     page,
   }) => {
-    // The check of a path answers after the click.
+    // The check of a path answers after the press.
     await page.addInitScript(() => {
-      window.locateDelay = 600
+      window.locateDelay = 1500
     })
     await openTerminal(page, platform)
     await askForMouse(page)
@@ -562,15 +561,15 @@ for (const [platform, modifier] of [
     await page.mouse.down({ button: 'middle' })
     await page.mouse.up()
     await page.mouse.up({ button: 'middle' })
-    expect.soft(await mouseReports(page), 'release elsewhere').toEqual([])
+    expect(await mouseReports(page), 'release elsewhere').toEqual([])
 
     // The press is not on the link.
     await page.mouse.down()
     await hover(page, wiki)
     await page.mouse.up()
-    expect
-      .soft(await mouseReports(page), 'press elsewhere')
-      .toEqual(expect.arrayContaining(whole))
+    expect(await mouseReports(page), 'press elsewhere').toEqual(
+      expect.arrayContaining(whole),
+    )
 
     // The program takes the link away during the press.
     await hover(page, 'pnpm test')
@@ -580,7 +579,7 @@ for (const [platform, modifier] of [
     await page.evaluate(() => window.terminalOutput!('\x1b[2J\x1b[H$ '))
     await expect(pointer(page)).toHaveCount(0)
     await page.mouse.up()
-    expect.soft(await mouseReports(page), 'link gone').toEqual([])
+    expect(await mouseReports(page), 'link gone').toEqual([])
     expect(await opened()).toEqual([])
 
     // The check of the path answers between the press and the release.
@@ -594,9 +593,10 @@ for (const [platform, modifier] of [
     await expect(pointer(page)).toHaveCount(1)
     await page.mouse.up()
     await page.keyboard.up(modifier)
-    expect
-      .soft(await mouseReports(page), 'late check')
-      .toEqual([`${held}M`, `${held}m`])
+    expect(await mouseReports(page), 'late check').toEqual([
+      `${held}M`,
+      `${held}m`,
+    ])
     await expect(page.getByRole('dialog')).toHaveCount(0)
   })
 }

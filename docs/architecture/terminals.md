@@ -299,7 +299,16 @@ It has no rule for one program, such as Claude Code or Codex.
     - A PDF or an Office document outside the worktrees, and each file outside them in a window of a remote engine, cannot open in a tab.\
       The click tells in the status bar that the file is not in an open folder of the workspace ([Shared workspaces](peers.md#shared-workspaces), rule 5).\
       When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.
-12. Links do not change the mouse reports that a program asks for.\
+12. A click on a link goes to the app or to the program, and never to both.\
+    A program that asks for mouse reports, such as Claude Code, can open a link itself, on the computer of the engine.\
+    So when the app takes a click with the modifier of rule 1, the program MUST get no press, no drag and no release of it.\
+    The press decides: the app takes the click when the modifier is down and the link shows its pointer and its underline.\
+    The link opens at the release on the same link.\
+    If the release is not on the link, or the link goes away during the press, nothing opens, and the program still gets no part of the click.\
+    A press of another button during the click is a part of the click.\
+    The program gets each other click whole, such as a click without the modifier, a click where the terminal shows no link, a press on a path before the check of rule 10 ends, or a press while another button is down.\
+    Links do not change the moves of the mouse with no button and the wheel.\
+    Known limit: a mouse report can tell Shift, Alt and Ctrl, but not Command, so a Command+click where the terminal shows no link reaches the program as a click without a modifier.\
     Use **Shift+right-click** when the program requests mouse reports and **Right-click** otherwise.\
     On a file link or a `file:` hyperlink, the menu shows the items of the link (rule 16) before the items of the terminal menu.\
     A menu that the keyboard opens has no items of a link.
