@@ -1,5 +1,5 @@
-//! The loose files of one connection (`docs/architecture/terminals.md`,
-//! "Links"): each file outside the worktrees of the client that
+//! The loose files of one connection (`docs/architecture/files.md`, "Paths of
+//! links"): each file outside the worktrees of the client that
 //! `entry.locate` found, by an opaque token that only this connection holds.
 //! A token reaches that one file, never its folder. It holds only under the
 //! admission of the connection that it was issued under (`sharing.rs` of the
@@ -21,7 +21,7 @@ use vvorkflow_protocol::locks;
 
 use vvorkflow_engine::locate::{Location, LooseFile};
 use vvorkflow_engine::{Admission, Engine, Grant};
-use vvorkflow_protocol::{Located, Location as Place};
+use vvorkflow_protocol::Location as Place;
 
 /// The time of a token.
 pub(crate) const LOOSE_TIME: Duration = Duration::from_secs(10 * 60);
@@ -104,8 +104,8 @@ impl LooseFiles {
 
     /// The answer of a location: a loose file gets a new token while the
     /// connection is open and its holder holds, and is no link after.
-    pub(crate) fn answer(&self, location: Location, issue: Issue<'_>) -> Located {
-        let located = match location {
+    pub(crate) fn answer(&self, location: Location, issue: &Issue<'_>) -> Place {
+        match location {
             Location::Worktree {
                 worktree,
                 path,
@@ -118,9 +118,7 @@ impl LooseFiles {
             Location::Loose(file) => {
                 let mut state = self.state(issue.now);
                 if state.closed || !issue.holder.holds(issue.engine) {
-                    return Located {
-                        located: Place::None,
-                    };
+                    return Place::None;
                 }
                 let name = file.name.clone();
                 let token = uuid::Uuid::new_v4().simple().to_string();
@@ -129,14 +127,17 @@ impl LooseFiles {
                     token: token.clone(),
                     at: issue.now,
                     file,
-                    holder: issue.holder,
+                    holder: issue.holder.clone(),
                     opened: false,
                 });
                 Place::Loose { token, name }
             }
+            Location::Missing { worktree, path } => Place::Missing {
+                worktree: worktree.as_str().to_owned(),
+                path,
+            },
             Location::Nothing => Place::None,
-        };
-        Located { located }
+        }
     }
 
     /// The loose file of `token`, while it holds: the connection is open,

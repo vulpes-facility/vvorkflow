@@ -6,7 +6,7 @@ use std::sync::Arc;
 use vvorkflow_engine::Engine;
 use vvorkflow_engine::locate::LooseFile;
 use vvorkflow_protocol::{
-    CreateLoose, Done, EngineError, LocateEntry, LooseRef, ReadCopyRange, Request, ResolveLoose,
+    CreateLoose, Done, EngineError, LocateEntry, Located, LooseRef, ReadCopyRange, Request, ResolveLoose,
     Response, WriteLoose,
 };
 
@@ -58,9 +58,9 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: FileWork) -> 
     let remote = attached.remote.is_some();
     match work {
         FileWork::Locate(locate) => reader.on_lookup(id, move || {
-            let location = admitted(&engine, admission, || {
-                engine.locate_entry(&locate.path, &locate.worktrees, Some(&*grant))
-            });
+            let found = admitted(&engine, admission, || {
+                engine.locate_entries(&locate, Some(&*grant))
+            })?;
             let issue = crate::loose::Issue {
                 engine: &engine,
                 holder: Holder {
@@ -70,7 +70,9 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: FileWork) -> 
                 },
                 now: std::time::Instant::now(),
             };
-            Ok(Response::Located(loose.answer(location, issue)))
+            let answer = |location| loose.answer(location, &issue);
+            let located = found.into_iter().map(answer).collect();
+            Ok(Response::Located(Located { located }))
         }),
         FileWork::Resolve(resolve) if remote => {
             let request = Request::ResolveLoose(resolve);

@@ -1,12 +1,12 @@
-//! Where a path that a terminal names is (`docs/architecture/terminals.md`,
-//! "Links"): an entry of an open worktree, a loose file outside them, or no
+//! Where the path of a link is (`docs/architecture/files.md`, "Paths of
+//! links"): an entry of an open worktree, a loose file outside them, or no
 //! link, and for a remote client only in its reach.
 
 use std::path::{Path, PathBuf};
 
 use vvorkflow_engine::locate::Location;
 use vvorkflow_engine::{Engine, Grant, RealPath};
-use vvorkflow_protocol::{EntryKind, OpenFolder, OpenWorkspace};
+use vvorkflow_protocol::{EntryKind, LocateBase, LocateEntry, OpenFolder, OpenWorkspace};
 
 /// A projects root with the projects `api`, with `src/a.rs`, and `web`, with
 /// `b.md`, and a folder `outside` with `notes.md` and a folder `docs`.
@@ -77,15 +77,43 @@ fn locate(place: &Place, path: &str, worktrees: &[String], remote: bool) -> Loca
     if remote {
         locate_from(place, path, worktrees, FILES)
     } else {
-        place.engine.locate_entry(path, worktrees, None)
+        find(place, terminal(&[]), path, worktrees, None)
     }
+}
+
+/// The base of a path of a terminal whose shell reported the first folder,
+/// and whose session started in the second one.
+fn terminal(folders: &[&Path]) -> LocateBase {
+    LocateBase::Terminal {
+        reported: folders.first().map(|folder| text(folder)),
+        session: None,
+        started: folders.get(1).map(|folder| text(folder)),
+    }
+}
+
+fn find(
+    place: &Place,
+    base: LocateBase,
+    path: &str,
+    worktrees: &[String],
+    grant: Option<&dyn Grant>,
+) -> Location {
+    let request = LocateEntry {
+        base,
+        paths: vec![path.to_owned()],
+        worktrees: worktrees.to_vec(),
+        outside: true,
+    };
+    let mut found = place.engine.locate_entries(&request, grant).unwrap();
+    assert_eq!(found.len(), 1);
+    found.remove(0)
 }
 
 /// Locates `path` as a request of the remote device `device`.
 fn locate_from(place: &Place, path: &str, worktrees: &[String], device: Device) -> Location {
     let engine = &place.engine;
     engine.admitted(engine.admission(), || {
-        engine.locate_entry(path, worktrees, Some(&device))
+        find(place, terminal(&[]), path, worktrees, Some(&device))
     })
 }
 
@@ -456,5 +484,265 @@ fn a_new_file_outside_the_worktrees_is_made_only_where_the_rules_allow() {
             place.engine.create_loose(&other, "", &[]).is_err(),
             "{other}"
         );
+    }
+}
+
+fn entry(worktree: &Path, path: &str) -> Location {
+    Location::Worktree {
+        worktree: real(worktree),
+        path: path.to_owned(),
+        entry: if worktree.join(path).is_dir() {
+            EntryKind::Folder
+        } else {
+            EntryKind::File
+        },
+    }
+}
+
+/// A relative path of a terminal starts in the folder of its shell, and the
+/// deepest open worktree that holds the entry has it.
+#[test]
+fn a_relative_path_of_a_terminal_starts_in_its_folder() {
+    let place = place();
+    let (api, web) = (place.root.join("api"), place.root.join("web"));
+    std::fs::create_dir_all(api.join("nested")).unwrap();
+    std::fs::write(api.join("nested/c.rs"), "").unwrap();
+    let mut known = vec![open(&place, &api), open(&place, &web)];
+    let src = api.join("src");
+    let from = |folder: &Path, path: &str, known: &[String]| {
+        find(&place, terminal(&[folder]), path, known, None)
+    };
+    for (folder, path, found) in [
+        (&api, "src/a.rs", entry(&api, "src/a.rs")),
+        (&api, "./src/../src/a.rs", entry(&api, "src/a.rs")),
+        (&api, "src", entry(&api, "src")),
+        (&src, "a.rs", entry(&api, "src/a.rs")),
+        (&src, "../../web/b.md", entry(&web, "b.md")),
+        (&api, "nested/c.rs", entry(&api, "nested/c.rs")),
+    ] {
+        assert_eq!(from(folder, path, &known), found, "{path}");
+    }
+    assert!(matches!(
+        from(&api, "../../outside/notes.md", &known),
+        Location::Loose(file) if file.name == "notes.md"
+    ));
+    known.push(open(&place, &api.join("nested")));
+    assert_eq!(
+        from(&api, "nested/c.rs", &known),
+        entry(&api.join("nested"), "c.rs")
+    );
+    // With no folder, and from a folder that is no path of this system, a
+    // relative path is no link.
+    for base in [terminal(&[]), terminal(&[Path::new("api")])] {
+        assert_eq!(
+            find(&place, base, "src/a.rs", &known, None),
+            Location::Nothing
+        );
+    }
+    // Windows compares the names of a path without case, and the entry has
+    // the name on the disk.
+    #[cfg(windows)]
+    {
+        assert_eq!(from(&api, r"SRC\A.rs", &known), entry(&api, "src/a.rs"));
+        let upper = text(&src.join("a.rs")).to_uppercase();
+        assert_eq!(from(&api, &upper, &known), entry(&api, "src/a.rs"));
+        let plain = upper.trim_start_matches(r"\\?\").replace('\\', "/");
+        assert_eq!(from(&api, &plain, &known), entry(&api, "src/a.rs"));
+        for path in [r"C:a.rs", r"\\server\share\a.rs"] {
+            assert_eq!(from(&api, path, &known), Location::Nothing, "{path}");
+        }
+    }
+}
+
+/// A folder that a shell reported long ago hides no file: the next folder
+/// gets its turn, and a path that is nowhere is missing in the first one.
+#[test]
+fn a_relative_path_tries_the_next_folder() {
+    let place = place();
+    let (api, web) = (place.root.join("api"), place.root.join("web"));
+    let known = vec![open(&place, &api), open(&place, &web)];
+    let from = |folders: &[&Path], path: &str| find(&place, terminal(folders), path, &known, None);
+    assert_eq!(from(&[&web, &api], "src/a.rs"), entry(&api, "src/a.rs"));
+    let gone = place.root.join("gone");
+    assert_eq!(from(&[&gone, &api], "src/a.rs"), entry(&api, "src/a.rs"));
+    assert_eq!(
+        from(&[&web, &api], "src/new.rs"),
+        Location::Missing {
+            worktree: real(&web),
+            path: "src/new.rs".to_owned(),
+        }
+    );
+}
+
+/// The engine reads the folder of the foreground process of a session, after
+/// the folder that the shell reported, and only for a client that may run
+/// terminals.
+#[cfg(unix)]
+#[test]
+fn a_relative_path_starts_in_the_folder_of_the_foreground_process() {
+    use std::time::{Duration, Instant};
+    let place = place();
+    let api = place.root.join("api");
+    let known = vec![open(&place, &api)];
+    let profile = vvorkflow_protocol::TerminalProfile {
+        name: "sh".into(),
+        program: "/bin/sh".into(),
+        arguments: vec!["-c".into(), "cd src && exec sleep 60".into()],
+        default: false,
+    };
+    let sessions = place.engine.sessions();
+    let session = sessions.create(&api, 80, 24, &profile, None).unwrap();
+    let base = || LocateBase::Terminal {
+        reported: None,
+        session: Some(session.id.clone()),
+        started: Some(text(&api)),
+    };
+    let file = |grant: Option<&dyn Grant>| find(&place, base(), "a.rs", &known, grant);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while file(None) != entry(&api, "src/a.rs") {
+        assert!(Instant::now() < deadline, "{:?}", file(None));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let remote = |device: Device| {
+        place
+            .engine
+            .admitted(place.engine.admission(), || file(Some(&device)))
+    };
+    assert_eq!(remote(TERMINAL), entry(&api, "src/a.rs"));
+    // The folder where the session started is the next one.
+    let missing = Location::Missing {
+        worktree: real(&api),
+        path: "a.rs".to_owned(),
+    };
+    assert_eq!(remote(FILES), missing);
+    sessions.kill(&session.id).unwrap();
+    // A session that ended has no process, and gives no error.
+    while file(None) != missing {
+        assert!(Instant::now() < deadline, "{:?}", file(None));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A path of a document starts in its folder, or in its worktree after a `/`,
+/// and finds the files outside the worktrees only for a link of a click.
+#[test]
+fn a_path_of_a_document_starts_in_its_folder_or_in_its_worktree() {
+    let place = place();
+    let (api, web) = (place.root.join("api"), place.root.join("web"));
+    std::fs::write(api.join("src/guide.md"), "").unwrap();
+    let known = vec![open(&place, &api), open(&place, &web)];
+    let base = |worktree: &str| LocateBase::Document {
+        worktree: worktree.to_owned(),
+        path: "src/guide.md".to_owned(),
+    };
+    for (path, found) in [
+        ("a.rs", entry(&api, "src/a.rs")),
+        ("./../src/a.rs", entry(&api, "src/a.rs")),
+        ("/src/a.rs", entry(&api, "src/a.rs")),
+        (r"..\src\a.rs", entry(&api, "src/a.rs")),
+        ("..", entry(&api, "")),
+        ("../../web/b.md", entry(&web, "b.md")),
+        (
+            "img/new.png",
+            Location::Missing {
+                worktree: real(&api),
+                path: "src/img/new.png".to_owned(),
+            },
+        ),
+        ("../../gone.md", Location::Nothing),
+        (
+            "~/notes.md",
+            Location::Missing {
+                worktree: real(&api),
+                path: "src/~/notes.md".to_owned(),
+            },
+        ),
+    ] {
+        assert_eq!(
+            find(&place, base(&known[0]), path, &known, None),
+            found,
+            "{path}"
+        );
+    }
+    let outside = |outside: bool, grant: Option<&dyn Grant>| {
+        let request = LocateEntry {
+            base: base(&known[0]),
+            paths: vec!["../../../outside/notes.md".to_owned()],
+            worktrees: known.clone(),
+            outside,
+        };
+        place
+            .engine
+            .locate_entries(&request, grant)
+            .unwrap()
+            .remove(0)
+    };
+    assert!(matches!(outside(true, None), Location::Loose(_)));
+    assert_eq!(outside(false, None), Location::Nothing);
+    // A document of a worktree that the client does not know has no folder.
+    assert_eq!(
+        find(&place, base(&known[0]), "a.rs", &known[1..], None),
+        Location::Nothing
+    );
+}
+
+/// A path is missing only in an open worktree: a link that leads out of it
+/// to nothing, a place that the engine keeps, and each path outside the
+/// worktrees give the one answer.
+#[test]
+fn a_path_is_missing_only_in_an_open_worktree() {
+    let place = place();
+    let api = place.root.join("api");
+    let known = vec![open(&place, &api)];
+    link_folder(&place.outside, &api.join("out"));
+    for remote in [false, true] {
+        let at = |path: &str| locate(&place, &text(&api.join(path)), &known, remote);
+        assert_eq!(
+            at("new"),
+            Location::Missing {
+                worktree: real(&api),
+                path: "new".to_owned(),
+            }
+        );
+        for path in ["out", ".git"] {
+            assert_eq!(at(path).clone(), Location::Nothing, "{path}");
+        }
+        let gone = text(&place.outside.join("gone.md"));
+        assert_eq!(locate(&place, &gone, &known, remote), Location::Nothing);
+        let gone = text(&api.join("out").join("gone.md"));
+        assert_eq!(locate(&place, &gone, &known, remote), Location::Nothing);
+        let gone = text(&place.root.join("web").join("gone.md"));
+        assert_eq!(locate(&place, &gone, &known, remote), Location::Nothing);
+    }
+}
+
+#[test]
+fn a_request_with_too_many_or_too_long_paths_is_refused() {
+    use vvorkflow_protocol::ErrorCode;
+    let place = place();
+    let ask = |paths: Vec<String>| {
+        place.engine.locate_entries(
+            &LocateEntry {
+                base: terminal(&[]),
+                paths,
+                worktrees: Vec::new(),
+                outside: true,
+            },
+            None,
+        )
+    };
+    let notes = text(&place.outside.join("notes.md"));
+    let found = ask(vec![notes.clone(); LocateEntry::PATHS]).unwrap();
+    assert_eq!(found.len(), LocateEntry::PATHS);
+    assert!(
+        found
+            .iter()
+            .all(|found| matches!(found, Location::Loose(_)))
+    );
+    for paths in [
+        vec![notes; LocateEntry::PATHS + 1],
+        vec!["a".repeat(LocateEntry::PATH_BYTES + 1)],
+    ] {
+        assert_eq!(ask(paths).unwrap_err().code, ErrorCode::InvalidArgument);
     }
 }

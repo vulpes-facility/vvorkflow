@@ -16,23 +16,67 @@ use crate::RealPath;
 /// The links that one path can follow, as on Linux.
 const MAX_LINKS: usize = 40;
 
-/// The real path of the absolute `path`, when each step to it is on a volume
-/// of this computer or in one of the open worktrees `open`.
-pub(crate) fn resolve(path: &Path, open: &[&RealPath]) -> Option<RealPath> {
-    let volumes = system::Volumes::read()?;
-    follow(path, open, |step| {
-        open.iter().any(|root| step.starts_with(root.as_path()))
-            // The folders above an open worktree were looked up to open it.
-            || open.iter().any(|root| root.as_path().starts_with(step))
-            || volumes.local(step)
-    })?;
-    RealPath::resolve(path).ok()
+/// Where a lookup of a path ends.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Found {
+    /// The real path of an entry.
+    Entry(RealPath),
+    /// No entry has the path: the deepest folder on it that exists, after
+    /// each link, and the names in it that lead to no entry.
+    Missing { folder: RealPath, rest: PathBuf },
+}
+
+/// The lookups of one request, which read the volumes of the system once.
+pub(crate) struct Lookup<'a> {
+    volumes: system::Volumes,
+    open: Vec<&'a RealPath>,
+}
+
+impl<'a> Lookup<'a> {
+    /// The lookups of a client with the open worktrees `open`.
+    pub(crate) fn new(open: Vec<&'a RealPath>) -> Option<Lookup<'a>> {
+        let volumes = system::Volumes::read()?;
+        Some(Lookup { volumes, open })
+    }
+
+    /// Finds the absolute `path`, when each step to it is on a volume of this
+    /// computer or in one of the open worktrees. None for each other path,
+    /// and for a name that the system reads as a device.
+    pub(crate) fn find(&self, path: &Path) -> Option<Found> {
+        let end = follow(path, &self.open, |step| {
+            self.open.iter().any(|root| step.starts_with(root.as_path()))
+                // The folders above an open worktree were looked up to open it.
+                || self.open.iter().any(|root| root.as_path().starts_with(step))
+                || self.volumes.local(step)
+        })?;
+        match end {
+            End::Entry => RealPath::resolve(path).ok().map(Found::Entry),
+            End::Missing { folder, rest } => Some(Found::Missing {
+                folder: RealPath::resolve(folder).ok()?,
+                rest,
+            }),
+        }
+    }
+
+    /// The real path of `path`, when [`Lookup::find`] finds an entry.
+    pub(crate) fn resolve(&self, path: &Path) -> Option<RealPath> {
+        match self.find(path)? {
+            Found::Entry(real) => Some(real),
+            Found::Missing { .. } => None,
+        }
+    }
+}
+
+/// Where [`follow`] ends.
+#[derive(Debug, PartialEq, Eq)]
+enum End {
+    Entry,
+    Missing { folder: PathBuf, rest: PathBuf },
 }
 
 /// Follows the absolute `path`, with each link, while `passes` takes each
-/// entry before its lookup. None for an entry that does not pass or does not
-/// exist, and for a name that the system reads as a device.
-fn follow(path: &Path, open: &[&RealPath], passes: impl Fn(&Path) -> bool) -> Option<()> {
+/// entry before its lookup.
+fn follow(path: &Path, open: &[&RealPath], passes: impl Fn(&Path) -> bool) -> Option<End> {
     let (mut at, names) = system::start(path, open)?;
     // The next name is the last one.
     let mut left: Vec<OsString> = names.into_iter().rev().collect();
@@ -49,7 +93,20 @@ fn follow(path: &Path, open: &[&RealPath], passes: impl Fn(&Path) -> bool) -> Op
         if !passes(&entry) {
             return None;
         }
-        if !std::fs::symlink_metadata(&entry).ok()?.is_symlink() {
+        let kind = match std::fs::symlink_metadata(&entry) {
+            Ok(data) => data.file_type(),
+            Err(error) if is_missing(&error) => {
+                left.push(name);
+                // The system reads no `..` after a name that leads nowhere.
+                let plain = !left.iter().any(|name| name == "..");
+                return plain.then(|| End::Missing {
+                    folder: at,
+                    rest: left.iter().rev().collect(),
+                });
+            }
+            Err(_) => return None,
+        };
+        if !kind.is_symlink() {
             at = entry;
             continue;
         }
@@ -71,7 +128,14 @@ fn follow(path: &Path, open: &[&RealPath], passes: impl Fn(&Path) -> bool) -> Op
         };
         left.extend(names.into_iter().rev());
     }
-    Some(())
+    Some(End::Entry)
+}
+
+/// Whether an error of a lookup tells that no entry has the name, also under
+/// an entry that is no folder.
+fn is_missing(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 /// The names of a path, with each `..` and without its root.
@@ -376,7 +440,11 @@ mod system {
                 assert!(!volumes.local(Path::new(path)), "{path}");
             }
             for path in ["/.vol/1/2", "/.nofollow/etc/hosts"] {
-                assert!(resolve(Path::new(path), &[]).is_none(), "{path}");
+                assert_eq!(
+                    Lookup::new(Vec::new()).unwrap().find(Path::new(path)),
+                    None,
+                    "{path}"
+                );
             }
         }
 
@@ -390,7 +458,12 @@ mod system {
             assert!(volumes.local(Path::new("/")));
             assert!(volumes.local(&base.path().canonicalize().unwrap()));
             #[cfg(target_os = "linux")]
-            assert!(resolve(Path::new("/proc/cpuinfo"), &[]).is_none());
+            assert_eq!(
+                Lookup::new(Vec::new())
+                    .unwrap()
+                    .find(Path::new("/proc/cpuinfo")),
+                None
+            );
         }
     }
 }
@@ -578,7 +651,8 @@ mod tests {
 
     fn walk(root: &Path, path: &str) -> bool {
         let away = root.join("away");
-        follow(&root.join(path), &[], |entry| !entry.starts_with(&away)).is_some()
+        let end = follow(&root.join(path), &[], |entry| !entry.starts_with(&away));
+        end == Some(End::Entry)
     }
 
     #[test]
@@ -590,6 +664,25 @@ mod tests {
         for path in ["away", "away/b.txt", "real/../away/b.txt"] {
             assert!(!walk(&root, path), "{path}");
         }
+    }
+
+    /// A path with no entry ends in the deepest folder that exists.
+    #[test]
+    fn a_missing_path_tells_the_folder_where_it_ends() {
+        let (_base, root) = place();
+        let end = |path: &str| follow(&root.join(path), &[], |_| true);
+        assert_eq!(
+            end("real/new/b.txt"),
+            Some(End::Missing {
+                folder: root.join("real"),
+                rest: Path::new("new").join("b.txt"),
+            })
+        );
+        // Unix goes up only from a folder, and Windows by the text.
+        #[cfg(unix)]
+        assert_eq!(end("new/../real/a.txt"), None);
+        #[cfg(windows)]
+        assert_eq!(end("new/../real/a.txt"), Some(End::Entry));
     }
 
     /// A link to a place that does not pass is refused by the text of its

@@ -10,11 +10,12 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use vvorkflow_engine::RealPath;
+use vvorkflow_engine::locate::Location;
+use vvorkflow_engine::{Engine, RealPath};
 use vvorkflow_engine::session::{Launch, LaunchOrigin};
 use vvorkflow_protocol::{
     AgentArguments, AgentCommand, IdeOpen, IdeOpenKind, ListProfiles, ListSessions, MailAgent,
-    MailLaunch, ReadFile, ReadStatus, SessionInfo, TerminalProfile,
+    LocateBase, LocateEntry, MailLaunch, ReadFile, ReadStatus, SessionInfo, TerminalProfile,
 };
 
 use super::spawn;
@@ -177,61 +178,25 @@ fn shown(folder: &str) -> String {
     vvorkflow_engine::paths::shown(folder).to_string()
 }
 
-/// The open worktree of the absolute path `path` of an agent, and the path
-/// in it, as [`place`] gives them. The path resolves once: a link, `..` and
-/// the case of a name lead to the file that the path names. A path that does
-/// not exist gets that answer only when the part that exists is in a
-/// worktree, so that no answer tells whether a path outside the workspace
-/// exists.
-fn locate(worktrees: &[RealPath], path: &str) -> Result<(RealPath, String), String> {
-    let outside = || {
-        format!(
-            "{} is not in an open worktree of this workspace.",
-            shown(path)
-        )
+/// Where the absolute path `path` of an agent is among the open worktrees of
+/// its workspace, by the one resolver of the engine: a link, `..` and the
+/// case of a name lead to the file that the path names.
+fn locate(engine: &Engine, worktrees: &[RealPath], path: &str) -> Location {
+    let request = LocateEntry {
+        base: LocateBase::Terminal {
+            reported: None,
+            session: None,
+            started: None,
+        },
+        paths: vec![path.to_owned()],
+        worktrees: worktrees
+            .iter()
+            .map(|worktree| worktree.as_str().to_owned())
+            .collect(),
+        outside: false,
     };
-    let real = RealPath::resolve(path).map_err(|_| {
-        let inside = Path::new(path)
-            .parent()
-            .and_then(RealPath::resolve_nearest)
-            .is_some_and(|part| place(worktrees, &part).is_some());
-        if inside {
-            format!("{} does not exist.", shown(path))
-        } else {
-            outside()
-        }
-    })?;
-    place(worktrees, &real).ok_or_else(outside)
-}
-
-/// The open worktree of the caller that has `path`, the deepest one, and
-/// the path in it with `/` between the names.
-fn place(worktrees: &[RealPath], path: &RealPath) -> Option<(RealPath, String)> {
-    let worktree = worktrees
-        .iter()
-        .filter(|worktree| path.starts_with(worktree))
-        .max_by_key(|worktree| worktree.depth())?;
-    let parts: Option<Vec<&str>> = path
-        .relative_to(worktree)?
-        .components()
-        .map(|part| part.as_os_str().to_str())
-        .collect();
-    Some((worktree.clone(), parts?.join("/")))
-}
-
-/// Refuses a part of a path that the engine keeps for itself or for git, by
-/// the one rule of these names ([`vvorkflow_engine::names`]).
-fn private_part(relative: &str) -> Option<&'static str> {
-    use vvorkflow_engine::names;
-    relative.split('/').find_map(|name| {
-        if names::is_git(name.as_ref()) {
-            Some("Git data")
-        } else if names::is_private(name.as_ref()) {
-            Some("the private folder of vvorkflow")
-        } else {
-            None
-        }
-    })
+    let found = engine.locate_entries(&request, None).unwrap_or_default();
+    found.into_iter().next().unwrap_or(Location::Nothing)
 }
 
 async fn open(
@@ -277,13 +242,26 @@ async fn open(
         let worktrees = engine
             .workspace_worktrees(&workspace)
             .map_err(|e| (None, e.message))?;
-        let (worktree, relative) = locate(&worktrees, &given).map_err(|reason| (None, reason))?;
+        let (worktree, relative) = match locate(&engine, &worktrees, &given) {
+            Location::Worktree { worktree, path, .. } => (worktree, path),
+            Location::Missing { .. } => {
+                return Err((None, format!("{} does not exist.", shown(&given))));
+            }
+            // One answer for each other path, so that it never tells whether
+            // a path outside the workspace exists.
+            Location::Loose(_) | Location::Nothing => {
+                return Err((
+                    None,
+                    format!(
+                        "{} is not in an open worktree of this workspace, or the engine keeps it private.",
+                        shown(&given)
+                    ),
+                ));
+            }
+        };
         let refuse = |reason: String| Err((Some((worktree.clone(), relative.clone())), reason));
         if relative.is_empty() {
             return refuse("A worktree is a folder, not a file.".into());
-        }
-        if let Some(part) = private_part(&relative) {
-            return refuse(format!("The path reaches {part}."));
         }
         // The read goes through the handle of the worktree: it refuses a
         // link out of the worktree, a folder, and a file that is not UTF-8.
@@ -445,12 +423,11 @@ async fn launch(
                         shown(&worktree)
                     )
                 }),
-            None => RealPath::resolve(&own)
-                .ok()
-                .and_then(|own| place(&worktrees, &own))
-                .map(|(worktree, _)| worktree)
-                .or_else(|| worktrees.into_iter().next())
-                .ok_or_else(|| "The workspace has no open worktree.".to_owned()),
+            None => match locate(&engine, &worktrees, own.as_str()) {
+                Location::Worktree { worktree, .. } => Some(worktree),
+                _ => worktrees.into_iter().next(),
+            }
+            .ok_or_else(|| "The workspace has no open worktree.".to_owned()),
         }
     })
     .await
