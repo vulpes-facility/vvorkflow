@@ -15,22 +15,6 @@ use super::{
     queue::Answer,
 };
 
-/// A reply can be lost before the engine reports the actual .part name.
-/// A probe for a suggested name can overlap a completed upload.
-#[derive(Default)]
-pub(super) struct Uploads {
-    pending: Option<String>,
-    open: Option<(TransferAbort, String)>,
-}
-
-fn folder(parent: &Remote) -> String {
-    if parent.path.is_empty() {
-        parent.worktree.clone()
-    } else {
-        join(&parent.worktree, &parent.path)
-    }
-}
-
 struct Frame {
     destination: Remote,
     relative: String,
@@ -50,32 +34,9 @@ fn collision(error: &EngineError) -> bool {
 }
 
 impl Job<'_> {
-    /// Try the owning connection only. A disconnected client cannot
-    /// tell which cleanup ran on the engine.
     pub async fn finish_uploads(&mut self) {
-        if let Some((abort, location)) = self.uploads.open.as_ref() {
-            // Keep the name if cancellation interrupts the abort request.
-            let result = self.client.abort(abort.clone()).await;
-            let location = location.clone();
-            self.uploads.open = None;
-            if let Err(error) = result {
-                if self.client.is_closed() || error.code == ErrorCode::Unavailable {
-                    self.issue(
-                        &location,
-                        "The engine did not confirm removal of this incomplete upload.",
-                        false,
-                    );
-                } else {
-                    self.issue(&location, error.message, false);
-                }
-            }
-        }
-        if let Some(folder) = self.uploads.pending.take() {
-            self.issue(
-                &folder,
-                "Check this folder for an incomplete upload.",
-                false,
-            );
+        for (location, message) in self.client.discard_uploads().await {
+            self.issue(&location, message, false);
         }
     }
 
@@ -155,31 +116,22 @@ impl Job<'_> {
     // A zero-byte begin checks the actual server file system, including
     // case aliases, even with a write-only grant. Never publish this probe.
     async fn probe_upload(&mut self, target: Remote) -> Result<()> {
-        let parent = target.path.rsplit_once('/').map_or("", |(dir, _)| dir);
-        self.uploads.pending = Some(join(&target.worktree, parent));
-        let result = async {
-            let started = self
-                .client
-                .begin(TransferBegin {
-                    worktree: target.worktree.clone(),
-                    path: target.path,
-                    size: "0".into(),
-                    execute: 0,
-                })
-                .await?;
-            self.client
-                .abort(TransferAbort {
-                    worktree: target.worktree,
-                    upload: started.upload,
-                })
-                .await?;
-            Ok(())
-        }
-        .await;
-        if result.is_ok() || !self.client.is_closed() {
-            self.uploads.pending = None;
-        }
-        result
+        let started = self
+            .client
+            .begin(TransferBegin {
+                worktree: target.worktree.clone(),
+                path: target.path,
+                size: "0".into(),
+                execute: 0,
+            })
+            .await?;
+        self.client
+            .abort(TransferAbort {
+                worktree: target.worktree,
+                upload: started.upload,
+            })
+            .await?;
+        Ok(())
     }
 
     async fn upload_name(
@@ -339,7 +291,6 @@ impl Job<'_> {
                 &inputs[start].1,
                 inputs[start].0.size().map(|size| (0, size)),
             )?;
-            self.uploads.pending = Some(folder(&frame.destination));
             let pending = &mut self.uncertain;
             let reply = self
                 .client
@@ -352,7 +303,6 @@ impl Job<'_> {
                 })
                 .await?;
             self.uncertain.clear();
-            self.uploads.pending = None;
             // The engine processed the entire prefix. Count it before a
             // question can suspend or cancel this job.
             let mut conflicts = Vec::new();
@@ -386,7 +336,6 @@ impl Job<'_> {
                         path: join(&frame.destination.path, &name),
                         ..bytes.clone()
                     };
-                    self.uploads.pending = Some(folder(&frame.destination));
                     let pending = &mut self.uncertain;
                     let reply = self
                         .client
@@ -394,7 +343,6 @@ impl Job<'_> {
                             pending.push(path.clone())
                         })
                         .await?;
-                    self.uploads.pending = None;
                     self.uncertain.clear();
                     match reply.writes.into_iter().next() {
                         Some(SmallWrite::Stored) => {
@@ -413,32 +361,6 @@ impl Job<'_> {
             }
         }
         Ok(())
-    }
-
-    pub(super) async fn begin_upload(
-        &mut self,
-        parent: &Remote,
-        begin: TransferBegin,
-    ) -> Result<String> {
-        self.uploads.pending = Some(folder(parent));
-        let result = self.client.begin(begin).await;
-        if result.is_ok() || !self.client.is_closed() {
-            self.uploads.pending = None;
-        }
-        let started = result?;
-        let location = match started.part {
-            Some(part) if component(&part).is_ok() => join(&folder(parent), &part),
-            _ => folder(parent),
-        };
-        let id = started.upload;
-        self.uploads.open = Some((
-            TransferAbort {
-                worktree: parent.worktree.clone(),
-                upload: id.clone(),
-            },
-            location,
-        ));
-        Ok(id)
     }
 
     async fn upload_file(
@@ -465,8 +387,8 @@ impl Job<'_> {
                 size: size.to_string(),
                 execute: file.execute(),
             };
-            let id = match self.begin_upload(parent, begin).await {
-                Ok(id) => id,
+            let id = match self.client.begin(begin).await {
+                Ok(started) => started.upload,
                 Err(error) => {
                     let Some(next) = self
                         .upload_name(parent, path, &name, false, top, error)
@@ -526,9 +448,6 @@ impl Job<'_> {
                     return Err(super::disconnected());
                 }
                 self.uncertain.clear();
-                if !matches!(&result, Err(error) if error.code == ErrorCode::Conflict) {
-                    self.uploads.open = None;
-                }
                 match result {
                     Ok(_) => {
                         self.report.files += 1;

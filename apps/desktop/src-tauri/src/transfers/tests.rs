@@ -594,17 +594,16 @@ async fn a_lost_connection_reports_the_actual_part_name() {
         .unwrap();
     let mut job = Job::new(&ticket, &mut client);
     let id = job
-        .begin_upload(
-            &test.remote(""),
-            TransferBegin {
-                worktree: test.tree.clone(),
-                path: "name".into(),
-                size: "8".into(),
-                execute: 0,
-            },
-        )
+        .client
+        .begin(TransferBegin {
+            worktree: test.tree.clone(),
+            path: "name".into(),
+            size: "8".into(),
+            execute: 0,
+        })
         .await
-        .unwrap();
+        .unwrap()
+        .upload;
     job.client.write(&test.tree, &id, 0, b"part").await.unwrap();
     let part = test.folder.join("name.2.part");
     assert_eq!(fs::read(&part).unwrap(), b"part");

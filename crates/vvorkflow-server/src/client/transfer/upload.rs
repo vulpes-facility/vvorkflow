@@ -4,20 +4,88 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use tokio::time::Instant;
 use vvorkflow_protocol::{
-    CreateDirectory, Done, EngineError, MAX_RANGE, Request, SMALL_BATCH, SMALL_FILE, SmallPut,
-    SmallWrite, TransferAbort, TransferBegin, TransferCommit, TransferPutSmall, TransferStarted,
-    TransferWrite, TransferWritten,
+    CreateDirectory, Done, EngineError, ErrorCode, MAX_RANGE, Request, SMALL_BATCH, SMALL_FILE,
+    SmallPut, SmallWrite, TransferAbort, TransferBegin, TransferCommit, TransferPutSmall,
+    TransferStarted, TransferWrite, TransferWritten,
 };
 
 use super::TransferClient;
 
+/// A name probe can overlap a completed upload that awaits a decision.
+/// Only this socket can abort either one. An unanswered begin or batch
+/// leaves only the folder to report.
+#[derive(Default)]
+pub(super) struct Uploads {
+    pending: Option<String>,
+    open: Vec<(TransferAbort, String)>,
+}
+
+fn folder(worktree: &str, path: &str) -> String {
+    match path.rsplit_once('/') {
+        None => worktree.to_owned(),
+        Some((parent, _)) => format!("{worktree}/{parent}"),
+    }
+}
+
 impl TransferClient {
+    /// Keep each name until the abort answers, including when the caller
+    /// cancels a request during a probe or a small file sent in parts.
+    pub async fn discard_uploads(&mut self) -> Vec<(String, String)> {
+        let mut issues = Vec::new();
+        while let Some((abort, location)) = self.uploads.open.last().cloned() {
+            let result = self.issue::<Done>(Request::TransferAbort(abort)).await;
+            self.uploads.open.pop();
+            if let Err(error) = result {
+                let message = if self.is_closed() || error.code == ErrorCode::Unavailable {
+                    "The engine did not confirm removal of this incomplete upload.".into()
+                } else {
+                    error.message
+                };
+                issues.push((location, message));
+            }
+        }
+        if let Some(folder) = self.uploads.pending.take() {
+            issues.push((folder, "Check this folder for an incomplete upload.".into()));
+        }
+        issues
+    }
+
+    fn forget_upload(&mut self, worktree: &str, upload: &str) {
+        self.uploads
+            .open
+            .retain(|(entry, _)| entry.worktree != worktree || entry.upload != upload);
+    }
+
     pub async fn mkdir(&mut self, dir: CreateDirectory) -> Result<Done, EngineError> {
         self.issue(Request::TransferMkdir(dir)).await
     }
 
     pub async fn begin(&mut self, begin: TransferBegin) -> Result<TransferStarted, EngineError> {
-        self.issue(Request::TransferBegin(begin)).await
+        self.uploads.pending = Some(folder(&begin.worktree, &begin.path));
+        let worktree = begin.worktree.clone();
+        let result = self
+            .issue::<TransferStarted>(Request::TransferBegin(begin))
+            .await;
+        if result.is_err() && self.is_closed() {
+            return result;
+        }
+        let mut location = self.uploads.pending.take().expect("pending upload");
+        let started = result?;
+        if let Some(name) = &started.part
+            && !matches!(name.as_str(), "" | "." | "..")
+            && !name.contains(['/', '\0'])
+        {
+            location.push('/');
+            location.push_str(name);
+        }
+        self.uploads.open.push((
+            TransferAbort {
+                worktree,
+                upload: started.upload.clone(),
+            },
+            location,
+        ));
+        Ok(started)
     }
 
     pub async fn write(
@@ -56,11 +124,23 @@ impl TransferClient {
     /// An unanswered commit can have succeeded. Never open a new connection
     /// or issue a second commit to resolve that uncertainty.
     pub async fn commit(&mut self, commit: TransferCommit) -> Result<Done, EngineError> {
-        self.issue(Request::TransferCommit(commit)).await
+        let result = self
+            .issue::<Done>(Request::TransferCommit(commit.clone()))
+            .await;
+        if result.is_ok()
+            || (!self.is_closed() && !matches!(&result, Err(e) if e.code == ErrorCode::Conflict))
+        {
+            self.forget_upload(&commit.worktree, &commit.upload);
+        }
+        result
     }
 
     pub async fn abort(&mut self, abort: TransferAbort) -> Result<Done, EngineError> {
-        self.issue(Request::TransferAbort(abort)).await
+        let result = self.issue(Request::TransferAbort(abort.clone())).await;
+        if result.is_ok() || !self.is_closed() {
+            self.forget_upload(&abort.worktree, &abort.upload);
+        }
+        result
     }
 
     /// Send one prefix that fits the current budget. The caller records
@@ -113,7 +193,14 @@ impl TransferClient {
         };
         publishing(count);
         let start = Instant::now();
-        let batch: TransferWritten = self.issue(Request::TransferPutSmall(request)).await?;
+        self.uploads.pending = Some(folder(worktree, &files[0].path));
+        let result = self
+            .issue::<TransferWritten>(Request::TransferPutSmall(request))
+            .await;
+        if result.is_ok() || !self.is_closed() {
+            self.uploads.pending = None;
+        }
+        let batch = result?;
         if batch.writes.len() != count {
             return Err(EngineError::failed(
                 "The engine sent an incomplete transfer answer.",
@@ -147,7 +234,9 @@ impl TransferClient {
             })
             .await?;
         let result = async {
-            self.write(tree, &upload, 0, &bytes).await?;
+            if !bytes.is_empty() {
+                self.write(tree, &upload, 0, &bytes).await?;
+            }
             publishing(1);
             self.commit(TransferCommit {
                 worktree: tree.into(),
@@ -158,14 +247,14 @@ impl TransferClient {
             Ok(())
         }
         .await;
-        // A small conflict is answered with a fresh read at the source.
+        // The caller keeps the bytes for a new name. A failed discard
+        // must still name the part that the receiver could not remove.
         if result.is_err() && !self.is_closed() {
-            let _ = self
-                .abort(TransferAbort {
-                    worktree: tree.into(),
-                    upload,
-                })
-                .await;
+            self.abort(TransferAbort {
+                worktree: tree.into(),
+                upload,
+            })
+            .await?;
         }
         result
     }

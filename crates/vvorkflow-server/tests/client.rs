@@ -1125,8 +1125,34 @@ async fn a_transfer_publishes_on_its_own_socket_and_discards_parts_on_window_clo
         .await
         .unwrap();
     assert!(channel.write(tree, &upload, 2, b"rt").await.is_err());
+    let issues = channel.discard_uploads().await;
+    assert!(matches!(issues.as_slice(), [(name, _)] if name.ends_with("/partial.part")));
     assert!(next.write(tree, &upload, 2, b"rt").await.is_err());
     assert!(!folder.join("partial").exists());
+
+    // A 16 KiB file exceeds the initial budget. In that case put_next
+    // uses begin and commit and must report any failed abort itself.
+    let target = folder.join("target");
+    let part = target.join("slow.2.part");
+    std::fs::write(target.join("slow.part"), b"user").unwrap();
+    let result = next
+        .put_next(tree, &[item("slow", &data)], |_| {
+            std::fs::rename(&part, target.join("moved")).unwrap();
+            std::fs::write(&part, b"replacement").unwrap();
+            std::fs::write(target.join("slow"), b"late").unwrap();
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(result.writes.as_slice(), [SmallWrite::Failed { error }]
+        if error.message.contains("slow.2.part")),
+        "{result:?}"
+    );
+    assert_eq!(std::fs::read(&part).unwrap(), b"replacement");
+    assert_eq!(std::fs::read(target.join("slow.part")).unwrap(), b"user");
+    assert_eq!(std::fs::read(target.join("slow")).unwrap(), b"late");
+    assert_eq!(std::fs::read(target.join("moved")).unwrap(), data);
+    assert!(next.discard_uploads().await.is_empty());
     tokio::time::timeout(Duration::from_secs(10), async {
         while folder.join("partial.part").exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
