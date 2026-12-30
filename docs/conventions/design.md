@@ -770,7 +770,7 @@ The preview draws the TeX formulas of a document with KaTeX and shows them as Ma
    **Show source** and **Copy source** show with the pointer over the block, with the focus in it and after a touch.\
    The source has all that the drawn formula hides, such as a comment.
 8. A formula that does not draw shows its source and the reason as text.\
-   In a line, the reason is in the tooltip of an error icon.\
+   In a line, the reason is in the tooltip of an error icon, and on Android it is text after the source.\
    While the user types, a block keeps its last formula and the reason lies over its bottom edge, so that nothing moves.
 9. After a formula that took too long, that failed, or that a window ended in, **Draw again** starts it again.
 

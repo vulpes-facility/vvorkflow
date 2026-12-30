@@ -4,6 +4,7 @@ import { cn, useClipboardCopy } from '@/shared/lib'
 import { IconButton } from '@/shared/ui'
 import type { BlockAnswer } from '../blocks/block-renderer'
 import { canRetry, problemText } from './block-problem'
+import { usePreview } from './preview-context'
 
 /** The props of the frame of a block. */
 interface BlockFrameProps {
@@ -38,6 +39,7 @@ export function BlockFrame({
   place,
   picture,
 }: BlockFrameProps) {
+  const { touch } = usePreview()
   const [open, setOpen] = useState(false)
   const { copied, failed, copy, reset } = useClipboardCopy()
   const problem = answer?.kind === 'problem' ? answer : undefined
@@ -86,7 +88,12 @@ export function BlockFrame({
           </span>
         </div>
       )}
-      <div className="pointer-events-none absolute top-1 right-1 flex gap-0.5 rounded-md border border-border bg-editor p-0.5 opacity-0 group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100 group-hover/block:pointer-events-auto group-hover/block:opacity-100">
+      <div
+        className={cn(
+          'pointer-events-none absolute top-1 right-1 flex gap-0.5 rounded-md border border-border bg-editor p-0.5 opacity-0 group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100 group-hover/block:pointer-events-auto group-hover/block:opacity-100',
+          touch && 'z-10 [&_button]:size-12',
+        )}
+      >
         {problem && canRetry(problem) && (
           <IconButton icon={RotateCw} label="Draw again" onClick={retry} />
         )}

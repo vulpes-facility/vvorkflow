@@ -52,6 +52,7 @@ export function Formula({
 }) {
   const source = textOf(children)
   const block = display === 'block'
+  const { touch } = usePreview()
   const [element, setElement] = useState<Element | null>(null)
   const { answer, retry } = useFormula(source, block, element)
   const code = (
@@ -73,13 +74,28 @@ export function Formula({
       ) : (
         code
       )}
-      {answer?.kind === 'problem' && (
+      {answer?.kind === 'problem' && !touch && (
         <ErrorMark
           label={canRetry(answer) ? 'Draw again' : 'Formula error'}
           message={problemText(answer)}
           onClick={canRetry(answer) ? retry : undefined}
           className="inline-flex align-middle"
         />
+      )}
+      {/* A touch opens no tooltip. */}
+      {answer?.kind === 'problem' && touch && (
+        <span role="alert" className="ml-1 text-xs text-destructive">
+          {problemText(answer)}
+          {canRetry(answer) && (
+            <button
+              type="button"
+              onClick={retry}
+              className="min-h-12 px-2 align-middle underline outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              Draw again
+            </button>
+          )}
+        </span>
       )}
     </span>
   )
