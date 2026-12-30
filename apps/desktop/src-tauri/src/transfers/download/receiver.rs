@@ -126,6 +126,12 @@ pub(super) struct Part {
 }
 
 impl Part {
+    pub fn occupies(&self, name: &str) -> bool {
+        self.file
+            .as_ref()
+            .is_some_and(|file| vvorkflow_engine::names::same(file.name().as_ref(), name.as_ref()))
+    }
+
     async fn work(
         &mut self,
         run: impl FnOnce(&mut StagedFile) -> Result<()> + Send + 'static,

@@ -426,6 +426,11 @@ impl Job<'_> {
             if !entry.small() || entry.remote.worktree != worktree {
                 break;
             }
+            // A real "model.part" can follow "model" in the selection.
+            // Publish the earlier batch before checking the next name.
+            if files.iter().any(|file| file.part.occupies(entry.name())) {
+                break;
+            }
             paths += entry.remote.path.len();
             if paths > 64 * 1024 {
                 break;

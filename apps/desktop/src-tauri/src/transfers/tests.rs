@@ -534,6 +534,24 @@ async fn a_cancelled_download_reports_a_replaced_part_and_preserves_the_save_tar
 }
 
 #[tokio::test]
+async fn a_real_part_file_can_follow_its_namesake_in_a_download() {
+    let test = Test::new().await;
+    fs::write(test.folder.join("model"), b"complete").unwrap();
+    fs::write(test.folder.join("model.part"), b"ordinary").unwrap();
+    let picker = |_: Picker| vec![test.local.clone()];
+    let report = tokio::select! {
+        report = test.start(test.download(&["model", "model.part"]), &picker, |_: &Path| Ok(())) => report,
+        _ = test.question() => panic!("the transfer's temporary name caused a conflict"),
+    };
+    assert_eq!(report.files, 2, "{report:?}");
+    assert_eq!(fs::read(test.local.join("model")).unwrap(), b"complete");
+    assert_eq!(
+        fs::read(test.local.join("model.part")).unwrap(),
+        b"ordinary"
+    );
+}
+
+#[tokio::test]
 async fn choosing_a_new_name_keeps_the_bytes_of_the_small_batch() {
     let test = Test::new().await;
     let source = test.local.join("item.txt");

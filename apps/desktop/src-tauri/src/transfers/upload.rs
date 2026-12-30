@@ -53,8 +53,11 @@ impl Job<'_> {
     /// Try the owning connection only. A disconnected client cannot
     /// tell which cleanup ran on the engine.
     pub async fn finish_uploads(&mut self) {
-        if let Some((abort, location)) = self.uploads.open.take() {
-            let result = self.client.abort(abort).await;
+        if let Some((abort, location)) = self.uploads.open.as_ref() {
+            // Keep the name if cancellation interrupts the abort request.
+            let result = self.client.abort(abort.clone()).await;
+            let location = location.clone();
+            self.uploads.open = None;
             if let Err(error) = result {
                 if self.client.is_closed() || error.code == ErrorCode::Unavailable {
                     self.issue(

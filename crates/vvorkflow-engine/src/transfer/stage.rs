@@ -439,7 +439,9 @@ impl StagedFile {
         }
         #[cfg(windows)]
         {
-            self.check()?;
+            if let Err(error) = self.check() {
+                return Err(self.failure(error));
+            }
             if system::mark_download(&self.target.dir, &self.name, self.id).is_err() {
                 return Err(self.failure(EngineError::failed(
                     "Cannot mark the download with the Windows Internet zone.",
