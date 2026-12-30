@@ -105,7 +105,7 @@ This file gives only the rules that are different from that plugin, or that it d
     The `plan` job of CI runs `pnpm lint:docs` on each change, because a change of the documents only runs no other job.
 22. Install cargo-about with `node third-party/notices.mjs install`, which runs `cargo install --locked --features cli cargo-about@0.9.3`.\
     The script pins the version, and each job of CI that writes notices runs the same command.\
-    `apps/desktop/package.json` pins `rollup-plugin-license` and `spdx-license-list` to exact versions, and the Gradle project of Android pins Licensee (`app.cash.licensee`).\
+    `apps/desktop/package.json` pins `spdx-license-list` to an exact version, and the Gradle project of Android pins Licensee (`app.cash.licensee`).\
     [release.md](release.md#third-party-notices) gives the rules of the third-party notices.
 23. A Rust test that writes a program and runs it at once, or has another program run it, such as a fake agent or a git hook, MUST write it with `write_program` or copy it with `copy_program` of `crates/vvorkflow-engine/tests/support/programs.rs`, which each crate includes with `#[path]`.\
     Linux refuses to run a file while a process has it open for writing (ETXTBSY), and a child that another thread of the test forks keeps a copy of the descriptor of the test until its exec.\

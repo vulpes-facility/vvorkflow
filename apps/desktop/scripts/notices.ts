@@ -13,7 +13,6 @@ import {
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import license, { type Dependency } from 'rollup-plugin-license'
 import type { Plugin } from 'vite'
 import { acceptedLicenses } from '../../../third-party/accepted.mjs'
 
@@ -76,7 +75,11 @@ export function licenseAllowed(
   }
 }
 
-/** The text of the license files and the notice files of a package folder. */
+/**
+ * The text of the license files and the notice files of a package folder. A
+ * notice file can also be about third-party code in the package itself, such
+ * as `THIRD_PARTY_NOTICES`.
+ */
 function packageTexts(folder: string) {
   const files = readdirSync(folder).sort()
   const read = (pattern: RegExp) =>
@@ -86,7 +89,7 @@ function packageTexts(folder: string) {
       .join('\n\n') || undefined
   return {
     license: read(/^(licen[cs]e|copying)([.-]|$)/i),
-    notice: read(/^notice([.-]|$)/i),
+    notice: read(/^(notice|third[ _-]?party)/i),
   }
 }
 
@@ -130,40 +133,109 @@ function entryText(entry: Entry, accepted: readonly string[]) {
     .join('\n')
 }
 
+interface Person {
+  name?: string
+  email?: string
+  url?: string
+}
+
+interface Manifest {
+  name?: string
+  version?: string
+  license?: string
+  author?: string | Person
+  homepage?: string
+  repository?: string | { url?: string }
+}
+
+function authorOf(author: Manifest['author']) {
+  if (typeof author !== 'object') return author
+  const { name, email, url } = author
+  return [name, email && `<${email}>`, url && `(${url})`]
+    .filter(Boolean)
+    .join(' ')
+}
+
+/** The notices of a package from its folder. */
+function packageEntry(folder: string, manifest: Manifest): Entry {
+  const { name = '', version = '', license, homepage, repository } = manifest
+  const { license: text, notice } = packageTexts(folder)
+  return {
+    name,
+    version,
+    license: license ?? '',
+    author: authorOf(manifest.author),
+    url:
+      homepage ??
+      (typeof repository === 'object' ? repository.url : repository),
+    text,
+    notice,
+  }
+}
+
+const readManifest = (folder: string) =>
+  JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as Manifest
+
+/**
+ * The folder of the package of a file: the nearest one with a name and a
+ * version, because a folder of a package can have a `package.json` that only
+ * gives the type of its modules. None for a file of the app itself.
+ */
+function packageFolder(file: string): string | undefined {
+  for (
+    let folder = dirname(file);
+    /[\\/]node_modules[\\/]/.test(folder);
+    folder = dirname(folder)
+  ) {
+    if (!existsSync(join(folder, 'package.json'))) continue
+    const { name, version } = readManifest(folder)
+    if (name && version) return folder
+  }
+}
+
 /**
  * The packages of the style sheets: an `@import` of a package in the CSS
- * entry ships in the CSS bundle, which the license plugin does not see.
+ * entry ships in the CSS bundle, which names no module of the package.
  */
-function styleEntries(): Entry[] {
+function stylePackages(): string[] {
   const css = readFileSync(join(desktop, 'src/app/styles/index.css'), 'utf8')
   return [...css.matchAll(/^@import\s+['"]([^'"./][^'"]*)['"]/gm)].map(
     ([, specifier]) => {
       const parts = specifier.split('/')
       const name = parts.slice(0, specifier.startsWith('@') ? 2 : 1).join('/')
-      const folder = realpathSync(join(desktop, 'node_modules', name))
-      const manifest = JSON.parse(
-        readFileSync(join(folder, 'package.json'), 'utf8'),
-      ) as {
-        version: string
-        license?: string
-        author?: string | { name?: string }
-        homepage?: string
-      }
-      const texts = packageTexts(folder)
-      return {
-        name,
-        version: manifest.version,
-        license: manifest.license ?? '',
-        author:
-          typeof manifest.author === 'string'
-            ? manifest.author
-            : manifest.author?.name,
-        url: manifest.homepage,
-        text: texts.license,
-        notice: texts.notice,
-      }
+      return realpathSync(join(desktop, 'node_modules', name))
     },
   )
+}
+
+/**
+ * Licenses that are not on the list, as the third-party notices of a package
+ * name them. A text has no expression to check, so this finds the families
+ * that a package is known to include, and the build then needs a person.
+ */
+const refusedNames =
+  /\b(?:Affero |Lesser |Library )?General Public License\b|\bEclipse Public License\b|\b(?:[AL]?GPL|EPL|CDDL|SSPL)[ -]?v?\d|\bCC[ -]BY[ -](?:NC|ND|SA)\b/i
+
+/**
+ * What a shipped file or a notice file of a package says against the list,
+ * when it differs from the `package.json` of the package.
+ */
+function refusedParts(
+  files: readonly string[],
+  entry: Entry,
+  accepted: readonly string[],
+): string[] {
+  const parts = files.flatMap((file) =>
+    [
+      ...readFileSync(file, 'utf8').matchAll(
+        /SPDX-License-Identifier:[ \t]*([\w.+() -]*[\w.+)])/g,
+      ),
+    ]
+      .map(([, expression]) => expression)
+      .filter((expression) => !licenseAllowed(expression, accepted)),
+  )
+  const named = refusedNames.exec(entry.notice ?? '')?.[0]
+  return [...new Set(named ? [...parts, named] : parts)]
 }
 
 /**
@@ -171,13 +243,12 @@ function styleEntries(): Entry[] {
  * license beside them, such as generated icon shapes: each bundled module of
  * `src/` whose folder has a `*.LICENSE` file.
  */
-function embeddedEntries(modules: Iterable<string>): string[] {
+function embeddedEntries(files: Iterable<string>): string[] {
   // Each license file, with the `@license` line of a module beside it.
   const titles = new Map<string, string | undefined>()
-  for (const id of modules) {
-    if (id.startsWith('\0')) continue
-    const path = resolve(id.split('?')[0])
-    if (!path.startsWith(join(desktop, 'src')) || !existsSync(path)) continue
+  for (const file of files) {
+    const path = resolve(file)
+    if (!path.startsWith(join(desktop, 'src'))) continue
     const folder = dirname(path)
     const title = /@license\s+(.+)/.exec(readFileSync(path, 'utf8'))?.[1]
     for (const name of readdirSync(folder).filter((file) =>
@@ -202,69 +273,94 @@ function productOf(outDir: string) {
 }
 
 /**
+ * The notices of the packages of a build.
+ *
+ * @param files The files that ship, with a part of a package or a whole one.
+ * @throws For a package with a license outside the list, in its manifest, in
+ *   a shipped file, or in its notices of third-party code.
+ */
+function packageNotices(files: Iterable<string>): string[] {
+  const accepted = acceptedLicenses()
+  const folders = new Map<string, string[]>(
+    stylePackages().map((folder) => [folder, []]),
+  )
+  for (const file of files) {
+    const folder = packageFolder(file)
+    if (folder) folders.set(folder, [...(folders.get(folder) ?? []), file])
+  }
+  const entries = new Map<string, Entry>()
+  const refused = new Set<string>()
+  for (const [folder, shipped] of folders) {
+    const entry = packageEntry(folder, readManifest(folder))
+    const id = `${entry.name} ${entry.version}`
+    entries.set(id, entry)
+    if (!licenseAllowed(entry.license, accepted))
+      refused.add(`${id} (${entry.license || 'none'})`)
+    for (const part of refusedParts(shipped, entry, accepted))
+      refused.add(`${id} (a part with ${part})`)
+  }
+  if (refused.size > 0)
+    throw new Error(
+      `These packages have a license outside third-party/about.toml: ${[...refused].join(', ')}`,
+    )
+  return [...entries.values()]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((entry) => entryText(entry, accepted))
+}
+
+/**
  * Writes the web notices of a build of the app, and fails the build on a
  * package whose license is not on the accepted list.
+ *
+ * @param output The folder of the notices of each product.
+ * @returns The plugin of the build, and the plugin of its workers: Vite gives
+ *   each worker a bundle of its own, before the bundle of the page is ready.
  */
-export function webNotices(): Plugin[] {
+export function webNotices(output = join(repository, 'target/notices')): {
+  page: Plugin
+  worker: Plugin
+} {
   let product: string | undefined
-  const modules = new Set<string>()
-  const collect: Plugin = {
-    name: 'vvorkflow-notices-modules',
+  let root = desktop
+  /** The files that ship, of the page and of its workers. */
+  const files = new Set<string>()
+  const collect = (name: string): Plugin => ({
+    name,
     apply: 'build',
-    configResolved(config) {
-      product = productOf(config.build.outDir)
+    generateBundle(_options, bundle) {
+      for (const item of Object.values(bundle)) {
+        // A file that ships as it is, such as the worker of PDF.js.
+        const ids =
+          item.type === 'asset'
+            ? item.originalFileNames.map((file) => resolve(root, file))
+            : Object.entries(item.modules)
+                .filter(([, module]) => module.renderedLength > 0)
+                .map(([id]) => id)
+        for (const id of ids) {
+          const file = id.split('?')[0]
+          if (!id.startsWith('\0') && existsSync(file)) files.add(file)
+        }
+      }
     },
-    renderChunk(_code, chunk) {
-      for (const [id, module] of Object.entries(chunk.modules))
-        if (module.renderedLength > 0) modules.add(id)
-      return null
+  })
+  const page = collect('vvorkflow-notices')
+  return {
+    worker: collect('vvorkflow-notices-worker'),
+    page: {
+      ...page,
+      configResolved(config) {
+        product = productOf(config.build.outDir)
+        root = config.root
+      },
+      writeBundle() {
+        if (!product) return
+        const text = [...packageNotices(files), ...embeddedEntries(files)].join(
+          '\n',
+        )
+        const folder = join(output, product)
+        mkdirSync(folder, { recursive: true })
+        writeFileSync(join(folder, 'web.txt'), text)
+      },
     },
   }
-  const scan = license({
-    thirdParty(dependencies: Dependency[]) {
-      if (!product) return
-      const accepted = acceptedLicenses()
-      const entries = new Map<string, Entry>()
-      for (const dependency of dependencies) {
-        entries.set(`${dependency.name}@${dependency.version}`, {
-          name: dependency.name ?? '',
-          version: dependency.version ?? '',
-          license: dependency.license ?? '',
-          author: dependency.author?.text(),
-          url:
-            dependency.homepage ??
-            (typeof dependency.repository === 'string'
-              ? dependency.repository
-              : dependency.repository?.url),
-          text: dependency.licenseText ?? undefined,
-          notice: dependency.noticeText ?? undefined,
-        })
-      }
-      for (const entry of styleEntries())
-        entries.set(`${entry.name}@${entry.version}`, entry)
-      const refused = [...entries.values()].filter(
-        (entry) => !licenseAllowed(entry.license, accepted),
-      )
-      if (refused.length > 0)
-        throw new Error(
-          `These packages have a license outside third-party/about.toml: ${refused
-            .map(
-              (entry) =>
-                `${entry.name} ${entry.version} (${entry.license || 'none'})`,
-            )
-            .join(', ')}`,
-        )
-      const text = [
-        ...[...entries.values()]
-          .sort((a, b) => a.name.localeCompare(b.name))
-          .map((entry) => entryText(entry, accepted)),
-        ...embeddedEntries(modules),
-      ].join('\n')
-      const folder = join(repository, 'target/notices', product)
-      mkdirSync(folder, { recursive: true })
-      writeFileSync(join(folder, 'web.txt'), text)
-    },
-  }) as Plugin
-  scan.apply = 'build'
-  return [collect, scan]
 }

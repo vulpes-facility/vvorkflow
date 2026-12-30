@@ -7,6 +7,9 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import { webNotices } from './scripts/notices.ts'
 
+// The third-party notices of a build of the app (scripts/notices.ts).
+const notices = webNotices()
+
 // https://vite.dev/config/
 // https://v2.tauri.app/start/frontend/vite/
 export default defineConfig(({ mode }) => ({
@@ -22,9 +25,9 @@ export default defineConfig(({ mode }) => ({
     react(),
     babel({ presets: [reactCompilerPreset()] }),
     tailwindcss(),
-    // The third-party notices of a build of the app (scripts/notices.ts).
-    ...webNotices(),
+    notices.page,
   ],
+  worker: { plugins: () => [notices.worker] },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

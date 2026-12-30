@@ -21,7 +21,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { acceptedLicenses } from "./accepted.mjs";
 import { libraryNotices, refusedLibraries } from "./android-libraries.mjs";
@@ -353,13 +353,18 @@ function save(name, text) {
  */
 function check() {
   // Each third-party file in the source of the app has its license beside it.
-  const embedded = readdirSync(join(desktop, "src"), { recursive: true })
-    .filter((file) => file.endsWith(".LICENSE"))
-    .map((file) =>
+  const licenses = readdirSync(join(desktop, "src"), {
+    recursive: true,
+  }).filter((file) => file.endsWith(".LICENSE"));
+  const embedded = (files) =>
+    files.map((file) =>
       readFileSync(join(desktop, "src", file), "utf8")
         .replaceAll("\r\n", "\n")
         .trim(),
     );
+  // PDF.js includes core-js, and only the desktop app has PDF.js.
+  const ofPdf = (file) => basename(file) === "core-js.LICENSE";
+  const pdf = ["pdfjs-dist ", ...embedded(licenses.filter(ofPdf))];
   const web = [
     "react 19",
     "lucide-react ",
@@ -368,39 +373,39 @@ function check() {
     "@fontsource-variable/geist-mono ",
     "tailwindcss ",
     "The shapes of material-icon-theme ",
-    ...embedded,
+    ...embedded(licenses.filter((file) => !ofPdf(file))),
   ];
   const rust = ["- tauri ", "- tokio "];
   const cases = [
     [
       "desktop",
       "x86_64-pc-windows-msvc",
-      [...web, ...rust, "ConPTY"],
+      [...web, ...pdf, ...rust, "ConPTY"],
       ["gst-plugin-tauri"],
     ],
     [
       "desktop",
       "aarch64-apple-darwin",
-      [...web, ...rust],
+      [...web, ...pdf, ...rust],
       ["ConPTY", "gst-plugin-tauri"],
     ],
     [
       "desktop",
       "x86_64-apple-darwin",
-      [...web, ...rust],
+      [...web, ...pdf, ...rust],
       ["ConPTY", "gst-plugin-tauri"],
     ],
     [
       "desktop",
       "x86_64-unknown-linux-gnu",
-      [...web, ...rust, "- gst-plugin-tauri 0.0.2", "- gstreamer 0.25"],
+      [...web, ...pdf, ...rust, "- gst-plugin-tauri 0.0.2", "- gstreamer 0.25"],
       ["ConPTY"],
     ],
     [
       "android",
       "aarch64-linux-android",
       [...web, ...rust],
-      ["ConPTY", "gst-plugin-tauri"],
+      ["ConPTY", "gst-plugin-tauri", ...pdf],
     ],
     [
       "engine",
