@@ -615,7 +615,7 @@ fn a_relative_path_starts_in_the_folder_of_the_foreground_process() {
         path: "a.rs".to_owned(),
     };
     assert_eq!(remote(FILES), missing);
-    sessions.kill(&session.id).unwrap();
+    sessions.get(&session.id).unwrap().kill();
     // A session that ended has no process, and gives no error.
     while file(None) != missing {
         assert!(Instant::now() < deadline, "{:?}", file(None));
