@@ -1,7 +1,7 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useEffect } from 'react'
 import type { WorktreeChange } from '@/shared/api'
-import { readsAgain, readsStatusAgain } from './query-keys'
+import { readsAgain, readsImageAgain, readsStatusAgain } from './query-keys'
 
 /**
  * The changes of the worktrees, such as the watch of the engine
@@ -58,43 +58,71 @@ export function useSearchWatches(paths: readonly string[], waiting: boolean) {
   )
 }
 
-/** The time after the last change of a worktree before its git status reads again. */
-const STATUS_DELAY = 300
+/**
+ * The time after the last change before the reads that wait for a pause: the
+ * git status of a worktree, and the state of an image.
+ */
+const PAUSE = 300
 
 /**
- * Reads again after each change of a worktree of the engine `engine`: at
- * once, the folders and the files of {@link readsAgain}; and the git status
- * of the worktree, {@link STATUS_DELAY} after its last change. A read stands
- * for each change before it.
+ * Reads again after each change of a worktree of the engine `engine`, until
+ * the return. A read stands for each change before it.
+ *
+ * - The folders and the files of {@link readsAgain} read at once.
+ * - The git status of the worktree reads {@link PAUSE} after its last change.
+ * - An image reads {@link PAUSE} after the last change of its file. So a
+ *   program that writes the file in many steps gives it one new state, and
+ *   the last one shows until then.
  */
+export function readAfterChanges(
+  changes: ChangeSource,
+  engine: string,
+  queryClient: QueryClient,
+): () => void {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  const afterPause = (id: string, read: () => void) => {
+    clearTimeout(timers.get(id))
+    timers.set(
+      id,
+      setTimeout(() => {
+        timers.delete(id)
+        read()
+      }, PAUSE),
+    )
+  }
+  const stop = changes.subscribe((change) => {
+    void queryClient.invalidateQueries({
+      predicate: (query) => readsAgain(engine, change, query.queryKey),
+    })
+    const { worktree } = change
+    afterPause(worktree, () => {
+      void queryClient.invalidateQueries({
+        predicate: ({ queryKey }) =>
+          readsStatusAgain(engine, worktree, queryKey),
+      })
+    })
+    const images = queryClient.getQueryCache().findAll({
+      predicate: ({ queryKey }) => readsImageAgain(engine, change, queryKey),
+    })
+    for (const { queryHash, queryKey } of images)
+      afterPause(queryHash, () => {
+        void queryClient.invalidateQueries({ queryKey, exact: true })
+      })
+  })
+  return () => {
+    stop()
+    for (const timer of timers.values()) clearTimeout(timer)
+  }
+}
+
+/** Reads again after the changes of the page ({@link readAfterChanges}). */
 export function useReadAfterChanges(
   changes: ChangeSource | undefined,
   engine: string,
 ) {
   const queryClient = useQueryClient()
-  useEffect(() => {
-    if (!changes) return
-    const timers = new Map<string, ReturnType<typeof setTimeout>>()
-    const stop = changes.subscribe((change) => {
-      void queryClient.invalidateQueries({
-        predicate: (query) => readsAgain(engine, change, query.queryKey),
-      })
-      const { worktree } = change
-      clearTimeout(timers.get(worktree))
-      timers.set(
-        worktree,
-        setTimeout(() => {
-          timers.delete(worktree)
-          void queryClient.invalidateQueries({
-            predicate: ({ queryKey }) =>
-              readsStatusAgain(engine, worktree, queryKey),
-          })
-        }, STATUS_DELAY),
-      )
-    })
-    return () => {
-      stop()
-      for (const timer of timers.values()) clearTimeout(timer)
-    }
-  }, [changes, engine, queryClient])
+  useEffect(
+    () => changes && readAfterChanges(changes, engine, queryClient),
+    [changes, engine, queryClient],
+  )
 }

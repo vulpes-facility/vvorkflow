@@ -27,6 +27,7 @@ export {
   applyColorScheme,
   resolveColorScheme,
   systemColorScheme,
+  usePageColorScheme,
   useSystemColorScheme,
   type ColorScheme,
   type ColorTheme,

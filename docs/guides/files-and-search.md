@@ -9,7 +9,11 @@ In a text editor, press `Ctrl+G` to go to a line.\
 Press `Alt+Left` on Windows, `Ctrl+Alt+-` on Linux or `Ctrl+-` on macOS to return to a previous location.
 
 In a Markdown file, press `Cmd+Shift+V` on macOS or `Ctrl+Shift+V` on Windows and Linux to open the preview.\
-Press the same keys again to return to the editor.
+Press the same keys again to return to the editor.\
+When an image of the preview does not show, its place tells the reason and the path of the file.\
+The image shows by itself when the file is there.\
+Images from the internet load only after you select **Load remote images**.\
+The preview also shows the images of `<img>` and `<picture>` in a document, and no other HTML.
 
 To change a shortcut, open **Settings** and select **Hotkeys**.\
 Search by command or key combination, then focus the hotkey field in that row and press the new keys.

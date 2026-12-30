@@ -1,6 +1,7 @@
 import type { QueryKey } from '@tanstack/react-query'
 import type { WorktreeChange } from '@/shared/api'
 import { baseScope, engineScope, relativeParent } from '@/shared/lib'
+import { mediaKind } from './media'
 
 /**
  * The query keys of the workbench (`docs/architecture/workbench.md`, "Query
@@ -128,10 +129,10 @@ function inEngine(engine: string, key: QueryKey) {
 
 /**
  * Whether a change of a worktree of the engine `engine` makes the query of
- * `key` read again: a folder that can have a new list of entries, an
- * open file with a changed path, and, when each path can be new, each
- * folder, each file, and each text of `HEAD` of the worktree. The git
- * status reads again later ({@link readsStatusAgain}).
+ * `key` read again: a folder whose entries can have changed, an open file or
+ * document with a changed path, and, when each path can be new, each folder,
+ * each file, and each text of `HEAD` of the worktree. The git status and the
+ * images read again later ({@link readsStatusAgain}, {@link readsImageAgain}).
  */
 export function readsAgain(
   engine: string,
@@ -156,6 +157,23 @@ export function readsAgain(
     )
   if (kind === 'head') return rest[2] === worktree && paths === null
   return false
+}
+
+/**
+ * Whether a change of a worktree of the engine `engine` can give the image of
+ * `key` a new state: an image at a changed path, or each image of the
+ * worktree when each path can be new. A video or a sound that plays keeps its
+ * state until the window gets the focus or its tab shows again.
+ */
+export function readsImageAgain(
+  engine: string,
+  { worktree, paths }: WorktreeChange,
+  key: QueryKey,
+) {
+  const rest = inEngine(engine, key)
+  if (rest?.[0] !== 'media' || rest[2] !== worktree) return false
+  const path = rest[3] as string
+  return mediaKind(path) === 'image' && (paths === null || paths.includes(path))
 }
 
 /** Whether `key` is a git query or the git status of the Explorer of `worktree`. */

@@ -14,9 +14,7 @@ export const markdownComponents: Partial<Components> = {
   h6: (props) => <Heading level={6} {...props} />,
   p: ({ node: _node, ...props }) => <p {...props} className="my-3" />,
   a: Link,
-  img: ({ node: _node, src, alt }) => (
-    <MarkdownImage src={typeof src === 'string' ? src : undefined} alt={alt} />
-  ),
+  img: MarkdownImage,
   input: Checkbox,
   ul: ({ node: _node, className, ...props }) => (
     <ul

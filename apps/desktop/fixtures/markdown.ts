@@ -103,7 +103,63 @@ A local image: ![Local](./media/transparent.png)
 `
 }
 
-/** A hostile document: each part of it MUST have no effect. */
+/** A document with images of raw HTML, as in the README of many projects. */
+export const rawImagesDocument = `<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./media/photo.jpg">
+    <img src="./media/transparent.png" alt="Logo" width="160">
+  </picture>
+</p>
+
+# Raw images
+
+Text <a href="https://example.com"><img src="./media/transparent.png" alt="Badge" height="24"></a> in a line.
+
+<div align="center"><!-- <img src="./media/photo.jpg" alt="Comment"> -->
+  <img src="./media/photo.jpg" alt="Percent" width="50%">
+  <img src="./media/photo.jpg" alt="Height" height="90">
+  <img src="./media/photo.jpg" alt="Box" width="120px" height="120">
+</div>
+
+<img src="./media/photo.jpg" alt="Wide" width="10000" height="2500">
+
+The line after the wide image.
+
+<img src="./media/missing.png" alt="Missing" width="400" height="400">
+
+\`\`\`html
+<img src="./media/photo.jpg" alt="Code">
+\`\`\`
+`
+
+/** A document with an image for each reason why an image does not show. */
+export const missingImagesDocument = `# Missing images
+
+![Release chart](./charts/release.png)
+
+![](./charts/private.png)
+
+![Folder](./charts/folder.png)
+
+![Logo](../../../shared/logo.png)
+
+![Report](./report.pdf)
+
+![Broken](./broken.png)
+
+![Badge](https://images.example.com/badge.png)
+
+![Inline data](data:image/png;base64,AA==)
+
+Text around ![Small](./charts/release.png) an image in a line, and a long path:
+
+![](./charts/${'a-folder-with-a-long-name/'.repeat(12)}release.png)
+`
+
+/**
+ * A hostile document. Of its raw HTML, only the address of the image counts,
+ * by the rules of a Markdown image, and each other part MUST have no effect.
+ */
 export const hostile = `# Hostile document
 
 <script>window.__pwned = 'script'</script>

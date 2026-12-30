@@ -639,7 +639,8 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 1. The preview reads GitHub Flavored Markdown with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
    `parseMarkdown` parses each change of the text once into one HTML tree.
    The preview renders that tree with `hast-util-to-jsx-runtime`, and the images of the document, the count of the remote images and the paths of the local images, come from the same tree.\
-   The parse removes raw HTML, and MUST NOT keep it (`allowDangerousHtml` or `rehype-raw`).\
+   The parse MUST drop each raw HTML node, and MUST NOT keep it (`allowDangerousHtml` or `rehype-raw`).\
+   It first makes a Markdown image from each `img` of raw HTML (rule 13).\
    The preview of a file reads the draft of its editor after the draft has stayed the same for 300 ms, as the preview of VS Code does.\
    One worker for each window parses each text (`MarkdownParser`), and the preview keeps its last tree until the next one comes, which renders in a React transition, so a key never waits for a parse or a render.\
    When the worker cannot start or fails, each text parses on the main thread.\
@@ -650,7 +651,7 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    A blocked link is plain text, and a blocked image is a placeholder.\
    One rule for links and images, `classifyAddress` under `classifyImageSource` and `classifyLinkTarget`, decides this, and Vitest and `e2e/markdown-preview.spec.ts` test it.
 3. A remote image makes no request until the user allows it.\
-   Its place is a placeholder of one line with an icon and the host name.\
+   Until then its place shows the host name and that the image is not allowed yet (rule 12).\
    One icon button at the top allows the images of the document, and only when the document has a remote image.
 4. A link never navigates by itself: it calls `onOpenLink`.\
    It has the role `link` and is in the tab order, but it has no `href`, so the browser has no destination to follow: a click with a modifier key, a middle click, and a drag and drop of the link or of an image cannot navigate or open a window.\
@@ -662,7 +663,7 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 6. The preview is a focusable scroll region with the width of the panel and 1 rem of padding on each side and selectable text.\
    A table and a code block scroll inside themselves.\
    An image keeps its element only near the visible part of the preview (`Nearness`): it becomes near within one height of the scroll region above or below, and gives its element back beyond three heights, so that the browser can release its decoded pixels.\
-   The place of a far image keeps the size of the image when it loaded, so the text does not move.
+   The place of a far image keeps the box of the image (`imageBox`), so the text does not move.
 7. The image viewer fits the view and never enlarges.\
    Its buttons and the keys `+`, `-`, and `0` zoom, and its pixel size shows as data.\
    The wheel with Ctrl, or with Option on macOS, zooms one step for each wheel event around the point under the pointer, with the keys of the image preview of VS Code.\
@@ -683,6 +684,48 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 10. Only a link in a run of text that has prose has `data-inline-link`, so that the target size check leaves it out (SC 2.5.8, inline).\
     The text of other links and the space between links is not prose.\
     A link that stands alone, a row of links, and a linked image have a target of 24 by 24 CSS pixels or more, and a linked image shrinks to the width of the preview.
+11. The name after the fence of a code block gives its language: a name or an alias of the language, such as `python` or `cs`, or else the extension of its files, such as `py` or `rs`.\
+    The name `text` means no language, although CodeMirror has it as an extension of LaTeX.
+12. The place of an image that does not show tells the reason as text, with the path, the host or the scheme as data.\
+    A long path wraps inside its place, and nothing needs a pointer or hover.\
+    The path is the path in the worktree where the app looked for the file, or the path as the document wrote it when the app looked nowhere.
+
+    | Reason                                   | Cause                                                                                                         |
+    | :--------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+    | Not found                                | No file is at the path.                                                                                       |
+    | Read not permitted                       | The system refuses the read, or a symbolic link at the path leads out of the worktree.                        |
+    | Cannot be read                           | Each other failure of the read, such as a folder at the path or an engine that does not answer.               |
+    | Outside the worktree                     | The path that the document wrote leaves its worktree.                                                         |
+    | The document is outside the worktrees    | A file from [outside the worktrees](../architecture/files.md#files-outside-the-worktrees) has no local image. |
+    | Unsupported image type                   | The media viewer has no image type for the name of the file.                                                  |
+    | Cannot be decoded, or larger than 64 MiB | The element did not load the file. The page cannot tell the two causes apart.                                 |
+    | Remote image not allowed yet             | The user did not allow the remote images of the document (rule 3).                                            |
+    | Remote image did not load                | The host did not give an image.                                                                               |
+    | Blocked address                          | The scheme or the form of the address is blocked (rule 2).                                                    |
+    | Blocked address, only https images load  | The content security policy of the app stops an image from `http:`.                                           |
+
+    An image shows by itself when its file appears or changes, and its place shows the reason when the file goes away ([Changes](../architecture/files.md#changes), rule 6).\
+    After a failed load, the preview asks once for the state of the file, and then waits for a change or for the focus of the window.\
+    On Android, a local image keeps its alternative text or its path ([Android](../architecture/android.md#markdown-preview)).
+
+13. An `img` of raw HTML shows as a Markdown image (`rawImages`).\
+    The parse reads only `src`, `alt`, `width` and `height` of an `img`, and `srcset` and `media` of a `source` in a `picture`.\
+    No element, other attribute or text of the HTML goes on, so a link around the image makes no link, and `align` moves nothing.\
+    The address goes through rules 2 and 3 as the address of a Markdown image, so an error in the reading can give a wrong image and never an element.
+    - The reader (`HtmlTagReader`) finds the tags as a browser does.\
+      It skips comments and the content of an element that a browser does not show as elements, such as `script`, `style`, `textarea` and `template`.\
+      A tag, a comment or a quote that does not end drops the rest of its block.\
+      Its work grows in step with the text.
+    - A size is a whole number of 1 to 10,000 CSS pixels, with or without `px`, and for the width also 1 to 100 percent of the line.\
+      Each other value does not count.\
+      With one side, the other side follows the file.\
+      With both sides, the image fits inside them and keeps its proportions.\
+      An image never becomes wider than its line.
+    - A `picture` gives one image for each color scheme of the page: the first `source` with `media` of `(prefers-color-scheme: dark)` or `(prefers-color-scheme: light)`, or else its `img`.\
+      Of a `srcset`, only the first address counts, also when it has a density or a width.\
+      The preview loads only the image of the color scheme that shows.\
+      The addresses of both schemes count for the permission of the remote images.\
+      It does not read a `source` with another `media` or with none, or the `srcset` of an `img`.
 
 Known gaps:
 

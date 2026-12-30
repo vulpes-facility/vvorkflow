@@ -5,6 +5,7 @@ import remarkRehype from 'remark-rehype'
 import { unified } from 'unified'
 import { markInlineLinks } from './markdown-links'
 import { classifyImageSource, type ImageSource } from './markdown-urls'
+import { rawImages } from './raw-images'
 
 /** The HTML tree of a Markdown text, which the preview renders. */
 export type MarkdownTree = Parameters<typeof toJsxRuntime>[0]
@@ -29,7 +30,8 @@ interface HastNode {
 
 /**
  * Parses a Markdown text once: GitHub Flavored Markdown, with no raw HTML.
- * The images are the inline and the reference-style images of the tree.
+ * The images are the inline and the reference-style images of the tree, and
+ * the Markdown images that stand for the `img` of raw HTML.
  *
  * @param prefix Goes before each id that the text makes, such as the id of a
  *   footnote, so that two previews on one page have no id in common.
@@ -38,6 +40,7 @@ export function parseMarkdown(text: string, prefix: string): MarkdownDocument {
   const processor = unified()
     .use(remarkParse)
     .use(remarkGfm)
+    .use(rawImages)
     .use(remarkRehype, { clobberPrefix: prefix })
     .use(markInlineLinks)
   const tree = processor.runSync(processor.parse(text))

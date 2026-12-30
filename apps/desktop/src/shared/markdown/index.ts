@@ -1,5 +1,10 @@
+export type { LocalImage } from './image-view'
 export { isMarkdown } from './is-markdown'
-export { localImagePaths, pathInWorktree } from './markdown-urls'
+export {
+  localImagePaths,
+  pathInWorktree,
+  type ImageSource,
+} from './markdown-urls'
 export { useMarkdown } from './use-markdown'
 export {
   MarkdownPreview,
