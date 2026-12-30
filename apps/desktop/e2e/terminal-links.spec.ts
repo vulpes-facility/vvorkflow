@@ -663,9 +663,19 @@ for (const [platform, modifier] of [
   test(`on ${platform}, a program gets a whole ${modifier}+click or no part of it when the link changes during the click`, async ({
     page,
   }) => {
-    // The check of a path answers after the press.
     await page.addInitScript(() => {
+      // The check of a path answers after the press.
       window.locateDelay = 1500
+      // On Linux the browser pastes the selection of the system with the
+      // middle button, which another test can fill at the same time.
+      window.addEventListener(
+        'paste',
+        (event) => {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+        },
+        true,
+      )
     })
     await openTerminal(page, platform)
     await askForMouse(page)
