@@ -779,6 +779,8 @@ Known gaps:
 - A number of `\tag` is next to its formula and not at the end of the line.
 - Chromium draws the brace of `\overbrace` a little shorter than its formula.
 - A macro counts only in its own formula.
+- A formula that defines a macro expands fewer macros in all ([Block worker](../architecture/limits.md#block-worker)).\
+  `\Set`, `\set` and `\Braket` define `|`, so their formulas have this lower limit too.
 - A formula has no larger view.
 
 ## Android

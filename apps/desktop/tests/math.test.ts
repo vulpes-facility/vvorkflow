@@ -13,6 +13,20 @@ function refusal(source: string) {
     : answer.kind
 }
 
+/** A derivation of `lines` rows, each with 23 macros of the library. */
+const derivation = (lines: number, name = 'aligned', end = '') => {
+  const row = R`x &\implies y = a_1 + \dots + a_n \iff z \neq 0${end}`
+  return R`\begin{${name}}${Array(lines)
+    .fill(row)
+    .join(R`\\`)}\end{${name}}`
+}
+
+/** The refusal of a formula with a macro of its own that expands too much. */
+const ownLimit = [
+  'limit',
+  'The macros of the formula expand too many times. Look for a macro that uses itself, or use fewer macros.',
+]
+
 describe('a formula in the worker', () => {
   it('is MathML with its weight', () => {
     const answer = render(R`\frac{a}{b}`)
@@ -65,12 +79,54 @@ describe('a formula in the worker', () => {
   it.each([
     R`\def\a{\a\a}\a`,
     R`\def\a#1{\a{#1x}}\a{x}`,
+    // The library writes its own arrow with this space.
+    R`\let\;=\iff\iff`,
     R`\edef\a{xxxxxxxx}\edef\b{\a\a\a\a\a\a\a\a}\edef\c{\b\b\b\b\b\b\b\b}\c`,
   ])('ends a macro that grows: %s', (source) => {
-    expect(refusal(source)).toEqual([
-      'source',
-      expect.stringMatching(/^Too many expansions/),
+    expect(refusal(source)).toEqual(ownLimit)
+  })
+
+  it('shows a long derivation with the macros of the library', () => {
+    for (const lines of [14, 20, 60])
+      expect(refusal(derivation(lines))).toBe('mathml')
+    // A tag and the end of a row store a macro of the library itself.
+    for (const end of [R`\tag{1}`, R`\nonumber`])
+      expect(refusal(derivation(20, 'align', end))).toBe('mathml')
+    expect(refusal(R`\begin{matrix}${derivation(20)}\cr x\end{matrix}`)).toBe(
+      'mathml',
+    )
+    expect(refusal(R`\iff `.repeat(700))).toEqual([
+      'limit',
+      'The formula has too many parts. Divide it into smaller formulas.',
     ])
+  })
+
+  it.each([
+    R`\def\a{x}`,
+    R`\gdef\a{x}`,
+    R`\edef\a{x}`,
+    R`\xdef\a{x}`,
+    R`\long\def\a{x}`,
+    R`\global\def\a{x}`,
+    R`\newcommand{\a}{x}`,
+    R`\renewcommand{\R}{x}`,
+    R`\providecommand{\a}{x}`,
+    R`\let\a=x`,
+    R`\let\a=\iff`,
+    R`\let\cr=\iff`,
+    R`\global\let\a=\iff`,
+    R`\futurelet\a\relax x`,
+    R`\def @{x}`,
+    R`\def|{x}`,
+    // The names that the library uses for itself.
+    R`\def\df@tag{x}`,
+    R`\let\@eqnsw=\iff`,
+    R`\Set{x|y}`,
+  ])('stops earlier with a macro of the source: %s', (definition) => {
+    expect(refusal(definition + derivation(8))).toBe('mathml')
+    expect(refusal(definition + derivation(14))).toEqual(ownLimit)
+    // The macro counts for the text before it too.
+    expect(refusal(derivation(14) + definition)).toEqual(ownLimit)
   })
 
   it('follows no link and loads nothing', () => {

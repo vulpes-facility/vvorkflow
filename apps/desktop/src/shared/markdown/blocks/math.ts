@@ -6,13 +6,21 @@ import { markupWeight } from './markup-weight'
 
 /** The largest source of a formula, in characters. */
 const sourceLimit = 5_000
-/** The most macros that one formula expands, of the source or the library. */
-const expansionLimit = 300
+/** The most macros of the library that a formula with no own macro expands. */
+const libraryLimit = 5_000
+/**
+ * The most macros, also of the library, that a formula with an own macro
+ * expands: each one can give as much text as `macroLimit`.
+ */
+const ownLimit = 300
 /** The longest text of a macro of the source, in tokens of TeX. */
 const macroLimit = 150
 
 /** A formula outside a limit, with the reason for the user. */
 class LimitError extends Error {}
+
+/** The source defines a macro, so its formula has the lower limit. */
+class OwnMacroError extends Error {}
 
 /** A macro of the source, as the library keeps it: its tokens, last to first. */
 interface Macro {
@@ -43,40 +51,99 @@ function checkMacro(name: string, { tokens }: Macro) {
   }
 }
 
-/** The macros of one formula, where the library puts each definition. */
-const macros = () =>
+/** `\let` gives a name to a macro of the library too: a text or a function. */
+type Definition = string | Macro | (() => unknown)
+
+/** A control word with an `@`, where the library keeps marks such as a tag. */
+const mark = /\\[A-Za-z]*@/
+
+/**
+ * Whether the library stores a macro for itself: a mark, or the end of a row
+ * inside a table. The set macros such as `\Set` also store one, for `|`, and
+ * count as macros of the source, because each one inside another one takes
+ * much more time.
+ */
+const ofLibrary = (name: string, macro: Definition) =>
+  mark.test(name) || (name === '\\cr' && macro === '\\\\\\relax')
+
+/**
+ * The macros of one formula, where the library puts each definition, of each
+ * command that defines one.
+ *
+ * @param defined Called with the first macro of the source.
+ */
+const macros = (defined: () => void) =>
   new Proxy<Record<string, object>>(
     {},
     {
-      set(target, name, macro: string | Macro | (() => unknown)) {
-        // `\let` gives a name to a macro of the library too, which is a text
-        // or a function.
-        if (typeof macro === 'object') checkMacro(String(name), macro)
-        return Reflect.set(target, name, macro)
+      set(target, key, macro: Definition) {
+        const name = String(key)
+        if (!ofLibrary(name, macro)) defined()
+        if (typeof macro === 'object') checkMacro(name, macro)
+        return Reflect.set(target, key, macro)
       },
     },
   )
 
 /**
- * Renders a formula as MathML text. The library follows no link and loads
- * nothing (`trust: false`).
+ * The MathML text of a formula. The library follows no link and loads nothing
+ * (`trust: false`).
  */
-export function renderMath({ source, display }: BlockJob): BlockAnswer {
+function markupOf(
+  { source, display }: BlockJob,
+  limit: number,
+  defined: () => void,
+): string {
   try {
-    if (source.length > sourceLimit)
-      throw new LimitError(
-        `The formula has more than ${sourceLimit} characters.`,
-      )
-    const markup = katex.renderToString(source, {
+    return katex.renderToString(source, {
       output: 'mathml',
       displayMode: display,
       throwOnError: true,
       trust: false,
       strict: 'ignore',
-      macros: macros(),
-      maxExpand: expansionLimit,
+      macros: macros(defined),
+      maxExpand: limit,
       maxSize: 20,
     })
+  } catch (error) {
+    if (
+      !(error instanceof katex.ParseError) ||
+      !error.message.includes('Too many expansions')
+    )
+      throw error
+    throw new LimitError(
+      limit === ownLimit
+        ? 'The macros of the formula expand too many times. Look for a macro that uses itself, or use fewer macros.'
+        : 'The formula has too many parts. Divide it into smaller formulas.',
+    )
+  }
+}
+
+/**
+ * Renders a formula with the limit for the macros of the library. At the first
+ * macro of the source, it starts again with the lower limit for all macros.
+ */
+function render(job: BlockJob): string {
+  // A source that writes a name of the library could store a macro in it.
+  if (!mark.test(job.source))
+    try {
+      return markupOf(job, libraryLimit, () => {
+        throw new OwnMacroError()
+      })
+    } catch (error) {
+      if (!(error instanceof OwnMacroError)) throw error
+    }
+  return markupOf(job, ownLimit, () => {})
+}
+
+/** Renders a formula as MathML text. */
+export function renderMath(job: BlockJob): BlockAnswer {
+  try {
+    if (job.source.length > sourceLimit)
+      throw new LimitError(
+        `The formula has more than ${sourceLimit} characters.`,
+      )
+    const markup = render(job)
     const weight = markupWeight(markup)
     if (weight === undefined) throw new RangeError()
     return { kind: 'mathml', markup, weight }
