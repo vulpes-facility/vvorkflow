@@ -38,6 +38,18 @@ async function menu(page: Page, name: RegExp) {
   await expect(page.getByRole('menu')).toBeFocused()
 }
 
+/** A second menu must wait for the first one to give focus back.
+ * The download can start before the exit animation finishes. */
+async function downloadScratch(page: Page) {
+  await menu(page, /^scratch\.md/)
+  await item(page, 'Download…').click()
+  await expect(bar(page)).toContainText('Downloading')
+  await expect(page.locator('[data-slot="context-menu-content"]')).toHaveCount(
+    0,
+  )
+  await expect(row(page, /^scratch\.md/)).toBeFocused()
+}
+
 async function drag(page: Page, where: Locator, drop: boolean) {
   const box = (await where.boundingBox())!
   await page.evaluate(
@@ -58,9 +70,7 @@ test('Download keeps the topmost selection in tree order and the queue advances 
   await row(page, /^README\.md/).press('Space')
   await row(page, /^scratch\.md/).click({ modifiers: ['Meta'] })
   await expect(page.getByRole('treeitem', { selected: true })).toHaveCount(2)
-  await menu(page, /^scratch\.md/)
-  await item(page, 'Download…').click()
-  await expect(bar(page)).toContainText('Downloading')
+  await downloadScratch(page)
   expect(await requests(page)).toEqual([
     {
       kind: 'download',
@@ -90,9 +100,7 @@ test('Download keeps the topmost selection in tree order and the queue advances 
 
 test('only a single file requests the Save dialog', async ({ page }) => {
   await open(page)
-  await menu(page, /^scratch\.md/)
-  await item(page, 'Download…').click()
-  await expect(bar(page)).toContainText('Downloading')
+  await downloadScratch(page)
   await menu(page, /^apps\b/)
   await item(page, 'Download…').click()
   await expect(bar(page)).toContainText('1 waiting')
