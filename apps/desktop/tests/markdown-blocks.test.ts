@@ -116,6 +116,18 @@ describe('the worker that renders the blocks', () => {
     expect(blocks.answer(job('next'))).toBe(shown)
   })
 
+  it('gives the next job a new worker after an answer over a limit', () => {
+    const { blocks, workers } = renderer()
+    for (const name of ['a', 'b', 'c']) blocks.request(job(name))
+    workers[0]!.send({ kind: 'done', answer: shown })
+    expect(workers[0]!.ended).toBe(false)
+    const refused = { kind: 'problem', reason: 'limit', message: '' } as const
+    workers[0]!.send({ kind: 'done', answer: refused })
+    expect(blocks.answer(job('b'))).toBe(refused)
+    expect(workers[0]!.ended).toBe(true)
+    expect(workers[1]!.jobs).toEqual([job('c')])
+  })
+
   it('renders again after a failure only when the user asks', () => {
     const { blocks, workers } = renderer()
     const changed = vi.fn()
