@@ -36,6 +36,14 @@ struct Lock {
     id: Entry,
 }
 
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // A child between fork and exec shares this lock. Closing our
+        // descriptor alone can keep the next recovery from taking it.
+        let _ = self.file.unlock();
+    }
+}
+
 impl Lock {
     fn take(home: &Destination, name: String, create: bool) -> Result<Self, EngineError> {
         let fail = |e| io_error(e, "the transfer record");
@@ -52,20 +60,22 @@ impl Lock {
                 .mode(0o600)
                 .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
         }
+        let home = home.copy_handle()?;
         let file = home.dir.open_with(&name, &options).map_err(fail)?;
         let id = crate::files::file_entry(&file).map_err(fail)?;
         let file = file.into_std();
         file.try_lock()
             .map_err(|_| EngineError::failed("The transfer record is in use."))?;
-        if !matches_file(&home.dir, &name, id) {
-            return Err(changed());
-        }
-        Ok(Self {
-            home: home.copy_handle()?,
+        let record = Self {
+            home,
             file,
             name,
             id,
-        })
+        };
+        if !matches_file(&record.home.dir, &record.name, record.id) {
+            return Err(changed());
+        }
+        Ok(record)
     }
 
     fn save(&mut self, record: &Record) -> Result<(), EngineError> {

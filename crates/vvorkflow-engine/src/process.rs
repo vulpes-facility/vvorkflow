@@ -251,6 +251,45 @@ pub fn helper_with_only(
     }
 }
 
+/// Run a check between the fork and exec of a real helper. At this point
+/// the child still has the parent's descriptors, including close-on-exec ones.
+#[cfg(all(test, unix))]
+pub(crate) fn during_helper_start(check: impl FnOnce()) {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::{net::UnixStream, process::CommandExt};
+    use std::time::Duration;
+
+    let (mut parent, child) = UnixStream::pair().unwrap();
+    for end in [&parent, &child] {
+        end.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    }
+    let mut git = helper("git");
+    git.arg("--version");
+    // SAFETY: The child uses only async-signal-safe write and read with
+    // one stack byte and an open socket owned by this closure.
+    unsafe {
+        git.pre_exec(move || {
+            let fd = child.as_raw_fd();
+            let mut byte = 0_u8;
+            if libc::write(fd, (&raw const byte).cast(), 1) != 1
+                || libc::read(fd, (&raw mut byte).cast(), 1) != 1
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let process = crate::sharing::spawn(move || git.output().unwrap());
+    parent.read_exact(&mut [0]).unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check));
+    parent.write_all(&[1]).unwrap();
+    assert!(process.join().unwrap().status.success());
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};

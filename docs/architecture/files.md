@@ -176,6 +176,9 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    Files in the folder use their system identities as part of their names.\
    The receiver reuses the record for files in the same temporary folder.\
    Before it creates a probe it also saves the exact random name and parent identity.\
+   The receiver MUST keep the lock until the last owner finishes with the temporary folder or probe.\
+   It MUST release the lock before it closes the record file.\
+   On Unix, a child process can hold a copy of the file descriptor until its program starts.\
    At startup a background thread checks that the lock is free and the recorded identities still match.\
    The app and the engine MUST NOT wait for access to a volume in a record before they start to accept requests.\
    It removes a probe only if the name and parent match and the file is still empty.\

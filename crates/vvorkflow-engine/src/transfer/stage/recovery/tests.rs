@@ -150,3 +150,73 @@ fn a_missing_destination_is_retried_when_it_returns() {
     assert!(!staged.exists());
     assert_eq!(home.path.read_dir().unwrap().count(), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn recovery_does_not_wait_for_a_starting_process() {
+    let (_base, home, parent) = directories();
+    let lease = Lease::new(&home, &parent).unwrap();
+    let staged = pending(&lease);
+    fs::write(&staged, b"partial").unwrap();
+    let record = home.path.join(&lease.record.name);
+    let path = parent.path.clone();
+    let other = path.with_file_name("detached");
+    drop(parent);
+
+    crate::process::during_helper_start(|| {
+        recover(&home);
+        assert_eq!(fs::read(&staged).unwrap(), b"partial");
+        drop(lease);
+        fs::rename(&path, &other).unwrap();
+        recover(&home);
+        assert!(record.is_file());
+        fs::rename(&other, &path).unwrap();
+        assert!(staged.is_file());
+        recover(&home);
+        assert!(!staged.exists());
+        assert!(!record.exists());
+    });
+}
+
+#[test]
+fn the_last_file_holds_the_lock_through_a_failed_mark_or_a_panic() {
+    use super::super::Staging;
+
+    for unwind in [false, true] {
+        let (_base, home, parent) = directories();
+        let mut storage = Staging::new(home.copy_handle().unwrap());
+        let mut file = storage.begin(&parent, 2, 0).unwrap();
+        file.write(0, b"ok").unwrap();
+        file.seal().unwrap();
+        drop(storage);
+
+        // Leave a second part for recovery so normal cleanup cannot
+        // remove the folder and its record when the last owner goes away.
+        let leftover = pending(&file.lease);
+        let record = home.path.join(&file.lease.record.name);
+        #[cfg(unix)]
+        let _inherited = file.lease.record.file.try_clone().unwrap();
+        let mark = |path: &Path| {
+            recover(&home);
+            assert_eq!(fs::read(path).unwrap(), b"ok");
+            assert!(leftover.is_file());
+            if unwind {
+                panic!("mark failed");
+            }
+            Err(changed())
+        };
+        if unwind {
+            let panic = std::panic::catch_unwind(move || file.mark(mark)).unwrap_err();
+            assert_eq!(panic.downcast_ref::<&str>(), Some(&"mark failed"));
+        } else {
+            assert!(file.mark(mark).is_err());
+            recover(&home);
+            assert!(leftover.is_file());
+            drop(file);
+        }
+        assert!(record.is_file());
+        recover(&home);
+        assert!(!leftover.exists());
+        assert!(!record.exists());
+    }
+}
