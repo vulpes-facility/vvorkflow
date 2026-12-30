@@ -199,6 +199,14 @@ fn locate(engine: &Engine, worktrees: &[RealPath], path: &str) -> Location {
     found.into_iter().next().unwrap_or(Location::Nothing)
 }
 
+/// Whether the path of an entry is in a private folder of the engine. The
+/// engine refuses only the one of its projects root, and an agent opens none,
+/// such as the one of another projects root that a worktree holds.
+fn in_private_folder(path: &str) -> bool {
+    path.split('/')
+        .any(|name| vvorkflow_engine::names::is_private(name.as_ref()))
+}
+
 async fn open(
     shared: &Shared,
     caller: &IdeCaller,
@@ -243,13 +251,15 @@ async fn open(
             .workspace_worktrees(&workspace)
             .map_err(|e| (None, e.message))?;
         let (worktree, relative) = match locate(&engine, &worktrees, &given) {
-            Location::Worktree { worktree, path, .. } => (worktree, path),
+            Location::Worktree { worktree, path, .. } if !in_private_folder(&path) => {
+                (worktree, path)
+            }
             Location::Missing { .. } => {
                 return Err((None, format!("{} does not exist.", shown(&given))));
             }
             // One answer for each other path, so that it never tells whether
             // a path outside the workspace exists.
-            Location::Loose(_) | Location::Nothing => {
+            Location::Worktree { .. } | Location::Loose(_) | Location::Nothing => {
                 return Err((
                     None,
                     format!(
@@ -545,6 +555,16 @@ mod tests {
         #[cfg(windows)]
         assert!(!shown(folder.as_str()).starts_with(r"\\?\"));
         assert_eq!(shown("/gone/folder"), "/gone/folder");
+    }
+
+    #[test]
+    fn an_agent_opens_no_private_folder_in_a_worktree() {
+        for path in [".vvorkflow/state.json", "old/.VVorkflow/state.json"] {
+            assert!(in_private_folder(path), "{path}");
+        }
+        for path in ["src/vvorkflow.rs", ".vvorkflow2/state.json", "notes.md"] {
+            assert!(!in_private_folder(path), "{path}");
+        }
     }
 
     #[test]
