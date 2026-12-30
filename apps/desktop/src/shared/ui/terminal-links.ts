@@ -136,6 +136,11 @@ const quotedTexts = ['""', "''", '``', '“”', '‘’', '「」', '『』', '
       'gu',
     ),
 )
+// The rules for the end of a text read a long run of characters only once, so
+// a run in the middle of a text takes linear time.
+const lastDots = /(?<!\.)\.+$/
+// An extension has a letter, so `1.2.3` is no name.
+const extension = /\.(?![\d_-]*$)[\w-]+$/
 // The word that Korean, Japanese and Chinese write right after a path, as in
 // `src/app.ts에서`: it starts after an ASCII character.
 const attachedWord =
@@ -162,7 +167,7 @@ function targetOf(text: string): FileTarget | undefined {
     ? /^(?:[A-Za-z]:|~)?[\\/]+[^\\/]/
     : /[\\/]/.test(path)
       ? /\p{L}/u
-      : /\.[\w-]*[A-Za-z][\w-]*$/
+      : extension
   if (!isPath.test(path)) return undefined
   const line = groups.line ?? groups.pline
   const column = groups.column ?? groups.pcolumn
@@ -229,7 +234,7 @@ export function fileCandidates(text: string): FileLink[] {
 function* plainSpans(text: string): Generator<TextSpan> {
   for (const { 0: match, index: start } of text.matchAll(plainPath)) {
     // A sentence can end right after a path.
-    const whole = match.replace(/\.+$/, '')
+    const whole = match.replace(lastDots, '')
     for (const link of new Set([whole, whole.replace(attachedWord, '')]))
       yield { text: link, start, end: start + link.length }
   }

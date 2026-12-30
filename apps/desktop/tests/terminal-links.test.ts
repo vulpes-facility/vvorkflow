@@ -178,6 +178,17 @@ describe('file links in terminal output', () => {
       fileCandidates(part.repeat(100_000))
   }, 2_000)
 
+  // Each of these rules looks at the end of a text.
+  it.each([
+    ['dots in a name', `a.b${'.'.repeat(80_000)}c`],
+    ['dots in a path', `a/b${'.'.repeat(80_000)}c`],
+    ['long extensions', `a.${'b'.repeat(4_000)}! `.repeat(250)],
+  ])('takes linear time on a long line of %s', (_, line) => {
+    const start = performance.now()
+    fileCandidates(line)
+    expect(performance.now() - start).toBeLessThan(500)
+  })
+
   // The engine checks each reference before it is a link, so a word with a
   // slash that names no file is never a link. These are never references.
   it.each([
