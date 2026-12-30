@@ -1393,6 +1393,10 @@
               "description": "The changes of a watched worktree, in 100 ms or more.",
               "type": "object",
               "properties": {
+                "listingUnchanged": {
+                  "description": "The changes leave the names and kinds in folder listings unchanged.",
+                  "type": "boolean"
+                },
                 "paths": {
                   "description": "At most 256 changed paths, relative to the worktree, with `/` between\nthe names; or none, when each path of the worktree can be new.",
                   "type": [
@@ -6539,7 +6543,7 @@
           ]
         },
         {
-          "description": "Reserves one staged file for an upload. Since protocol 22.",
+          "description": "Creates one incomplete file for an upload. Since protocol 22.",
           "type": "object",
           "properties": {
             "method": {
@@ -6547,7 +6551,7 @@
               "const": "transfer.begin"
             },
             "params": {
-              "description": "Create a staged regular file. Only the three Unix execute bits can cross.",
+              "description": "Create an incomplete file. Only the three Unix execute bits can cross.",
               "type": "object",
               "properties": {
                 "execute": {
@@ -6580,7 +6584,7 @@
           ]
         },
         {
-          "description": "Appends one acknowledged part to a stage. Since protocol 22.",
+          "description": "Appends one acknowledged part to an upload. Since protocol 22.",
           "type": "object",
           "properties": {
             "method": {
@@ -8929,7 +8933,7 @@
       ]
     },
     "transfer_begin": {
-      "description": "Create a staged regular file. Only the three Unix execute bits can cross.",
+      "description": "Create an incomplete file. Only the three Unix execute bits can cross.",
       "type": "object",
       "properties": {
         "execute": {
@@ -9253,6 +9257,13 @@
     "transfer_started": {
       "type": "object",
       "properties": {
+        "part": {
+          "description": "The actual temporary leaf for a report after a lost connection.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "upload": {
           "type": "string"
         }

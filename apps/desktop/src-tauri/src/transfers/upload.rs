@@ -34,6 +34,12 @@ fn collision(error: &EngineError) -> bool {
 }
 
 impl Job<'_> {
+    pub async fn finish_uploads(&mut self) {
+        for (location, message) in self.client.discard_uploads().await {
+            self.issue(&location, message, false);
+        }
+    }
+
     pub async fn upload(&mut self, destination: Remote, entries: Vec<LocalItem>) -> Result<()> {
         self.count(entries.len())?;
         let mut stack = vec![Frame {
@@ -309,7 +315,7 @@ impl Job<'_> {
                         self.report.files += 1;
                     }
                     SmallWrite::Failed { error } if collision(&error) && frame.depth == 0 => {
-                        conflicts.push((source, path, error))
+                        conflicts.push((source, path, &files[start - 1], error))
                     }
                     SmallWrite::Failed { error } if collision(&error) => {
                         self.issue(path, error.message, true)
@@ -317,13 +323,40 @@ impl Job<'_> {
                     SmallWrite::Failed { error } => self.failed(path, error)?,
                 }
             }
-            for (source, path, error) in conflicts {
-                if let Some(name) = self
-                    .upload_name(&frame.destination, path, source.name(), false, true, error)
+            for (source, path, bytes, mut error) in conflicts {
+                // The batch already holds the exact bytes. A name choice
+                // must not cause a second read of a changed source.
+                let mut name = source.name().to_owned();
+                while let Some(next) = self
+                    .upload_name(&frame.destination, path, &name, false, true, error)
                     .await?
                 {
-                    self.upload_file(&frame.destination, source.clone(), path, name, true)
+                    name = next;
+                    let retry = SmallPut {
+                        path: join(&frame.destination.path, &name),
+                        ..bytes.clone()
+                    };
+                    let pending = &mut self.uncertain;
+                    let reply = self
+                        .client
+                        .put_next(&frame.destination.worktree, &[retry], |_| {
+                            pending.push(path.clone())
+                        })
                         .await?;
+                    self.uncertain.clear();
+                    match reply.writes.into_iter().next() {
+                        Some(SmallWrite::Stored) => {
+                            self.bytes += u128::from(source.size().unwrap_or(0));
+                            self.report.files += 1;
+                            break;
+                        }
+                        Some(SmallWrite::Failed { error: next }) => error = next,
+                        None => {
+                            return Err(EngineError::failed(
+                                "The engine omitted the upload result.",
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -367,10 +400,6 @@ impl Job<'_> {
                     continue;
                 }
             };
-            let abort = TransferAbort {
-                worktree: tree.clone(),
-                upload: id.clone(),
-            };
             let mut offset = 0;
             loop {
                 self.show(path, Some((offset, size)))?;
@@ -385,13 +414,13 @@ impl Job<'_> {
                 (file, bytes) = match read {
                     Ok(read) => read,
                     Err(error) => {
-                        let _ = self.client.abort(abort).await;
+                        self.finish_uploads().await;
                         return self.failed(path, error);
                     }
                 };
                 if !bytes.is_empty() {
                     if let Err(error) = self.client.write(tree, &id, offset, &bytes).await {
-                        let _ = self.client.abort(abort).await;
+                        self.finish_uploads().await;
                         return self.failed(path, error);
                     }
                     offset += bytes.len() as u64;
@@ -430,18 +459,18 @@ impl Job<'_> {
                             .upload_name(parent, path, &name, false, top, error)
                             .await?
                         else {
-                            let _ = self.client.abort(abort).await;
+                            self.finish_uploads().await;
                             return Ok(());
                         };
                         name = next;
                         if invalid {
-                            // The engine discards a stage on invalid input.
+                            // Invalid input ends the upload.
                             continue 'start;
                         }
                         replacement = Some(name.clone());
                     }
                     Err(error) if late && error.code == ErrorCode::FailedPrecondition => {
-                        let _ = self.client.abort(abort).await;
+                        self.finish_uploads().await;
                         let reason =
                             "The finished upload is no longer available. Transfer the file again?";
                         if matches!(

@@ -111,7 +111,7 @@ fn only_the_owning_connection_can_publish_a_complete_file() {
     let file = dir.join("파일.png");
     let id = start(engine, &mut state, &tree, "그림/파일.png", 5);
     send(engine, &mut state, write(&tree, &id, 0, &[0, 255])).unwrap();
-    assert_eq!(dir.read_dir().unwrap().count(), 0);
+    assert_eq!(fs::read(dir.join("파일.png.part")).unwrap(), [0, 255]);
     assert!(
         send(
             engine,
@@ -138,6 +138,52 @@ fn only_the_owning_connection_can_publish_a_complete_file() {
         Some(ErrorCode::Conflict)
     );
     assert_eq!(fs::read(&file).unwrap(), b"\0\xffnew");
+}
+
+#[test]
+fn abort_names_a_replaced_part_and_leaves_both_user_files() {
+    let (place, tree) = open();
+    let root = Path::new(&tree);
+    let mut writes = TransferWrites::default();
+    fs::write(root.join("item.part"), b"existing").unwrap();
+    let Response::TransferStarted(started) =
+        send(&place.engine, &mut writes, begin(&tree, "item", 4)).unwrap()
+    else {
+        panic!()
+    };
+    let part = started.part.unwrap();
+    assert_eq!(part, "item.2.part");
+    fs::rename(root.join(&part), root.join("moved")).unwrap();
+    fs::write(root.join(&part), b"replacement").unwrap();
+    let error = send(&place.engine, &mut writes, abort(&tree, &started.upload)).unwrap_err();
+    assert!(error.message.contains(&part));
+    drop(writes);
+    assert_eq!(fs::read(root.join("item.part")).unwrap(), b"existing");
+    assert_eq!(fs::read(root.join(part)).unwrap(), b"replacement");
+}
+
+#[test]
+fn an_expired_upload_reports_a_failed_removal_to_its_owner() {
+    let (place, tree) = open();
+    let root = Path::new(&tree);
+    let mut writes = TransferWrites::default();
+    for (name, cancel) in [("cancel", true), ("retry", false)] {
+        let id = start(&place.engine, &mut writes, &tree, name, 1);
+        let part = format!("{name}.part");
+        fs::rename(root.join(&part), root.join(format!("{name}-moved"))).unwrap();
+        fs::write(root.join(&part), b"replacement").unwrap();
+        writes.expire(Instant::now() + Duration::from_secs(61));
+        assert!(writes.deadline().is_none());
+        let request = if cancel {
+            abort(&tree, &id)
+        } else {
+            commit(&tree, &id, None)
+        };
+        let error = send(&place.engine, &mut writes, request).unwrap_err();
+        assert!(error.message.contains(&part), "{error:?}");
+        send(&place.engine, &mut writes, abort(&tree, &id)).unwrap();
+        assert_eq!(fs::read(root.join(part)).unwrap(), b"replacement");
+    }
 }
 
 #[test]
@@ -179,6 +225,7 @@ fn a_late_conflict_keeps_one_sealed_file_for_a_bounded_decision() {
             Some(ErrorCode::Conflict)
         );
         assert_eq!(fs::read(dir.join(path)).unwrap(), b"old");
+        assert_eq!(fs::read(dir.join(format!("{path}.part"))).unwrap(), b"new");
         id
     };
     let id = late(&mut state, "a");
@@ -229,15 +276,6 @@ fn abort_timeout_and_shutdown_leave_no_partial_file() {
     send(engine, &mut state, write(&tree, &id, 0, b"abc")).unwrap();
     drop(state);
     assert_eq!(fs::read_dir(&tree).unwrap().count(), 0);
-    assert_eq!(
-        place
-            .root
-            .join(".vvorkflow/transfer-stages")
-            .read_dir()
-            .unwrap()
-            .count(),
-        0
-    );
 }
 
 #[test]
@@ -383,7 +421,10 @@ fn a_small_batch_obeys_the_limits_and_reports_each_file_in_order() {
 }
 
 #[test]
-fn restart_after_exit_retains_only_completed_files_and_prior_entries() {
+fn killing_the_receiver_leaves_the_parts_for_the_user_after_restart() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::Stdio;
+
     const CHILD: &str = "VVORKFLOW_TEST_UNFINISHED_UPLOADS";
     if std::env::var_os(CHILD).is_some() {
         let root = std::env::current_dir().unwrap().join("projects");
@@ -412,45 +453,48 @@ fn restart_after_exit_retains_only_completed_files_and_prior_entries() {
         }
         let id = start(&engine, &mut state, &tree, "partial", 100);
         send(&engine, &mut state, write(&tree, &id, 0, b"part")).unwrap();
-        // Bypass destructors, including Drop for the two stages and lease.
-        std::process::exit(52);
+        writeln!(std::io::stdout().lock(), "parts ready").unwrap();
+        std::io::stdin().read_exact(&mut [0]).unwrap();
+        return;
     }
     let base = tempfile::tempdir().unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
+    let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "uploads::restart_after_exit_retains_only_completed_files_and_prior_entries",
+            "uploads::killing_the_receiver_leaves_the_parts_for_the_user_after_restart",
             "--test-threads=1",
+            "--nocapture",
         ])
         .current_dir(base.path())
         .env(CHILD, "1")
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
         .unwrap();
-    assert_eq!(child.status.code(), Some(52), "{child:?}");
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    assert!(lines.any(|line| line.unwrap().ends_with("parts ready")));
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
     let root = base.path().canonicalize().unwrap().join("projects");
     let dir = root.join("target");
-    let records = root.join(".vvorkflow/transfer-stages");
-    let stage = records
-        .read_dir()
-        .unwrap()
-        .flatten()
-        .find(|entry| entry.path().is_dir())
+    let check = || {
+        assert_eq!(dir.read_dir().unwrap().count(), 4);
+        assert_eq!(fs::read(dir.join("conflict.part")).unwrap(), b"file");
+        assert_eq!(fs::read(dir.join("partial.part")).unwrap(), b"part");
+    };
+    check();
+    let restarted = Engine::new(&root).unwrap();
+    restarted
+        .open_folder(OpenFolder { path: text(&dir) })
         .unwrap();
-    assert_eq!(stage.path().read_dir().unwrap().count(), 2);
-    let _restarted = Engine::new(&root).unwrap();
-    let limit = Instant::now() + Duration::from_secs(15);
-    while records.read_dir().unwrap().next().is_some() {
-        assert!(Instant::now() < limit, "the recovery worker did not finish");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(dir.read_dir().unwrap().count(), 2);
+    check();
     assert_eq!(fs::read(dir.join("done")).unwrap(), b"file");
     assert_eq!(fs::read(dir.join("conflict")).unwrap(), b"old");
     assert!(!dir.join("partial").exists());
 }
 
 #[test]
-fn a_thousand_uploads_expose_at_most_one_empty_permission_probe() {
+fn a_thousand_small_uploads_leave_only_the_final_files() {
     use notify::Watcher;
     use std::collections::BTreeSet;
     use std::io::Write;
@@ -489,14 +533,14 @@ fn a_thousand_uploads_expose_at_most_one_empty_permission_probe() {
     // Collect raw events like an external dev server. Platforms may
     // coalesce or delay events. Never gate CI on delivery time or rate.
     let mut names = BTreeSet::new();
-    let mut probes = BTreeSet::new();
+    let mut parts = BTreeSet::new();
     while let Ok(event) = events.recv_timeout(Duration::from_millis(500)) {
         for path in event.unwrap().paths {
             let Some(name) = path.file_name() else {
                 continue;
             };
-            if vvorkflow_engine::names::is_copy_stage(name) {
-                probes.insert(name.to_owned());
+            if name.to_string_lossy().ends_with(".part") {
+                parts.insert(name.to_owned());
             } else if let Some(index) = name.to_str().and_then(|s| s.parse::<u16>().ok())
                 && index < 1000
             {
@@ -505,8 +549,12 @@ fn a_thousand_uploads_expose_at_most_one_empty_permission_probe() {
         }
     }
     // Record counts in the test logs even when the harness captures output.
-    writeln!(std::io::stderr().lock(),
-        "Raw transfer watch on {}: {} final names, {} reserved names, 1000 synced files in {elapsed:?}",
-        std::env::consts::OS, names.len(), probes.len()).unwrap();
-    assert!(probes.len() <= 1);
+    writeln!(
+        std::io::stderr().lock(),
+        "Raw transfer watch on {}: {} final names, {} part names, 1000 synced files in {elapsed:?}",
+        std::env::consts::OS,
+        names.len(),
+        parts.len()
+    )
+    .unwrap();
 }

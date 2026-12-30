@@ -377,10 +377,6 @@ impl Entry {
         self.device == other.device
     }
 
-    pub(crate) fn key(self) -> String {
-        format!("{:x}-{:x}", self.device, self.inode)
-    }
-
     pub(crate) fn of(metadata: &cap_std::fs::Metadata) -> Self {
         use cap_fs_ext::MetadataExt;
         Self {

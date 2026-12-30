@@ -23,7 +23,6 @@ struct Test {
     client: EngineClient,
     local: PathBuf,
     folder: PathBuf,
-    private: PathBuf,
     tree: String,
     owner: Owner,
     changes: Arc<Notify>,
@@ -48,7 +47,6 @@ impl Test {
         let local = root.join("computer");
         let projects = root.join("projects");
         let folder = projects.join("demo");
-        let private = root.join("private");
         fs::create_dir(&local).unwrap();
         fs::create_dir_all(&folder).unwrap();
         let endpoint = Endpoint::in_folder(root.join("run"));
@@ -75,7 +73,6 @@ impl Test {
             client,
             local,
             folder,
-            private,
             tree,
             owner: Owner::default(),
             changes: Arc::default(),
@@ -128,7 +125,6 @@ impl Test {
                 target,
                 selection,
                 dialogs,
-                self.private.clone(),
                 Arc::new(mark),
             ),
         )
@@ -162,25 +158,25 @@ impl Test {
     }
 
     async fn released(&self) {
-        self.stages_released().await;
+        self.parts_released().await;
         assert!(self.client.transfer_target().await.is_ok());
     }
 
-    async fn stages_released(&self) {
-        let stages = self
-            .folder
-            .parent()
-            .unwrap()
-            .join(".vvorkflow/transfer-stages");
-        for path in [stages, self.private.join("transfer-stages")] {
-            timeout(LIMIT, async {
-                while path.exists() && fs::read_dir(&path).unwrap().next().is_some() {
-                    sleep(Duration::from_millis(10)).await;
-                }
+    async fn parts_released(&self) {
+        fn has_part(folder: &Path) -> bool {
+            fs::read_dir(folder).unwrap().flatten().any(|entry| {
+                let kind = entry.file_type().unwrap();
+                (kind.is_dir() && has_part(&entry.path()))
+                    || (kind.is_file() && entry.path().extension().is_some_and(|ext| ext == "part"))
             })
-            .await
-            .unwrap();
         }
+        timeout(LIMIT, async {
+            while has_part(&self.folder) || has_part(&self.local) {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
     }
 }
 
@@ -496,6 +492,151 @@ async fn only_the_native_save_dialog_can_replace_a_file_and_the_mark_is_required
     assert_eq!((ok.files, ok.failed), (1, 0), "{ok:?}");
     assert_eq!(fs::read(saved).unwrap(), b"program");
     test.released().await;
+}
+
+#[tokio::test]
+async fn a_cancelled_download_reports_a_replaced_part_and_preserves_the_save_target() {
+    let test = Test::new().await;
+    fs::write(test.folder.join("app.exe"), b"program").unwrap();
+    let saved = test.local.join("chosen.exe");
+    fs::write(&saved, b"old").unwrap();
+    let existing = test.local.join("chosen.exe.part");
+    fs::write(&existing, b"user").unwrap();
+    let jobs = test.owner.0.clone();
+    let report = test
+        .start(
+            test.download(&["app.exe"]),
+            &|_| vec![saved.clone()],
+            move |path: &Path| {
+                assert_eq!(path.file_name().unwrap(), "chosen.exe.2.part");
+                fs::rename(path, path.with_extension("moved")).unwrap();
+                fs::write(path, b"replacement").unwrap();
+                jobs.cancel(&jobs.snapshot().unwrap().id);
+                Ok(())
+            },
+        )
+        .await;
+    assert!(report.cancelled, "{report:?}");
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|issue| issue.path.ends_with("chosen.exe.2.part")
+                && issue.reason.contains("Could not remove")),
+        "{report:?}"
+    );
+    assert_eq!(fs::read(&saved).unwrap(), b"old");
+    assert_eq!(fs::read(existing).unwrap(), b"user");
+    assert_eq!(
+        fs::read(test.local.join("chosen.exe.2.part")).unwrap(),
+        b"replacement"
+    );
+}
+
+#[tokio::test]
+async fn a_real_part_file_can_share_a_download_with_its_namesake_in_either_order() {
+    for name in ["model.part", "model.2.part"] {
+        for selection in [["model", name], [name, "model"]] {
+            let test = Test::new().await;
+            if name != "model.part" {
+                fs::write(test.local.join("model.part"), b"existing").unwrap();
+            }
+            fs::write(test.folder.join("model"), b"complete").unwrap();
+            fs::write(test.folder.join(name), b"ordinary").unwrap();
+            let picker = |_: Picker| vec![test.local.clone()];
+            let report = tokio::select! {
+                report = test.start(test.download(&selection), &picker, |_: &Path| Ok(())) => report,
+                _ = test.question() => panic!("the transfer's temporary name caused a conflict"),
+            };
+            assert_eq!(report.files, 2, "{report:?}");
+            assert_eq!(fs::read(test.local.join("model")).unwrap(), b"complete");
+            assert_eq!(fs::read(test.local.join(name)).unwrap(), b"ordinary");
+            if name != "model.part" {
+                assert_eq!(
+                    fs::read(test.local.join("model.part")).unwrap(),
+                    b"existing"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn choosing_a_new_name_keeps_the_bytes_of_the_small_batch() {
+    let test = Test::new().await;
+    let source = test.local.join("item.txt");
+    fs::write(&source, b"sent").unwrap();
+    fs::write(test.folder.join("item.txt"), b"keep").unwrap();
+    let (report, ()) = tokio::join!(
+        test.start(test.upload(vec![source.clone()]), &no_dialog, no_mark),
+        async {
+            test.question().await;
+            fs::write(&source, b"changed").unwrap();
+            test.answer(Answer::Rename {
+                name: "new.txt".into(),
+            })
+            .await;
+        },
+    );
+    assert_eq!(report.files, 1, "{report:?}");
+    assert_eq!(fs::read(test.folder.join("item.txt")).unwrap(), b"keep");
+    assert_eq!(fs::read(test.folder.join("new.txt")).unwrap(), b"sent");
+    test.released().await;
+}
+
+#[tokio::test]
+async fn a_lost_connection_reports_the_actual_part_name() {
+    use vvorkflow_protocol::TransferBegin;
+    let test = Test::new().await;
+    fs::write(test.folder.join("name.part"), b"user").unwrap();
+    let ticket = test
+        .owner
+        .0
+        .enqueue(Direction::Upload, Arc::new(|| ()))
+        .unwrap();
+    let mut client = test
+        .client
+        .transfer_target()
+        .await
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    let mut job = Job::new(&ticket, &mut client);
+    let id = job
+        .client
+        .begin(TransferBegin {
+            worktree: test.tree.clone(),
+            path: "name".into(),
+            size: "8".into(),
+            execute: 0,
+        })
+        .await
+        .unwrap()
+        .upload;
+    job.client.write(&test.tree, &id, 0, b"part").await.unwrap();
+    let part = test.folder.join("name.2.part");
+    assert_eq!(fs::read(&part).unwrap(), b"part");
+    test.client.set_remote_enabled(false).await;
+    timeout(LIMIT, job.client.closed()).await.unwrap();
+    job.finish_uploads().await;
+    let report = job.finish(Err(disconnected()));
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|issue| issue.path.ends_with("name.2.part")
+                && issue.reason.contains("did not confirm")),
+        "{report:?}"
+    );
+    timeout(LIMIT, async {
+        while part.exists() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(fs::read(test.folder.join("name.part")).unwrap(), b"user");
 }
 
 #[tokio::test]
@@ -869,7 +1010,6 @@ async fn measure_download<const SEALS: usize>() {
             target,
             test.download(&["small"]),
             &picker,
-            test.private.clone(),
             Arc::new(measured),
         ),
     )

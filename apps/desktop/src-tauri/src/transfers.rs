@@ -28,7 +28,6 @@ async fn disk<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'stat
     crate::blocking::run(work).await?
 }
 pub(crate) type Route = (Arc<EngineRouter>, Arc<Jobs>);
-pub(crate) struct Storage(pub PathBuf);
 
 fn stopped() -> EngineError {
     EngineError::unavailable("The transfer stopped.")
@@ -226,7 +225,6 @@ pub(crate) fn answer_transfer(
 pub(crate) async fn start_transfer(
     window: Window,
     views: State<'_, Workbenches>,
-    storage: State<'_, Storage>,
     request: Request,
 ) -> Result<Option<Report>> {
     let (router, jobs) = views.transfers(window.label())?;
@@ -258,7 +256,6 @@ pub(crate) async fn start_transfer(
         target,
         selection,
         &Native(window),
-        storage.0.clone(),
         crate::remote_copies::provenance::system(),
     )
     .await
@@ -270,7 +267,6 @@ async fn run<const SEALS: usize>(
     target: TransferTarget,
     selection: Selection,
     dialogs: &impl Dialogs,
-    storage: PathBuf,
     mark: Arc<dyn crate::remote_copies::provenance::Provenance>,
 ) -> Result<Option<Report>> {
     // Bind the choice to the original connection, but show the picker
@@ -299,6 +295,7 @@ async fn run<const SEALS: usize>(
     };
     let lifetime = client.lifetime();
     let mut job = Job::new(&ticket, &mut client);
+    let (left, mut leftovers) = tokio::sync::mpsc::unbounded_channel();
     let result = tokio::select! {
         biased;
         ()=ticket.stopped()=> { job.report.cancelled=true; Ok(()) },
@@ -311,11 +308,20 @@ async fn run<const SEALS: usize>(
                 }
                 Picked::Download(choice) => {
                     job.require(Permission::Read)?;
-                    job.download::<SEALS>(choice,storage,mark).await
+                    job.download::<SEALS>(choice,mark,left.clone()).await
                 }
             }
         }=>result,
     };
+    job.finish_uploads().await;
+    drop(left);
+    while let Some(path) = leftovers.recv().await {
+        job.issue(
+            &path.to_string_lossy(),
+            "Could not remove this incomplete download. Check the file.",
+            false,
+        );
+    }
     let report = job.finish(result);
     client.close().await;
     Ok(Some(report))

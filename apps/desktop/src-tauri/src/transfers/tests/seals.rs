@@ -120,7 +120,7 @@ async fn cancel_or_disconnect_during_a_group_keeps_only_published_files() {
         );
         if disconnect {
             assert!(test.client.transfer_target().await.is_err());
-            test.stages_released().await;
+            test.parts_released().await;
         } else {
             test.released().await;
         }

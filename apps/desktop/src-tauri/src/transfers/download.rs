@@ -45,6 +45,16 @@ struct Save {
     approved: Option<Replacement>,
 }
 
+impl Save {
+    /// A later file can need this final name for its part, including a
+    /// numbered or shortened name. Publish it before reserving more parts.
+    fn ends_batch(&self) -> bool {
+        self.name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("part"))
+    }
+}
+
 struct Frame {
     parent: Arc<Destination>,
     relative: String,
@@ -136,8 +146,8 @@ impl Job<'_> {
     pub async fn download<const SEALS: usize>(
         &mut self,
         choice: Choice,
-        storage: PathBuf,
         mark: Arc<dyn Provenance>,
+        left: tokio::sync::mpsc::UnboundedSender<PathBuf>,
     ) -> Result<()> {
         let Choice {
             entries,
@@ -192,7 +202,7 @@ impl Job<'_> {
                 "The selected entry changed. Choose Download again.",
             ));
         }
-        let receiver = Receiver::new(storage, mark, self.check.clone()).await?;
+        let receiver = Receiver::new(mark, self.check.clone(), left);
         let mut stack = vec![Frame {
             parent,
             relative: String::new(),
@@ -388,7 +398,10 @@ impl Job<'_> {
                 }
             }
         }
-        let part = match receiver.begin(frame.parent.clone(), size).await {
+        let part = match receiver
+            .begin(frame.parent.clone(), name.clone(), size)
+            .await
+        {
             Ok(part) => part,
             Err(error) => {
                 // A failed stage preflight affects the destination. Do
@@ -416,11 +429,17 @@ impl Job<'_> {
         let worktree = first.remote.worktree.clone();
         let mut paths = first.remote.path.len();
         let mut files = vec![first];
-        while files.len() < SMALL_BATCH {
+        while files.len() < SMALL_BATCH && !files.last().is_some_and(|file| file.save.ends_batch())
+        {
             let Some(entry) = frame.items.front() else {
                 break;
             };
             if !entry.small() || entry.remote.worktree != worktree {
+                break;
+            }
+            // A real "model.part" can follow "model" in the selection.
+            // Publish the earlier batch before checking the next name.
+            if files.iter().any(|file| file.part.occupies(entry.name())) {
                 break;
             }
             paths += entry.remote.path.len();

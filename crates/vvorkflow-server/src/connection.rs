@@ -351,6 +351,7 @@ impl Attached {
             messages.push(event(Event::WorktreeChanged(WorktreeChanged {
                 worktree: change.worktree,
                 paths: change.paths,
+                listing_unchanged: change.listing_unchanged,
             })));
         }
         // The writer takes the rest at the next turn, after the answers that

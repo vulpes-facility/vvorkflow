@@ -408,7 +408,6 @@ impl Engine {
             commits: source_control::Commits::default(),
             journals: vvorkflow_protocol::journal::Journals::new(workspaces::MAX_STATE),
         })
-        .inspect(transfer::recover)
         .inspect(Engine::refresh_sharing)
     }
 

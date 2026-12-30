@@ -136,6 +136,7 @@ impl TransferTarget {
             socket,
             flow: self.flow,
             pace: Pace::default(),
+            uploads: upload::Uploads::default(),
             permissions: None,
         };
         transfer.calibrate().await?;
@@ -151,6 +152,7 @@ pub struct TransferClient {
     socket: Lifetime,
     flow: Weak<Flow>,
     pace: Pace,
+    uploads: upload::Uploads,
     permissions: Option<Vec<Permission>>,
 }
 

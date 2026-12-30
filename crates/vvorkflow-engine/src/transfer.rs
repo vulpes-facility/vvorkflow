@@ -1,16 +1,15 @@
 //! Remote Explorer transfers. One connection owns one directory cursor,
-//! one sequential read and at most two staged uploads. No ID grants a path.
+//! one sequential read and at most two open uploads. No ID grants a path.
 
 mod source;
 mod stage;
-pub(crate) use stage::recover;
 mod upload;
 #[cfg(windows)]
 mod windows;
 pub use source::{Source, link};
 pub use stage::{
-    Destination, LocalEntry, LocalItem, LocalRead, Replacement, SkippedEntry, StagedFile, Staging,
-    validate_leaf,
+    Destination, DownloadPart, LocalEntry, LocalItem, LocalRead, Replacement, SkippedEntry,
+    StagedFile, Staging, validate_leaf,
 };
 pub use upload::{Publication, TransferWrites, Upload};
 

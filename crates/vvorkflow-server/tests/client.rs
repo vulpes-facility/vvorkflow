@@ -1025,7 +1025,7 @@ async fn a_transfer_reads_on_its_own_socket_and_cannot_resume_on_a_new_window_co
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_transfer_publishes_on_its_own_socket_and_discards_stages_on_window_close() {
+async fn a_transfer_publishes_on_its_own_socket_and_discards_parts_on_window_close() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use vvorkflow_protocol::{
         CreateDirectory, SMALL_FILE, SmallPut, SmallWrite, TransferBegin, TransferCommit,
@@ -1109,8 +1109,11 @@ async fn a_transfer_publishes_on_its_own_socket_and_discards_stages_on_window_cl
     channel.commit(commit(Some("b".into()))).await.unwrap();
     assert_eq!(std::fs::read(folder.join("a")).unwrap(), b"old");
     assert_eq!(std::fs::read(folder.join("b")).unwrap(), b"file");
-    let upload = channel.begin(begin("partial")).await.unwrap().upload;
+    let started = channel.begin(begin("partial")).await.unwrap();
+    assert_eq!(started.part.as_deref(), Some("partial.part"));
+    let upload = started.upload;
     channel.write(tree, &upload, 0, b"pa").await.unwrap();
+    assert_eq!(std::fs::read(folder.join("partial.part")).unwrap(), b"pa");
     window.set_remote_enabled(false).await;
     window.set_remote_enabled(true).await;
     window.request(hello()).await.unwrap();
@@ -1122,11 +1125,36 @@ async fn a_transfer_publishes_on_its_own_socket_and_discards_stages_on_window_cl
         .await
         .unwrap();
     assert!(channel.write(tree, &upload, 2, b"rt").await.is_err());
+    let issues = channel.discard_uploads().await;
+    assert!(matches!(issues.as_slice(), [(name, _)] if name.ends_with("/partial.part")));
     assert!(next.write(tree, &upload, 2, b"rt").await.is_err());
     assert!(!folder.join("partial").exists());
-    let home = place.root.join(".vvorkflow/transfer-stages");
+
+    // A 16 KiB file exceeds the initial budget. In that case put_next
+    // uses begin and commit and must report any failed abort itself.
+    let target = folder.join("target");
+    let part = target.join("slow.2.part");
+    std::fs::write(target.join("slow.part"), b"user").unwrap();
+    let result = next
+        .put_next(tree, &[item("slow", &data)], |_| {
+            std::fs::rename(&part, target.join("moved")).unwrap();
+            std::fs::write(&part, b"replacement").unwrap();
+            std::fs::write(target.join("slow"), b"late").unwrap();
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(result.writes.as_slice(), [SmallWrite::Failed { error }]
+        if error.message.contains("slow.2.part")),
+        "{result:?}"
+    );
+    assert_eq!(std::fs::read(&part).unwrap(), b"replacement");
+    assert_eq!(std::fs::read(target.join("slow.part")).unwrap(), b"user");
+    assert_eq!(std::fs::read(target.join("slow")).unwrap(), b"late");
+    assert_eq!(std::fs::read(target.join("moved")).unwrap(), data);
+    assert!(next.discard_uploads().await.is_empty());
     tokio::time::timeout(Duration::from_secs(10), async {
-        while home.read_dir().unwrap().next().is_some() {
+        while folder.join("partial.part").exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

@@ -227,6 +227,8 @@ export interface WorktreeChange {
   worktree: string
   /** The changed paths, or `null` when each path can be new. */
   paths: string[] | null
+  /** The names and kinds of the entries stayed the same. */
+  listingUnchanged?: boolean
 }
 
 /** A request that the engine refused or could not do. */

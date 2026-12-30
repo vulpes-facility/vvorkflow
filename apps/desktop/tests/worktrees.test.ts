@@ -380,7 +380,11 @@ describe('the route of the stream', () => {
     route({
       event: {
         event: 'worktree.changed',
-        params: { worktree: '/code/a', paths: ['a.ts'] },
+        params: {
+          worktree: '/code/a',
+          paths: ['a.ts'],
+          listingUnchanged: true,
+        },
       },
       size: 60,
     })
@@ -399,7 +403,7 @@ describe('the route of the stream', () => {
     expect(mailChanges).toBe(2)
     expect(acknowledged).toEqual([70])
     expect(changes).toEqual([
-      { worktree: '/code/a', paths: ['a.ts'] },
+      { worktree: '/code/a', paths: ['a.ts'], listingUnchanged: true },
       { worktree: '/code/a', paths: null },
     ])
   })

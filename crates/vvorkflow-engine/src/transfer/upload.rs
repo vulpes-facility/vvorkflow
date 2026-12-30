@@ -43,9 +43,40 @@ struct Pending {
     conflict: bool,
 }
 
+impl Pending {
+    fn write(&mut self, engine: &Engine, write: &TransferWrite) -> Result<(), EngineError> {
+        let root = engine.shared_root(&write.worktree)?;
+        if self.conflict || self.stage.offset().to_string() != write.offset {
+            return Err(EngineError::invalid(
+                "The upload cannot accept this offset.",
+            ));
+        }
+        let bytes = decode(&write.data, MAX_RANGE)?;
+        {
+            let _changes = engine.changes()?;
+            let (target, _) = destination(&root, &self.path)?;
+            self.stage.check_parent(&target)?;
+        }
+        self.stage.write(self.stage.offset(), &bytes)
+    }
+
+    fn rename(&mut self, name: &str) -> Result<(), EngineError> {
+        if !self.conflict {
+            return Err(EngineError::invalid("Only a conflict permits a new name."));
+        }
+        validate_leaf(name)?;
+        let start = self.path.rfind('/').map_or(0, |p| p + 1);
+        self.path.replace_range(start.., name);
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub struct TransferWrites {
     open: HashMap<String, Pending>,
+    /// One reply per timed-out upload, bounded like the open handles.
+    /// The error owns no file and never causes a second removal.
+    failures: Vec<(TransferAbort, EngineError)>,
     staging: Option<Staging>,
     idle: Option<Instant>,
 }
@@ -95,7 +126,16 @@ impl TransferWrites {
     }
 
     pub fn expire(&mut self, now: Instant) {
-        self.open.retain(|_, entry| now < entry.until);
+        for (upload, mut entry) in self.open.extract_if(|_, entry| now >= entry.until) {
+            if let Err(error) = entry.stage.discard() {
+                if self.failures.len() >= OPEN {
+                    self.failures.remove(0);
+                }
+                let worktree = entry.worktree;
+                self.failures
+                    .push((TransferAbort { worktree, upload }, error));
+            }
+        }
         if self.idle.is_some_and(|at| at <= now) {
             self.staging = None;
             self.idle = None;
@@ -126,7 +166,7 @@ impl TransferWrites {
         match request {
             Upload::Mkdir(arg) => {
                 let root = engine.shared_root(&arg.worktree)?;
-                let storage = self.storage(engine)?;
+                let storage = self.staging.get_or_insert_default();
                 let target = {
                     let _changes = engine.changes()?;
                     let (target, name) = destination(&root, &arg.path)?;
@@ -149,6 +189,7 @@ impl TransferWrites {
                 let stage =
                     self.begin(engine, &begin.worktree, &begin.path, size, begin.execute)?;
                 let upload = token();
+                let part = Some(stage.name().to_owned());
                 self.open.insert(
                     upload.clone(),
                     Pending {
@@ -159,35 +200,26 @@ impl TransferWrites {
                         conflict: false,
                     },
                 );
-                return Ok(Response::TransferStarted(TransferStarted { upload }));
+                return Ok(Response::TransferStarted(TransferStarted { upload, part }));
             }
             Upload::Write(write) => {
-                let mut pending = self.take(&write.worktree, &write.upload)?;
-                let root = engine.shared_root(&write.worktree)?;
-                if pending.conflict || pending.stage.offset().to_string() != write.offset {
-                    return Err(EngineError::invalid(
-                        "The upload cannot accept this offset.",
-                    ));
+                let mut pending = self
+                    .take(&write.worktree, &write.upload)?
+                    .ok_or_else(expired)?;
+                if let Err(error) = pending.write(engine, &write) {
+                    return Err(pending.stage.failure(error));
                 }
-                let bytes = decode(&write.data, MAX_RANGE)?;
-                {
-                    let _changes = engine.changes()?;
-                    let (target, _) = destination(&root, &pending.path)?;
-                    pending.stage.check_parent(&target)?;
-                }
-                pending.stage.write(pending.stage.offset(), &bytes)?;
                 pending.until = Instant::now() + IDLE;
                 self.open.insert(write.upload, pending);
             }
             Upload::Commit(commit) => {
-                let mut pending = self.take(&commit.worktree, &commit.upload)?;
-                if let Some(name) = commit.name {
-                    if !pending.conflict {
-                        return Err(EngineError::invalid("Only a conflict permits a new name."));
-                    }
-                    validate_leaf(&name)?;
-                    let start = pending.path.rfind('/').map_or(0, |p| p + 1);
-                    pending.path.replace_range(start.., &name);
+                let mut pending = self
+                    .take(&commit.worktree, &commit.upload)?
+                    .ok_or_else(expired)?;
+                if let Some(name) = commit.name
+                    && let Err(error) = pending.rename(&name)
+                {
+                    return Err(pending.stage.failure(error));
                 }
                 let result = self.finish(
                     engine,
@@ -202,12 +234,16 @@ impl TransferWrites {
                         pending.until = Instant::now() + DECISION;
                     }
                     self.open.insert(commit.upload, pending);
+                    result?;
+                } else if let Err(error) = result {
+                    return Err(pending.stage.failure(error));
                 }
-                result?;
             }
             Upload::Abort(arg) => {
                 engine.shared_root(&arg.worktree)?;
-                drop(self.take(&arg.worktree, &arg.upload));
+                if let Some(mut pending) = self.take(&arg.worktree, &arg.upload)? {
+                    pending.stage.discard()?;
+                }
             }
             Upload::PutSmall(batch) => {
                 return self
@@ -218,22 +254,23 @@ impl TransferWrites {
         Ok(Response::Done(Done {}))
     }
 
-    fn take(&mut self, tree: &str, id: &str) -> Result<Pending, EngineError> {
-        if !self
+    fn take(&mut self, tree: &str, id: &str) -> Result<Option<Pending>, EngineError> {
+        if let Some(i) = self
+            .failures
+            .iter()
+            .position(|(arg, _)| arg.worktree == tree && arg.upload == id)
+        {
+            return Err(self.failures.remove(i).1);
+        }
+        if self
             .open
             .get(id)
             .is_some_and(|entry| entry.worktree == tree)
         {
-            return Err(expired());
+            Ok(self.open.remove(id))
+        } else {
+            Ok(None)
         }
-        self.open.remove(id).ok_or_else(expired)
-    }
-
-    fn storage(&mut self, engine: &Engine) -> Result<&mut Staging, EngineError> {
-        if self.staging.is_none() {
-            self.staging = Some(Staging::engine(engine)?);
-        }
-        Ok(self.staging.as_mut().expect("initialized above"))
     }
 
     fn begin(
@@ -245,13 +282,15 @@ impl TransferWrites {
         execute: u16,
     ) -> Result<StagedFile, EngineError> {
         let root = engine.shared_root(tree)?;
-        let target = {
+        let (target, name) = {
             let _changes = engine.changes()?;
             let (target, name) = destination(&root, path)?;
             free(&root, path, &target, name)?;
-            target
+            (target, name)
         };
-        self.storage(engine)?.begin(&target, size, execute)
+        self.staging
+            .get_or_insert_default()
+            .begin(&target, name, size, execute)
     }
 
     fn finish(
@@ -264,7 +303,7 @@ impl TransferWrites {
     ) -> Result<(), EngineError> {
         let root = engine.shared_root(tree)?;
         file.seal()?;
-        let storage = self.storage(engine)?;
+        let storage = self.staging.get_or_insert_default();
         let target = {
             let _changes = engine.changes()?;
             let (target, name) = destination(&root, path)?;
@@ -315,9 +354,10 @@ impl TransferWrites {
                 let mut file =
                     self.begin(engine, &batch.worktree, &path, bytes.len() as u64, execute)?;
                 if !bytes.is_empty() {
-                    file.write(0, &bytes)?;
+                    file.write(0, &bytes).map_err(|error| file.failure(error))?;
                 }
-                self.finish(engine, &batch.worktree, &path, &mut file, gate)?;
+                self.finish(engine, &batch.worktree, &path, &mut file, gate)
+                    .map_err(|error| file.failure(error))?;
                 Ok(SmallWrite::Stored)
             };
             writes.push(one().unwrap_or_else(|mut error: EngineError| {

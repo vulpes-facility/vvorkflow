@@ -209,10 +209,10 @@ pub enum Request {
     /// Creates one new folder without following links. Since protocol 22.
     #[serde(rename = "transfer.mkdir")]
     TransferMkdir(CreateDirectory),
-    /// Reserves one staged file for an upload. Since protocol 22.
+    /// Creates one incomplete file for an upload. Since protocol 22.
     #[serde(rename = "transfer.begin")]
     TransferBegin(TransferBegin),
-    /// Appends one acknowledged part to a stage. Since protocol 22.
+    /// Appends one acknowledged part to an upload. Since protocol 22.
     #[serde(rename = "transfer.write")]
     TransferWrite(TransferWrite),
     /// Publishes one complete file without replacement. Since protocol 22.
@@ -1551,6 +1551,9 @@ pub struct WorktreeChanged {
     /// At most 256 changed paths, relative to the worktree, with `/` between
     /// the names; or none, when each path of the worktree can be new.
     pub paths: Option<Vec<String>>,
+    /// The changes leave the names and kinds in folder listings unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listing_unchanged: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

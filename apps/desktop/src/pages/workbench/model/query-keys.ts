@@ -129,11 +129,10 @@ function inEngine(engine: string, key: QueryKey) {
 
 /**
  * Whether a change of a worktree of the engine `engine` makes the query of
- * `key` read again: a folder of the Explorer that a changed path is in, an
- * open file or document with a changed path, and, when each path can be new,
- * each folder, each file, and each text of `HEAD` of the worktree. The git
- * status and the images read again later ({@link readsStatusAgain},
- * {@link readsImageAgain}).
+ * `key` read again: a folder whose entries can have changed, an open file or
+ * document with a changed path, and, when each path can be new, each folder,
+ * each file, and each text of `HEAD` of the worktree. The git status and the
+ * images read again later ({@link readsStatusAgain}, {@link readsImageAgain}).
  */
 export function readsAgain(
   engine: string,
@@ -147,7 +146,9 @@ export function readsAgain(
   if (kind === 'explorer' && rest[2] === 'directory')
     return (
       rest[3] === worktree &&
-      (paths === null || paths.some((path) => relativeParent(path) === rest[4]))
+      (paths === null ||
+        (!change.listingUnchanged &&
+          paths.some((path) => relativeParent(path) === rest[4])))
     )
   if (kind === 'file' || kind === 'document')
     return (

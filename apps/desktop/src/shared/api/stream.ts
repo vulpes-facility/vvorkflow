@@ -42,8 +42,8 @@ export function routeStream({
     if ('event' in message) {
       const { event } = message
       if (event.event === 'worktree.changed') {
-        const { worktree, paths } = event.params
-        watch.receive({ worktree, paths: paths ?? null })
+        const { worktree, paths, listingUnchanged } = event.params
+        watch.receive({ worktree, paths: paths ?? null, listingUnchanged })
         taken(message.size)
         return
       }

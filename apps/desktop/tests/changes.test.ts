@@ -46,6 +46,20 @@ describe('the reads after a change', () => {
     expect(read(['README.md'])).toEqual(['root'])
   })
 
+  it('reads an open part on every write and its folder on a change of entries', () => {
+    const path = 'src/manual.part'
+    const key = engineKeys.file(
+      'local',
+      fileIds.worktree('engine', worktree, path),
+    )
+    const write = { worktree, paths: [path], listingUnchanged: true }
+    expect(readsAgain('local', write, key)).toBe(true)
+    expect(readsAgain('local', write, keys.src)).toBe(false)
+    expect(read([path])).toEqual(['src'])
+    expect(read([path, 'src/manual'])).toEqual(['src'])
+    expect(readsAgain('local', { ...write, paths: null }, keys.src)).toBe(true)
+  })
+
   it('reads an image of the changed paths later, and no video that plays', () => {
     const later = (paths: string[] | null) =>
       Object.entries(keys)
@@ -69,8 +83,8 @@ describe('the reads after a change', () => {
   })
 })
 
-describe('the images of a file that a program writes in many steps', () => {
-  let tell: (paths: WorktreeChange['paths']) => void
+describe('files that a program writes in many steps', () => {
+  let tell: (paths: WorktreeChange['paths'], listingUnchanged?: boolean) => void
   let stop: () => void
   const client = new QueryClient()
   const reads: Record<string, number> = {}
@@ -87,7 +101,8 @@ describe('the images of a file that a program writes in many steps', () => {
     const changes: ChangeSource = {
       watch: () => Promise.resolve(),
       subscribe: (listener) => {
-        tell = (paths) => listener({ worktree, paths })
+        tell = (paths, listingUnchanged) =>
+          listener({ worktree, paths, listingUnchanged })
         return () => {}
       },
     }
@@ -97,6 +112,37 @@ describe('the images of a file that a program writes in many steps', () => {
     stop()
     client.clear()
     vi.useRealTimers()
+  })
+
+  it('refreshes the folder on creation and publication and the image after publication', async () => {
+    const folder = vi.fn(() => [])
+    const status = vi.fn(() => [])
+    new QueryObserver(client, {
+      queryKey: keys.root,
+      queryFn: folder,
+    }).subscribe(() => {})
+    new QueryObserver(client, {
+      queryKey: keys.status,
+      queryFn: status,
+    }).subscribe(() => {})
+    await vi.advanceTimersByTimeAsync(0)
+    folder.mockClear()
+    status.mockClear()
+    const part = 'chart.png.part'
+    tell([part])
+    await vi.advanceTimersByTimeAsync(100)
+    for (let write = 0; write < 100; write += 1) {
+      tell([part], true)
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    expect(folder).toHaveBeenCalledTimes(1)
+    expect(status).not.toHaveBeenCalled()
+    expect(reads['chart.png']).toBe(1)
+    tell([part, 'chart.png'])
+    await vi.advanceTimersByTimeAsync(300)
+    expect(folder).toHaveBeenCalledTimes(2)
+    expect(status).toHaveBeenCalledTimes(1)
+    expect(reads['chart.png']).toBe(2)
   })
 
   it('reads the image once, after the last write', async () => {
