@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createStore, type Platform, type Store } from '@/shared/lib'
 import { hasModal } from '../../model/command-input'
 import type { RowPlace, TreeNode } from '../../model/explorer'
+import type { RowOrder } from '../../model/explorer-order'
 import {
   DRAG_DISTANCE,
   EXPAND_DELAY,
@@ -22,6 +23,7 @@ import { ExplorerDragLayer } from './explorer-drag-layer'
 /** What a drag of entries of the Explorer asks of the tree and the page. */
 export interface ExplorerDragHost {
   platform: Platform
+  order?: ReadonlyMap<string, RowOrder>
   /** The node of a row of the tree, by its id. */
   nodeOf: (id: string) => TreeNode | undefined
   /** The place of a node, or none for a repository. */
@@ -59,6 +61,8 @@ interface Pending {
   /** The last point of the pointer during the drag. */
   at?: { x: number; y: number }
   found?: Found & { plan?: ExplorerDropPlan }
+  ordering?: boolean
+  place?: () => void
   hover?: string
   timer?: number
 }
@@ -95,8 +99,12 @@ function zoneBox(rect: DOMRect, zone: GroupZone) {
 }
 
 /** The target of a drop under a point of the page. */
-function targetAt(host: ExplorerDragHost, x: number, y: number) {
-  const under = document.elementFromPoint(x, y)
+function targetAt(
+  host: ExplorerDragHost,
+  under: Element | null,
+  x: number,
+  y: number,
+) {
   if (!under) return
   const row = under.closest<HTMLElement>('[role="treeitem"][data-node-id]')
   const node = row && host.nodeOf(row.dataset.nodeId ?? '')
@@ -175,7 +183,44 @@ export function useExplorerDrag(host: ExplorerDragHost) {
     if (!drag?.items) return
     const host = latest.current
     drag.at = { x, y }
-    const found = targetAt(host, x, y)
+    const under = document.elementFromPoint(x, y)
+    drag.place = undefined
+    // Worktree paths still paste on terminals. Only sibling rows have an
+    // insertion edge. A project and a hidden checkout carry no file paths.
+    if (
+      drag.ordering &&
+      (!drag.items.length || !under?.closest('[data-drop-zone="terminal"]'))
+    ) {
+      drag.found = undefined
+      const order = host.order?.get(drag.node.id)
+      const row = under?.closest<HTMLElement>('[role="treeitem"][data-node-id]')
+      const id = row?.dataset.nodeId
+      const shown: Shown = {
+        x,
+        y,
+        label: drag.node.label,
+        copy: false,
+        row: true,
+      }
+      if (row && id && order?.siblings.has(id) && id !== drag.node.id) {
+        const rect = row.getBoundingClientRect()
+        const edge = y < rect.top + rect.height / 2 ? 'before' : 'after'
+        drag.place = () => order.place(id, edge)
+        shown.hint = edge === 'before' ? 'Move before' : 'Move after'
+        shown.box = {
+          left: rect.left,
+          width: rect.width,
+          height: 2,
+          top: (edge === 'before' ? rect.top : rect.bottom) - 1,
+        }
+      }
+      document.documentElement.dataset.explorerDrag = drag.place
+        ? 'move'
+        : 'none'
+      store.set(shown)
+      return
+    }
+    const found = targetAt(host, under, x, y)
     const plan =
       found &&
       planExplorerDrop(drag.items, found.target, drag.copy, host.platform)
@@ -226,6 +271,7 @@ export function useExplorerDrag(host: ExplorerDragHost) {
     const items = drag?.items
     const copy = !!drag?.copy
     stop()
+    if (drag?.place) return drag.place()
     if (!found?.plan || !items) return
     const { target, plan, element } = found
     const host = latest.current
@@ -245,7 +291,8 @@ export function useExplorerDrag(host: ExplorerDragHost) {
     const drag = pending.current
     if (!drag) return
     drag.items = latest.current.itemsOf(drag.node)
-    if (!drag.items.length) return stop()
+    drag.ordering = latest.current.order?.has(drag.node.id)
+    if (!drag.items.length && !drag.ordering) return stop()
     list.setPointerCapture(pointer)
     drag.list = list
     const controller = new AbortController()
@@ -295,7 +342,7 @@ export function useExplorerDrag(host: ExplorerDragHost) {
       event.button !== 0 ||
       // Control with a click opens the menu on macOS.
       (platform === 'macos' && event.ctrlKey) ||
-      !placeOf(node)
+      (!placeOf(node) && !latest.current.order?.has(node.id))
     )
       return
     pending.current = {

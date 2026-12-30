@@ -1,3 +1,5 @@
+import type { RowMove, WorktreeAction } from '../../model/explorer-layout'
+import { explorerOrder } from '../../model/explorer-order'
 import { displayPath, childPath } from '../../model/display-path'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { JournalContext } from '../../model/workspace-journal'
@@ -52,6 +54,8 @@ interface ExplorerViewProps {
   /** The accessible name of the tree. */
   label: string
   repositories: ExplorerRepository[]
+  onWorktree?: (repo: ExplorerRepository, action: WorktreeAction) => void
+  onMoveProject?: (move: RowMove) => void
   onFindInFolder?: (worktree: string, folder: string) => void
   onMove?: ExplorerSource['renameEntry']
   source: ExplorerSource
@@ -124,6 +128,8 @@ export function ExplorerView({
   externalEntryApps,
   onOpenExternalEntry,
   repositories,
+  onWorktree,
+  onMoveProject,
   source,
   onMove,
   onFindInFolder,
@@ -139,6 +145,7 @@ export function ExplorerView({
   onRevealed,
 }: ExplorerViewProps) {
   const journal = useContext(JournalContext)
+  const [showing, setShowing] = useState<ReadonlySet<string>>(() => new Set())
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(defaultExpanded ?? repositories.flatMap(opened)),
   )
@@ -151,6 +158,18 @@ export function ExplorerView({
   const [known, setKnown] = useState(repositories)
   if (known !== repositories) {
     setKnown(repositories)
+    if (showing.size) {
+      const remaining = new Set(
+        repositories
+          .filter(
+            (repo) =>
+              showing.has(repositoryNodeId(repo)) &&
+              repo.worktrees.some((tree) => tree.hidden),
+          )
+          .map(repositoryNodeId),
+      )
+      if (showing.size !== remaining.size) setShowing(remaining)
+    }
     if (journal || !defaultExpanded) {
       const before = new Set(known.map(repositoryNodeId))
       const added = repositories.filter(
@@ -164,19 +183,28 @@ export function ExplorerView({
   // folder above it, also when the view mounts for it. A file to reveal
   // opens each folder above it.
   const [revealed, setRevealed] = useState<number>()
+  const hiddenReveal =
+    reveal &&
+    repositories.find((repo) =>
+      repo.worktrees.some(
+        (tree) => tree.path === reveal.worktree && tree.hidden,
+      ),
+    )
   if (reveal && reveal.at !== revealed) {
     setRevealed(reveal.at)
     const { worktree, path } = reveal
     const repository = repositories.find((candidate) =>
       candidate.worktrees.some((tree) => tree.path === worktree),
     )
-    const names = path ? path.split('/') : []
+    if (hiddenReveal)
+      setShowing(new Set([...showing, repositoryNodeId(hiddenReveal)]))
+    const names = !hiddenReveal && path ? path.split('/') : []
     if (reveal.kind === 'file') names.pop()
     setExpanded(
       new Set([
         ...expanded,
         ...(repository ? [repositoryNodeId(repository)] : []),
-        worktreeNodeId(worktree),
+        ...(hiddenReveal ? [] : [worktreeNodeId(worktree)]),
         ...names.map((_, index) =>
           entryNodeId(worktree, names.slice(0, index + 1).join('/')),
         ),
@@ -190,7 +218,9 @@ export function ExplorerView({
   const visibleTrees = repositories.flatMap((repo) =>
     expanded.has(repositoryNodeId(repo))
       ? repo.worktrees
-          .filter((tree) => expanded.has(worktreeNodeId(tree.path)))
+          .filter(
+            (tree) => !tree.hidden && expanded.has(worktreeNodeId(tree.path)),
+          )
           .map((tree) => ({ path: tree.path, git: repo.git }))
       : [],
   )
@@ -231,6 +261,7 @@ export function ExplorerView({
       )
     },
     (worktree) => statuses[gitWorktrees.indexOf(worktree)]?.data,
+    showing,
   )
   const reachedKeys = reached.map(folderKey).join('\0')
   if (reachedKeys !== wanted.map(folderKey).join('\0')) setWanted(reached)
@@ -270,6 +301,34 @@ export function ExplorerView({
     setAsked({ kind, place })
   const actions: RowActions = {
     ...transfer.actions,
+    order: explorerOrder(repositories, showing, onMoveProject, onWorktree),
+    visibility:
+      onWorktree &&
+      ((node) => {
+        if (node.kind === 'repository') {
+          const next = new Set(showing)
+          if (node.showingHidden) next.delete(node.id)
+          else {
+            next.add(node.id)
+            setExpanded((current) => new Set([...current, node.id]))
+          }
+          setShowing(next)
+          return
+        }
+        for (const repo of repositories) {
+          const tree = repo.worktrees.find(
+            (row) => worktreeNodeId(row.path) === node.id,
+          )
+          if (tree) {
+            onWorktree(repo, {
+              kind: 'visibility',
+              path: tree.path,
+              hidden: !tree.hidden,
+            })
+            return
+          }
+        }
+      }),
     remoteTransfers,
     newFile: source.createFile && ask('new-file'),
     newFolder: source.createDirectory && ask('new-folder'),
@@ -373,7 +432,10 @@ export function ExplorerView({
           actions={actions}
           onOpenFiles={onOpenFiles}
           onDropRefused={onDropRefused}
-          reveal={reveal && placeNodeId(reveal.worktree, reveal.path)}
+          reveal={
+            reveal &&
+            placeNodeId(reveal.worktree, hiddenReveal ? '' : reveal.path)
+          }
           onRevealed={onRevealed}
         />
       </div>

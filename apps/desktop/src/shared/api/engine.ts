@@ -329,6 +329,22 @@ export async function command<T>(
 }
 
 const appSettings = z.object({
+  explorerViews: z
+    .array(
+      z.object({
+        engine: z.string(),
+        workspace: z.string(),
+        repository: z.string(),
+        rows: z.array(
+          z.object({
+            path: z.string(),
+            hidden: z.boolean(),
+            missing: z.number().optional(),
+          }),
+        ),
+      }),
+    )
+    .optional(),
   associations: z.record(z.string(), z.string()).optional(),
   agentCommands: z
     .record(
@@ -490,8 +506,8 @@ export function readSettings(): Promise<AppSettings> {
 const settingsWrites = serialQueue()
 
 /**
- * Applies a change of the settings of the app, a JSON Merge Patch with the
- * approvals to add or remove, to the settings of now, and gives them back.
+ * Applies Explorer actions and a JSON Merge Patch for other settings to
+ * the latest app settings, and gives them back.
  * The window sends each change after the answer to the change before it, so
  * that the settings take the changes in the order of the user.
  *

@@ -134,6 +134,7 @@ import { agentActionMessage } from '../model/ide-actions'
 import { useReadAfterChanges, useWorktreeWatches } from '../model/changes'
 import { useWorkbenchNotices } from '../model/use-workbench-notices'
 import { useWindowSettings } from '../model/use-window-settings'
+import { useExplorerLayout } from '../model/use-explorer-layout'
 import { useFontTokens } from '../model/use-font-tokens'
 import { useEngineStatus } from '../model/use-engine-status'
 import { useAppUpdate } from '../model/use-app-update'
@@ -451,9 +452,33 @@ function Page(ports: WorkbenchPorts) {
     ? undefined
     : workspaceList?.groups.find((group) => group.current)
   const remoteFolders = !!remoteGroup && !!workspaceList?.folderSource
+  // Keep original roots for tabs, backups, transfers, terminal links and saves.
   const worktrees = worktreePaths(repositories)
+  const layout = useExplorerLayout(
+    // Wait for this window's preferences before the first Explorer read.
+    settingsSource?.editExplorer && settings.isPending
+      ? []
+      : (repositories ?? []),
+    settingsSource,
+    settings.data,
+    engine,
+    workspace?.key,
+    (error) => reportError('Files', error),
+  )
+  const visibleTrees = worktreePaths(layout.visible)
+  // The visible scope releases its old search readers on a change.
+  // Remove the five-minute hold for checkouts that just became hidden.
+  const hiddenTrees = layout.ordered
+    .flatMap((repo) =>
+      repo.worktrees.filter((tree) => tree.hidden).map((tree) => tree.path),
+    )
+    .join('\0')
+  const changes = ports.files.changes
+  useEffect(() => {
+    if (hiddenTrees) changes?.dropSearch?.(hiddenTrees.split('\0'))
+  }, [changes, hiddenTrees])
   const listFiles =
-    ports.files.source && worktrees.length
+    ports.files.source && visibleTrees.length
       ? ports.files.explorer?.searchFiles
       : undefined
   // The place of the last tab or Explorer row that the user chose: New
@@ -740,7 +765,7 @@ function Page(ports: WorkbenchPorts) {
           : { worktree: saveRoot, path: '' },
     failed: (error) => reportError('Files', error),
   })
-  const searchText = hasTree ? explorer?.searchText : undefined
+  const searchText = visibleTrees.length ? explorer?.searchText : undefined
   // A command shows Search with the selection of the editor as the query
   // (docs/architecture/tools.md, "Search"), unless the focus is in Search.
   const [searchRequest, setSearchRequest] = useState<SearchRequest>()
@@ -998,12 +1023,7 @@ function Page(ports: WorkbenchPorts) {
     tabIds.has('pager'),
   )
 
-  const scope = JSON.stringify([
-    workspace?.key,
-    ...(repositories ?? []).flatMap((repo) =>
-      repo.worktrees.map((tree) => tree.path),
-    ),
-  ])
+  const scope = JSON.stringify([workspace?.key, ...visibleTrees])
   const initialState = useMemo(
     () => parseTabs(workspace?.state),
     [workspace?.state],
@@ -1011,7 +1031,7 @@ function Page(ports: WorkbenchPorts) {
   const readKeptState = () => journal.side(workspace?.key) ?? initialState
   const activeView =
     views.find((candidate) => candidate.id === view) ?? views[0]
-  const gitTrees = (repositories ?? []).flatMap((repo) =>
+  const gitTrees = layout.visible.flatMap((repo) =>
     repo.git ? repo.worktrees : [],
   )
   // A tree and the search take the focus themselves, so their scroll area is
@@ -1084,7 +1104,15 @@ function Page(ports: WorkbenchPorts) {
           errors={projectErrors}
           remoteTransfers={transfers}
           explorer={explorer}
-          repositories={repositories ?? []}
+          repositories={layout.ordered}
+          onWorktree={layout.change}
+          onMoveProject={
+            ports.workspaces.moveProject &&
+            ((move) =>
+              void ports.workspaces
+                .moveProject?.(move)
+                .catch((error: unknown) => reportError('Workspace', error)))
+          }
           kept={{ key: workspace?.key, read: readKeptState }}
           platform={platform}
           externalEntryApps={local ? ports.files.externalApps : undefined}
@@ -1206,7 +1234,7 @@ function Page(ports: WorkbenchPorts) {
         <SearchSection
           search={searchText}
           replace={explorer?.replaceMatches}
-          repositories={repositories ?? []}
+          repositories={layout.visible}
           kept={{ key: scope, read: readKeptState }}
           findInFolder={findInFolder}
           onScopeApplied={() => setFindInFolder(undefined)}
@@ -1225,7 +1253,7 @@ function Page(ports: WorkbenchPorts) {
     files: explorer &&
       listFiles && {
         source: explorer.id,
-        worktrees,
+        worktrees: visibleTrees,
         list: listFiles,
         open: (worktree, path) => opener.file(worktree, path, 'preview'),
       },

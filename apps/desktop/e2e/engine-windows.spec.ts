@@ -52,6 +52,30 @@ async function openRecent(page: Page, name: string) {
     .click()
 }
 
+test('a single folder remembers its hidden checkout on reload without a workspace file', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api], [api])
+  engine.startup.set('main', [])
+  const page = await openWindow(context, engine, 'main')
+  const tree = page.locator('[data-node-kind="worktree"]')
+  const count = page.locator(
+    '[data-node-kind="repository"] [data-pointer-target]',
+  )
+  await expect(tree).toBeVisible()
+  await tree.locator('[data-pointer-target]').click()
+  await expect(count).toHaveText('1')
+  await page.reload()
+  await expect(count).toHaveText('1')
+  await expect(tree).toHaveCount(0)
+  await count.click()
+  await tree.locator('[data-pointer-target]').click()
+  await expect(count).toHaveCount(0)
+  await expect(tree).toBeVisible()
+  expect(engine.files.size).toBe(0)
+  expect(engine.answered).not.toContain('workspace.write')
+})
+
 test('a project that became a workspace keeps its terminals in its window', async ({
   context,
 }) => {

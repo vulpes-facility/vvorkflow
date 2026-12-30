@@ -145,6 +145,12 @@ export function SearchView({
   initial,
 }: SearchViewProps) {
   const journal = useContext(JournalContext)
+  // A saved scope may have left the visible list. Keep the query, but
+  // never silently replay it against every remaining checkout.
+  const [paused, setPaused] = useState(
+    () =>
+      !!initial?.root && !worktrees.some((tree) => tree.path === initial.root),
+  )
   const [query, setQuery] = useState(initial?.query ?? '')
   const [options, setOptions] = useState<SearchOptions>({
     matchCase: initial?.matchCase ?? false,
@@ -152,10 +158,10 @@ export function SearchView({
     regex: initial?.regex ?? false,
     include: initial?.include ?? '',
     exclude: initial?.exclude ?? '',
-    folder: initial?.folder ?? '',
+    folder: paused ? '' : (initial?.folder ?? ''),
     includeIgnored: initial?.includeIgnored ?? false,
   })
-  const [root, setRoot] = useState(initial?.root ?? '')
+  const [root, setRoot] = useState(paused ? '' : (initial?.root ?? ''))
   const field = useRef<HTMLTextAreaElement>(null)
   const filterCount = [
     root,
@@ -216,6 +222,7 @@ export function SearchView({
   const applyScope = useEffectEvent(() => {
     if (!findInFolder) return
     reset()
+    setPaused(false)
     setRoot(worktrees.length > 1 ? findInFolder.root : '')
     setOptions((previous) => ({ ...previous, folder: findInFolder.folder }))
     setFilters(true)
@@ -236,6 +243,7 @@ export function SearchView({
   }, [findInFolder?.at])
 
   async function start(text: string, next: SearchOptions) {
+    setPaused(false)
     const current = ++run.current
     setFiles([])
     setTruncated(false)
@@ -280,9 +288,13 @@ export function SearchView({
 
   useEffect(() => {
     if (journal) {
-      journal.searched({ query, ...options, root })
+      journal.searched({
+        query,
+        ...options,
+        root: paused ? initial?.root : root,
+      })
     }
-  }, [journal, query, options, root])
+  }, [journal, query, options, root, paused, initial?.root])
   // A command shows the view with the selection of the editor as the query,
   // which runs at once, or with no results; the filters stay.
   const applyRequest = useEffectEvent(() => {
@@ -323,7 +335,7 @@ export function SearchView({
   // A folder or a command request takes the place of the saved query.
   const [restoreQuery] = useState(!findInFolder && !request)
   const restore = useEffectEvent(() => {
-    if (restoreQuery && query) void start(query, options)
+    if (restoreQuery && !paused && query) void start(query, options)
   })
   useEffect(() => {
     const generation = run
@@ -683,6 +695,7 @@ export function SearchView({
               choose={(path) => {
                 if (path === root) return
                 reset()
+                setPaused(false)
                 setRoot(path)
               }}
               options={[

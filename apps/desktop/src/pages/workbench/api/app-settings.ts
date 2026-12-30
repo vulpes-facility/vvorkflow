@@ -5,5 +5,8 @@ import { onWindowEvent, readSettings, writeSettings } from '@/shared/api'
 export const appSettings: SettingsSource = {
   read: readSettings,
   write: writeSettings,
+  editExplorer: async (explorerViews) => {
+    await writeSettings({ explorerViews })
+  },
   subscribe: (changed) => onWindowEvent('settings-changed', () => changed()),
 }

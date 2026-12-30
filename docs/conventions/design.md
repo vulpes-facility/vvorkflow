@@ -374,7 +374,15 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 The Explorer follows value 4 of the [core values](../core-values.md).
 
 1. The tree shows each repository, then its worktrees, then the folders and the files of each worktree.\
-   A worktree shows its branch and its path, and the current worktree has a heavier font.
+   A worktree shows its branch and its path, and the current worktree has a heavier font.\
+   The desktop reserves 24 by 24 CSS pixels for its eye on hover or focus.\
+   The eye hides the row, as does **Hide from Explorer** in its menu.\
+   After a hide by keyboard, focus moves to the next visible worktree or to the project when no worktree follows.\
+   A project with hidden worktrees shows their number and a crossed-out eye.\
+   It toggles their display, as do **Show hidden worktrees** and **Hide hidden worktrees**.\
+   A displayed hidden row uses muted text and a crossed-out eye to restore it, as does **Show in Explorer**.\
+   Each eye has a tooltip and its action describes the tree item for screen readers.\
+   The pointer targets MUST NOT change the selection or start a drag.
 2. The tree follows the [tree pattern of WAI-ARIA](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/).\
    Its items are one flat list with `aria-level`, `aria-setsize`, and `aria-posinset`, so that the name of an item is only the text of its own row.
 3. A git status has a color, a shape (`GitStatusMark`), and a name for screen readers, and no letter.\
@@ -415,7 +423,9 @@ The Explorer follows value 4 of the [core values](../core-values.md).
    Else, when no row or only the row of the focus is selected, they select that row, and open its file or open or close its folder; with one other selected folder, they do nothing.\
    **Open to the side** follows rule 21 of [Tabs](../architecture/workbench.md#tabs).\
    **Cut**, **Copy** and **Move to trash** take each selected file and folder once, with a selected folder for its whole subtree, and no worktree or repository ([Entries](../architecture/files.md#entries), rules 6 and 7).\
-   A drag that starts on a selected file or folder takes the same entries; a worktree drags alone, and a repository does not drag ([Explorer drags](../architecture/workbench.md#explorer-drags), rule 1).\
+   A drag that starts on a selected file or folder takes the same entries.\
+   A worktree or project drags alone ([Explorer drags](../architecture/workbench.md#explorer-drags), rule 1).\
+   Its menu offers **Move up** and **Move down** when there is a sibling in that direction and the user can change the order.\
    **Paste** puts the cut or copied entries in the folder of the row of the menu, or of the row of the focus for its key: the folder itself, the folder of a file, or the root of a worktree.\
    **Copy path** and **Copy relative path** copy the paths of the selected rows that they take ([Entries](../architecture/files.md#entries), rule 8).\
    With more than one selected row, the menu MUST NOT show an action on one entry: **New file…**, **New folder…**, **Find in folder…**, **Rename…**, **Open in default app**, **Open in external terminal**, **Open with**, the action that shows the entry in the file manager ([External apps and file managers](../architecture/files.md#external-apps-and-file-managers)), and **Remove from workspace**.\

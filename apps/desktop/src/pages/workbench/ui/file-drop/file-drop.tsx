@@ -81,6 +81,7 @@ function zoneAt(
     row &&
     placeOf({
       id: row.dataset.nodeId ?? '',
+      hidden: row.dataset.hiddenWorktree === 'true',
       kind: row.dataset.nodeKind as TreeNode['kind'],
     })
   return row && place

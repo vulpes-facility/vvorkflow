@@ -148,6 +148,10 @@ async fn request(
     if let Request::SaveWorkspaceState(save) = &mut request {
         save.drafts = Some(u32::try_from(drafts::unsaved(&save.state)).unwrap_or(u32::MAX));
     }
+    let forgotten = match &request {
+        Request::ForgetWorkspace(forget) => Some(forget.key.clone()),
+        _ => None,
+    };
     let resuming = matches!(request, Request::ResumeWorkspace(_));
     let refresh = matches!(request, Request::Hello(_) | Request::CreateSession(_));
     let observation = match base::Observation::of(&request) {
@@ -161,6 +165,9 @@ async fn request(
     } else {
         router.request(request).await?
     };
+    if let Some(key) = forgotten {
+        forget_view(app.clone(), current.clone(), key).await?;
+    }
     if resuming && !Arc::ptr_eq(&router, &views.router(window.label())?) {
         return Err(EngineError::unavailable("The window changed engines."));
     }
@@ -388,6 +395,18 @@ pub(crate) fn drafts_of(views: &Workbenches, id: String) -> drafts::Drafts {
 async fn engine_drafts(views: State<'_, Workbenches>, id: String) -> Result<usize, EngineError> {
     let drafts = drafts_of(&views, id);
     blocking::run(move || drafts.count()).await?
+}
+
+async fn forget_view(
+    app: AppHandle,
+    engine: Option<String>,
+    key: String,
+) -> Result<(), EngineError> {
+    blocking::run(move || {
+        app.state::<SettingsFile>()
+            .forget_workspace(engine.as_deref(), &key)
+    })
+    .await?
 }
 
 /// Forgets the settings that only the removed engine `id` uses, and makes

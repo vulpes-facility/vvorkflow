@@ -747,15 +747,47 @@ If the decision time ends, the client MUST explain that the file needs a new tra
 If the connection ends before the commit answer arrives, the file can be complete at the destination.\
 The client MUST report the result as unconfirmed and MUST NOT retry automatically.
 
+## Worktree visibility and order
+
+1. The desktop MUST start with the projects and checkouts that the engine opened.\
+   The path of a checkout identifies its row, even for a detached HEAD or two branches with the same name.\
+   The [Explorer controls](../conventions/design.md#explorer) can hide any worktree, including the current or last one.\
+   Each project stays in the tree.
+2. **Show hidden worktrees** on a project displays the hidden rows in place until the user hides them again or leaves the view.\
+   The rows MUST NOT load children or start status reads.\
+   **Show in Explorer** restores one row.\
+   A request to reveal a file in a hidden checkout shows its worktree row.\
+   Search, Quick Open and the worktree list of Source Control MUST omit hidden checkouts, even while Explorer shows their rows.
+3. These choices change no file in the checkout and no Git registration or grant.\
+   An open editor, a draft, a review, a terminal and its links keep their roots and watches.\
+   The app MUST NOT use saved paths to open folders.
+4. The app core keeps `explorerViews` in the app [settings](#settings), by engine, workspace key and repository ID.\
+   For a plain folder the first path identifies the project.\
+   Each change names the scope and an action.\
+   Under the settings lock, the app core appends new paths in discovery order, changes one hidden flag or puts one row before or after a sibling.\
+   When the target is gone, the closest remaining neighbors of the requested position determine the gap.\
+   A missing source makes no change.\
+   A path that comes back takes its old position and visibility.\
+   The app keeps at most 64 missing paths per project, 128 views and 16,384 rows in total, and removes the oldest first.\
+   Forgetting a workspace or removing an engine clears its views.
+5. The project order belongs to the [workspace file](workspaces.md#workspace-file-changes).\
+   The desktop MUST offer a project move only for a complete, writable project list.\
+   Project rows of the same repository move together.\
+   A worktree action MUST NOT write or create a workspace file.
+
 ## Explorer drags
 
 1. The user can drag entries of the Explorer with the mouse, as in VS Code.\
    A drag of a selected file or folder takes each selected file and folder once, with a selected folder for its whole subtree, and a drag of another row, such as a row that is not selected or a worktree, takes that row alone.\
-   A repository row starts no drag, and a worktree row drags only to a terminal.
+   A project or worktree row can move beside another row of the same parent.\
+   The top half of the target places the row before it, and the bottom half places it after it.\
+   A line shows this position.\
+   A worktree MUST stay in its project.\
+   A visible worktree can still supply its path to a terminal.
 2. The drag uses pointer events with a capture on the tree, as the tab drags do ([Tabs](#tabs), rule 6), and no HTML drag and drop, so the drop handler of Tauri stays for the drops of the system ([Drops from the system](#drops-from-the-system)).\
    The drag starts after the pointer moves 6 CSS pixels with the button down.\
    So a click with a modifier still selects, and the click after a drag selects and opens nothing.
-3. The target under the pointer sets the action of the drop:
+3. For file and folder drags, the target under the pointer sets the action of the drop.
 
    | Target                            | Action                                                                                                                                                                    |
    | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1132,7 +1164,8 @@ A peer engine and a remote client never reach them.
    A setting of a lower layer takes the place of the same setting of a layer above it: the project over the workspace, and the workspace over the app.
 2. The app core keeps the app settings in `settings.json` in the config folder of the app, on each computer, and the web UI reads and changes them through it.\
    A file that is missing or that the app cannot read gives the defaults.\
-   A window sends only the settings that it changes, as a JSON Merge Patch (RFC 7396): a map, such as `agentCommands`, has only its changed entries, and `null` gives a setting its default or takes an entry away.\
+   A window sends [worktree view actions](#worktree-visibility-and-order) and a JSON Merge Patch (RFC 7396) for the other settings that it changes.\
+   A map such as `agentCommands` has only its changed entries, and `null` gives a setting its default or takes an entry away.\
    The app core applies each change to the settings of now under one lock, which the removal of an engine or a device also uses, so a window with an older copy never writes back a setting or an entry that it did not change.\
    It refuses a setting that it does not know, and a value out of its range.\
    After each change, the app core sends `settings-changed`, with no settings in it, to each workbench window but the one that made the change, and to each window after a change of its own, such as the removal of an engine; the window then reads the settings again.

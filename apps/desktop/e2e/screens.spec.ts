@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { hold, rowEdge } from './explorer-drag.js'
 import { tabToControl } from './keyboard.js'
 import { screenProblems } from './screen-checks.js'
 
@@ -70,6 +71,12 @@ const screens = [
   'screens-workbench--explorer',
   'screens-workbench--explorer-cut',
   'screens-workbench--explorer-selection',
+  'screens-workbench--worktree-order',
+  'screens-workbench--worktree-order-light',
+  'screens-workbench--worktrees-hidden',
+  'screens-workbench--worktrees-hidden-light',
+  'screens-workbench--worktrees-revealed',
+  'screens-workbench--worktrees-revealed-light',
   'screens-workbench--open-with-apps',
   'screens-workbench--open-with-windows',
   'screens-workbench--open-with-unavailable',
@@ -1382,6 +1389,16 @@ for (const id of screens) {
       })
     }
 
+    if (id.startsWith('screens-workbench--worktree-order'))
+      await page.getByTitle(/^Hide from Explorer · feat\/terminal-tabs/).hover()
+    if (id.startsWith('screens-workbench--worktrees-hidden'))
+      await page.getByTitle(/^Show hidden worktrees/).waitFor()
+    if (id.startsWith('screens-workbench--worktrees-revealed'))
+      await page
+        .getByTitle(/^Show in Explorer/)
+        .first()
+        .waitFor()
+
     // WCAG 2.2 Level A and AA, the target sizes, and no horizontal scroll.
     expect(await screenProblems(page)).toEqual({
       violations: [],
@@ -1399,6 +1416,26 @@ for (const id of screens) {
       path: `screens/${testInfo.project.name}/${id}.png`,
       fullPage: id.startsWith('foundations-'),
     })
+
+    if (id.startsWith('screens-workbench--worktree-order')) {
+      // Use a real pointer so the captured edge comes from the same
+      // hit test as the reorder. Escape leaves the original order intact.
+      const row = (name: RegExp) => page.getByRole('treeitem', { name })
+      await hold(page, row(/^feat\/explorer/), row(/^feat\/terminal-tabs/), {
+        at: rowEdge('before'),
+      })
+      await expect(page.locator('html')).toHaveAttribute(
+        'data-explorer-drag',
+        'move',
+      )
+      await expect(page.getByText('Move before', { exact: true })).toBeVisible()
+      await page.screenshot({
+        path: `screens/${testInfo.project.name}/${id.replace('worktree-order', 'worktree-drag')}.png`,
+      })
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      await expect(page.locator('html[data-explorer-drag]')).toHaveCount(0)
+    }
 
     if (id === 'screens-workbench--close-terminal') {
       // A nested scroller can have a large min-content width even when the

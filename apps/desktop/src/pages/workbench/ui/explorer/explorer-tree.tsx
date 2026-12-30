@@ -4,6 +4,8 @@ import { commandKey, localKey } from '../../model/command-input'
 import { clickOpen, openRowMenu, type RowOpen } from '../../model/row-open'
 import {
   ChevronRight,
+  Eye,
+  EyeOff,
   Scissors,
   Folder,
   FolderGit2,
@@ -52,6 +54,7 @@ import {
 } from '../../model/explorer-selection'
 import type { GroupZone } from '../../model/explorer-drag'
 import { useExplorerDrag } from './use-explorer-drag'
+import type { RowOrder } from '../../model/explorer-order'
 
 export interface ExplorerTreeProps {
   platform: Platform
@@ -95,6 +98,8 @@ export interface ExplorerTreeProps {
 
 /** The actions of the menu of a row of the Explorer. */
 export interface RowActions {
+  order?: ReadonlyMap<string, RowOrder>
+  visibility?: (node: TreeNode) => void
   remoteTransfers?: RemoteTransfers
   newFile?: (place: RowPlace) => void
   newFolder?: (place: RowPlace) => void
@@ -120,6 +125,22 @@ export interface RowActions {
   removeRepository?: (id: string) => void
 }
 
+function visibilityName(node: TreeNode) {
+  if (node.kind === 'worktree')
+    return node.hidden ? 'Show in Explorer' : 'Hide from Explorer'
+  if (node.hiddenCount)
+    return node.showingHidden
+      ? 'Hide hidden worktrees'
+      : 'Show hidden worktrees'
+}
+
+function visibilityHint(node: TreeNode, action: string) {
+  const count = node.hiddenCount
+  return count
+    ? `${action} · ${count} hidden worktree${count === 1 ? '' : 's'}`
+    : `${action} · ${node.label}`
+}
+
 /**
  * The tree of the Explorer view: repositories, their worktrees, and the
  * folders and files of each worktree. It follows the WAI-ARIA tree pattern:
@@ -141,7 +162,9 @@ export function ExplorerTree({
   reveal,
   onRevealed,
 }: ExplorerTreeProps) {
+  const descriptions = useId()
   const [menuId, setMenuId] = useState<string>()
+  const afterHide = useRef<string | undefined>(undefined)
   const [selection, setSelection] = useState<ExplorerSelectionState>(() => ({
     selectedIds: new Set(),
   }))
@@ -257,6 +280,7 @@ export function ExplorerTree({
 
   const drag = useExplorerDrag({
     platform,
+    order: actions.order,
     nodeOf: (id) => rows.find((row) => row.node.id === id)?.node,
     placeOf,
     // A drag of a selected entry takes the selection, as in VS Code.
@@ -413,6 +437,9 @@ export function ExplorerTree({
   const menu = rows.find(({ node }) => node.id === menuId)?.node
   const target = menu && placeOf(menu)
   const multiple = selectedIds.size > 1
+  const visibility =
+    !multiple && menu && actions.visibility && visibilityName(menu)
+  const order = !multiple && menu ? actions.order?.get(menu.id) : undefined
   const place = multiple ? undefined : target
   const canMake = place && (actions.newFile || actions.newFolder)
   const canChange =
@@ -449,6 +476,8 @@ export function ExplorerTree({
         // An empty folder has nothing to open, so it has no expanded state.
         const hasChildren = node.expandable
         const isOpen = hasChildren && expanded.has(node.id)
+        const eye = actions.visibility && visibilityName(node)
+        const hint = eye && visibilityHint(node, eye)
         return (
           <li
             key={node.id}
@@ -461,6 +490,10 @@ export function ExplorerTree({
             onPointerDown={(event) => drag.press(node, event)}
             data-node-id={node.id}
             data-node-kind={node.kind}
+            data-hidden-worktree={node.hidden || undefined}
+            aria-describedby={
+              hint ? `${descriptions}-${item.index}` : undefined
+            }
             aria-level={level}
             aria-setsize={siblings}
             aria-posinset={position}
@@ -495,10 +528,12 @@ export function ExplorerTree({
                   focusedItem.current = null
               })
             }}
-            className="outline-none"
+            className="group/row outline-none"
           >
             <Row
               node={node}
+              hint={hint}
+              onVisibility={actions.visibility}
               cut={!!actions.cutIds?.has(node.id)}
               level={level}
               isOpen={isOpen}
@@ -516,6 +551,11 @@ export function ExplorerTree({
                 if (node.kind === 'file') onOpenFile?.(node.id, 'keep')
               }}
             />
+            {hint && (
+              <span hidden id={`${descriptions}-${item.index}`}>
+                {hint}
+              </span>
+            )}
           </li>
         )
       })}
@@ -535,7 +575,9 @@ export function ExplorerTree({
     !actions.openInApp &&
     !actions.reveal &&
     !actions.openInTerminal &&
-    !actions.removeRepository
+    !actions.removeRepository &&
+    !actions.visibility &&
+    !actions.order?.size
   )
     return tree
 
@@ -559,12 +601,15 @@ export function ExplorerTree({
             (multiple && selectedIds.has(node.id)
               ? places.length > 0
               : placeOf(node) ||
+                (actions.visibility && visibilityName(node)) ||
+                actions.order?.has(node.id) ||
                 (node.kind === 'repository' && actions.removeRepository))
           if (!node || !available) {
             event.stopPropagation()
             event.preventDefault()
             return
           }
+          afterHide.current = undefined
           setMenuId(node.id)
         }}
       >
@@ -574,6 +619,9 @@ export function ExplorerTree({
         // The focus goes back to the row of the menu, or to the row in its
         // place when the action took it away.
         finalFocus={() =>
+          (afterHide.current
+            ? items.current.get(afterHide.current)
+            : undefined) ??
           (menu && items.current.get(menu.id)) ??
           (activeId ? items.current.get(activeId) : undefined) ??
           null
@@ -663,6 +711,40 @@ export function ExplorerTree({
         {canReveal && place && (
           <ContextMenuItem onClick={() => canReveal(place)}>
             {revealName(platform)}
+          </ContextMenuItem>
+        )}
+        {(visibility || order) && place && <ContextMenuSeparator />}
+        {menu && visibility && (
+          <ContextMenuItem
+            onClick={() => {
+              if (menu.kind === 'worktree' && !menu.hidden) {
+                const at = rows.findIndex(({ node }) => node.id === menu.id)
+                const parent = rows[at]?.parentId
+                const next = rows
+                  .slice(at + 1)
+                  .find((row) => row.parentId === parent && !row.node.hidden)
+                const id = next?.node.id ?? parent
+                if (id) {
+                  afterHide.current = id
+                  apply(selectClick(id))
+                }
+              }
+              actions.visibility?.(menu)
+            }}
+          >
+            {visibility}
+          </ContextMenuItem>
+        )}
+        {order?.previous && (
+          <ContextMenuItem
+            onClick={() => order.place(order.previous!, 'before')}
+          >
+            Move up
+          </ContextMenuItem>
+        )}
+        {order?.next && (
+          <ContextMenuItem onClick={() => order.place(order.next!, 'after')}>
+            Move down
           </ContextMenuItem>
         )}
         {menu?.kind === 'repository' &&
@@ -760,6 +842,8 @@ const kindIcons: Record<Exclude<TreeNode['kind'], 'file'>, LucideIcon> = {
 }
 
 interface RowProps {
+  hint?: string
+  onVisibility?: RowActions['visibility']
   cut: boolean
   node: TreeNode
   level: number
@@ -770,6 +854,8 @@ interface RowProps {
 }
 
 function Row({
+  hint,
+  onVisibility,
   cut,
   node,
   level,
@@ -786,7 +872,12 @@ function Row({
       : node.kind === 'folder' && isOpen
         ? FolderOpen
         : kindIcons[node.kind]
-  const tint = node.status ? gitStatusTint[node.status] : undefined
+  const tint = node.hidden
+    ? 'text-muted-foreground'
+    : node.status
+      ? gitStatusTint[node.status]
+      : undefined
+  const EyeIcon = node.hidden || node.hiddenCount ? EyeOff : Eye
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- The tree takes the keys of its rows, and the row takes the pointer.
     <div
@@ -844,6 +935,10 @@ function Row({
         </span>
         {cut && <span className="sr-only">, cut</span>}
         {node.current && <span className="sr-only">, current worktree</span>}
+        {node.hidden && <span className="sr-only">, hidden worktree</span>}
+        {node.hiddenCount && (
+          <span className="sr-only">, {node.hiddenCount} hidden</span>
+        )}
         {node.detail && (
           <span className="min-w-0 truncate text-xs text-muted-foreground">
             {node.detail}
@@ -857,6 +952,31 @@ function Row({
             , {gitStatusLabel(node.status, node.kind !== 'file')}
           </span>
         </>
+      )}
+      {hint && (
+        // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- The tree item names this pointer target. Its menu handles the keyboard.
+        <span
+          aria-hidden
+          data-pointer-target
+          title={hint}
+          onPointerDown={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+          }}
+          onClick={(event) => {
+            event.stopPropagation()
+            onVisibility?.(node)
+          }}
+          className={cn(
+            'flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md text-xs text-muted-foreground hover:bg-hover hover:text-foreground',
+            !node.hidden &&
+              !node.hiddenCount &&
+              'opacity-0 group-hover/row:opacity-100 group-focus/row:opacity-100',
+          )}
+        >
+          <EyeIcon className="size-icon" strokeWidth={1.75} />
+          {node.hiddenCount}
+        </span>
       )}
     </div>
   )

@@ -18,6 +18,11 @@ const RECENT_TREES = 32
 // Leave room for other requests while Search opens a large repository.
 const PARALLEL_STARTS = 4
 type Scope = 'files' | 'registrations'
+// Use the start as the key. After a reconnect a path can have a new
+// start while its earlier request is still leaving the queue.
+interface Turn {
+  reader: boolean
+}
 
 const engineRequests: WatchRequests = {
   watch: watchWorktree,
@@ -32,7 +37,8 @@ const engineRequests: WatchRequests = {
 export class WorktreeWatch implements RecoveryPart {
   private readonly requests: WatchRequests
   private starting = 0
-  private readonly queue: (() => void)[] = []
+  private readonly readersFirst = new Map<Turn, () => void>()
+  private readonly queue = new Map<Turn, () => void>()
   private reopen?: (worktree?: string) => Promise<void>
   private opening?: Promise<void>
   private connection = 0
@@ -47,7 +53,7 @@ export class WorktreeWatch implements RecoveryPart {
   /** The watch of each worktree on this connection. */
   private readonly watched = new Map<
     string,
-    { scope: Scope; ready: Promise<void>; active: boolean }
+    { scope: Scope; ready: Promise<void>; active: boolean; turn: Turn }
   >()
   private readonly changes = createEmitter<[change: WorktreeChange]>()
 
@@ -64,7 +70,7 @@ export class WorktreeWatch implements RecoveryPart {
    *   the next call.
    */
   watch(worktree: string, afterStart?: () => void): Promise<void> {
-    const ready = this.start(worktree, 'files')
+    const ready = this.start(worktree, 'files', true)
     // A directory can read immediately. Only a read that raced the start
     // needs a second pass to cover the gap before the first event.
     if (afterStart && !this.watched.get(worktree)?.active)
@@ -83,7 +89,7 @@ export class WorktreeWatch implements RecoveryPart {
       this.cancelRelease(path)
       if (use === 'search') this.forgetSearch(path)
       this.readers.set(path, (this.readers.get(path) ?? 0) + 1)
-      void this.watch(path)
+      void this.start(path, 'files', use !== 'search')
     }
     return () => {
       for (const path of trees) {
@@ -95,6 +101,16 @@ export class WorktreeWatch implements RecoveryPart {
           if (this.wanted.has(path)) this.releaseSoon(path)
         }
       }
+    }
+  }
+
+  /** The last search can close before the user hides one of its rows.
+   * Drop its idle hold, keeping any tab, terminal or registration watch. */
+  dropSearch(paths: readonly string[]) {
+    for (const path of paths) {
+      if (!this.recent.has(path)) continue
+      this.forgetSearch(path)
+      this.release(path)
     }
   }
 
@@ -138,7 +154,7 @@ export class WorktreeWatch implements RecoveryPart {
       expire(this.recent.keys().next().value!)
   }
 
-  private start(worktree: string, scope: Scope): Promise<void> {
+  private start(worktree: string, scope: Scope, reader = false): Promise<void> {
     this.wanted.set(worktree, scope)
     const connection = this.connection
     const current = () =>
@@ -146,16 +162,32 @@ export class WorktreeWatch implements RecoveryPart {
     // A tab can become visible while the project folders are opening.
     if (this.opening) {
       return this.opening.then(() => {
-        if (current()) return this.start(worktree, scope)
+        if (current()) return this.start(worktree, scope, reader)
       })
     }
     const known = this.watched.get(worktree)
-    if (known?.scope === scope) return known.ready
+    if (known?.scope === scope) {
+      // Promote the existing start in place, also if it still waits for
+      // a previous request. All readers keep the same promise.
+      if (reader && !known.turn.reader) {
+        known.turn.reader = true
+        const resume = this.queue.get(known.turn)
+        if (resume) {
+          this.queue.delete(known.turn)
+          this.readersFirst.set(known.turn, resume)
+        }
+      }
+      return known.ready
+    }
+    const turn = { reader }
     const previous = known?.ready ?? this.stopping.get(worktree)
     const send = async () => {
       if (previous) await previous
       if (this.starting >= PARALLEL_STARTS)
-        await new Promise<void>((resolve) => this.queue.push(resolve))
+        await new Promise<void>((resolve) => {
+          const queue = turn.reader ? this.readersFirst : this.queue
+          queue.set(turn, resolve)
+        })
       else this.starting++
       try {
         if (current()) {
@@ -164,16 +196,19 @@ export class WorktreeWatch implements RecoveryPart {
           if (started?.ready === ready) started.active = true
         }
       } finally {
-        const next = this.queue.shift()
-        if (next) next()
-        else this.starting--
+        const queue = this.readersFirst.size ? this.readersFirst : this.queue
+        const next = queue.entries().next().value
+        if (next) {
+          queue.delete(next[0])
+          next[1]()
+        } else this.starting--
       }
     }
     const ready = send().catch(() => {
       if (this.watched.get(worktree)?.ready === ready)
         this.watched.delete(worktree)
     })
-    this.watched.set(worktree, { scope, ready, active: false })
+    this.watched.set(worktree, { scope, ready, active: false, turn })
     return ready
   }
 

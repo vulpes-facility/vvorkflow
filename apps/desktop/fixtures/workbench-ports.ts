@@ -48,6 +48,7 @@ export interface WorkbenchArgs {
   onAddProject?: WorkspacePort['addProject']
   onAddFolder?: WorkspacePort['addFolder']
   onOpenPath?: WorkspacePort['openPath']
+  onMoveProject?: WorkspacePort['moveProject']
   onRemoveProject?: WorkspacePort['removeProject']
   onOpenProject?: WorkspacePort['openProject']
   onCreateProject?: WorkspacePort['createProject']
@@ -132,6 +133,7 @@ export function workbenchPorts(args: WorkbenchArgs): WorkbenchPorts {
       addProject: args.onAddProject,
       addFolder: args.onAddFolder,
       openPath: args.onOpenPath,
+      moveProject: args.onMoveProject,
       removeProject: args.onRemoveProject,
       openProject: args.onOpenProject,
       createProject: args.onCreateProject,

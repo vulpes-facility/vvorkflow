@@ -36,6 +36,20 @@ export interface FakeRefusal {
 /** The answer of the fake engine to one call of the web UI. */
 export type FakeAnswer = { value: unknown } | { refusal: FakeRefusal }
 
+/** Each repository in this engine has a single checkout. */
+interface ExplorerView {
+  engine: string
+  workspace: string
+  repository: string
+  rows: { path: string; hidden: boolean }[]
+}
+
+type ExplorerChange = Omit<ExplorerView, 'rows'> & {
+  action:
+    | { kind: 'sync'; paths: string[] }
+    | { kind: 'visibility'; path: string; hidden: boolean }
+}
+
 interface WorkspaceFile {
   projects: string[]
   settings: Record<string, unknown>
@@ -55,6 +69,7 @@ export class FakeEngine {
   sessions: FakeSession[] = []
   readonly states = new Map<string, unknown>()
   readonly files = new Map<string, WorkspaceFile>()
+  private readonly explorerViews: ExplorerView[] = []
   /** The keys of the recent workspaces, the last one first. */
   recent: string[] = []
   /** The answer of `startup_folders` for each window. */
@@ -450,8 +465,40 @@ export class FakeEngine {
       case 'plugin:window|set_title':
         this.titles.set(label, String(args.value))
         return null
+      case 'write_settings': {
+        const { explorerViews } = args.patch as {
+          explorerViews?: ExplorerChange[]
+        }
+        if (!explorerViews)
+          throw {
+            code: 'unavailable',
+            message: 'Unknown settings change in the fake app.',
+          }
+        for (const { action, engine, workspace, repository } of explorerViews) {
+          const view = this.explorerViews.find(
+            (v) =>
+              v.engine === engine &&
+              v.workspace === workspace &&
+              v.repository === repository,
+          )
+          if (action.kind === 'sync') {
+            if (!view)
+              this.explorerViews.push({
+                engine,
+                workspace,
+                repository,
+                rows: action.paths.map((path) => ({ path, hidden: false })),
+              })
+          } else if (action.kind === 'visibility') {
+            const row = view?.rows.find((item) => item.path === action.path)
+            if (row) row.hidden = action.hidden
+          }
+        }
+        return this.call(label, 'read_settings', {})
+      }
       case 'read_settings':
         return {
+          explorerViews: structuredClone(this.explorerViews),
           colorTheme: 'dark',
           terminalScreenReader: false,
           terminalProfile: null,

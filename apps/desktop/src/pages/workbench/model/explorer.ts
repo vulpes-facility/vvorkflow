@@ -14,12 +14,14 @@ import { pathStatus, type GitStatus } from '@/shared/git'
 import { absoluteName, relativeParent } from '@/shared/lib'
 export { gitStatusNames, pathStatus, type GitStatus } from '@/shared/git'
 
-/** One worktree of a repository: in vvorkflow, one worktree is one project. */
+/** One checkout under its project. Different checkouts can share a branch name. */
 export interface ExplorerWorktree {
   /** The absolute path of the worktree on the machine of the engine. */
   path: string
   /** The checked-out branch; none for a detached HEAD or a plain folder. */
   branch?: string | null
+  /** Only the Explorer presentation can set this flag. */
+  hidden?: boolean
   /** Whether the window works on this worktree now. */
   current?: boolean
 }
@@ -30,6 +32,8 @@ export interface ExplorerRepository {
   name: string
   /** The path of the project of the workspace that opened it. */
   project?: string
+  /** Other projects that open this same repository. */
+  alsoOpened?: string[]
   /** False for a plain folder, which has no git status. */
   git: boolean
   worktrees: ExplorerWorktree[]
@@ -201,8 +205,9 @@ export function revealName(platform: Platform): string {
 
 /** The place of a row, or none for the row of a repository. */
 export function placeOf(
-  node: Pick<TreeNode, 'id' | 'kind'>,
+  node: Pick<TreeNode, 'id' | 'kind' | 'hidden'>,
 ): RowPlace | undefined {
+  if (node.hidden) return undefined
   if (node.kind === 'worktree') {
     const worktree = node.id.split('\0')[1]
     return worktree === undefined
@@ -234,6 +239,10 @@ export interface TreeNode {
   /** The status of a file, or the most important status in a folder or a worktree. */
   status?: GitStatus
   current?: boolean
+  /** Hidden worktrees can be shown for individual restore, without children. */
+  hidden?: boolean
+  hiddenCount?: number
+  showingHidden?: boolean
   /** Whether the row can open; a folder that is not read yet can. */
   expandable: boolean
   /** The rows in it, when they are known. */
@@ -266,6 +275,8 @@ export function uniqueRepositories(
       groups.set(key, group)
       continue
     }
+    if (data.project && data.project !== previous.project)
+      previous.alsoOpened = [...(previous.alsoOpened ?? []), data.project]
     // Two explicitly opened projects can each admit a different checkout.
     const paths = new Set(previous.worktrees.map((tree) => tree.path))
     for (const tree of data.worktrees) {
@@ -277,9 +288,12 @@ export function uniqueRepositories(
   return repositories
 }
 
+export const repositoryKey = (repo: ExplorerRepository) =>
+  repo.repositoryId ?? repo.worktrees[0]?.path ?? repo.name
+
 /** The id of the row of a repository. */
 export function repositoryNodeId(repository: ExplorerRepository): string {
-  return `repository\0${repository.repositoryId ?? repository.worktrees[0]?.path ?? repository.name}`
+  return `repository\0${repositoryKey(repository)}`
 }
 
 /** The id of the row of a worktree. */
@@ -313,10 +327,16 @@ export function worktreeOfNode(
   const entry = entryOfNodeId(id)
   if (entry) return entry.worktree
   const [kind, path] = id.split('\0')
-  if (kind === 'worktree') return path
+  if (kind === 'worktree')
+    return repositories.some((repo) =>
+      repo.worktrees.some((tree) => tree.path === path && tree.hidden),
+    )
+      ? undefined
+      : path
   const trees =
-    repositories.find((repository) => repositoryNodeId(repository) === id)
-      ?.worktrees ?? []
+    repositories
+      .find((repository) => repositoryNodeId(repository) === id)
+      ?.worktrees.filter((tree) => !tree.hidden) ?? []
   return (trees.find((tree) => tree.current) ?? trees[0])?.path
 }
 
@@ -342,6 +362,7 @@ export function buildTree(
   expanded: ReadonlySet<string>,
   folders: (worktree: string, path: string) => DirectoryItem[] | undefined,
   changes: (worktree: string) => readonly ChangedItem[] | undefined,
+  revealed?: ReadonlySet<string>,
 ): { nodes: TreeNode[]; toRead: FolderToRead[] } {
   const toRead: FolderToRead[] = []
 
@@ -371,12 +392,20 @@ export function buildTree(
 
   const nodes = repositories.map((repository): TreeNode => {
     const id = repositoryNodeId(repository)
+    const showingHidden = expanded.has(id) && !!revealed?.has(id)
+    const hiddenCount = repository.worktrees.filter(
+      (tree) => tree.hidden,
+    ).length
+    const displayed = showingHidden
+      ? repository.worktrees
+      : repository.worktrees.filter((tree) => !tree.hidden)
     const worktrees = expanded.has(id)
-      ? repository.worktrees.map((worktree): TreeNode => {
+      ? displayed.map((worktree): TreeNode => {
           const id = worktreeNodeId(worktree.path)
-          const children = expanded.has(id)
-            ? entries(worktree.path, '')
-            : undefined
+          const children =
+            !worktree.hidden && expanded.has(id)
+              ? entries(worktree.path, '')
+              : undefined
           return {
             id,
             kind: 'worktree',
@@ -384,8 +413,13 @@ export function buildTree(
             label: worktree.branch ?? absoluteName(worktree.path),
             detail: displayPath(worktree.path),
             current: worktree.current,
-            status: pathStatus(changes(worktree.path), '', true),
-            expandable: children === undefined || children.length > 0,
+            ...(worktree.hidden && { hidden: true }),
+            status: worktree.hidden
+              ? undefined
+              : pathStatus(changes(worktree.path), '', true),
+            expandable:
+              !worktree.hidden &&
+              (children === undefined || children.length > 0),
             children,
           }
         })
@@ -394,7 +428,8 @@ export function buildTree(
       id,
       kind: 'repository',
       label: repository.name,
-      expandable: repository.worktrees.length > 0,
+      ...(hiddenCount > 0 && { hiddenCount, showingHidden }),
+      expandable: displayed.length > 0,
       children: worktrees,
     }
   })

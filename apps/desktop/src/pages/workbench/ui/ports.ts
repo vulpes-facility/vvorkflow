@@ -1,3 +1,4 @@
+import type { RowMove } from '../model/explorer-layout'
 import { createContext } from 'react'
 import type {
   agentHome,
@@ -125,6 +126,8 @@ export interface EnginePort {
 /** The projects and the workspaces of the active engine. */
 export interface WorkspacePort {
   journal?: WorkspaceJournal
+  /** Only for a complete, writable workspace file. */
+  moveProject?: (move: RowMove) => Promise<void>
   /** The projects of the projects root, on the Welcome tab. */
   projects: WelcomeProject[]
   /**

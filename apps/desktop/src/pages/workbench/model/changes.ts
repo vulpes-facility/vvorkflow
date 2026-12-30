@@ -8,6 +8,8 @@ import { readsAgain, readsStatusAgain } from './query-keys'
  * (`docs/architecture.md`, "Files", "Changes").
  */
 export interface ChangeSource {
+  /** Release any recent search watch when a checkout is hidden. */
+  dropSearch?: (paths: readonly string[]) => void
   /** Keep full watches until this consumer releases them. */
   retain?: (paths: readonly string[], use?: 'search') => () => void
   /**

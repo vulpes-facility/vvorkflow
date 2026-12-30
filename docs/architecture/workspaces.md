@@ -128,6 +128,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
    Under the write lock, the engine checks the version before it replaces the file.\
    A stale version MUST give `conflict`.\
    The app retries independent additions, removals and settings changes on the latest definition.\
+   A [move of a project](workbench.md#worktree-visibility-and-order) can retry if only settings changed.\
+   If the project list changed, the app MUST leave the current order in place, read it again and tell the user to check it.\
    If two users change the same setting to different values, the app shows both choices and lets the user retry or dismiss the change.
 5. A remote watch requires `files.read` and a save requires `files.write`.\
    The engine MUST check the reach of the client on each read and write ([Shared workspaces](peers.md#shared-workspaces)).\

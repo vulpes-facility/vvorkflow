@@ -180,15 +180,18 @@ function Palette({
       ? errorText(listed.error)
       : ''
   // A file of Quick Open shows the icon of its type before its name.
+  // Stale results may outlive a visibility change from a second window.
   const shown: (Command & { detail?: string; file?: string })[] =
     'files' in source
-      ? listed.files.map(({ id, name, detail, worktree, path }) => ({
-          id,
-          name,
-          detail,
-          file: name,
-          run: () => source.files.open(worktree, path),
-        }))
+      ? listed.files
+          .filter((file) => source.files.worktrees.includes(file.worktree))
+          .map(({ id, name, detail, worktree, path }) => ({
+            id,
+            name,
+            detail,
+            file: name,
+            run: () => source.files.open(worktree, path),
+          }))
       : 'choices' in source
         ? matchChoices(source.choices.options, text).map(
             ({ id, name, detail }) => ({
