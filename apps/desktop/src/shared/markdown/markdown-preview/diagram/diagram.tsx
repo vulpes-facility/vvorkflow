@@ -14,7 +14,7 @@ const limit = (message: string): BlockAnswer => ({
   message,
 })
 const refusal = limit('The picture has a part that the preview does not show.')
-const noRoom = limit('Too many large diagrams are near this one.')
+const noRoom = limit('The diagrams of the document are too large together.')
 
 /** The box of a picture, which shrinks to the width of the document. */
 const boxOf = ({ width, height }: ImageSize) => ({
@@ -28,8 +28,8 @@ interface Drawn {
   markup?: string
   /** Whether the window refused that answer. */
   refused?: boolean
-  /** The last picture, or only its size while the block is far away. */
-  picture?: ImageSize & Partial<DiagramPicture>
+  /** The last picture. */
+  picture?: DiagramPicture
 }
 
 /** A diagram that stands alone, from a fence with the language `mermaid`. */
@@ -41,51 +41,24 @@ export function Diagram({ children }: { children?: React.ReactNode }) {
     () => ({ kind: 'mermaid', source, colors: diagramColors(scheme) }),
     [source, scheme],
   )
-  // One more large diagram would only take the time of the worker.
-  const crowded = useCrowded(budgets.diagrams)
-  const { answer: rendered, near, retry } = useBlock(job, element, crowded)
-  const markup = rendered?.kind === 'svg' ? rendered.markup : undefined
-  // The last picture stays while the user types or changes the theme. Far
-  // from the visible part, only its size stays, which gives its memory back.
+  // The last picture stays while the user types or changes the theme. It also
+  // stays far from the visible part: a browser gives the memory of a picture
+  // back late, so a picture that comes again with each scroll would add up.
   const [drawn, setDrawn] = useState<Drawn>({})
-  if (near && markup !== undefined && drawn.markup !== markup) {
+  const room = useRoom(budgets.diagrams, drawn.picture?.url.length)?.room
+  // One more diagram would only take the time of the worker.
+  const full = useCrowded(budgets.diagrams) && !room
+  const { answer: rendered, retry } = useBlock(job, element, full)
+  const markup = rendered?.kind === 'svg' ? rendered.markup : undefined
+  if (markup !== undefined && drawn.markup !== markup) {
     const picture = diagramPicture(markup)
     setDrawn({ markup, refused: !picture, picture: picture ?? drawn.picture })
-  } else if (!near && drawn.markup !== undefined) {
-    const { picture } = drawn
-    setDrawn({
-      picture: picture && { width: picture.width, height: picture.height },
-    })
   }
 
-  const { url: made, title, ...size } = drawn.picture ?? { width: 0, height: 0 }
-  // The image element stays while a new picture asks for its room.
-  const room = useRoom(budgets.diagrams, made?.length)?.room
-  const url = room ? made : undefined
+  const picture = room ? drawn.picture : undefined
   let answer = drawn.refused && drawn.markup === markup ? refusal : rendered
-  // Without room the place keeps its size. The source is often much higher,
-  // so it would push the other diagrams away, which changes the room again.
-  const fails = answer?.kind === 'problem'
-  if (!fails && (room === false || (crowded && near && !rendered)))
-    answer = noRoom
-  const name = title ?? 'Diagram'
-  let picture: React.ReactNode
-  if (url !== undefined)
-    picture = (
-      // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- The image takes no input: it only starts no drag.
-      <img
-        src={url}
-        alt={name}
-        style={boxOf(size)}
-        decoding="async"
-        draggable={false}
-        onDragStart={(event) => event.preventDefault()}
-        onError={() => setDrawn({ markup: drawn.markup, refused: true })}
-        className="mx-auto h-auto max-w-full"
-      />
-    )
-  else if (drawn.picture && !fails)
-    picture = <div style={boxOf(size)} className="mx-auto max-w-full" />
+  if (full && answer?.kind !== 'problem') answer = noRoom
+  const name = picture?.title ?? 'Diagram'
   return (
     <BlockFrame
       name="Diagram"
@@ -93,10 +66,24 @@ export function Diagram({ children }: { children?: React.ReactNode }) {
       answer={answer}
       retry={retry}
       place={setElement}
-      picture={picture}
+      picture={
+        picture && (
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- The image takes no input: it only starts no drag.
+          <img
+            src={picture.url}
+            alt={name}
+            style={boxOf(picture)}
+            decoding="async"
+            draggable={false}
+            onDragStart={(event) => event.preventDefault()}
+            onError={() => setDrawn({ markup: drawn.markup, refused: true })}
+            className="mx-auto h-auto max-w-full"
+          />
+        )
+      }
       onOpen={
-        url !== undefined && onOpenDrawing
-          ? () => onOpenDrawing({ url, name })
+        picture && onOpenDrawing
+          ? () => onOpenDrawing({ url: picture.url, name })
           : undefined
       }
     />

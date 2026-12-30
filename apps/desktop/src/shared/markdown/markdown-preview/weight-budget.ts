@@ -63,8 +63,8 @@ export interface Budgets {
 export const documentBudgets = (): Budgets => ({
   // `markupWeight`, so that a change of the width does not stop the window.
   formulas: new WeightBudget(20_000),
-  // The characters of the pictures that are near the visible part. Each one
-  // takes about 60 bytes in the memory of the window.
+  // The characters of the pictures. Each one takes about 60 bytes in the
+  // memory of the window.
   diagrams: new WeightBudget(1_000_000),
 })
 

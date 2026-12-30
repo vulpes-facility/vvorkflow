@@ -806,11 +806,11 @@ The preview draws a fenced block with the language `mermaid` as a diagram.
    **Open larger** shows it in the size of the window with the zoom of the [image viewer](#markdown-preview-and-media-viewer), and on Android with a pinch.
 6. The text alternative is the title that the document gives with `accTitle`, or else "Diagram".\
    **Show source** and **Copy source** give the source, with all that the picture hides, such as a comment.
-7. While the user types, a diagram keeps its last picture, and the reason of a mistake lies over its bottom edge.\
-   Far from the visible part of the preview, a diagram gives its picture back and keeps its place.
-8. The diagrams near the visible part share a budget ([Block worker](../architecture/limits.md#block-worker)).\
-   A diagram without room tells it and keeps its size, and no other diagram draws until there is room.\
-   The size MUST NOT follow the room: a source can be much higher than its picture, so it would move the other diagrams, which changes the room again without an end.
+7. While the user types, a diagram keeps its last picture, and the reason of a mistake lies over its bottom edge.
+8. The diagrams of a document share a budget ([Block worker](../architecture/limits.md#block-worker)), as the formulas do.\
+   When a diagram has no room, it and each diagram that did not draw yet show their source and the reason.\
+   A drawn diagram MUST keep its picture, also far from the visible part of the preview.\
+   A browser gives the memory of a picture back late, so a picture that goes and comes again with each scroll would add up.
 
 Known gaps:
 

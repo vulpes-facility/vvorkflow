@@ -10,8 +10,6 @@ export const textOf = (children: React.ReactNode) =>
 interface Block {
   /** The answer for the source of now; undefined while it is not there. */
   answer?: BlockAnswer
-  /** Whether the block is near the visible part of the preview. */
-  near: boolean
   /** Renders again after the answer `time`, `stopped` or `failed`. */
   retry: () => void
 }
@@ -40,5 +38,5 @@ export function useBlock(
   )
   const asks = near && answer === undefined && !waits
   useEffect(() => (asks ? blocks.request(job) : undefined), [blocks, job, asks])
-  return { answer, near, retry: () => blocks.allow(job) }
+  return { answer, retry: () => blocks.allow(job) }
 }

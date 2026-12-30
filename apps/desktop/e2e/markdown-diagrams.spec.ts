@@ -224,25 +224,7 @@ test('the last diagram stays in its place while the user types', async ({
   await expect.poll(() => drawn(page)).toContain('>C<')
 })
 
-test('a diagram far from the visible part gives its picture back and keeps its place', async ({
-  page,
-}) => {
-  const lines = Array.from({ length: 200 }, (_, index) => `Line ${index}.`)
-  await open(
-    page,
-    [fence('flowchart TD\n  A --> B --> C'), ...lines].join('\n\n'),
-  )
-  const image = diagram(page).locator('img')
-  await expect(image).toBeVisible()
-  const { height } = (await diagram(page).boundingBox())!
-  await page.getByText('Line 199.').scrollIntoViewIfNeeded()
-  await expect(image).toHaveCount(0)
-  expect((await diagram(page).boundingBox())!.height).toBe(height)
-  await page.getByText('Line 0.').scrollIntoViewIfNeeded()
-  await expect(image).toBeVisible()
-})
-
-test('only some very large diagrams show near each other, and the page comes to rest', async ({
+test('a document draws very large diagrams up to its limit, and a scroll draws none again', async ({
   page,
 }) => {
   // Counts the jobs of the worker.
@@ -267,30 +249,32 @@ test('only some very large diagrams show near each other, and the page comes to 
       fence(`flowchart LR\n${chain(`n${index + 10}`)}`),
     ).join('\n\n'),
   )
-  const crowded = page.getByText('Too many large diagrams are near this one.')
-  /** Waits until no more diagrams draw. */
-  const rest = async () => {
-    await expect(crowded).not.toHaveCount(0)
-    await expect
-      .poll(
-        async () => {
-          const before = await jobs()
-          await page.waitForTimeout(1_000)
-          return (await jobs()) === before
-        },
-        { timeout: 15_000 },
-      )
-      .toBe(true)
-    const shown = await diagram(page).locator('img').count()
-    expect(shown).toBeGreaterThan(1)
-    expect(shown).toBeLessThan(8)
-  }
-  await rest()
-  // A drawn diagram is much smaller than its source, so a jump moves the page.
-  await preview(page).evaluate((region) => {
-    region.scrollTop = region.scrollHeight / 2
+  const refused = page.getByText(
+    'The diagrams of the document are too large together.',
+  )
+  await expect(refused).not.toHaveCount(0)
+  const shown = await diagram(page).locator('img').count()
+  expect(shown).toBeGreaterThan(1)
+  expect(shown).toBeLessThan(8)
+  // Each other diagram shows its source with the reason.
+  await expect(refused).toHaveCount(24 - shown)
+  await expect(diagram(page).locator('pre')).toHaveCount(24 - shown)
+  const before = await jobs()
+  const { bottom } = await preview(page).evaluate(async (region) => {
+    const step = region.clientHeight / 2
+    const wait = () => new Promise((done) => setTimeout(done, 30))
+    let bottom = 0
+    for (const way of [step, -step])
+      for (let top = -1; top !== region.scrollTop; await wait()) {
+        top = region.scrollTop
+        region.scrollTop += way
+        bottom = Math.max(bottom, top)
+      }
+    return { bottom }
   })
-  await rest()
+  expect(bottom).toBeGreaterThan(5_000)
+  expect(await jobs()).toBe(before)
+  await expect(diagram(page).locator('img')).toHaveCount(shown)
 })
 
 test('a change of the theme draws the diagrams again', async ({ page }) => {
