@@ -162,7 +162,7 @@ test('a TeX source sets no link, no attribute and no macro without an end', asyn
   )
   await expect(preview.getByRole('group', { name: 'Formula' })).toHaveCount(6)
   await expect(
-    preview.getByRole('alert').filter({ hasText: 'Too many expansions' }),
+    preview.getByRole('alert').filter({ hasText: 'expand too many times' }),
   ).toBeVisible()
   await expect(preview.locator('math').last()).toContainText('<img src')
   expect(
