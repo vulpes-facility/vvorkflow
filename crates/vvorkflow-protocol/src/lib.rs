@@ -1551,6 +1551,9 @@ pub struct WorktreeChanged {
     /// At most 256 changed paths, relative to the worktree, with `/` between
     /// the names; or none, when each path of the worktree can be new.
     pub paths: Option<Vec<String>>,
+    /// The changes leave the names and kinds in folder listings unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listing_unchanged: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

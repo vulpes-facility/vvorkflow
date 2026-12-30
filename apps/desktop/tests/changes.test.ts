@@ -35,6 +35,20 @@ describe('the reads after a change', () => {
     expect(read(['README.md'])).toEqual(['root'])
   })
 
+  it('reads an open part on every write and its folder on a change of entries', () => {
+    const path = 'src/manual.part'
+    const key = engineKeys.file(
+      'local',
+      fileIds.worktree('engine', worktree, path),
+    )
+    const write = { worktree, paths: [path], listingUnchanged: true }
+    expect(readsAgain('local', write, key)).toBe(true)
+    expect(readsAgain('local', write, keys.src)).toBe(false)
+    expect(read([path])).toEqual(['src'])
+    expect(read([path, 'src/manual'])).toEqual(['src'])
+    expect(readsAgain('local', { ...write, paths: null }, keys.src)).toBe(true)
+  })
+
   it('reads each folder, file, and text of HEAD of the worktree when each path can be new', () => {
     expect(read(null)).toEqual(['root', 'src', 'file', 'document', 'head'])
   })

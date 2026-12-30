@@ -1393,6 +1393,10 @@
               "description": "The changes of a watched worktree, in 100 ms or more.",
               "type": "object",
               "properties": {
+                "listingUnchanged": {
+                  "description": "The changes leave the names and kinds in folder listings unchanged.",
+                  "type": "boolean"
+                },
                 "paths": {
                   "description": "At most 256 changed paths, relative to the worktree, with `/` between\nthe names; or none, when each path of the worktree can be new.",
                   "type": [

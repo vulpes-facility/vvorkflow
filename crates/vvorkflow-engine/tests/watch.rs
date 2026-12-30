@@ -545,10 +545,11 @@ fn measure_transfer_refreshes() {
         let mut final_seen = false;
         let mut notify = || {
             for change in p.engine.take_changes(1) {
-                if change
-                    .paths
-                    .as_ref()
-                    .is_none_or(|paths| paths.iter().any(|s| !s.contains('/')))
+                if !change.listing_unchanged
+                    && change
+                        .paths
+                        .as_ref()
+                        .is_none_or(|paths| paths.iter().any(|s| !s.contains('/')))
                 {
                     let entries = p
                         .engine

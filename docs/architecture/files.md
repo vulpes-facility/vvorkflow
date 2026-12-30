@@ -241,8 +241,11 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    On Linux, the engine removes the watches of a folder and its children when the folder moves, disappears or becomes ignored.\
    A new folder at the same path gets new watches.\
    It does not follow a symbolic link out of the worktree.
-3. The engine collects the changes of 100 ms, and sends each connection that watches the worktree the event `worktree.changed` with `{worktree, paths}`.\
+3. The engine collects the changes of 100 ms, and sends each connection that watches the worktree the event `worktree.changed` with `{worktree, paths, listingUnchanged?}`.\
    `paths` holds at most 256 changed paths, relative to the worktree.\
+   The engine sets `listingUnchanged` only when all events in the change and the waiting message preserve the entry names and kinds.\
+   These are changes of file data and, on Windows, modifications of a regular file that is not a reparse point.\
+   A rename, creation, removal or uncertain event clears this flag.\
    `paths` is `null` when each path can be new: for more than 256 paths, when the system lost changes, when a folder was made, renamed, or deleted, when an ignore rule changed, and when the path of the worktree no longer leads to its handle.
 4. A connection has at most one event that waits for each worktree: the engine adds the new paths to it, up to the limit, and never waits for a client.
 5. The engine also watches the git data of the worktree, in the folders that git names: `HEAD`, the index, the references, and `packed-refs`, but not the objects.\
@@ -251,6 +254,9 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    A change there sends `worktree.changed` with `paths` as `null`.\
    This watch gives a client no way to read the git data.
 6. After an event, the web UI reads again: the folders of the Explorer that the paths are in, the open files and diffs among them, and, 300 ms after the last event, the git status.\
+   With `listingUnchanged`, it skips only the folder reads because the names and kinds of the entries did not change.\
+   This also applies to writes to a growing `.part` file.\
+   A change of its name or its removal still updates the folder.\
    For `paths` as `null`, it reads again each folder that the Explorer shows, each open file and diff, the worktrees of the repository, and the git status.\
    It does these reads a few at a time, in the limit of 16 open requests, and one read of a thing stands for all the events before it.
 7. An open file with no unsaved edits takes the new text.\

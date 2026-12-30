@@ -851,6 +851,12 @@ export const protocol = z.object({
             event: z.literal('worktree.changed'),
             params: z
               .object({
+                listingUnchanged: z
+                  .boolean()
+                  .describe(
+                    'The changes leave the names and kinds in folder listings unchanged.',
+                  )
+                  .optional(),
                 paths: z
                   .union([
                     z

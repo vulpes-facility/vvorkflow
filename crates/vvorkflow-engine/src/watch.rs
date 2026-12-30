@@ -42,6 +42,8 @@ const COLLECT: Duration = Duration::from_millis(100);
 pub struct Change {
     pub worktree: String,
     pub paths: Option<Vec<String>>,
+    /// No entry changed its name or kind.
+    pub listing_unchanged: bool,
 }
 
 /// The changed paths of a time, or each path.
@@ -49,12 +51,34 @@ pub struct Change {
 struct Paths {
     paths: BTreeSet<String>,
     all: bool,
+    /// A single create, remove, rename or uncertain event needs a folder read.
+    list_again: bool,
 }
 
 impl Paths {
     fn invalidate(&mut self) {
         self.all = true;
+        self.list_again = true;
         self.paths.clear();
+    }
+
+    fn changed(&mut self, dir: &Dir, kind: EventKind, path: String) {
+        if !self.list_again {
+            self.list_again = match kind {
+                EventKind::Modify(ModifyKind::Data(_)) => false,
+                // ReadDirectoryChangesW reports writes as FILE_ACTION_MODIFIED.
+                // It has separate actions for a new, removed or renamed entry.
+                // Check a regular file once per collection period.
+                EventKind::Modify(ModifyKind::Any) if cfg!(windows) => {
+                    !self.paths.contains(&path)
+                        && !dir
+                            .symlink_metadata(&path)
+                            .is_ok_and(|meta| meta.is_file() && !crate::files::indirect(&meta))
+                }
+                _ => true,
+            };
+        }
+        self.insert(path);
     }
 
     fn insert(&mut self, path: String) {
@@ -70,11 +94,43 @@ impl Paths {
         if other.all {
             self.invalidate();
         } else if !self.all {
+            self.list_again |= other.list_again;
             for path in &other.paths {
                 self.insert(path.clone());
             }
         }
     }
+}
+
+#[test]
+fn a_pending_write_cannot_hide_a_change_of_entries() {
+    use notify::event::{DataChange, RenameMode};
+    let root = tempfile::tempdir().unwrap();
+    let dir = Dir::open_ambient_dir(root.path(), cap_std::ambient_authority()).unwrap();
+    let mut writes = Paths::default();
+    let write = EventKind::Modify(ModifyKind::Data(DataChange::Any));
+    writes.changed(&dir, write, "model.part".into());
+    writes.changed(&dir, write, "notes".into());
+    let mut waiting = Paths::default();
+    waiting.add(&writes);
+    assert!(!waiting.list_again);
+    assert_eq!(waiting.paths, writes.paths);
+    for kind in [
+        EventKind::Create(CreateKind::File),
+        EventKind::Remove(RemoveKind::File),
+        EventKind::Modify(ModifyKind::Name(RenameMode::Both)),
+        EventKind::Any,
+    ] {
+        let mut mixed = writes.clone();
+        mixed.changed(&dir, kind, "model.part".into());
+        let mut pending = waiting.clone();
+        pending.add(&mixed);
+        pending.add(&writes);
+        assert!(pending.list_again);
+    }
+    writes.invalidate();
+    waiting.add(&writes);
+    assert!(waiting.all && waiting.list_again);
 }
 
 struct Client {
@@ -285,6 +341,7 @@ impl Watches {
             .into_iter()
             .map(|(worktree, paths)| Change {
                 worktree,
+                listing_unchanged: !paths.list_again,
                 paths: (!paths.all).then(|| paths.paths.into_iter().collect()),
             })
             .collect()
@@ -732,7 +789,7 @@ fn collect(
                     Seen::Registry => registry = true,
                     Seen::Info => info = true,
                     Seen::Path(path) => {
-                        paths.insert(path);
+                        paths.changed(&sight.spot.dir, event.kind, path);
                         continue;
                     }
                     Seen::All {
