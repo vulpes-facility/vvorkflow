@@ -239,7 +239,9 @@ The text of a document can come from anybody, so the worker has no way out, and 
 
 These limits come from a search for slow and large inputs, and are not a proof.\
 The search used nested fractions, roots, tables, accents and macros in Chromium and WebKit.\
-Inside the limits, no input of the search stopped the window for more than 0.6 s on the computer of the owner, or used more than 200 MB in Node.js.
+Inside the limits, no input of the search stopped the window for more than 0.6 s on the computer of the owner.\
+In the real app on Windows and Linux in CI, the largest documents of the search added at most about 200 MB to the window, which stayed under 480 MB.\
+On Android, the window stayed under 400 MB after all of these documents, one after the other.
 
 These points stay open:
 
