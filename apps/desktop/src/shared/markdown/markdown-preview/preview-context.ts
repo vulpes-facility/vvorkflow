@@ -4,7 +4,7 @@ import type { ColorScheme } from '@/shared/lib'
 import type { ImageHost } from '../image-view'
 import type { BlockRenderer } from '../blocks/block-renderer'
 import type { Nearness } from './nearness'
-import type { WeightBudget } from './weight-budget'
+import type { Budgets } from './weight-budget'
 
 /** What the elements of a document read from the preview that holds them. */
 export interface PreviewState extends ImageHost {
@@ -21,8 +21,8 @@ export interface PreviewState extends ImageHost {
   nearness?: Nearness
   /** Renders the formulas and the diagrams. */
   blocks: BlockRenderer
-  /** How many parts the formulas of the document can still have. */
-  budget: WeightBudget
+  /** How much the blocks of the document can still weigh. */
+  budgets: Budgets
 }
 
 export const PreviewContext = createContext<PreviewState | null>(null)

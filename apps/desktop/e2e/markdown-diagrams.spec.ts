@@ -242,6 +242,30 @@ test('a diagram far from the visible part gives its picture back and keeps its p
   await expect(image).toBeVisible()
 })
 
+test('only some very large diagrams show near each other', async ({ page }) => {
+  const chain = (name: string) =>
+    Array.from(
+      { length: 340 },
+      (_, index) => `  a${index}[${name}] --> a${index + 1}`,
+    ).join('\n')
+  await open(
+    page,
+    Array.from({ length: 12 }, (_, index) =>
+      fence(`flowchart LR\n${chain(`n${index + 10}`)}`),
+    ).join('\n\n'),
+  )
+  const crowded = page.getByText('Too many large diagrams are near this one.')
+  await expect(crowded).not.toHaveCount(0)
+  await expect
+    .poll(async () => {
+      const shown = await diagram(page).locator('img').count()
+      return shown > 2 && shown + (await crowded.count()) === 12
+    })
+    .toBe(true)
+  // Each one keeps its small place, also with no picture.
+  expect((await diagram(page).last().boundingBox())!.height).toBeLessThan(60)
+})
+
 test('a change of the theme draws the diagrams again', async ({ page }) => {
   await open(page, fence('flowchart LR\n  A --> B'))
   await expect(diagram(page).locator('img')).toBeVisible()

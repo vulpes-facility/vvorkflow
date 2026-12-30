@@ -14,7 +14,7 @@ import { scaledType, useReadingPlace } from './preview-scale'
 import { markdownComponents } from './markdown-components'
 import { Nearness } from './nearness'
 import { PreviewContext, type PreviewState } from './preview-context'
-import { WeightBudget } from './weight-budget'
+import { documentBudgets } from './weight-budget'
 
 /** The props of the Markdown preview. */
 export interface MarkdownPreviewProps {
@@ -105,7 +105,7 @@ export function MarkdownPreview({
   const start = useRef(initialTop)
   const remember = useReadingPlace(region, scale)
   const [nearness] = useState(() => new Nearness())
-  const [budget] = useState(() => new WeightBudget())
+  const [budgets] = useState(documentBudgets)
   // Before the effects of the images, which watch the scroll area.
   useLayoutEffect(() => nearness.attach(region.current), [nearness])
   // A scaled preview keeps its place itself, the same way in each browser.
@@ -159,7 +159,7 @@ export function MarkdownPreview({
       onOpenDrawing,
       nearness,
       blocks: blocks ?? windowRenderer(),
-      budget,
+      budgets,
     }),
     [
       touch,
@@ -172,7 +172,7 @@ export function MarkdownPreview({
       onOpenDrawing,
       nearness,
       blocks,
-      budget,
+      budgets,
     ],
   )
 
