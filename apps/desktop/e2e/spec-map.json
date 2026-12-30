@@ -62,6 +62,7 @@
     "stories/foundations/**",
     "stories/screens/workbench.stories.tsx",
     "fixtures/mac-traffic-lights.tsx",
+    "fixtures/locate.ts",
     "fixtures/repositories.ts",
     "fixtures/sample-workbench.tsx",
     "fixtures/workbench-ports.ts",
@@ -119,9 +120,12 @@
     {
       "sources": [
         "src/pages/workbench/ui/terminal/**",
+        "src/pages/workbench/model/file-links.ts",
         "src/pages/workbench/model/remote-loose-files.ts",
+        "src/pages/workbench/ui/file/markdown-file.tsx",
         "src/pages/workbench/ui/file/outside-file-bar.tsx",
         "src/pages/workbench/ui/file/outside-file-dialog.tsx",
+        "src/pages/workbench/ui/file/use-file-links.ts",
         "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/terminal-*.ts",
         "src/pages/workbench/api/engine-terminals.ts",
@@ -228,6 +232,7 @@
     {
       "sources": [
         "src/pages/workbench/ui/file/**",
+        "src/pages/workbench/model/file-links.ts",
         "src/pages/workbench/model/files.ts",
         "src/pages/workbench/model/preview-images.ts",
         "src/pages/workbench/api/engine-files.ts",

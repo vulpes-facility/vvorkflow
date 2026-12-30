@@ -1746,7 +1746,7 @@ export const protocol = z.object({
       paths: z
         .array(z.string())
         .describe(
-          'The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`] of at most [`LocateEntry::PATH_BYTES`].',
+          'The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`]. A path of more than\n[`LocateEntry::PATH_BYTES`] is no link.',
         ),
       worktrees: z
         .array(z.string())
@@ -3454,7 +3454,7 @@ export const protocol = z.object({
                 paths: z
                   .array(z.string())
                   .describe(
-                    'The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`] of at most [`LocateEntry::PATH_BYTES`].',
+                    'The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`]. A path of more than\n[`LocateEntry::PATH_BYTES`] is no link.',
                   ),
                 worktrees: z
                   .array(z.string())

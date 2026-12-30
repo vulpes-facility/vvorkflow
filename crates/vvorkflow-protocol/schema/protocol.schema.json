@@ -2750,7 +2750,7 @@
           "type": "boolean"
         },
         "paths": {
-          "description": "The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`] of at most [`LocateEntry::PATH_BYTES`].",
+          "description": "The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`]. A path of more than\n[`LocateEntry::PATH_BYTES`] is no link.",
           "type": "array",
           "items": {
             "type": "string"
@@ -5223,7 +5223,7 @@
                   "type": "boolean"
                 },
                 "paths": {
-                  "description": "The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`] of at most [`LocateEntry::PATH_BYTES`].",
+                  "description": "The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`]. A path of more than\n[`LocateEntry::PATH_BYTES`] is no link.",
                   "type": "array",
                   "items": {
                     "type": "string"

@@ -34,7 +34,7 @@ use super::{Attached, Read, Shared, answer, close, event, request_of, stopped};
 use super::{agents, display, engine, files, ide, mail, search, sessions, workspace};
 use crate::display::DisplayRequest;
 
-/// The time in which the lookup of a path that a terminal names answers.
+/// The time in which the lookup of the paths of links answers.
 const LOOKUP_TIME: Duration = Duration::from_secs(2);
 
 /// What a handler did with a request.
@@ -455,7 +455,7 @@ impl<'c> Reader<'c> {
         Handled::Spawned
     }
 
-    /// Runs `work`, the lookup of a path that a terminal names, as
+    /// Runs `work`, the lookup of the paths of links, as
     /// [`Reader::on_worker`] does, but with a place of its own pool and only
     /// for [`LOOKUP_TIME`]: a file system that does not answer holds no
     /// worker of the other requests.
