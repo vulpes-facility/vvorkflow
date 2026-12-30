@@ -227,7 +227,7 @@ The text of a document can come from anybody, so the worker has no way out, and 
 | -------------------------------------- | --------------------------------------------------------- |
 | Source of a formula                    | 5,000 characters                                          |
 | Macros that a formula expands          | 300                                                       |
-| Text of a macro of the document        | 300 tokens, and each parameter one time                   |
+| Text of a macro of the document        | 150 tokens, and each parameter one time                   |
 | Size of a TeX length                   | 20 em                                                     |
 | Elements of a formula                  | 5,000; two times more for each fraction around an element |
 | Elements side by side in a row         | 500                                                       |

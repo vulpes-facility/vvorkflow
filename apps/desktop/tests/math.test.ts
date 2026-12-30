@@ -37,7 +37,7 @@ describe('a formula in the worker', () => {
 
   it.each([
     ['x'.repeat(5_001), 'The formula has more than 5000 characters.'],
-    [R`\def\a{${'x'.repeat(301)}}\a`, R`The macro \a has too many parts.`],
+    [R`\def\a{${'x'.repeat(151)}}\a`, R`The macro \a has too many parts.`],
     [
       R`\def\a#1{\b{#1#1}}\def\b#1{\a{#1}}\a{x}`,
       R`The macro \a uses the parameter #1 more than one time.`,

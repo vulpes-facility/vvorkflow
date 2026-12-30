@@ -9,7 +9,7 @@ const sourceLimit = 5_000
 /** The most macros that one formula expands, of the source or the library. */
 const expansionLimit = 300
 /** The longest text of a macro of the source, in tokens of TeX. */
-const macroLimit = 300
+const macroLimit = 150
 
 /** A formula outside a limit, with the reason for the user. */
 class LimitError extends Error {}
