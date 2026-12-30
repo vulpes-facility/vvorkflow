@@ -285,7 +285,7 @@ It has no rule for one program, such as Claude Code or Codex.
 10. A path in plain text is a link only when it names a file or a folder of an open worktree, or a file outside them that the engine finds with `entry.locate` (rule 15).\
     The terminal asks the engine through the same folder reads as the Explorer, while the pointer is on the line.\
     A folder outside the open worktrees is not a link.\
-    A path on a share of another computer, such as `\\server\share\notes.md`, is not a link either, because a lookup of a share can make the engine wait.\
+    A path on a share of another computer, such as `\\server\share\notes.md`, and a file outside the open worktrees on a network drive or behind an automount point are not links either, because a lookup there can make the engine wait ([Engine](../conventions/engine.md), rule 12).\
     A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
 11. A click on a folder shows it in the Explorer, selected and with the focus.\
     For a file path in plain text or a `file:` hyperlink, compare the last extension of the file that the engine found with **Open terminal links in default app** ([Settings](workbench.md#settings), rule 6), without regard to case.\
@@ -296,7 +296,8 @@ It has no rule for one program, such as Claude Code or Codex.
     When the extension does not match, these rules apply:
     - A file of an open worktree opens in an editor tab at its line and column.
     - In a window of the local engine, a click on a file outside the open worktrees asks first, and then opens that one file in a tab at its line and column ([Files outside the worktrees](files.md#files-outside-the-worktrees)).
-    - A PDF or an Office document outside the worktrees, and each file outside them in a window of a remote engine, cannot open in a tab.\
+    - In a window of a remote engine, the click opens that file in a tab that only reads it, with no question.
+    - A PDF or an Office document outside the worktrees cannot open in a tab.\
       The click tells in the status bar that the file is not in an open folder of the workspace ([Shared workspaces](peers.md#shared-workspaces), rule 5).\
       When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.
 12. A click on a link goes to the app or to the program, and never to both.\
@@ -333,6 +334,8 @@ It has no rule for one program, such as Claude Code or Codex.
     `~user/` and a `~` alone are not expanded.\
     The answer never holds the absolute path that the engine found, so it never tells the home folder or a folder out of the reach of the client.\
     For a remote client, the engine decides from the text of the path before it looks it up, and then checks the entry that it leads to, as for each remote path ([Shared workspaces](peers.md#shared-workspaces), rule 1): an entry out of the reach gets the answer `none`.\
+    The reach of a device with the terminal permission is each file on a volume of the engine computer ([Remote engine](peers.md#remote-engine), rule 5).\
+    The answer never holds the path, but `entry.openLoose` tells the real path of the file that the user opens, which its tab shows.\
     A path in the private folder `.vvorkflow` of the projects root gets `none` for each client, whether or not a worktree that holds it is open.\
     The engine finds an entry only in an open worktree that the request names, and the workbench uses a `worktree` answer only for one of its worktrees.\
     `entry.locate` requires `files.read` for a device.\
@@ -346,7 +349,7 @@ It has no rule for one program, such as Claude Code or Codex.
     - `none`: one answer for a path that does not exist, that the client does not reach, that has a `.git` name, that is in the private folder, or that is not a file or a folder.
 16. The menu of a link to a file has **Open in default app**, **Open with…** where the system has its chooser, and the action of the file manager of the system: **Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**.\
     For a file of an open worktree whose extension matches rule 11, the menu starts with **Open in tab**, which keeps the line and column.\
-    In a window of the local engine, each file outside the open worktrees that supports a [tab](files.md#files-outside-the-worktrees) also has **Open in tab** first, with the question for that tab.\
+    Each file outside the open worktrees that supports a [tab](files.md#files-outside-the-worktrees) also has **Open in tab** first, which opens it as the click of rule 11 does.\
     The menu of a link to a folder has only the action of the file manager, because the default app of a folder is the file manager.\
     They are the actions of the Explorer menu, through the same command of the app core ([External apps and file managers](files.md#external-apps-and-file-managers)), and they open each type of file, as the system does.\
     A file outside the open worktrees opens by the token of its `loose` answer.\

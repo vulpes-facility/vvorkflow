@@ -106,7 +106,7 @@ Also use the CLI from the same release.
 3. Compare all eight digits on both devices.\
    Confirm the match and select the permissions on each device within 90 seconds.\
    You MUST confirm the code in an interactive terminal.\
-   Terminal access lets the other device run commands as your OS user.
+   Terminal access lets the other device run commands as your OS user, so it can also read and change files outside the shared projects.
 
 To specify the local permissions in advance, add a [preset](remote-engines.md#permissions) such as `--preset work` to either pairing command.\
 You can also list the exact permissions with `--grant files.read,terminal` or select none with `--grant none`.\
