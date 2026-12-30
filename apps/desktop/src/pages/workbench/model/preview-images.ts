@@ -100,6 +100,8 @@ export function localImage(
     return found.error
       ? { kind: 'missing', problem: 'unreadable', path: written }
       : { kind: 'loading', path: written }
+  if (place.kind === 'late')
+    return { kind: 'missing', problem: 'unreadable', path: written }
   const path = pathOf(place)
   if (path === undefined)
     return { kind: 'missing', problem: 'outside', path: written }

@@ -1,16 +1,18 @@
 //! The requests of files outside the worktrees and of copies of files: the
-//! locate of an entry, the tabs of loose files, and the parts of a copy.
+//! locate of an entry (`lookup.rs`), the tabs of loose files, and the parts
+//! of a copy.
 
 use std::sync::Arc;
 
 use vvorkflow_engine::Engine;
 use vvorkflow_engine::locate::LooseFile;
 use vvorkflow_protocol::{
-    CreateLoose, Done, EngineError, LocateEntry, Located, LooseRef, ReadCopyRange, Request,
-    ResolveLoose, Response, WriteLoose,
+    CreateLoose, Done, EngineError, LocateEntry, LooseRef, ReadCopyRange, Request, ResolveLoose,
+    Response, WriteLoose,
 };
 
 use super::dispatch::{Handled, Reader};
+use super::lookup::Lookup;
 use super::{Lifetime, admitted};
 use crate::loose::Holder;
 
@@ -57,23 +59,18 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: FileWork) -> 
     let grant = Arc::new(attached.grant());
     let remote = attached.remote.is_some();
     match work {
-        FileWork::Locate(locate) => reader.on_lookup(id, move || {
-            let found = admitted(&engine, admission, || {
-                engine.locate_entries(&locate, Some(&*grant))
-            })?;
-            let issue = crate::loose::Issue {
-                engine: &engine,
-                holder: Holder {
-                    admission,
-                    grant,
-                    worktrees: locate.worktrees,
-                },
-                now: std::time::Instant::now(),
+        FileWork::Locate(request) => {
+            let holder = Holder {
+                admission,
+                grant,
+                worktrees: request.worktrees.clone(),
             };
-            let answer = |location| loose.answer(location, &issue);
-            let located = found.into_iter().map(answer).collect();
-            Ok(Response::Located(Located { located }))
-        }),
+            let lookup = Lookup::new(engine, loose, holder, request);
+            let places = Arc::clone(&shared.lookups);
+            reader.spawn(id, async move {
+                lookup.answer(places).await.map(Response::Located)
+            })
+        }
         FileWork::Resolve(resolve) if remote => {
             let request = Request::ResolveLoose(resolve);
             let value = engine.refuse_outside_projects(&request);

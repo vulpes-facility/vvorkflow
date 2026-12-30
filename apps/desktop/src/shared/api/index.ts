@@ -41,6 +41,7 @@ export {
   installUpdate,
   killSession,
   listDirectory,
+  locateLink,
   locateLinks,
   looseFiles,
   listEngines,

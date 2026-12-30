@@ -90,8 +90,6 @@ async fn receive(socket: &mut Socket) -> Option<Value> {
     }
 }
 
-/// The answer to one request on a local connection, which has no events
-/// before it.
 /// The params of `entry.locate` for paths of a terminal, of a client with no
 /// open worktree.
 fn links(path: &std::path::Path) -> Value {
@@ -103,6 +101,8 @@ fn links(path: &std::path::Path) -> Value {
     })
 }
 
+/// The answer to one request on a local connection, which has no events
+/// before it.
 async fn local(socket: &mut Socket, id: u64, method: &str, params: Value) -> Value {
     send(
         socket,
@@ -2850,11 +2850,30 @@ async fn a_remote_tab_only_reads_a_loose_file() {
     server.await.unwrap().unwrap();
 }
 
-/// A file system that does not answer: each check of an open file waits
-/// while `held` is.
+/// A file system that does not answer the next checks of an open file.
+#[derive(Default)]
 struct Stuck {
-    held: std::sync::Mutex<bool>,
-    free: std::sync::Condvar,
+    checks: std::sync::Mutex<Checks>,
+    freed: std::sync::Condvar,
+}
+
+/// The checks that still come to a stop, and whether the stopped ones wait.
+#[derive(Default)]
+struct Checks {
+    next: usize,
+    wait: bool,
+}
+
+impl Stuck {
+    /// Stops the next `next` checks until [`Stuck::free`].
+    fn stop(&self, next: usize) {
+        *self.checks.lock().unwrap() = Checks { next, wait: true };
+    }
+
+    fn free(&self) {
+        *self.checks.lock().unwrap() = Checks::default();
+        self.freed.notify_all();
+    }
 }
 
 impl vvorkflow_engine::Volumes for Stuck {
@@ -2863,28 +2882,28 @@ impl vvorkflow_engine::Volumes for Stuck {
     }
 
     fn local_handle(&self, _handle: vvorkflow_engine::Handle<'_>) -> bool {
-        let mut held = self.held.lock().unwrap();
-        while *held {
-            held = self.free.wait(held).unwrap();
+        let mut checks = self.checks.lock().unwrap();
+        if checks.next > 0 {
+            checks.next -= 1;
+            while checks.wait {
+                checks = self.freed.wait(checks).unwrap();
+            }
         }
         true
     }
 }
 
-/// The lookups of a hover that a file system does not answer end with an
-/// error, and hold up no other request of the connection and no change.
+/// The lookups of a hover that a file system does not answer end as late, and
+/// hold up no other path, no other request of the connection and no change.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_lookup_that_waits_holds_no_other_request() {
+async fn a_lookup_that_waits_holds_no_other_path_or_request() {
     let place = place();
     let app = place.root.join("app");
     std::fs::create_dir(&app).unwrap();
     let notes = place.root.parent().unwrap().join("slow.md");
     std::fs::write(&notes, "slow\n").unwrap();
     let engine = Arc::new(Engine::new(&place.root).unwrap());
-    let stuck = Arc::new(Stuck {
-        held: std::sync::Mutex::new(false),
-        free: std::sync::Condvar::new(),
-    });
+    let stuck = Arc::new(Stuck::default());
     engine.set_volumes(stuck.clone());
     let endpoint = place.endpoint.clone();
     let (remote, port) = remote_listener().await;
@@ -2904,7 +2923,21 @@ async fn a_lookup_that_waits_holds_no_other_request() {
     )
     .await;
 
-    *stuck.held.lock().unwrap() = true;
+    // The first path of a request takes long.
+    stuck.stop(1);
+    let mut locate = links(&notes);
+    locate["paths"] = json!([notes, notes, "gone.md", notes]);
+    let located = request(&mut remote, 2, "entry.locate", locate).await;
+    let kinds: Vec<_> = located["result"]["located"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|place| place["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["late", "loose", "none", "loose"]);
+    stuck.free();
+
+    stuck.stop(usize::MAX);
     let lookups = 10..14;
     for id in lookups.clone() {
         let locate = links(&notes);
@@ -2924,13 +2957,12 @@ async fn a_lookup_that_waits_holds_no_other_request() {
     for _ in lookups.clone() {
         let answer = remote.next().await.unwrap().unwrap().into_text().unwrap();
         let answer: Value = serde_json::from_str(&answer).unwrap();
-        assert_eq!(answer["error"]["code"], "failedPrecondition", "{answer}");
+        assert_eq!(answer["result"]["located"], json!([{"kind": "late"}]));
         late.insert(answer["id"].as_u64().unwrap());
     }
     assert!(late.into_iter().eq(lookups));
 
-    *stuck.held.lock().unwrap() = false;
-    stuck.free.notify_all();
+    stuck.free();
     let locate = links(&notes);
     let located = request(&mut remote, 30, "entry.locate", locate).await;
     assert_eq!(

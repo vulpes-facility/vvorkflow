@@ -327,7 +327,9 @@ It has no rule for one program, such as Claude Code or Codex.
     On a page that enables these taps, a tap elsewhere focuses the terminal input in the same gesture.\
     The desktop keeps the modifier of rule 1 also on a touch screen.
 15. The engine finds each path of rule 5, also one in the home folder of its user, which the client never knows ([Paths of links](files.md#paths-of-links)).\
-    The terminal sends the paths of a line in one request with `entry.locate`, as the program wrote them.
+    The terminal sends the paths of a line in one request with `entry.locate`, as the program wrote them.\
+    It keeps no error and no `late` answer, so it asks again for such a path.\
+    Known limit: xterm.js asks for the links of a row only when the pointer comes to the row, so the next question comes when the pointer is back from another row.
 16. The menu of a link to a file has **Open in default app**, **Open with…** where the system has its chooser, and the action of the file manager of the system: **Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**.\
     For a file of an open worktree whose extension matches rule 11, the menu starts with **Open in tab**, which keeps the line and column.\
     Each file outside the open worktrees that supports a [tab](files.md#files-outside-the-worktrees) also has **Open in tab** first, which opens it as the click of rule 11 does.\

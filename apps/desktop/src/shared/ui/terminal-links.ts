@@ -254,12 +254,12 @@ export interface FileLinkActions {
   menuKey?: readonly string[]
   /**
    * The links of the paths of a line, in their order: none for a path that
-   * names nothing.
+   * names nothing, and null for one with no answer in time.
    */
   check: (
     targets: readonly FileTarget[],
     folders: LinkFolders,
-  ) => Promise<(CheckedFileLink | undefined)[]>
+  ) => Promise<(CheckedFileLink | null | undefined)[]>
   /** Opens a file or a folder, or tells why it cannot. */
   open: (target: FileTarget, folders: LinkFolders) => void
 }
@@ -643,7 +643,9 @@ export function tapWebLinks(
  * the current folders and the path: the next question for the same paths
  * answers at once, and the link stays with its underline and its pointer.
  * Another line, another folder or a failed check asks the engine again, and
- * a click always looks for the file again.
+ * a click always looks for the file again. xterm.js itself keeps the answer
+ * of a provider while the pointer stays on the row, so after a failed check
+ * the next question comes when the pointer is back from another row.
  */
 export function linkFiles(
   terminal: Terminal,
@@ -697,7 +699,8 @@ export function linkFiles(
       if (keys.every((key) => answers.has(key)))
         return answer(keys.map((key) => answers.get(key)))
       // Only the answers of the last question stay, also when an earlier
-      // one comes later, and a check that failed is asked again.
+      // one comes later. A path with no answer, because its check was late or
+      // failed, is asked again.
       const question = ++asked
       const kept = new Map(answers)
       const open = found.filter((_, index) => !kept.has(keys[index]!))
@@ -709,8 +712,9 @@ export function linkFiles(
         )
         .then(
           (results) =>
-            openKeys.forEach((key, index) => kept.set(key, results[index])),
-          // A check that failed is asked again.
+            results.forEach((result, index) => {
+              if (result !== null) kept.set(openKeys[index]!, result)
+            }),
           () => {},
         )
         .then(() => {

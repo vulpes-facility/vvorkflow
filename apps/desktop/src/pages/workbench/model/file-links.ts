@@ -3,14 +3,15 @@ import { openWithItem, revealName } from './explorer'
 import type { NoticeSource } from './notices'
 import { pointerGestures } from './pointer-gestures'
 import { DEFAULT_SETTINGS } from './settings'
-import type {
-  ExternalEntryApps,
-  ExternalAction,
-  ExternalTarget,
-  LinkBase,
-  LocateLinks,
-  Location,
-  RemoteFileClass,
+import {
+  locateLink,
+  type ExternalEntryApps,
+  type ExternalAction,
+  type ExternalTarget,
+  type LinkBase,
+  type LocateLinks,
+  type Location,
+  type RemoteFileClass,
 } from '@/shared/api'
 import { errorText, type Platform } from '@/shared/lib'
 import type {
@@ -22,19 +23,17 @@ import type {
 } from '@/shared/ui'
 
 /** Finds the file of an absolute path, as a link of a terminal finds it. */
-export async function locatePath(
+export const locatePath = (
   locate: LocateLinks,
   path: string,
   worktrees: readonly string[],
-): Promise<Location> {
-  const [found] = await locate({
+) =>
+  locateLink(locate, {
     base: { kind: 'terminal' },
-    paths: [path],
+    path,
     worktrees,
     outside: true,
   })
-  return found ?? { kind: 'none' }
-}
 
 /** What the workbench does with the files that a link names. */
 export interface FileLinkHost {
@@ -176,12 +175,16 @@ function fileActions(
   return { entry, inTab, defaultApp }
 }
 
-/** The link of a path in the output that leads to `found`, with its menu. */
+/**
+ * The link of a path in the output that leads to `found`, with its menu, or
+ * null for a path with no answer in time.
+ */
 async function checkedLink(
   host: FileLinkHost,
   target: FileTarget,
   found: Location | undefined,
-): Promise<CheckedFileLink | undefined> {
+): Promise<CheckedFileLink | null | undefined> {
+  if (found?.kind === 'late') return null
   if (found?.kind !== 'worktree' && found?.kind !== 'loose') return undefined
   const { entry, inTab, defaultApp } = fileActions(host, found, target)
   if (found.kind === 'worktree' && found.entry === 'folder')
@@ -212,18 +215,18 @@ async function follow(
   hint = () => '',
 ) {
   const refuse = (reason: string) => host.refuse(source, reason)
+  const { path } = target
   const { locate, worktrees } = host
-  let found: Location | undefined
+  let found: Awaited<ReturnType<typeof locateLink>>
   try {
-    const paths = [target.path]
-    ;[found] = await locate({ base, paths, worktrees, outside: true })
+    found = await locateLink(locate, { base, path, worktrees, outside: true })
   } catch (error) {
     return refuse(errorText(error))
   }
-  if (found?.kind === 'missing') return refuse(`${target.path} does not exist.`)
-  if (!found || found.kind === 'none')
+  if (found.kind === 'missing') return refuse(`${path} does not exist.`)
+  if (found.kind === 'none')
     return refuse(
-      `${target.path} does not exist on the engine computer, or this window cannot open it.`,
+      `${path} does not exist on the engine computer, or this window cannot open it.`,
     )
   if (found.kind === 'worktree' && found.entry === 'folder')
     return host.showFolder(found.worktree, found.path)
@@ -233,7 +236,7 @@ async function follow(
     return reason ? refuse(reason) : host.external(entry, 'open')
   }
   if (inTab) return inTab()
-  refuse(`${target.path} is not in an open folder of the workspace.${hint()}`)
+  refuse(`${path} is not in an open folder of the workspace.${hint()}`)
 }
 
 /**

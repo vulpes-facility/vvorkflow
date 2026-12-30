@@ -34,5 +34,8 @@ describe('the link of a document on a phone', () => {
     await expect(follow({ kind: 'none' }).entry).rejects.toThrow(
       '../a.md is not in an open folder of the workspace.',
     )
+    await expect(follow({ kind: 'late' }).entry).rejects.toThrow(
+      'The search for ../a.md took too long.',
+    )
   })
 })

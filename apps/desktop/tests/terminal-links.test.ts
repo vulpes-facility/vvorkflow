@@ -586,15 +586,18 @@ describe('the file links of a line that a program draws again', () => {
         return { dispose: () => {} }
       },
     })
-    // Each check waits for its answer: a link, no link, or a failure.
-    const answers: ((menu: boolean | 'fail') => void)[] = []
+    // Each check waits for its answer: a link, no link, no answer in time, or
+    // a failure.
+    const answers: ((menu: boolean | 'late' | 'fail') => void)[] = []
     const check = vi.fn(
       () =>
-        new Promise<({ menu: [] } | undefined)[]>((resolve, reject) =>
+        new Promise<({ menu: [] } | null | undefined)[]>((resolve, reject) =>
           answers.push((menu) =>
             menu === 'fail'
               ? reject(new Error('The engine is gone.'))
-              : resolve([menu ? { menu: [] } : undefined]),
+              : resolve([
+                  menu === 'late' ? null : menu ? { menu: [] } : undefined,
+                ]),
           ),
         ),
     )
@@ -697,7 +700,7 @@ describe('the file links of a line that a program draws again', () => {
     })
   })
 
-  it('drops the answers when the pointer reaches a line with no path, and keeps no failed check', async () => {
+  it('drops the answers when the pointer reaches a line with no path, and keeps no failed or late check', async () => {
     const { check, ask, settle, answers } = await surface(
       '~/notes/plan.md is the plan\r\nno path here\r\n',
     )
@@ -711,8 +714,12 @@ describe('the file links of a line that a program draws again', () => {
     expect(check).toHaveBeenCalledTimes(2)
     answers.splice(0)[0]!('fail')
     expect((await back).links).toBeUndefined()
-    const retry = ask(1)
+    const second = ask(1)
     expect(check).toHaveBeenCalledTimes(3)
+    answers.splice(0)[0]!('late')
+    expect((await second).links).toBeUndefined()
+    const retry = ask(1)
+    expect(check).toHaveBeenCalledTimes(4)
     await settle()
     expect((await retry).links?.map(({ text }) => text)).toEqual([
       '~/notes/plan.md',

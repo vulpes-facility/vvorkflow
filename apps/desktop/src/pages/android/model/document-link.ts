@@ -1,4 +1,4 @@
-import type { Location, LocateLinks } from '@/shared/api'
+import { locateLink, type Location, type LocateLinks } from '@/shared/api'
 import type { FileRef } from './drafts'
 
 /** An entry of an open worktree that a link of a document leads to. */
@@ -15,14 +15,14 @@ export async function linkedEntry(
   link: string,
   worktrees: readonly string[],
 ): Promise<LinkedEntry> {
-  const [found] = await locate({
+  const found = await locateLink(locate, {
     base: { kind: 'document', worktree, path },
-    paths: [link],
+    path: link,
     worktrees,
     outside: false,
   })
-  if (found?.kind === 'missing') throw new Error(`${link} does not exist.`)
-  if (found?.kind !== 'worktree')
+  if (found.kind === 'missing') throw new Error(`${link} does not exist.`)
+  if (found.kind !== 'worktree')
     throw new Error(`${link} is not in an open folder of the workspace.`)
   return found
 }

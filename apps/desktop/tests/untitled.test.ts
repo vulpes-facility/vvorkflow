@@ -204,6 +204,15 @@ describe('the save of an untitled tab', () => {
     ])
   })
 
+  it('writes nothing while the engine does not know what is at the path', async () => {
+    const { writes, calls } = ports({}, { kind: 'late' })
+    const chosen = '/home/me/notes.txt'
+    await expect(saveUntitled('new', { chosen }, writes)).rejects.toThrow(
+      'The search for /home/me/notes.txt took too long.',
+    )
+    expect(calls).toEqual(['locate /home/me/notes.txt'])
+  })
+
   it('writes through the token of a tab of the file that is open', async () => {
     const { writes, calls } = ports({ kept: 'old' })
     const result = await saveUntitled(

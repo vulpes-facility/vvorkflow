@@ -7,7 +7,6 @@
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use futures_util::StreamExt;
 use futures_util::stream::SplitStream;
@@ -33,9 +32,6 @@ use super::workspace::WorkspaceWork;
 use super::{Attached, Read, Shared, answer, close, event, request_of, stopped};
 use super::{agents, display, engine, files, ide, mail, search, sessions, workspace};
 use crate::display::DisplayRequest;
-
-/// The time in which the lookup of the paths of links answers.
-const LOOKUP_TIME: Duration = Duration::from_secs(2);
 
 /// What a handler did with a request.
 pub(super) enum Handled {
@@ -453,24 +449,6 @@ impl<'c> Reader<'c> {
             }
         });
         Handled::Spawned
-    }
-
-    /// Runs `work`, the lookup of the paths of links, as
-    /// [`Reader::on_worker`] does, but with a place of its own pool and only
-    /// for [`LOOKUP_TIME`]: a file system that does not answer holds no
-    /// worker of the other requests.
-    pub(super) fn on_lookup(
-        &mut self,
-        id: u64,
-        work: impl FnOnce() -> Result<Response, EngineError> + Send + 'static,
-    ) -> Handled {
-        let lookups = Arc::clone(&self.shared.lookups);
-        self.spawn(id, async move {
-            let value = tokio::time::timeout(LOOKUP_TIME, blocking(lookups, work)).await;
-            value.ok().flatten().unwrap_or_else(|| {
-                Err(EngineError::failed("The lookup of the path took too long."))
-            })
-        })
     }
 
     /// Answers now with `value`.

@@ -1797,6 +1797,11 @@ export const protocol = z.object({
                 .describe(
                   'No link: a path outside the open worktrees that does not exist, and a\npath that the client does not reach or that is not a file or a folder.\nEach case gives this one answer.',
                 ),
+              z
+                .object({ kind: z.literal('late') })
+                .describe(
+                  'The engine did not find the place in time, such as on a drive that\ndoes not answer. The client MUST NOT keep it as an answer: another\nrequest can find the place.',
+                ),
             ]
             const { errors, failed } = schemas.reduce<{
               errors: z.core.$ZodIssue[]

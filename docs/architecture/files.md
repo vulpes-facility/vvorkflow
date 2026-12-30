@@ -402,7 +402,10 @@ It MUST NOT join or expand such a path itself, because only the engine knows the
 
 1. `base` tells what the paths of the request are relative to.\
    One request takes at most 128 paths, such as all the paths of a line of a terminal or all the images of a document, and `located` has their answers in the same order.\
-   A path of more than 4,096 bytes gets the answer `none`, and the other paths keep their answers.
+   A path of more than 4,096 bytes gets the answer `none`, and the other paths keep their answers.\
+   The engine answers after 2 seconds at the latest ([Memory limits](limits.md#memory-limits)).\
+   When one path takes more than half a second, a second thread finds the paths that are left, so one slow path removes no other answer.\
+   Known limit: when two paths of a request are slow, or another request has the place of the second thread, the paths that no thread finished in time get the answer `late`.
 2. For the base `terminal`, a path is absolute, starts with `~/`, or is relative.\
    The engine tries a relative path in each folder that it knows, in this order: `reported`, the folder that the shell reported last; the current folder of the foreground process of the terminal `session`; and `started`, the folder where the terminal started.\
    The first folder with an entry at the path wins, so a folder that a shell reported long ago hides no file.\
@@ -410,6 +413,7 @@ It MUST NOT join or expand such a path itself, because only the engine knows the
    On Linux it reads `/proc/<pid>/cwd`, and on macOS `proc_pidinfo`.\
    Windows has no documented way to read it, so there the engine uses the two other folders.\
    A process that is gone or that belongs to another user gives no folder, and the engine uses the other ones.\
+   Known limit: a terminal that an [earlier engine](engine.md#engine-versions) still holds after an update also gives no folder of its process, because the primary engine has only its own sessions.\
    For a device without the terminal permission, the engine does not read the folder of the process.
 3. A path that starts with `~/`, or `~\` on Windows, names a place in the home folder of the user of the engine.\
    On Linux and macOS the home folder is `HOME`, and a missing, empty or relative `HOME` gives no link.\
@@ -430,7 +434,9 @@ It MUST NOT join or expand such a path itself, because only the engine knows the
    - `worktree`: an entry of a worktree of the request that the rules of an entry allow, also the worktree itself, with the worktree as the client opened it and the path in it;
    - `missing`: no entry is at the path, and the part of the path that exists leads into a worktree of the request, with the worktree and the path in it;
    - `loose`: a regular file outside the worktrees of the request, by an opaque token and the name of the file, only for a request with `outside`; the token reaches that one file, never its folder, its other files, git, a search or a watch;
-   - `none`: one answer for each other path, such as one that does not exist outside the worktrees, that the client does not reach, that has a `.git` name, that is in the private folder `.vvorkflow` of the projects root, or that is not a file or a folder.
+   - `none`: one answer for each other path, such as one that does not exist outside the worktrees, that the client does not reach, that has a `.git` name, that is in the private folder `.vvorkflow` of the projects root, or that is not a file or a folder;
+   - `late`: the engine did not find the place in time.\
+     A client MUST NOT keep it as an answer: the next request asks again, and a click tells the reason.
 
    The answer never holds the absolute path that the engine found, so it never tells the home folder or a folder out of the reach of the client.\
    `entry.openLoose` tells the real path of the file that the user opens, which its tab shows.
@@ -489,6 +495,7 @@ The tab reaches that one file by the token of `entry.locate` or `file.createLoos
    The token ends with `entry.closeLoose`, which the web UI sends when the last pane of the file closes, with a new file at the path, also when the old file comes back later, and with the connection.\
    In a window of the local engine, a tab whose token ended tells that it no longer reaches its file, and the user opens the file again from the terminal.\
    A window of a remote engine loses its connection more often, so a read of its tab that finds no token looks up the path of the tab again with `entry.locate`, with each check of a new link and the grants of that time.\
+   When the tab closes during that lookup, the web UI also closes the new token.\
    The tab then shows the file that is there, also a new one, because it only reads.\
    A path that leads to another real path or to nothing keeps the error.
 5. The app core reads an image, a video or a sound of such a tab with `file.readCopyRange` of the token, from a URL of the scheme `vvfile` that names the token, the name and the revision, as it reads a file of a worktree ([Ranges](#ranges), rules 3 to 5).\

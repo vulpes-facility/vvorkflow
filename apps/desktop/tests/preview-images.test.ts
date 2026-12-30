@@ -137,6 +137,14 @@ describe('a local image of a document', () => {
     })
   })
 
+  it('tells that the engine did not find it in time', () => {
+    expect(image({ kind: 'late' })).toEqual({
+      kind: 'missing',
+      problem: 'unreadable',
+      path: './a.png',
+    })
+  })
+
   it('out of the worktree keeps the path that the document wrote', () => {
     expect(image({ kind: 'none' })).toEqual({
       kind: 'missing',

@@ -740,6 +740,8 @@ export type Location =
   | { kind: 'loose'; token: string; name: string }
   | { kind: 'missing'; worktree: string; path: string }
   | { kind: 'none' }
+  /** The engine did not find the place in time: another question can. */
+  | { kind: 'late' }
 
 export type LocateLinks = (links: LinkPaths) => Promise<Location[]>
 
@@ -750,9 +752,9 @@ const MAX_LINK_PATHS = 128
  * Finds where the paths of links are, on the computer of the engine
  * (docs/architecture/files.md, "Paths of links"), in the order of the paths:
  * an entry of one of the worktrees, a file outside them by an opaque token,
- * a path in a worktree with no entry, or no link. The engine alone joins and
- * expands a path, and its answer never holds an absolute one. Since protocol
- * 19, and more than one path since protocol 22.
+ * a path in a worktree with no entry, no link, or no answer in time. The
+ * engine alone joins and expands a path, and its answer never holds an
+ * absolute one. Since protocol 19, and more than one path since protocol 22.
  */
 export const locateLinks: LocateLinks = async ({
   paths,
@@ -769,6 +771,17 @@ export const locateLinks: LocateLinks = async ({
     found.push(...located)
   }
   return found
+}
+
+/** Finds where one path is, and rejects when the engine needs too long. */
+export async function locateLink(
+  locate: LocateLinks,
+  { path, ...question }: Omit<LinkPaths, 'paths'> & { path: string },
+): Promise<Exclude<Location, { kind: 'late' }>> {
+  const [found] = await locate({ ...question, paths: [path] })
+  if (found?.kind === 'late')
+    throw new Error(`The search for ${path} took too long.`)
+  return found ?? { kind: 'none' }
 }
 
 /**

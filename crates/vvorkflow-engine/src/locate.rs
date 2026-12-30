@@ -311,13 +311,31 @@ impl Engine {
     /// missing; a regular file outside them is a loose file; each other path,
     /// a path with a `.git` name, and a path in the private folder of the
     /// projects root are no link.
-    ///
-    /// It holds no lock of the changes, because a lookup can take long.
     pub fn locate_entries(
         &self,
         request: &LocateEntry,
         grant: Option<&dyn Grant>,
     ) -> Result<Vec<Location>, EngineError> {
+        let mut located = vec![Location::Nothing; request.paths.len()];
+        self.locate_each(request, grant, 0..request.paths.len(), |index, found| {
+            located[index] = found;
+        })?;
+        Ok(located)
+    }
+
+    /// Finds the paths of `request` at the places that `next` gives, one
+    /// after the other, as [`Engine::locate_entries`] does, and gives each
+    /// answer to `found` at once. So two threads can share the paths of one
+    /// request, and a path that takes long holds only its own thread.
+    ///
+    /// It holds no lock of the changes, because a lookup can take long.
+    pub fn locate_each(
+        &self,
+        request: &LocateEntry,
+        grant: Option<&dyn Grant>,
+        next: impl IntoIterator<Item = usize>,
+        mut found: impl FnMut(usize, Location),
+    ) -> Result<(), EngineError> {
         let paths = &request.paths;
         if paths.len() > LocateEntry::PATHS {
             return Err(EngineError::invalid(format!(
@@ -325,11 +343,17 @@ impl Engine {
                 LocateEntry::PATHS
             )));
         }
-        let found = self.with_finder(&request.worktrees, grant, request.outside, |finder| {
+        let mut next = next.into_iter();
+        let looked = self.with_finder(&request.worktrees, grant, request.outside, |finder| {
             let base = finder.base(&request.base);
-            paths.iter().map(|path| finder.find(&base, path)).collect()
+            for index in &mut next {
+                found(index, finder.find(&base, &paths[index]));
+            }
         });
-        Ok(found.unwrap_or_else(|| vec![Location::Nothing; paths.len()]))
+        if looked.is_none() {
+            next.for_each(|index| found(index, Location::Nothing));
+        }
+        Ok(())
     }
 
     /// Runs `find` with the lookups of a client that knows `worktrees`. None

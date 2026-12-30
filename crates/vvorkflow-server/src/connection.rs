@@ -53,6 +53,7 @@ mod display;
 mod engine;
 mod files;
 mod ide;
+mod lookup;
 mod mail;
 mod resume;
 mod search;

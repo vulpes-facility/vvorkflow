@@ -101,6 +101,25 @@ describe('the file links of a terminal', () => {
     expect(openFile).not.toHaveBeenCalled()
   })
 
+  it('keeps the answers of the other paths when one is late, which a click tells', async () => {
+    const { actions, refuse } = host(
+      engine({ ...answers, 'src/slow.rs': { kind: 'late' } }),
+    )
+    const paths = ['src/slow.rs', 'src/main.rs', '/gone']
+    const found = await actions.check(
+      paths.map((path) => ({ path })),
+      {},
+    )
+    expect(found).toEqual([null, { menu: [] }, undefined])
+    actions.open({ path: 'src/slow.rs' }, {})
+    await vi.waitFor(() =>
+      expect(refuse).toHaveBeenCalledWith(
+        'Terminal',
+        'The search for src/slow.rs took too long.',
+      ),
+    )
+  })
+
   it('tells the error of the engine after a click, and gives it to a check', async () => {
     const stopped = () => Promise.reject(new Error('The engine stopped.'))
     const { actions, refuse } = host(stopped)

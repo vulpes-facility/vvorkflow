@@ -125,6 +125,7 @@
                 "allowImportNames": [
                   "EngineRequestError",
                   "legacyWorkspaceMessage",
+                  "locateLink",
                   "removalMessage",
                   "sameDefinition",
                   "workspaceFailure"

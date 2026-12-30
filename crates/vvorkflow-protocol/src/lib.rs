@@ -756,6 +756,10 @@ pub enum Location {
     /// path that the client does not reach or that is not a file or a folder.
     /// Each case gives this one answer.
     None,
+    /// The engine did not find the place in time, such as on a drive that
+    /// does not answer. The client MUST NOT keep it as an answer: another
+    /// request can find the place.
+    Late,
 }
 
 /// Reads the git status of a worktree.

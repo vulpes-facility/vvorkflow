@@ -2863,6 +2863,19 @@
                 "required": [
                   "kind"
                 ]
+              },
+              {
+                "description": "The engine did not find the place in time, such as on a drive that\ndoes not answer. The client MUST NOT keep it as an answer: another\nrequest can find the place.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "late"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
               }
             ]
           }
