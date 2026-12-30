@@ -22,8 +22,9 @@ interface MediaFileProps {
 /**
  * An image, a video, or a sound of a worktree in a panel of the editor
  * area. The URL names one state of the file, and a new URL comes when the
- * window gets the focus or the tab shows again and the file changed
- * (`docs/architecture.md`, "Files", "Ranges", rule 3).
+ * window gets the focus or the tab shows again and the file changed, and for
+ * an image also with the watch of its worktree (`docs/architecture.md`,
+ * "Files", "Ranges", rule 3).
  */
 export function MediaFile({ file, path, kind, panel, mac }: MediaFileProps) {
   const name = absoluteName(path)

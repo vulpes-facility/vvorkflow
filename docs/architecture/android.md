@@ -211,7 +211,7 @@ It MUST NOT request the file again, save the draft or change its base version.\
 The two clients share the Markdown worker and the renderer in `src/shared/markdown/`.\
 Tables and code blocks scroll horizontally inside the preview.
 
-- A local image shows its alternative text or its path.\
+- A local image shows its alternative text or its path, also when raw HTML gives it.\
   The phone MUST NOT request local or remote images.
 - A heading or footnote link moves within the preview.\
   A relative file link opens the editor in the same worktree.\

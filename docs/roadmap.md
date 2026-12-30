@@ -11,6 +11,15 @@ The [desktop Explorer](architecture/workbench.md#remote-explorer-transfers) down
 The status bar shows progress and **Cancel**.\
 The final notice lists skipped and failed entries with their reasons.
 
+## Version 0.22
+
+Version 0.22 adds these changes to [version 0.21](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.21.0):
+
+- In the Markdown preview, the place of an image that does not show tells the reason and the path where the app looked, and the image shows by itself when its file appears or changes ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 12).\
+  An image that is open in a tab also takes the new file, after a pause in the writes ([Files](architecture/files.md#changes), rule 6).
+- The Markdown preview shows the images of `<img>` and `<picture>` with their sizes, and `<picture>` follows the color scheme of the app ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 13).
+- A fenced code block of the Markdown preview has colors for the file extension of a language, such as `py` and `rs`, and not only for its name ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 11).
+
 ## Version 0.21
 
 Version 0.21 adds these changes to [version 0.20](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.20.0):

@@ -99,7 +99,10 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 3. The web UI gets an image, a video, or a sound from a URL of the app core, in a scheme of its own (`vvfile`).\
    The URL names the worktree, the path, and the revision, which the web UI reads first with a `file.readRange` of length 0.\
    So a URL is one state of one file: the app core gives the revision with each request, and a file that changed ends the load with an error, and never joins the parts of two files.\
-   After a change, the web UI makes a new URL.
+   The web UI reads the revision again, and makes a new URL for a file that changed, when the window gets the focus and when the tab of the file shows again.\
+   For an image, it does this also after a change that the watch of the worktree tells ([Changes](#changes), rule 6).\
+   So an image of a Markdown preview that was missing shows when its file appears.\
+   In a folder that git ignores, no watch tells the change, and only the focus or the tab does.
 4. The app core answers only a read request for such a URL, only with `file.readRange`, and off the thread of the web UI.\
    For a request with a range, it answers 206 with at most 1 MiB from the start of that range, and with `Content-Range`, `Accept-Ranges`, and the size, as the asset protocol of Tauri does; the web UI asks for the next part.\
    For a range that is not in the file, it answers 416.\
@@ -263,6 +266,10 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    This watch gives a client no way to read the git data.
 6. After an event, the web UI reads again: the folders of the Explorer that the paths are in, the open files and diffs among them, and, 300 ms after the last event, the git status.\
    For `paths` as `null`, it reads again each folder that the Explorer shows, each open file and diff, the worktrees of the repository, and the git status.\
+   It reads the revision of an image 300 ms after the last change of its file, or, for `paths` as `null`, of any path.\
+   So a program that writes an image in many steps gives one new image, and the last image stays in its place until then.\
+   An image that never has a pause of 300 ms between its writes keeps its last state until the writes stop.\
+   A video or a sound does not read again after an event, so that it does not stop while it plays.\
    It does these reads a few at a time, in the limit of 16 open requests, and one read of a thing stands for all the events before it.
 7. An open file with no unsaved edits takes the new text.\
    An open file with unsaved edits keeps them, and shows that the file changed on the disk as a [notice](../conventions/design.md#shell) of its tab, with **Use disk version**.\

@@ -1,8 +1,4 @@
-/** The size of an image that loaded, in CSS pixels. */
-export interface ImageSize {
-  width: number
-  height: number
-}
+import type { ImageSize } from '../image-size'
 
 type Observe = (
   change: IntersectionObserverCallback,

@@ -195,10 +195,10 @@ describe('countRemoteImages', () => {
     expect(countRemoteImages(imagesOf(text))).toBe(2)
   })
 
-  it('does not count raw HTML, which the preview removes', () => {
+  it('counts an image of raw HTML, which also waits for the user', () => {
     expect(
       countRemoteImages(imagesOf('<img src="https://example.com/a.png">')),
-    ).toBe(0)
+    ).toBe(1)
   })
 })
 

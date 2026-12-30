@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { LanguageDescription, HighlightStyle } from '@codemirror/language'
-import { languages } from '@codemirror/language-data'
+import { HighlightStyle } from '@codemirror/language'
 import { highlightTree, tags } from '@lezer/highlight'
+import { fenceLanguage } from './fence-language'
+
 const colors = HighlightStyle.define([
   {
     tag: [tags.keyword, tags.modifier, tags.tagName],
@@ -24,11 +25,7 @@ export function Fence({ language, text }: { language: string; text: string }) {
     parts: ReactNode[]
   }>()
   useEffect(() => {
-    const mode = LanguageDescription.matchLanguageName(
-      languages,
-      language,
-      false,
-    )
+    const mode = fenceLanguage(language)
     if (!mode || text.length > 100_000) return
     let cancelled = false
     void mode

@@ -2,8 +2,9 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { ImageDown } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
-import { cn } from '@/shared/lib'
+import { cn, usePageColorScheme } from '@/shared/lib'
 import { IconButton } from '@/shared/ui'
+import type { LocalImage } from '../image-view'
 import type { MarkdownDocument } from '../markdown-document'
 import { countRemoteImages } from '../markdown-urls'
 import { scaledType, useReadingPlace } from './preview-scale'
@@ -28,13 +29,18 @@ export interface MarkdownPreviewProps {
   markdown: MarkdownDocument
   /**
    * Gives the URL that shows a local image, from its path as the document
-   * wrote it. Without it, or when it returns undefined, a local image is a
-   * placeholder.
+   * wrote it, or the reason why there is none. Without it, the document is
+   * outside the worktrees, so each local image is a placeholder.
    */
-  resolveImage?: (path: string) => string | undefined
+  resolveImage?: (path: string) => LocalImage
   /**
-   * True shows the remote images (http and https). False shows a placeholder
-   * in the place of each one, and makes no request.
+   * Called with the path of a local image, as the document wrote it, whose
+   * URL did not load, so that the host can look for the file again.
+   */
+  onImageError?: (path: string) => void
+  /**
+   * True loads the remote images. False shows a placeholder in the place of
+   * each one, and makes no request.
    */
   remoteImages: boolean
   /**
@@ -62,6 +68,7 @@ export interface MarkdownPreviewProps {
  * - A remote image makes no request while `remoteImages` is false. Its place
  *   shows the host name. With `onAllowRemoteImages` and at least one remote
  *   image in the document, a button at the top allows them.
+ * - The place of an image that does not show tells the reason and the path.
  * - An image keeps its element and its decoded pixels only near the visible
  *   part of the preview ({@link Nearness}).
  * - It is a scroll region that takes the focus, and its text can be selected.
@@ -73,6 +80,7 @@ export function MarkdownPreview({
   onScroll,
   markdown,
   resolveImage,
+  onImageError,
   remoteImages,
   onAllowRemoteImages,
   onOpenLink,
@@ -120,17 +128,29 @@ export function MarkdownPreview({
       }),
     [markdown.tree],
   )
+  const scheme = usePageColorScheme()
   const context = useMemo<PreviewState>(
     () => ({
       region,
       touch,
+      scheme,
       prefix,
       remoteImages,
       resolveImage,
+      onImageError,
       onOpenLink,
       nearness,
     }),
-    [touch, prefix, remoteImages, resolveImage, onOpenLink, nearness],
+    [
+      touch,
+      scheme,
+      prefix,
+      remoteImages,
+      resolveImage,
+      onImageError,
+      onOpenLink,
+      nearness,
+    ],
   )
 
   return (
