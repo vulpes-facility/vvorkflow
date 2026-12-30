@@ -45,6 +45,16 @@ struct Save {
     approved: Option<Replacement>,
 }
 
+impl Save {
+    /// A later file can need this final name for its part, including a
+    /// numbered or shortened name. Publish it before reserving more parts.
+    fn ends_batch(&self) -> bool {
+        self.name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("part"))
+    }
+}
+
 struct Frame {
     parent: Arc<Destination>,
     relative: String,
@@ -419,7 +429,8 @@ impl Job<'_> {
         let worktree = first.remote.worktree.clone();
         let mut paths = first.remote.path.len();
         let mut files = vec![first];
-        while files.len() < SMALL_BATCH {
+        while files.len() < SMALL_BATCH && !files.last().is_some_and(|file| file.save.ends_batch())
+        {
             let Some(entry) = frame.items.front() else {
                 break;
             };

@@ -534,21 +534,31 @@ async fn a_cancelled_download_reports_a_replaced_part_and_preserves_the_save_tar
 }
 
 #[tokio::test]
-async fn a_real_part_file_can_follow_its_namesake_in_a_download() {
-    let test = Test::new().await;
-    fs::write(test.folder.join("model"), b"complete").unwrap();
-    fs::write(test.folder.join("model.part"), b"ordinary").unwrap();
-    let picker = |_: Picker| vec![test.local.clone()];
-    let report = tokio::select! {
-        report = test.start(test.download(&["model", "model.part"]), &picker, |_: &Path| Ok(())) => report,
-        _ = test.question() => panic!("the transfer's temporary name caused a conflict"),
-    };
-    assert_eq!(report.files, 2, "{report:?}");
-    assert_eq!(fs::read(test.local.join("model")).unwrap(), b"complete");
-    assert_eq!(
-        fs::read(test.local.join("model.part")).unwrap(),
-        b"ordinary"
-    );
+async fn a_real_part_file_can_share_a_download_with_its_namesake_in_either_order() {
+    for name in ["model.part", "model.2.part"] {
+        for selection in [["model", name], [name, "model"]] {
+            let test = Test::new().await;
+            if name != "model.part" {
+                fs::write(test.local.join("model.part"), b"existing").unwrap();
+            }
+            fs::write(test.folder.join("model"), b"complete").unwrap();
+            fs::write(test.folder.join(name), b"ordinary").unwrap();
+            let picker = |_: Picker| vec![test.local.clone()];
+            let report = tokio::select! {
+                report = test.start(test.download(&selection), &picker, |_: &Path| Ok(())) => report,
+                _ = test.question() => panic!("the transfer's temporary name caused a conflict"),
+            };
+            assert_eq!(report.files, 2, "{report:?}");
+            assert_eq!(fs::read(test.local.join("model")).unwrap(), b"complete");
+            assert_eq!(fs::read(test.local.join(name)).unwrap(), b"ordinary");
+            if name != "model.part" {
+                assert_eq!(
+                    fs::read(test.local.join("model.part")).unwrap(),
+                    b"existing"
+                );
+            }
+        }
+    }
 }
 
 #[tokio::test]

@@ -54,6 +54,8 @@ Selected siblings share the open handle of their parent while they wait.\
 The desktop can prepare at most 64 small files in a batch.\
 Within a download batch, it syncs and checks the origin of at most four files at once.\
 It publishes the results and reports errors in batch order.\
+The desktop ends a download batch before a name held by a part and after a final name ending in `.part`.\
+This lets the user download both `model` and `model.part` in either order.\
 A larger file runs alone. The desktop keeps a bounded part in memory and writes a `.part` file to disk.\
 The app core reports progress at most once per 120 ms during a file, with immediate updates for questions and queue changes.\
 The notification list shows up to 20 issues per page.
