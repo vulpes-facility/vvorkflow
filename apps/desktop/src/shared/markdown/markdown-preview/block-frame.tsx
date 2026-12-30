@@ -1,4 +1,11 @@
-import { Check, Code, Copy, RotateCw, TriangleAlert } from 'lucide-react'
+import {
+  Check,
+  Code,
+  Copy,
+  Maximize2,
+  RotateCw,
+  TriangleAlert,
+} from 'lucide-react'
 import { useState } from 'react'
 import { cn, useClipboardCopy } from '@/shared/lib'
 import { IconButton } from '@/shared/ui'
@@ -20,6 +27,8 @@ interface BlockFrameProps {
    * Without it, the source shows.
    */
   picture?: React.ReactNode
+  /** Opens the picture in a larger view; none for a block without one. */
+  onOpen?: () => void
 }
 
 /**
@@ -38,6 +47,7 @@ export function BlockFrame({
   retry,
   place,
   picture,
+  onOpen,
 }: BlockFrameProps) {
   const { touch } = usePreview()
   const [open, setOpen] = useState(false)
@@ -96,6 +106,9 @@ export function BlockFrame({
       >
         {problem && canRetry(problem) && (
           <IconButton icon={RotateCw} label="Draw again" onClick={retry} />
+        )}
+        {onOpen && (
+          <IconButton icon={Maximize2} label="Open larger" onClick={onOpen} />
         )}
         {picture !== undefined && (
           <IconButton

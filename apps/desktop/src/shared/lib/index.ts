@@ -21,6 +21,7 @@ export {
   useActiveEngine,
 } from './state/query-scope'
 export { cn } from './utils'
+export { listenToPinch } from './input/pinch'
 export { detectPlatform, primaryModifier, type Platform } from './platform'
 export { formatShortcut, shortcutKeys, strokesOf } from './input/shortcut'
 export {

@@ -9,6 +9,7 @@ const tell = (message: WorkerMessage) => self.postMessage(message)
 /** Loads the library of a job, and gives the function that renders it. */
 async function load(job: BlockJob): Promise<() => BlockAnswer> {
   if (!(await policyHolds)) throw new Error('The worker has no policy.')
+  if (job.kind !== 'math') throw new Error('TODO')
   const { renderMath } = await import('./math')
   return () => renderMath(job)
 }

@@ -4,7 +4,7 @@ import type { BlockAnswer, BlockJob } from '../blocks/block-renderer'
 import { BlockFrame } from './block-frame'
 import { canRetry, problemText } from './block-problem'
 import { usePreview } from './preview-context'
-import { useBlock } from './use-block'
+import { textOf, useBlock } from './use-block'
 
 const MathView = lazy(() => import('./math/math-view'))
 
@@ -38,9 +38,6 @@ function useFormula(source: string, display: boolean, element: Element | null) {
   if (told?.weight !== weight) return { answer: undefined, retry }
   return { answer: told.room ? answer : tooMany, retry }
 }
-
-const textOf = (children: React.ReactNode) =>
-  typeof children === 'string' ? children : ''
 
 /** A formula in a line of text. */
 export function Formula({

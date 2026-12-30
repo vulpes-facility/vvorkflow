@@ -24,15 +24,36 @@ export function fitScale(
   )
 }
 
+/** The largest scale of an image of pixels. */
+export const MAX_SCALE = 16
+
+/**
+ * The largest scale of a drawing: four times its size, and no side over 8,000
+ * pixels, because the browser draws all of it again for each scale.
+ */
+export function maxDrawingScale(drawing: {
+  width: number
+  height: number
+}): number {
+  const side = Math.max(drawing.width, drawing.height, 1)
+  return Math.max(1, Math.min(4, 8_000 / side))
+}
+
 /**
  * The scale after one step. Zoom in goes to the first step above the current
- * scale, and zoom out to the last step under it. At the end of the steps the
- * scale stays.
+ * scale, but not over `max`, and zoom out to the last step under it. At the
+ * end of the steps the scale stays.
  */
-export function stepScale(scale: number, direction: 'in' | 'out'): number {
+export function stepScale(
+  scale: number,
+  direction: 'in' | 'out',
+  max = MAX_SCALE,
+): number {
   const epsilon = 1e-6
-  if (direction === 'in')
-    return ZOOM_STEPS.find((step) => step > scale + epsilon) ?? scale
+  if (direction === 'in') {
+    const next = ZOOM_STEPS.find((step) => step > scale + epsilon) ?? scale
+    return Math.max(scale, Math.min(max, next))
+  }
   return (
     [...ZOOM_STEPS].reverse().find((step) => step < scale - epsilon) ?? scale
   )
@@ -71,14 +92,14 @@ export function imageWheelZoom(
 }
 
 /**
- * The scale after a wheel or gesture zoom. A notch takes one step. A pinch scales
- * the image by its own factor, from the first step to the last.
+ * The scale after a wheel or gesture zoom. A notch takes one step. A pinch
+ * scales the image by its own factor, from the first step to `max`.
  */
-export function wheelScale(scale: number, zoom: WheelZoom): number {
-  if ('step' in zoom) return stepScale(scale, zoom.step > 0 ? 'in' : 'out')
-  const steps = ZOOM_STEPS
-  return Math.min(
-    steps[steps.length - 1],
-    Math.max(steps[0], scale * zoom.scale),
-  )
+export function wheelScale(
+  scale: number,
+  zoom: WheelZoom,
+  max = MAX_SCALE,
+): number {
+  if ('step' in zoom) return stepScale(scale, zoom.step > 0 ? 'in' : 'out', max)
+  return Math.min(max, Math.max(ZOOM_STEPS[0], scale * zoom.scale))
 }

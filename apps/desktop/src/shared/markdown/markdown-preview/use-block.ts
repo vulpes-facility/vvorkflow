@@ -2,10 +2,16 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { BlockAnswer, BlockJob } from '../blocks/block-renderer'
 import { usePreview } from './preview-context'
 
+/** The source of a block, which is the text of its element. */
+export const textOf = (children: React.ReactNode) =>
+  typeof children === 'string' ? children : ''
+
 /** The state of a block of a document. */
 interface Block {
   /** The answer for the source of now; undefined while it is not there. */
   answer?: BlockAnswer
+  /** Whether the block is near the visible part of the preview. */
+  near: boolean
   /** Renders again after the answer `time`, `stopped` or `failed`. */
   retry: () => void
 }
@@ -32,5 +38,5 @@ export function useBlock(job: BlockJob, element: Element | null): Block {
     () => (near && missing ? blocks.request(job) : undefined),
     [blocks, job, near, missing],
   )
-  return { answer, retry: () => blocks.allow(job) }
+  return { answer, near, retry: () => blocks.allow(job) }
 }

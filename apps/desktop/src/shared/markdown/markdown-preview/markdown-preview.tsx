@@ -2,6 +2,7 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { ImageDown } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
+import type { Drawing } from '@/shared/image-viewer'
 import { cn, usePageColorScheme } from '@/shared/lib'
 import { IconButton } from '@/shared/ui'
 import type { BlockRenderer } from '../blocks/block-renderer'
@@ -56,7 +57,12 @@ export interface MarkdownPreviewProps {
    * navigates by itself.
    */
   onOpenLink?: (url: string) => void
-  /** Renders the formulas; the renderer of the window without it. */
+  /**
+   * Called with a diagram that the user opens larger. Without it, a diagram
+   * has no control for it.
+   */
+  onOpenDrawing?: (drawing: Drawing) => void
+  /** Renders the formulas and the diagrams; the renderer of the window without it. */
   blocks?: BlockRenderer
 }
 
@@ -76,8 +82,9 @@ export interface MarkdownPreviewProps {
  * - The place of an image that does not show tells the reason and the path.
  * - An image keeps its element and its decoded pixels only near the visible
  *   part of the preview ({@link Nearness}).
- * - A formula shows in its place when it is near the visible part. Its source
- *   shows until then, and with the reason when it cannot show.
+ * - A formula or a diagram shows in its place when it is near the visible
+ *   part. Its source shows until then, and with the reason when it cannot
+ *   show. A diagram is an image, which `onOpenDrawing` shows larger.
  * - It is a scroll region that takes the focus, and its text can be selected.
  */
 export function MarkdownPreview({
@@ -91,6 +98,7 @@ export function MarkdownPreview({
   remoteImages,
   onAllowRemoteImages,
   onOpenLink,
+  onOpenDrawing,
   blocks,
 }: MarkdownPreviewProps) {
   const region = useRef<HTMLDivElement>(null)
@@ -148,6 +156,7 @@ export function MarkdownPreview({
       resolveImage,
       onImageError,
       onOpenLink,
+      onOpenDrawing,
       nearness,
       blocks: blocks ?? windowRenderer(),
       budget,
@@ -160,6 +169,7 @@ export function MarkdownPreview({
       resolveImage,
       onImageError,
       onOpenLink,
+      onOpenDrawing,
       nearness,
       blocks,
       budget,

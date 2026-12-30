@@ -6,11 +6,13 @@ import {
   useRef,
   useState,
 } from 'react'
-import { commandKey, type WheelZoom } from '@/shared/lib'
+import { cn, commandKey, listenToPinch, type WheelZoom } from '@/shared/lib'
 import { IconButton } from '@/shared/ui'
 import {
   fitScale,
   imageWheelZoom,
+  MAX_SCALE,
+  maxDrawingScale,
   stepScale,
   wheelScale,
   zoomKeyAction,
@@ -23,19 +25,40 @@ interface ImageAnchor {
   at: { x: number; y: number }
 }
 
+/** The props of the image viewer. */
+export interface ImageViewerProps {
+  src: string
+  name: string
+  /** False for a hidden viewer, which gives up the source. */
+  active?: boolean
+  /** On macOS, take Option with the wheel and WebKit pinch gestures. */
+  mac: boolean
+  /**
+   * The image is a drawing for this theme and not pixels: it has no
+   * checkerboard, and its scale has a lower limit.
+   */
+  drawing?: boolean
+  /** Touch targets, as on Android. */
+  touch?: boolean
+  onError: () => void
+}
+
+const pointOf = (event: MouseEvent) => ({ x: event.clientX, y: event.clientY })
+
+/**
+ * An image that fits the view, with its zoom: buttons, the keys `+`, `-` and
+ * `0`, the wheel with Ctrl, or with Option on macOS, and a pinch of a touchpad
+ * or of two fingers.
+ */
 export function ImageViewer({
   src,
   name,
-  active,
+  active = true,
   mac,
+  drawing = false,
+  touch = false,
   onError,
-}: {
-  src: string
-  name: string
-  active: boolean
-  mac: boolean
-  onError: () => void
-}) {
+}: ImageViewerProps) {
   const [zoom, setZoom] = useState<Zoom>({ kind: 'fit' })
   const [natural, setNatural] = useState<{ width: number; height: number }>()
   // The room of the image in the area: its size without the padding.
@@ -71,6 +94,7 @@ export function ImageViewer({
 
   const scale =
     zoom.kind === 'scale' ? zoom.scale : natural ? fitScale(natural, view) : 1
+  const max = drawing && natural ? maxDrawingScale(natural) : MAX_SCALE
 
   /** The middle of the view, in the coordinates of the window. */
   function viewCenter() {
@@ -121,15 +145,17 @@ export function ImageViewer({
   }, [scale])
 
   const zoomAt = useEffectEvent(
-    (event: MouseEvent, zoom: WheelZoom, previous?: ImageAnchor) => {
-      const at = { x: event.clientX, y: event.clientY }
+    (at: { x: number; y: number }, zoom: WheelZoom, previous?: ImageAnchor) => {
       // WebKit rounds the scroll position. Measuring the same point again
       // for each small change would add the rounding errors of the pinch.
       const point =
         previous && previous.at.x === at.x && previous.at.y === at.y
           ? previous
           : anchorAt(at)
-      zoomTo({ kind: 'scale', scale: wheelScale(zoomed.current, zoom) }, point)
+      zoomTo(
+        { kind: 'scale', scale: wheelScale(zoomed.current, zoom, max) },
+        point,
+      )
       return point
     },
   )
@@ -144,7 +170,7 @@ export function ImageViewer({
       if (!zoom) return
       event.preventDefault()
       if (event.ctrlKey && pinch) return
-      zoomAt(event, zoom)
+      zoomAt(pointOf(event), zoom)
     }
     // WKWebView gives the scale since the start of the gesture. Cancel it
     // here so WebKit does not also send a Ctrl-wheel for the same change.
@@ -163,12 +189,24 @@ export function ImageViewer({
         scale === pinch.scale
       )
         return
-      pinch.point = zoomAt(change, { scale: scale / pinch.scale }, pinch.point)
+      pinch.point = zoomAt(
+        pointOf(change),
+        { scale: scale / pinch.scale },
+        pinch.point,
+      )
       pinch.scale = scale
     }
     const controller = new AbortController()
     const options = { passive: false, signal: controller.signal }
     element.addEventListener('wheel', wheel, options)
+    listenToPinch(
+      element,
+      (scale, center) => {
+        zoomAt(center, { scale })
+        return true
+      },
+      controller.signal,
+    )
     if (mac) {
       element.addEventListener('gesturestart', gesture, options)
       element.addEventListener('gesturechange', gesture, options)
@@ -190,7 +228,7 @@ export function ImageViewer({
     if (action === 'reset') zoomTo({ kind: 'fit' })
     else if (action === 'actual')
       zoomTo(actual ? { kind: 'fit' } : { kind: 'scale', scale: 1 })
-    else zoomTo({ kind: 'scale', scale: stepScale(scale, action) })
+    else zoomTo({ kind: 'scale', scale: stepScale(scale, action, max) })
   }
 
   function onKeyDown(event: React.KeyboardEvent) {
@@ -205,9 +243,17 @@ export function ImageViewer({
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- The keys of the viewer and of its buttons bubble here.
     <div
       onKeyDown={onKeyDown}
-      className="flex h-full min-h-0 flex-col bg-editor"
+      // WebKit gives the focus of a pressed button to its nearest element
+      // that takes one, so the keys go on to work after a press.
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col bg-editor outline-none"
     >
-      <div className="flex h-8 shrink-0 items-center gap-0.5 border-b border-hairline px-2">
+      <div
+        className={cn(
+          'flex h-8 shrink-0 items-center gap-0.5 border-b border-hairline px-2',
+          touch && 'h-14 gap-2 [&_button]:size-12',
+        )}
+      >
         <IconButton
           icon={Maximize2}
           label="Actual size"
@@ -248,7 +294,7 @@ export function ImageViewer({
         aria-label={name}
         tabIndex={0}
         data-viewer-focus
-        className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+        className="min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
       >
         <div className="flex min-h-full w-fit min-w-full p-4">
           <img
@@ -270,11 +316,16 @@ export function ImageViewer({
                 ? {
                     width: Math.max(1, Math.floor(natural.width * scale)),
                     height: Math.max(1, Math.floor(natural.height * scale)),
-                    imageRendering: scale >= 2 ? 'pixelated' : undefined,
+                    imageRendering:
+                      scale >= 2 && !drawing ? 'pixelated' : undefined,
                   }
                 : undefined
             }
-            className={`m-auto max-w-none checkerboard ${natural ? '' : 'invisible'}`}
+            className={cn(
+              'm-auto max-w-none',
+              !drawing && 'checkerboard',
+              !natural && 'invisible',
+            )}
           />
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import type { Drawing } from '@/shared/image-viewer'
 import type { ColorScheme } from '@/shared/lib'
 import type { ImageHost } from '../image-view'
 import type { BlockRenderer } from '../blocks/block-renderer'
@@ -15,9 +16,10 @@ export interface PreviewState extends ImageHost {
   prefix: string
   onImageError?: (path: string) => void
   onOpenLink?: (url: string) => void
-  /** Which images and formulas are near the visible part of the preview. */
+  onOpenDrawing?: (drawing: Drawing) => void
+  /** Which images, formulas and diagrams are near the visible part of the preview. */
   nearness?: Nearness
-  /** Renders the formulas. */
+  /** Renders the formulas and the diagrams. */
   blocks: BlockRenderer
   /** How many parts the formulas of the document can still have. */
   budget: WeightBudget
