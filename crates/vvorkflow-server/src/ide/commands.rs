@@ -11,11 +11,11 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vvorkflow_engine::locate::Location;
-use vvorkflow_engine::{Engine, RealPath};
 use vvorkflow_engine::session::{Launch, LaunchOrigin};
+use vvorkflow_engine::{Engine, RealPath};
 use vvorkflow_protocol::{
-    AgentArguments, AgentCommand, IdeOpen, IdeOpenKind, ListProfiles, ListSessions, MailAgent,
-    LocateBase, LocateEntry, MailLaunch, ReadFile, ReadStatus, SessionInfo, TerminalProfile,
+    AgentArguments, AgentCommand, IdeOpen, IdeOpenKind, ListProfiles, ListSessions, LocateBase,
+    LocateEntry, MailAgent, MailLaunch, ReadFile, ReadStatus, SessionInfo, TerminalProfile,
 };
 
 use super::spawn;
@@ -532,87 +532,19 @@ async fn launch(
 mod tests {
     use super::*;
 
+    /// An agent reads each folder in the form of its shell: on Windows the
+    /// engine keeps `\\?\C:\...`, and a shell names it `C:\...`.
     #[test]
-    fn a_path_finds_its_deepest_open_worktree_and_never_leaves_it() {
+    fn an_agent_reads_a_folder_in_the_form_of_its_shell() {
         let base = tempfile::tempdir().unwrap();
-        let root = base.path().join("code");
-        std::fs::create_dir_all(root.join("app/src")).unwrap();
-        std::fs::create_dir_all(base.path().join("other")).unwrap();
-        for file in ["app/src/main.rs", "README.md"] {
-            std::fs::write(root.join(file), "").unwrap();
-        }
-        std::fs::write(base.path().join("other/x.rs"), "").unwrap();
-        let real = |path: &Path| RealPath::resolve(path).unwrap();
-        let worktrees = vec![real(&root), real(&root.join("app"))];
+        let folder = RealPath::resolve(base.path()).unwrap();
         assert_eq!(
-            place(&worktrees, &real(&root.join("app/src/main.rs"))),
-            Some((worktrees[1].clone(), "src/main.rs".into()))
-        );
-        assert_eq!(
-            place(&worktrees, &real(&root.join("app/../README.md"))),
-            Some((worktrees[0].clone(), "README.md".into()))
-        );
-        assert_eq!(
-            place(&worktrees, &real(&base.path().join("other/x.rs"))),
-            None
-        );
-        // An agent reads each folder in the form of its shell.
-        let folder = worktrees[0].as_str();
-        assert_eq!(
-            shown(folder),
-            worktrees[0].for_external().display().to_string()
+            shown(folder.as_str()),
+            folder.for_external().display().to_string()
         );
         #[cfg(windows)]
-        {
-            // The engine keeps a worktree as `\\?\C:\...`; a shell names
-            // it `C:\...`: both name one folder.
-            assert!(folder.starts_with(r"\\?\"));
-            assert!(!shown(folder).starts_with(r"\\?\"));
-            let plain = worktrees[1].for_external().join("src").join("main.rs");
-            assert_eq!(
-                place(&worktrees, &real(&plain)),
-                Some((worktrees[1].clone(), "src/main.rs".into()))
-            );
-        }
+        assert!(!shown(folder.as_str()).starts_with(r"\\?\"));
         assert_eq!(shown("/gone/folder"), "/gone/folder");
-        // A missing path tells that it is missing only in a worktree.
-        let text = |path: &Path| path.to_str().unwrap().to_owned();
-        let missing = text(&root.join("app/src/gone.rs"));
-        assert_eq!(
-            locate(&worktrees, &missing),
-            Err(format!("{missing} does not exist."))
-        );
-        for path in [
-            base.path().join("other/gone.rs"),
-            base.path().join("gone/deeper/gone.rs"),
-            base.path().join("other/x.rs"),
-        ] {
-            let path = text(&path);
-            assert_eq!(
-                locate(&worktrees, &path),
-                Err(format!(
-                    "{path} is not in an open worktree of this workspace."
-                ))
-            );
-        }
-        assert_eq!(
-            locate(&worktrees, &text(&root.join("app/src/main.rs"))),
-            Ok((worktrees[1].clone(), "src/main.rs".into()))
-        );
-        // The one rule of the engine: any letter case, and a dot or a space
-        // at the end, which Windows drops.
-        for path in ["a/.GIT/config", "a/.git./config", "a/.git /config"] {
-            assert_eq!(private_part(path), Some("Git data"), "{path}");
-        }
-        for path in [".vvorkflow/state.json", ".VVorkflow./state.json"] {
-            assert_eq!(
-                private_part(path),
-                Some("the private folder of vvorkflow"),
-                "{path}"
-            );
-        }
-        assert_eq!(private_part("src/git.rs"), None);
-        assert_eq!(private_part("src/.gitignore"), None);
     }
 
     #[test]

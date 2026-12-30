@@ -1676,49 +1676,28 @@ export const protocol = z.object({
     .describe('Lists the terminal sessions.'),
   locate_entry: z
     .object({
-      path: z
-        .string()
-        .describe(
-          'An absolute path, or a path that starts with `~/` or `~\\`.',
-        ),
-      worktrees: z
-        .array(z.string())
-        .describe(
-          'The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.',
-        ),
-    })
-    .describe(
-      'Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, "Links"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.',
-    ),
-  located: z
-    .object({
-      located: z
+      base: z
         .any()
         .superRefine((x, ctx) => {
           const schemas = [
             z
               .object({
-                entry: z.enum(['file', 'folder']),
-                kind: z.literal('worktree'),
+                kind: z.literal('terminal'),
+                reported: z.union([z.string(), z.null()]).optional(),
+                session: z.union([z.string(), z.null()]).optional(),
+                started: z.union([z.string(), z.null()]).optional(),
+              })
+              .describe(
+                'The output of a terminal. A path is absolute, starts with `~/` or\n`~\\` for the home folder of the user of the engine, or is relative.\nThe engine tries a relative path in each of these folders that it\nknows, in this order: the one that the shell reported last, the one\nof the foreground process of the session, and the one where the\nsession started.',
+              ),
+            z
+              .object({
+                kind: z.literal('document'),
                 path: z.string(),
                 worktree: z.string(),
               })
               .describe(
-                'An entry of an open worktree: the worktree, as the client opened it,\nand the path in it, with `/` between the names.',
-              ),
-            z
-              .object({
-                kind: z.literal('loose'),
-                name: z.string(),
-                token: z.string(),
-              })
-              .describe(
-                'A file outside the open worktrees, which an opaque token names for\nthis connection only. The token reaches that one file, never its\nfolder, and ends after 10 minutes, when the connection ends, and when\nthe file changes. `name` is the name of the file, for the menus.',
-              ),
-            z
-              .object({ kind: z.literal('none') })
-              .describe(
-                'No link: a path that does not exist, that the client does not reach,\nor that is not a file or a folder. Each case gives this one answer.',
+                'A document of an open worktree, by its path in it. A path is relative\nto the folder of the document, or to the worktree when it starts with\n`/`, as on GitHub.',
               ),
           ]
           const { errors, failed } = schemas.reduce<{
@@ -1758,10 +1737,109 @@ export const protocol = z.object({
             )
           }
         })
-        .describe('The place of a located path.'),
+        .describe('What the paths of [`LocateEntry`] are relative to.'),
+      outside: z
+        .boolean()
+        .describe(
+          'Whether a file outside the worktrees gives [`Location::Loose`]. The\nclient MUST ask for one only for a link that the user can click.',
+        ),
+      paths: z
+        .array(z.string())
+        .describe(
+          'The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`] of at most [`LocateEntry::PATH_BYTES`].',
+        ),
+      worktrees: z
+        .array(z.string())
+        .describe(
+          'The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.',
+        ),
     })
     .describe(
-      'Where a path of [`LocateEntry`] is. The answer never holds the absolute\npath that the engine found, so it never tells the home folder or a folder\nout of the reach of the client.',
+      'Finds where the paths of links are, on the computer of the engine\n(`docs/architecture/files.md`, "Paths of links"): of the output of a\nterminal and of a Markdown document. It answers only an authenticated\nworkbench client with `files.read`.',
+    ),
+  located: z
+    .object({
+      located: z.array(
+        z
+          .any()
+          .superRefine((x, ctx) => {
+            const schemas = [
+              z
+                .object({
+                  entry: z.enum(['file', 'folder']),
+                  kind: z.literal('worktree'),
+                  path: z.string(),
+                  worktree: z.string(),
+                })
+                .describe(
+                  'An entry of an open worktree: the worktree, as the client opened it,\nand the path in it, with `/` between the names.',
+                ),
+              z
+                .object({
+                  kind: z.literal('loose'),
+                  name: z.string(),
+                  token: z.string(),
+                })
+                .describe(
+                  'A file outside the open worktrees, which an opaque token names for\nthis connection only. The token reaches that one file, never its\nfolder, and ends after 10 minutes, when the connection ends, and when\nthe file changes. `name` is the name of the file, for the menus.',
+                ),
+              z
+                .object({
+                  kind: z.literal('missing'),
+                  path: z.string(),
+                  worktree: z.string(),
+                })
+                .describe(
+                  'A path in an open worktree of the client where no entry is.',
+                ),
+              z
+                .object({ kind: z.literal('none') })
+                .describe(
+                  'No link: a path outside the open worktrees that does not exist, and a\npath that the client does not reach or that is not a file or a folder.\nEach case gives this one answer.',
+                ),
+            ]
+            const { errors, failed } = schemas.reduce<{
+              errors: z.core.$ZodIssue[]
+              failed: number
+            }>(
+              ({ errors, failed }, schema) =>
+                ((result) =>
+                  result.error
+                    ? {
+                        errors: [...errors, ...result.error.issues],
+                        failed: failed + 1,
+                      }
+                    : { errors, failed })(schema.safeParse(x)),
+              { errors: [], failed: 0 },
+            )
+            const passed = schemas.length - failed
+            if (passed !== 1) {
+              ctx.addIssue(
+                errors.length
+                  ? {
+                      path: [],
+                      code: 'invalid_union',
+                      errors: [errors],
+                      message:
+                        'Invalid input: Should pass single schema. Passed ' +
+                        passed,
+                    }
+                  : {
+                      path: [],
+                      code: 'custom',
+                      errors: [errors],
+                      message:
+                        'Invalid input: Should pass single schema. Passed ' +
+                        passed,
+                    },
+              )
+            }
+          })
+          .describe('The place of a located path.'),
+      ),
+    })
+    .describe(
+      'Where each path of [`LocateEntry`] is, in their order. The answer never\nholds the absolute path that the engine found, so it never tells the home\nfolder or a folder out of the reach of the client.',
     ),
   loose_created: z
     .object({ name: z.string(), token: z.string(), version: z.string() })
@@ -3304,10 +3382,79 @@ export const protocol = z.object({
             method: z.literal('entry.locate'),
             params: z
               .object({
-                path: z
-                  .string()
+                base: z
+                  .any()
+                  .superRefine((x, ctx) => {
+                    const schemas = [
+                      z
+                        .object({
+                          kind: z.literal('terminal'),
+                          reported: z.union([z.string(), z.null()]).optional(),
+                          session: z.union([z.string(), z.null()]).optional(),
+                          started: z.union([z.string(), z.null()]).optional(),
+                        })
+                        .describe(
+                          'The output of a terminal. A path is absolute, starts with `~/` or\n`~\\` for the home folder of the user of the engine, or is relative.\nThe engine tries a relative path in each of these folders that it\nknows, in this order: the one that the shell reported last, the one\nof the foreground process of the session, and the one where the\nsession started.',
+                        ),
+                      z
+                        .object({
+                          kind: z.literal('document'),
+                          path: z.string(),
+                          worktree: z.string(),
+                        })
+                        .describe(
+                          'A document of an open worktree, by its path in it. A path is relative\nto the folder of the document, or to the worktree when it starts with\n`/`, as on GitHub.',
+                        ),
+                    ]
+                    const { errors, failed } = schemas.reduce<{
+                      errors: z.core.$ZodIssue[]
+                      failed: number
+                    }>(
+                      ({ errors, failed }, schema) =>
+                        ((result) =>
+                          result.error
+                            ? {
+                                errors: [...errors, ...result.error.issues],
+                                failed: failed + 1,
+                              }
+                            : { errors, failed })(schema.safeParse(x)),
+                      { errors: [], failed: 0 },
+                    )
+                    const passed = schemas.length - failed
+                    if (passed !== 1) {
+                      ctx.addIssue(
+                        errors.length
+                          ? {
+                              path: [],
+                              code: 'invalid_union',
+                              errors: [errors],
+                              message:
+                                'Invalid input: Should pass single schema. Passed ' +
+                                passed,
+                            }
+                          : {
+                              path: [],
+                              code: 'custom',
+                              errors: [errors],
+                              message:
+                                'Invalid input: Should pass single schema. Passed ' +
+                                passed,
+                            },
+                      )
+                    }
+                  })
                   .describe(
-                    'An absolute path, or a path that starts with `~/` or `~\\`.',
+                    'What the paths of [`LocateEntry`] are relative to.',
+                  ),
+                outside: z
+                  .boolean()
+                  .describe(
+                    'Whether a file outside the worktrees gives [`Location::Loose`]. The\nclient MUST ask for one only for a link that the user can click.',
+                  ),
+                paths: z
+                  .array(z.string())
+                  .describe(
+                    'The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`] of at most [`LocateEntry::PATH_BYTES`].',
                   ),
                 worktrees: z
                   .array(z.string())
@@ -3316,11 +3463,11 @@ export const protocol = z.object({
                   ),
               })
               .describe(
-                'Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, "Links"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.',
+                'Finds where the paths of links are, on the computer of the engine\n(`docs/architecture/files.md`, "Paths of links"): of the output of a\nterminal and of a Markdown document. It answers only an authenticated\nworkbench client with `files.read`.',
               ),
           })
           .describe(
-            'Finds where a path that a terminal names is. Answers a [`Located`].\nSince protocol 19.',
+            'Finds where the paths of links are. Answers a [`Located`]. Since\nprotocol 19, with a base and more than one path since protocol 22.',
           ),
         z
           .object({

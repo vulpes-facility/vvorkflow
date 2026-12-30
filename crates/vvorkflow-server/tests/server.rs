@@ -92,6 +92,17 @@ async fn receive(socket: &mut Socket) -> Option<Value> {
 
 /// The answer to one request on a local connection, which has no events
 /// before it.
+/// The params of `entry.locate` for paths of a terminal, of a client with no
+/// open worktree.
+fn links(path: &std::path::Path) -> Value {
+    json!({
+        "base": {"kind": "terminal"},
+        "paths": [path],
+        "worktrees": [],
+        "outside": true,
+    })
+}
+
 async fn local(socket: &mut Socket, id: u64, method: &str, params: Value) -> Value {
     send(
         socket,
@@ -2453,15 +2464,8 @@ async fn a_copy_reads_an_entry_or_a_loose_file_in_parts() {
     };
     let mut socket = connect(&place.endpoint).await;
     hello(&mut socket, PROTOCOL_VERSION).await;
-    let path = notes.to_string_lossy();
-    let located = local(
-        &mut socket,
-        2,
-        "entry.locate",
-        json!({"path": path, "worktrees": []}),
-    )
-    .await;
-    let token = located["result"]["located"]["token"].clone();
+    let located = local(&mut socket, 2, "entry.locate", links(&notes)).await;
+    let token = located["result"]["located"][0]["token"].clone();
     let loose = json!({"kind": "loose", "token": token});
     let part = |source: &Value, offset: u64, length: u32, revision: Option<&str>| json!({"source": source, "offset": offset, "length": length, "revision": revision});
     let probe = local(
@@ -2600,15 +2604,17 @@ async fn only_a_local_client_gets_the_path_of_a_loose_file() {
     };
     let mut socket = connect(&place.endpoint).await;
     hello(&mut socket, PROTOCOL_VERSION).await;
-    let path = notes.to_string_lossy();
     send(
         &mut socket,
-        json!({"id": 2, "method": "entry.locate", "params": {"path": path, "worktrees": []}}),
+        json!({"id": 2, "method": "entry.locate", "params": links(&notes)}),
     )
     .await;
     let located = receive(&mut socket).await.unwrap();
-    assert_eq!(located["result"]["located"]["kind"], "loose", "{located}");
-    let token = located["result"]["located"]["token"].clone();
+    assert_eq!(
+        located["result"]["located"][0]["kind"], "loose",
+        "{located}"
+    );
+    let token = located["result"]["located"][0]["token"].clone();
     let resolve =
         |id: u64| json!({"id": id, "method": "entry.resolveLoose", "params": {"token": token}});
     send(&mut socket, resolve(3)).await;
@@ -2713,15 +2719,8 @@ async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     };
     let mut socket = connect(&place.endpoint).await;
     hello(&mut socket, PROTOCOL_VERSION).await;
-    let path = notes.to_string_lossy();
-    let located = local(
-        &mut socket,
-        2,
-        "entry.locate",
-        json!({"path": path, "worktrees": []}),
-    )
-    .await;
-    let token = located["result"]["located"]["token"].clone();
+    let located = local(&mut socket, 2, "entry.locate", links(&notes)).await;
+    let token = located["result"]["located"][0]["token"].clone();
     assert!(token.is_string(), "{located}");
     let params = json!({"token": token});
 
@@ -2802,9 +2801,9 @@ async fn a_remote_tab_only_reads_a_loose_file() {
         json!({"protocol": PROTOCOL_VERSION}),
     )
     .await;
-    let locate = json!({"path": notes.to_string_lossy(), "worktrees": []});
+    let locate = links(&notes);
     let located = request(&mut remote, 2, "entry.locate", locate).await;
-    let token = located["result"]["located"]["token"].clone();
+    let token = located["result"]["located"][0]["token"].clone();
     assert!(token.is_string(), "{located}");
     let params = json!({"token": token});
 
@@ -2908,7 +2907,7 @@ async fn a_lookup_that_waits_holds_no_other_request() {
     *stuck.held.lock().unwrap() = true;
     let lookups = 10..14;
     for id in lookups.clone() {
-        let locate = json!({"path": notes, "worktrees": []});
+        let locate = links(&notes);
         let message = json!({"id": id, "method": "entry.locate", "params": locate});
         remote
             .send(Message::text(message.to_string()))
@@ -2932,9 +2931,12 @@ async fn a_lookup_that_waits_holds_no_other_request() {
 
     *stuck.held.lock().unwrap() = false;
     stuck.free.notify_all();
-    let locate = json!({"path": notes, "worktrees": []});
+    let locate = links(&notes);
     let located = request(&mut remote, 30, "entry.locate", locate).await;
-    assert_eq!(located["result"]["located"]["kind"], "loose", "{located}");
+    assert_eq!(
+        located["result"]["located"][0]["kind"], "loose",
+        "{located}"
+    );
     request(&mut remote, 31, "shutdown", json!({})).await;
     server.await.unwrap().unwrap();
 }

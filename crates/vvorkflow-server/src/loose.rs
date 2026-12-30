@@ -274,6 +274,7 @@ impl LooseFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vvorkflow_protocol::{LocateBase, LocateEntry};
 
     /// A projects root, and a file outside it.
     fn place() -> (tempfile::TempDir, Engine, String) {
@@ -286,8 +287,8 @@ mod tests {
         (base, engine, file.to_str().unwrap().to_owned())
     }
 
-    fn token(located: &Located) -> String {
-        match &located.located {
+    fn token(located: &Place) -> String {
+        match located {
             Place::Loose { token, name } => {
                 assert_eq!(name, "notes.md");
                 token.clone()
@@ -333,9 +334,20 @@ mod tests {
 
     /// Locates `path` for the client of `holder`.
     fn locate(engine: &Engine, path: &str, holder: &Holder) -> Location {
-        crate::connection::admitted(engine, holder.admission, || {
-            engine.locate_entry(path, &holder.worktrees, Some(&*holder.grant))
-        })
+        let request = LocateEntry {
+            base: LocateBase::Terminal {
+                reported: None,
+                session: None,
+                started: None,
+            },
+            paths: vec![path.to_owned()],
+            worktrees: holder.worktrees.clone(),
+            outside: true,
+        };
+        let found = crate::connection::admitted(engine, holder.admission, || {
+            engine.locate_entries(&request, Some(&*holder.grant))
+        });
+        found.unwrap().remove(0)
     }
 
     /// The answer of a location of `path` now for the client of `holder`.
@@ -345,18 +357,18 @@ mod tests {
         path: &str,
         holder: Holder,
         now: Instant,
-    ) -> Located {
+    ) -> Place {
         let location = locate(engine, path, &holder);
         let issue = Issue {
             engine,
             holder,
             now,
         };
-        files.answer(location, issue)
+        files.answer(location, &issue)
     }
 
     /// The answer of a local location of `path` now.
-    fn local(files: &LooseFiles, engine: &Engine, path: &str, now: Instant) -> Located {
+    fn local(files: &LooseFiles, engine: &Engine, path: &str, now: Instant) -> Place {
         answer(files, engine, path, holder(None), now)
     }
 
@@ -481,7 +493,7 @@ mod tests {
         let files = LooseFiles::default();
         let remote = holder(Some(engine.admission()));
         let located = answer(&files, &engine, &path, remote, Instant::now());
-        assert_eq!(located.located, Place::None);
+        assert_eq!(located, Place::None);
     }
 
     /// A token of a device that may run terminals holds only while the grant
@@ -511,7 +523,7 @@ mod tests {
             holder: remote,
             now,
         };
-        assert_eq!(files.answer(late, issue).located, Place::None);
+        assert_eq!(files.answer(late, &issue), Place::None);
     }
 
     /// A token holds only under the admission that it was issued under, and
@@ -545,12 +557,12 @@ mod tests {
             holder: remote,
             now,
         };
-        assert_eq!(files.answer(location, late).located, Place::None);
+        assert_eq!(files.answer(location, &late), Place::None);
 
         let local_token = token(&local(&files, &engine, &path, now));
         files.close();
         assert!(files.file(&local_token, &engine, now).is_none());
-        assert_eq!(local(&files, &engine, &path, now).located, Place::None);
+        assert_eq!(local(&files, &engine, &path, now), Place::None);
     }
 
     /// Local volumes that stop the next check of an open entry until the
