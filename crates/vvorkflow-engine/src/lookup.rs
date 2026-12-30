@@ -166,15 +166,21 @@ mod system {
     impl Volumes {
         /// Whether the entry at `path`, after the links before it, is on a
         /// local mount: the deepest one, and the last one at its place, which
-        /// covers the ones before it.
+        /// covers the ones before it. When only other forms of the names of
+        /// mounts have the path, each of them can be its mount, so one that
+        /// is not local decides.
         pub(super) fn local(&self, path: &Path) -> bool {
             #[cfg(target_os = "macos")]
             let path = &on_root(path);
             self.0
                 .iter()
-                .filter_map(|mount| Some((mount.depth, mount.holds(path)?, mount.local)))
-                .max_by_key(|&(depth, same_names, _)| (depth, same_names))
-                .is_some_and(|(_, _, local)| local)
+                .filter_map(|mount| {
+                    let same_names = mount.holds(path)?;
+                    let doubt = !same_names && !mount.local;
+                    Some(((mount.depth, same_names, doubt), mount.local))
+                })
+                .max_by_key(|&(order, _)| order)
+                .is_some_and(|(_, local)| local)
         }
 
         #[cfg(target_os = "linux")]
