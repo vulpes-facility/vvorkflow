@@ -2126,16 +2126,22 @@ async function openOutsideFiles(
     `node "${path('links.cjs').replaceAll('\\', '/')}"`,
     'links-ready',
   )
-  const show = async (id: string) =>
-    (await session.wait(`[data-tab-panel-id="${id}"]`)).click()
+  const show = async (title: string) =>
+    (
+      await until(
+        () => session.findText('[role="tab"][data-tab-panel-id]', title),
+        `the tab ${title} is there`,
+      )
+    ).click()
+  const showTerminal = async () =>
+    (await session.wait(`[data-tab-panel-id="${panel}"]`)).click()
   /** The text of the active tab, whose rows are not of the terminal. */
   const shown = () =>
     session.run<string>(
       `return document.querySelector('.dv-active-group .cm-content')?.textContent ?? ''`,
     )
-  const active: string[] = []
   for (const name of names) {
-    await show(panel)
+    await showTerminal()
     await pointAtLink(session, path(name))
     await session.clickThere([Key.control])
     await until(
@@ -2151,7 +2157,6 @@ async function openOutsideFiles(
         ),
       `the tab of ${name} tells its path and that it only reads`,
     )
-    active.push(await activePanel(session))
   }
   await until(
     () =>
@@ -2161,12 +2166,12 @@ async function openOutsideFiles(
       ),
     'the image of the remote engine shows',
   )
-  await show(active[1]!)
+  await show('plan.md')
   await until(
     async () => (await shown()).includes('# Far plan'),
     'the Markdown file shows',
   )
-  await show(active[0]!)
+  await show('hosts.txt')
   await until(
     async () => (await shown()).includes('far text'),
     'the text file shows',
@@ -2178,8 +2183,8 @@ async function openOutsideFiles(
   writeFileSync(path('hosts.txt'), 'far text after the loss\n')
   await until(
     async () => {
-      await show(panel)
-      await show(active[0]!)
+      await showTerminal()
+      await show('hosts.txt')
       await pause(500)
       return (await shown()).includes('far text after the loss')
     },
