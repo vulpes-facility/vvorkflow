@@ -25,6 +25,24 @@ export interface ImagePlace {
   place: Location
 }
 
+/** The places of the images of a document. */
+interface ImagePlaces {
+  places: ImagePlace[]
+  /** How many answers in a row had an image that the engine did not find in time. */
+  late: number
+}
+
+/** How often the preview asks again by itself after an answer with a late image. */
+const lateTries = 3
+
+const asksAgain = ({ late }: ImagePlaces) => late > 0 && late <= lateTries
+
+/** The places to show: a late image has none while the preview asks again. */
+const placesToShow = (found: ImagePlaces) =>
+  asksAgain(found)
+    ? found.places.filter(({ place }) => place.kind !== 'late')
+    : found.places
+
 /** The local images of a document, each URL once, as the document wrote it. */
 export const imagesToFind = (images: readonly ImageSource[]): string[] => [
   ...new Set(localImagePaths(images)),
@@ -35,6 +53,9 @@ export const imagesToFind = (images: readonly ImageSource[]): string[] => [
  * them (docs/architecture/files.md, "Paths of links"): only in the worktree
  * of the document, because an image loads with no click. The places that the
  * preview shows stay while the engine finds those of a changed text.
+ *
+ * After a late image, the preview asks again some times, each time after a
+ * longer wait. An image that has a place keeps it when a later answer is late.
  */
 export function imagePlacesQuery(
   engine: string,
@@ -43,24 +64,34 @@ export function imagePlacesQuery(
   written: readonly string[],
 ) {
   const document = engineKeys.imagePlaces(engine, near?.worktree, path)
-  const find = async ({
-    worktree,
-    locate,
-  }: NonNullable<typeof near>): Promise<ImagePlace[]> => {
-    const places = await locate({
+  const find = async (
+    { worktree, locate }: NonNullable<typeof near>,
+    last: ImagePlaces | undefined,
+  ): Promise<ImagePlaces> => {
+    const found = await locate({
       base: { kind: 'document', worktree, path },
       paths: written.map(pathOfUrl),
       worktrees: [worktree],
       outside: false,
     })
-    return written.map((url, index) => ({
-      written: url,
-      place: places[index] ?? { kind: 'none' },
-    }))
+    const late = found.some(({ kind }) => kind === 'late')
+    const places = written.map((url, index): ImagePlace => {
+      const place = found[index] ?? { kind: 'none' }
+      const known = place.kind === 'late' && last?.places[index]
+      return known || { written: url, place }
+    })
+    return { places, late: late ? (last?.late ?? 0) + 1 : 0 }
   }
   return queryOptions({
     queryKey: [...document, written],
-    queryFn: near && written.length > 0 ? () => find(near) : skipToken,
+    queryFn:
+      near && written.length > 0
+        ? ({ client, queryKey }) =>
+            find(near, client.getQueryData<ImagePlaces>(queryKey))
+        : skipToken,
+    select: placesToShow,
+    refetchInterval: ({ state: { data } }) =>
+      data && asksAgain(data) ? 1_000 * 2 ** data.late : false,
     placeholderData: (shown, query) =>
       document.every((part, index) => part === query?.queryKey[index])
         ? shown

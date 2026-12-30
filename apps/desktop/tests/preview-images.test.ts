@@ -1,5 +1,9 @@
-import { QueryClient } from '@tanstack/react-query'
-import { describe, expect, it, vi } from 'vitest'
+import {
+  environmentManager,
+  QueryClient,
+  QueryObserver,
+} from '@tanstack/react-query'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   imagePlacesQuery,
   imagesToFind,
@@ -30,6 +34,62 @@ const image = (place: Location, read?: ImageRead) =>
     new Map(read ? [['docs/a.png', read] as const] : []),
   )
 
+describe('an image that the engine does not find in time', () => {
+  const isServer = environmentManager.isServer()
+  beforeEach(() => {
+    vi.useFakeTimers()
+    // The library asks again only in a window, which this test does not have.
+    environmentManager.setIsServer(() => false)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    environmentManager.setIsServer(() => isServer)
+  })
+
+  const late: Location = { kind: 'late' }
+  /** A preview of two images, whose searches give `answers`, then the last one again. */
+  function preview(...answers: Location[][]) {
+    const locate = vi.fn<LocateLinks>(async () =>
+      answers.length > 1 ? answers.shift()! : answers[0]!,
+    )
+    const near = { worktree: '/repo', locate }
+    const query = imagePlacesQuery('local', near, document, ['a.png', 'b.png'])
+    const client = new QueryClient()
+    const observer = new QueryObserver(client, query)
+    const stop = observer.subscribe(() => {})
+    const shown = () =>
+      observer.getCurrentResult().data?.map(({ place }) => place)
+    return { locate, client, query, shown, stop }
+  }
+
+  it('shows when a later answer has it, and the other image shows at once', async () => {
+    const a = inTree('a.png')
+    const b = inTree('b.png')
+    const { locate, shown, stop } = preview([a, late], [late, b])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(shown()).toEqual([a])
+    // The image that has its place keeps it after a late answer.
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(locate).toHaveBeenCalledTimes(2)
+    expect(shown()).toEqual([a, b])
+    stop()
+  })
+
+  it('gets no more questions after some tries, until the document changes', async () => {
+    const { locate, client, query, shown, stop } = preview([late, late])
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(locate).toHaveBeenCalledTimes(1)
+    expect(shown()).toEqual([])
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(locate).toHaveBeenCalledTimes(4)
+    expect(shown()).toEqual([late, late])
+    await client.invalidateQueries({ queryKey: query.queryKey })
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(locate).toHaveBeenCalledTimes(5)
+    stop()
+  })
+})
+
 describe('the images of a document to read', () => {
   it('asks the engine for each local URL once, and for no file outside the worktree', async () => {
     const local = (path: string) => ({ kind: 'local', path }) as const
@@ -47,7 +107,7 @@ describe('the images of a document to read', () => {
     const locate = vi.fn<LocateLinks>(async () => [inTree('docs/a.png')])
     const near = { worktree: '/repo', locate }
     const query = imagePlacesQuery('local', near, document, written)
-    const places = await new QueryClient().fetchQuery(query)
+    const { places } = await new QueryClient().fetchQuery(query)
     expect(locate.mock.calls).toEqual([
       [
         {

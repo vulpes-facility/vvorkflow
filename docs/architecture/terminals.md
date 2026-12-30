@@ -272,7 +272,25 @@ It has no rule for one program, such as Claude Code or Codex.
    - an absolute path: `C:\repo\src\main.rs`, `C:/repo/src/main.rs`, `\\server\share\notes.md` or `/home/me/repo/src/main.rs`;
    - a path in the home folder of the user of the engine: `~/notes/todo.md`, or `~\notes\todo.md` on Windows (rule 15);
    - a relative path (rule 8): `src/main.rs`, `./build.rs`, `../shared/button.tsx` or `src\main.rs`;
-   - a file name with an extension, such as `README.md`, only with a line.
+   - a file name with an extension, such as `README.md` or `.gitignore`.
+
+   The rules find each text that can name a file, and the engine decides which ones do (rule 10).\
+   Two texts can overlap, such as a path with and without the word after it.\
+   The longest text that names a file is the link, and the other texts are none:
+   - A path ends before a space, a quote, a bracket, `,`, `;`, `:`, `*`, `?`, and the curly quotes, the brackets and the punctuation of Korean, Japanese and Chinese text.\
+     A `.` at its end is not part of it.
+   - A path starts at the start of the line, or after one of these characters, also after a colon, as in `error:src/main.rs`.\
+     It does not start in a URL, such as `ftp://host/path`.
+   - A text in quotes also counts as a whole, so `"my notes/plan 1.md"` can name a file with spaces, and `` `app/[id]/page.tsx` `` one with brackets.\
+     The quotes are `"`, `'`, a backtick, `“”`, `‘’`, `「」`, `『』` and `《》`.
+   - Korean, Japanese and Chinese write a word right after a path.\
+     So a path also counts without the word in these scripts that follows an ASCII character at its end: `src/main.rs에서` gives `src/main.rs`.
+   - A name that is not ASCII also counts in its composed (NFC) and its decomposed (NFD) form, because a file that comes from macOS can have the other form of a name that looks the same.
+
+   The terminal asks for at most 128 of these texts for a row, of at most 4,096 characters each.\
+   Known limits: a word after a name that is not ASCII, as in `그림/폴더에`, stays a part of the path, because a cut could name another file.\
+   A path with spaces and no quotes is not found, and a file name with no extension, such as `Makefile`, needs a folder before it, as in `./Makefile`.
+
 6. A line and a column can follow the path: `:12`, `:12:5`, `(12)` or `(12,5)`, and `#L12` or `#L12C5` after a `file:` URL.\
    They count from 1.
 7. The host of a `file:` URL does not change the path, because the program that writes it runs on the computer of the engine.
@@ -282,7 +300,7 @@ It has no rule for one program, such as Claude Code or Codex.
    A terminal that opens again, such as after a reload, knows no reported folder until the shell reports one again.\
    Known limit: on Windows, the engine does not read the folder of the process, so a relative path after a `cd` that the shell does not report can name no file.
 9. On Windows, the paths of the engine compare without case, and the path takes the name of the entry on the disk.
-10. A path in plain text is a link only when it names a file or a folder of an open worktree, or a file outside them that the engine finds with `entry.locate` (rule 15).\
+10. A path in plain text is a link only when it names a file or a folder of an open worktree, or a file outside them that the engine finds with `entry.locate` (rule 15), so a word such as `example.com` is a link only when a file has that name.\
     The terminal asks the engine while the pointer is on the line.\
     A folder outside the open worktrees is not a link.\
     A path on a share of another computer, such as `\\server\share\notes.md`, and a file outside the open worktrees on a network drive or behind an automount point are not links either, because a lookup there can make the engine wait ([Engine](../conventions/engine.md), rule 12).\
@@ -329,6 +347,7 @@ It has no rule for one program, such as Claude Code or Codex.
 15. The engine finds each path of rule 5, also one in the home folder of its user, which the client never knows ([Paths of links](files.md#paths-of-links)).\
     The terminal sends the paths of a line in one request with `entry.locate`, as the program wrote them.\
     It keeps no error and no `late` answer, so it asks again for such a path.\
+    A `late` path is no link, and neither is a shorter text in it, because that text can name another file.\
     Known limit: xterm.js asks for the links of a row only when the pointer comes to the row, so the next question comes when the pointer is back from another row.
 16. The menu of a link to a file has **Open in default app**, **Open with…** where the system has its chooser, and the action of the file manager of the system: **Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**.\
     For a file of an open worktree whose extension matches rule 11, the menu starts with **Open in tab**, which keeps the line and column.\
