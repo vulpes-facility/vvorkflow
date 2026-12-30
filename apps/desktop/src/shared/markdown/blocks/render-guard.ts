@@ -37,16 +37,21 @@ export class RenderGuard {
   }
 
   /**
+   * Lets each source run again, because the user asked for one: a close in the
+   * middle of a document can leave the marks of more than one good block.
+   */
+  forget() {
+    this.stopped.clear()
+  }
+
+  /**
    * Marks a render of `job` that starts, and gives the function that takes
    * the mark away.
    */
   enter(job: BlockJob): () => void {
     const hash = hashOf(job.source)
     this.write([...new Set([...this.read(), hash])])
-    return () => {
-      this.stopped.delete(hash)
-      this.write(this.read().filter((other) => other !== hash))
-    }
+    return () => this.write(this.read().filter((other) => other !== hash))
   }
 
   private read(): string[] {
@@ -63,7 +68,7 @@ export class RenderGuard {
   private write(marks: string[]) {
     try {
       // More marks than windows can have at one time are of no use.
-      this.storage?.setItem(key, JSON.stringify(marks.slice(-20)))
+      this.storage?.setItem(key, JSON.stringify(marks.slice(-100)))
     } catch {
       // A full or a closed storage keeps no mark.
     }

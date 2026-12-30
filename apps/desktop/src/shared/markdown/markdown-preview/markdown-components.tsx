@@ -1,11 +1,17 @@
 import { Fence } from './fence'
 import type { Components } from 'hast-util-to-jsx-runtime'
+import { Formula, FormulaBlock } from './formula'
 import { cn } from '@/shared/lib'
 import { Checkbox, Heading, Link } from './markdown-elements'
 import { MarkdownImage } from './markdown-image'
 
-/** The elements of a document, in the design tokens. */
+/**
+ * The elements of a document, in the design tokens. `formula` and
+ * `formula-block` are the elements of `mathSyntax` and `blockElements`.
+ */
 export const markdownComponents: Partial<Components> = {
+  formula: Formula,
+  'formula-block': FormulaBlock,
   h1: (props) => <Heading level={1} {...props} />,
   h2: (props) => <Heading level={2} {...props} />,
   h3: (props) => <Heading level={3} {...props} />,

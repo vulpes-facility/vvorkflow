@@ -1,4 +1,6 @@
+import { BlockCache, keyOf } from './block-cache'
 import type { BlockAnswer, BlockJob, BlockRenderer } from './block-renderer'
+import type { RenderGuard } from './render-guard'
 
 /** A message of the block worker. */
 export type WorkerMessage =
@@ -19,14 +21,13 @@ export const TIMES = {
   load: 20_000,
   /** For one render. */
   render: 3_000,
+  /** For the window to show an answer, before the mark of the guard goes. */
+  show: 200,
   /** Before a worker with no job ends, which gives its memory back. */
   idle: 30_000,
 }
 
-interface Waiting {
-  job: BlockJob
-  done: (answer: BlockAnswer | undefined) => void
-}
+const stopped: BlockAnswer = { kind: 'problem', reason: 'stopped' }
 
 /**
  * Renders each block in one worker of the window, one at a time, so that a
@@ -35,25 +36,47 @@ interface Waiting {
  */
 export class WorkerRenderer implements BlockRenderer {
   private readonly start: () => BlockWorker
-  private readonly waiting = new Set<Waiting>()
+  private readonly guard: RenderGuard
+  private readonly cache = new BlockCache()
+  private readonly watchers = new Map<string, Set<() => void>>()
+  /** The jobs that wait, one for each block that asked. */
+  private readonly waiting = new Set<{ job: BlockJob }>()
   private worker?: BlockWorker
   private busy = false
   private timer?: ReturnType<typeof setTimeout>
 
-  constructor(start: () => BlockWorker) {
+  constructor(start: () => BlockWorker, guard: RenderGuard) {
     this.start = start
+    this.guard = guard
   }
 
-  render(job: BlockJob, signal: AbortSignal): Promise<BlockAnswer | undefined> {
-    if (signal.aborted) return Promise.resolve(undefined)
-    return new Promise((done) => {
-      const waiting = { job, done }
-      this.waiting.add(waiting)
-      signal.addEventListener('abort', () => {
-        if (this.waiting.delete(waiting)) done(undefined)
-      })
-      this.next()
-    })
+  answer(job: BlockJob): BlockAnswer | undefined {
+    return this.guard.stops(job) ? stopped : this.cache.get(keyOf(job))
+  }
+
+  watch(job: BlockJob, changed: () => void): () => void {
+    const key = keyOf(job)
+    const watchers = this.watchers.get(key) ?? new Set()
+    this.watchers.set(key, watchers.add(changed))
+    return () => {
+      watchers.delete(changed)
+      if (watchers.size === 0 && this.watchers.get(key) === watchers)
+        this.watchers.delete(key)
+    }
+  }
+
+  request(job: BlockJob): () => void {
+    const entry = { job }
+    this.waiting.add(entry)
+    this.next()
+    return () => this.waiting.delete(entry)
+  }
+
+  allow(job: BlockJob) {
+    this.guard.forget()
+    this.cache.delete(keyOf(job))
+    for (const watchers of [...this.watchers.values()])
+      for (const changed of [...watchers]) changed()
   }
 
   private next() {
@@ -65,38 +88,41 @@ export class WorkerRenderer implements BlockRenderer {
       return
     }
     this.waiting.delete(first)
+    // Another block with the same source can have the answer already.
+    if (this.answer(first.job)) this.next()
+    else this.run(first.job)
+  }
+
+  private run(job: BlockJob) {
     this.busy = true
-    const finish = (answer: BlockAnswer, worker?: 'end') => {
-      if (worker) this.end()
+    const leave = this.guard.enter(job)
+    const finish = (answer: BlockAnswer) => {
       this.busy = false
-      first.done(answer)
+      setTimeout(leave, TIMES.show)
+      const key = keyOf(job)
+      this.cache.set(key, answer)
+      for (const changed of [...(this.watchers.get(key) ?? [])]) changed()
       this.next()
     }
-    const failed = () => finish({ kind: 'problem', reason: 'failed' }, 'end')
-    const limit = (time: number, late: () => void) => {
+    const stop = (reason: 'time' | 'failed') => {
+      this.end()
+      finish({ kind: 'problem', reason })
+    }
+    const limit = (time: number, reason: 'time' | 'failed') => {
       clearTimeout(this.timer)
-      this.timer = setTimeout(late, time)
+      this.timer = setTimeout(() => stop(reason), time)
     }
     try {
       const worker = (this.worker ??= this.start())
-      worker.onerror = failed
+      worker.onerror = () => stop('failed')
       worker.onmessage = ({ data }) => {
-        if (data.kind === 'done') return finish(data.answer)
-        limit(TIMES.render, () =>
-          finish(
-            {
-              kind: 'problem',
-              reason: 'limit',
-              message: `It took more than ${TIMES.render / 1000} seconds.`,
-            },
-            'end',
-          ),
-        )
+        if (data.kind === 'done') finish(data.answer)
+        else limit(TIMES.render, 'time')
       }
-      limit(TIMES.load, failed)
-      worker.postMessage(first.job)
+      limit(TIMES.load, 'failed')
+      worker.postMessage(job)
     } catch {
-      failed()
+      stop('failed')
     }
   }
 

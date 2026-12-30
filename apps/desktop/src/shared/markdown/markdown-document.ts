@@ -3,6 +3,7 @@ import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
 import remarkRehype from 'remark-rehype'
 import { unified } from 'unified'
+import { blockElements } from './block-elements'
 import { markInlineLinks } from './markdown-links'
 import { classifyImageSource, type ImageSource } from './markdown-urls'
 import { mathSyntax } from './math-syntax'
@@ -44,6 +45,7 @@ export function parseMarkdown(text: string, prefix: string): MarkdownDocument {
     .use(mathSyntax)
     .use(rawImages)
     .use(remarkRehype, { clobberPrefix: prefix })
+    .use(blockElements)
     .use(markInlineLinks)
   const tree = processor.runSync(processor.parse(text))
   const images: ImageSource[] = []

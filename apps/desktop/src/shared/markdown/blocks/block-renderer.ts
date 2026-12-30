@@ -1,42 +1,50 @@
-/** The colors and the font of a diagram, which come from the design tokens. */
-export interface DiagramTheme {
-  dark: boolean
-  font: string
-  colors: Readonly<Record<string, string>>
+/** One block of a document to render: its source and how it shows. */
+export interface BlockJob {
+  kind: 'math'
+  source: string
+  /** Whether the formula has a line of its own. */
+  display: boolean
 }
 
-/** One block of a document to render: its source and how it shows. */
-export type BlockJob =
-  | { kind: 'mermaid'; source: string; theme: DiagramTheme }
-  | { kind: 'math'; source: string; display: boolean }
-
-/** Why a block shows its source and no picture. */
+/**
+ * Why a block shows its source and no picture:
+ *
+ * - `source`: the library cannot read the source, and `message` tells why.
+ * - `limit`: the source or the picture is larger than a limit, which
+ *   `message` tells.
+ * - `time`: the render took too long.
+ * - `stopped`: the window ended during an earlier render of this source.
+ * - `failed`: the renderer did not start, or it broke.
+ */
 export type BlockProblem =
-  /** The library refuses the source; the message has its reason. */
-  | { kind: 'problem'; reason: 'source'; message: string }
-  /** The source is larger than a limit, or its render took too long. */
-  | { kind: 'problem'; reason: 'limit'; message: string }
-  /** The app does not show this type of diagram. */
-  | { kind: 'problem'; reason: 'type'; message: string }
-  /** The window ended during an earlier render of this source. */
-  | { kind: 'problem'; reason: 'stopped' }
-  /** The renderer did not start, or it failed. */
-  | { kind: 'problem'; reason: 'failed' }
+  | { kind: 'problem'; reason: 'source' | 'limit'; message: string }
+  | { kind: 'problem'; reason: 'time' | 'stopped' | 'failed' }
 
-/** What a renderer gives for a block, always as text and never as elements. */
+/** What a renderer gives for a block: always text, and never elements. */
 export type BlockAnswer =
-  | { kind: 'svg'; svg: string; width: number; height: number }
-  | { kind: 'mathml'; markup: string }
+  | {
+      kind: 'mathml'
+      markup: string
+      /** How much work the layout of the formula is (`markupWeight`). */
+      weight: number
+    }
   | BlockProblem
 
 /**
- * Renders the blocks of the documents. A second library for diagrams is one
- * more kind of job in the worker, and changes nothing for the preview.
+ * Renders the blocks of the documents, and keeps their answers. One more
+ * library is one more kind of job in the worker, and the preview knows only
+ * this port.
  */
 export interface BlockRenderer {
+  /** The answer for a job; the same object until it changes. */
+  answer(job: BlockJob): BlockAnswer | undefined
+  /** Calls `changed` when the answer for a job changes, until the return. */
+  watch(job: BlockJob, changed: () => void): () => void
+  /** Asks for the answer of a job. The return takes back a job that waits. */
+  request(job: BlockJob): () => void
   /**
-   * @param signal Ends the wait of a job that did not start.
-   * @returns The answer, or undefined for a job that ended before its start.
+   * Lets a job run again after the answer `time` or `failed`, and each job
+   * after the answer `stopped`.
    */
-  render(job: BlockJob, signal: AbortSignal): Promise<BlockAnswer | undefined>
+  allow(job: BlockJob): void
 }
