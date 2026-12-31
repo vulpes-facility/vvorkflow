@@ -1162,6 +1162,14 @@ test(
       await action('Discard…')
       await action('Keep draft')
       await action('Close')
+      const showTab = async (selector: string) => {
+        const tab = await session.wait(selector)
+        const selected = selector + '[aria-selected="true"]'
+        if (!(await session.find(selected))) await tab.click()
+        await session.wait(selected)
+      }
+      // The recent row left Workspaces selected. A switch keeps that view.
+      await showTab('[role="tab"][aria-label="Explorer"]')
       // A switch writes the backup. It still has the same draft.
       await switchWorkspace(session, 'recover-from')
       await opened(session, 'recover-from')
@@ -1179,16 +1187,11 @@ test(
       )
       await switchWorkspace(session, 'recover-from')
       await opened(session, 'recover-from')
-      const tab = await session.wait(workspaceTab)
-      if (
-        await session.run<boolean>(
-          'return document.querySelector(arguments[0]).getAttribute("aria-selected") !== "true"',
-          workspaceTab,
-        )
-      )
-        await tab.click()
+      await showTab(workspaceTab)
       await until(async () => {
-        const row = await session.findText(localRows, 'recover-folder')
+        const row = await session.find(
+          localRows + '[data-key$="recover-folder"]',
+        )
         return (
           row &&
           !(await session.findText(

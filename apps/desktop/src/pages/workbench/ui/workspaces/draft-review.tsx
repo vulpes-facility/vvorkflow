@@ -107,7 +107,7 @@ export function DraftReview({
         <textarea
           readOnly
           aria-label="Draft text"
-          className="h-56 max-h-[40vh] w-full resize-none rounded-md border border-border bg-editor p-2 font-mono text-ui text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="h-56 max-h-(--vv-draft-preview-max-h) w-full resize-none rounded-md border border-border bg-editor p-2 font-mono text-ui text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
           value={text}
         />
         <p className="text-ui text-muted-foreground">
