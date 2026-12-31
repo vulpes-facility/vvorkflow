@@ -1075,7 +1075,14 @@ test(
   async (t) => {
     const folder = project('recover-folder')
     const moved = join(base, 'moved-folder')
-    let session = await Session.start(driver, app!, [folder], environment())
+    const other = project('recover-from')
+    let session = await Session.start(driver, app!, [other], environment())
+    try {
+      await opened(session, 'recover-from')
+    } finally {
+      await session.close()
+    }
+    session = await Session.start(driver, app!, [folder], environment())
     try {
       await openFile(session, 'notes.md')
       const editor = await session.wait('.cm-content')
@@ -1084,26 +1091,31 @@ test(
         () => session.findText('.cm-content', 'keep my draft'),
         'the edit shows in the file',
       )
-      // The workspace saves the state of its tabs once a second.
-      await new Promise((resolve) => setTimeout(resolve, 1500))
-    } finally {
-      await session.close()
-    }
-    renameSync(folder, moved)
-    session = await Session.start(
-      driver,
-      app!,
-      [project('recover-from')],
-      environment(),
-    )
-    try {
+      // A switch flushes the backup and releases the folder watch. A
+      // Windows watch can still hold the folder when the app first closes.
+      await switchWorkspace(session, 'recover-from')
       await opened(session, 'recover-from')
       await (await session.wait(workspaceTab)).click()
+      // The first list can be the saved display from before the backup.
+      // Wait for the facts of the live row, even if its path is clipped.
       const recent = await until(
-        () => session.findText(localRows, 'recover-folder'),
-        'the folder stays in the recent workspaces',
-      )
-      assert.match(await recent.text(), /1 unsaved edit/)
+        () =>
+          session.findText(
+            localRows + '[data-key$="recover-folder"]',
+            '1 unsaved edit',
+          ),
+        'the recent folder shows its unsaved edit',
+      ).catch(async (error: unknown) => {
+        const rows = await session.run<string[]>(
+          'return Array.from(document.querySelectorAll(arguments[0]), row => [row.dataset.key, row.textContent])',
+          localRows,
+        )
+        throw new Error(`${String(error)}: ${JSON.stringify(rows)}`)
+      })
+      await until(async () => {
+        renameSync(folder, moved)
+        return true
+      }, 'the watch releases the folder')
       await recent.click()
       await until(
         () => session.findText('body', 'does not exist'),
@@ -1117,7 +1129,7 @@ test(
       )
     } finally {
       await session.close()
-      renameSync(moved, folder)
+      if (existsSync(moved)) renameSync(moved, folder)
     }
   },
 )

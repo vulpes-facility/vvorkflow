@@ -709,7 +709,7 @@ fn a_missing_recent_folder_neither_opens_nor_shares_or_loses_work() {
         }
     }
     std::fs::rename(&moved, &path).unwrap();
-    assert_eq!(open(&place, &path).projects, [key.clone()]);
+    assert_eq!(open(&place, &path).projects, std::slice::from_ref(&key));
     forget().unwrap();
 }
 
