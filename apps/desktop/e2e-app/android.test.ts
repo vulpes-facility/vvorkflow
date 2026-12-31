@@ -127,6 +127,24 @@ test(
     const button = (name: string | RegExp) =>
       page.getByRole('button', { name, exact: typeof name === 'string' })
     const tap = (name: string | RegExp) => button(name).click()
+    // Change the display that contains the real WebView. A larger CSS
+    // viewport in the test client would skip the activity and the insets.
+    async function wide(check: () => Promise<void>) {
+      const sizes = adb('shell', 'wm', 'size')
+      const override = /Override size: (\d+x\d+)/.exec(sizes)?.[1]
+      const initial = await page.evaluate<number>('innerWidth')
+      const scale = await page.evaluate<number>('devicePixelRatio')
+      const side = Math.round(960 * scale)
+      const width = () => page.evaluate<number>('innerWidth')
+      try {
+        adb('shell', 'wm', 'size', `${side}x${side}`)
+        await expect.poll(width).toBeGreaterThanOrEqual(840)
+        await check()
+      } finally {
+        adb('shell', 'wm', 'size', override ?? 'reset')
+      }
+      await expect.poll(width).toBe(initial)
+    }
     const back = () => tap('Back')
     const theme = (name: string) => page.getByRole('radio', { name })
     const fileSize = () => page.getByRole('group', { name: 'File text size' })
@@ -277,6 +295,30 @@ test(
     await tap('Cancel')
     await switchView('Edit')
     await expect(readme).toContainText('Workflow draft')
+    await wide(async () => {
+      await expect(readme).toContainText('Workflow draft')
+      t.diagnostic(
+        `Wide editor, file list visible: ${await button('README.md').isVisible()}`,
+      )
+      await page.evaluate(`
+        window.vvPointers = []
+        document.addEventListener('pointerdown', e =>
+          window.vvPointers.push(e.pointerType), {capture:true})
+      `)
+      for (const tool of ['stylus', 'mouse']) {
+        const box = await readme.boundingBox()
+        assert.ok(box)
+        const scale = await page.evaluate<number>('devicePixelRatio')
+        const x = origin.screenX + Math.round((box.x + 24) * scale)
+        const y = origin.screenY + Math.round((box.y + 16) * scale)
+        adb('shell', 'input', tool, 'tap', String(x), String(y))
+      }
+      t.diagnostic(
+        `Wide editor, input: ${await page.evaluate('window.vvPointers.join(",")')}`,
+      )
+      await expect(readme).toContainText('Workflow draft')
+    })
+    await expect(readme).toContainText('Workflow draft')
     // The action of More options asks, and the button of the question
     // discards.
     await tap('More options')
@@ -354,6 +396,15 @@ test(
     // Attach to a PC-created shell. Leaving the view preserves it. An end
     // event from the PC must remove the row without a manual refresh.
     await tap(/\/sample$/)
+    await wide(async () => {
+      await expect(page.locator('.xterm-screen')).toBeVisible()
+      t.diagnostic(
+        `Wide terminal, list visible: ${await button('New terminal').isVisible()}`,
+      )
+      t.diagnostic(
+        `Wide terminal, keys visible: ${await button('Enter').isVisible()}`,
+      )
+    })
     async function checkKeyboard(what: string) {
       await until(async () => keyboardShown(), what)
       const input = page.locator('.xterm-helper-textarea')
