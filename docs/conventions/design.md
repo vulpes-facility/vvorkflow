@@ -643,6 +643,7 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    It first makes a Markdown image from each `img` of raw HTML (rule 13).\
    The preview of a file reads the draft of its editor after the draft has stayed the same for 300 ms, as the preview of VS Code does.\
    One worker for each window parses each text (`MarkdownParser`), and the preview keeps its last tree until the next one comes, which renders in a React transition, so a key never waits for a parse or a render.\
+   After a document of 524288 UTF-16 code units or more, the parser ends the worker when the queue is empty.\
    When the worker cannot start or fails, each text parses on the main thread.\
    The worker has no DOM, so the build takes the decoder of character references that needs none (`decode-named-character-reference`, an alias in `vite.config.ts`).
 2. A source or a target that has a scheme other than `http`, `https`, and (for a link) `mailto` is blocked, also when the scheme has a tab, capitals, a space, or percent escapes.\
@@ -811,6 +812,10 @@ The preview draws a fenced block with the language `mermaid` as a diagram.
    When a diagram has no room, it and each diagram that did not draw yet show their source and the reason.\
    A drawn diagram MUST keep its picture, also far from the visible part of the preview.\
    A browser gives the memory of a picture back late, so a picture that goes and comes again with each scroll would add up.
+9. A source with at least 100 line breaks keeps the height of its frame while it is far from the visible part.\
+   With at least 320 line breaks, the browser can also defer the layout after the first 160 lines.\
+   The rest of the text reserves its line heights until the user focuses or scrolls the frame.\
+   The source MUST keep its text, keyboard access and scroll position when the user returns.
 
 Known gaps:
 

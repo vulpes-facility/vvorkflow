@@ -217,7 +217,10 @@ The text of a document can come from anybody, so the worker has no way out, and 
 3. Before the code of a library runs, the worker removes from its scope and its prototypes each name that is not on a list (`lock-down.ts`), such as `fetch`, `WebSocket`, `navigator`, `Worker` and `eval`.\
    A text cannot become code.
 4. The page gives the worker a time for each block, and ends it after that time.\
-   It also ends a worker with no work and a worker that refused a block over a limit, which gives their memory back.
+   A worker that has no work ends after 30 seconds.\
+   A worker ends after a limit on a formula, a diagram layout or an SVG picture.\
+   Before layout, the parser can refuse up to eight diagrams that exceed its limits on the same worker.\
+   The worker ends at the eighth refusal. This bounds the work between restarts without loading the same library for each refusal.
 5. Before a block draws, the web UI stores a mark with a hash of its source, and removes it after the block shows or fails.\
    The app opens its tabs again at each start, so a block with a mark waits for **Draw again**, and one document cannot end each start of the window.\
    The mark never has the text.\
@@ -253,6 +256,12 @@ Inside the limits, no input of the search stopped the window for more than 0.6 s
 In the real app on Windows and Linux in CI, the largest documents of the search added at most about 200 MB to the window, which stayed under 480 MB.\
 On Android, the window stayed under 400 MB after all of these documents, one after the other.
 
+The [diagram checks](https://github.com/vulpes-facility/vvorkflow/pull/532) scroll through 40 large requirement diagrams and three documents of 120 diagrams each.\
+The checks count both pictures and blocks that show the source and a reason.\
+The largest observed values of the renderer before a forced collection were 546 MiB of peak working set on Windows, 804 MiB of peak resident memory on Linux and 481 MiB of sampled proportional memory on Android.\
+On macOS, three runs of the requirement diagrams and three runs of the large boxes reached a peak physical footprint of 866 MiB.\
+These observations use different system counters and do not set a memory limit.
+
 These points stay open:
 
 - An engine of a browser can have an error in its worker, its MathML or its JavaScript that these layers do not stop.
@@ -260,6 +269,6 @@ These points stay open:
   A library that takes all memory in less than the time limit can still end the window; then rule 5 stops the next start.
 - The worker can use its processor time until the time limit, and it can measure time.
 - The browser decides when it gives back the memory of a picture that left the view.\
-  A scroll through 120 diagrams of the largest size reached 1.1 GB in Chromium and 1.6 GB in WebKit, and later fell to about 500 MB.\
-  The same document as plain text takes about 430 MB and 540 MB.
+  Before the document budget, a scroll through 120 diagrams of the largest size reached 1.1 GB in Chromium and 1.6 GB in WebKit.\
+  The same document as plain text took about 430 MB and 540 MB.
 - Chromium keeps the names `TEMPORARY` and `PERSISTENT`, which are two numbers.

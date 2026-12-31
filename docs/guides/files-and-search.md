@@ -15,6 +15,12 @@ The image shows by itself when the file is there.\
 Images from the internet load only after you select **Load remote images**.\
 The preview also shows the images of `<img>` and `<picture>` in a document, and no other HTML.
 
+To draw a Mermaid diagram, put its text in a fenced code block with the language `mermaid`.\
+Select **Open larger** to zoom in, **Show source** to read the code or **Copy source** to reuse it.\
+You can also use `$x$`, `$$x$$` or a `math` block for a formula.\
+Diagrams and formulas work offline.\
+If a block exceeds a [limit](../architecture/limits.md#block-worker), the preview shows the source and the reason.
+
 To change a shortcut, open **Settings** and select **Hotkeys**.\
 Search by command or key combination, then focus the hotkey field in that row and press the new keys.
 
