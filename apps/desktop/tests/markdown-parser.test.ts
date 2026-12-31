@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { parseMarkdown } from '../src/shared/markdown/markdown-document'
 import {
   MarkdownParser,
@@ -11,6 +11,7 @@ import {
 function fakeWorker() {
   const requests: ParseRequest[] = []
   const worker: ParseWorker = {
+    terminate: vi.fn(),
     onmessage: null,
     onerror: null,
     postMessage: (request) => requests.push(request),
@@ -41,6 +42,25 @@ it('parses each text in one worker, and gives each preview its own document', as
   expect((await first).prefix).toBe('md-a-')
   expect(JSON.stringify((await second).tree)).toContain('Two')
   expect(started).toBe(1)
+})
+
+it('releases a large parse only after the other previews have their trees', async () => {
+  const first = fakeWorker()
+  const next = fakeWorker()
+  const workers = [first, next]
+  const parser = new MarkdownParser(() => workers.shift()!.worker)
+  const large = parser.parse('a'.repeat(512 * 1024), 'md-a-')
+  const concurrent = parser.parse('# Next', 'md-b-')
+  first.answer()
+  expect((await large).prefix).toBe('md-a-')
+  expect(first.worker.terminate).not.toHaveBeenCalled()
+  first.answer()
+  expect((await concurrent).prefix).toBe('md-b-')
+  expect(first.worker.terminate).toHaveBeenCalledOnce()
+  const after = parser.parse('New text', 'md-a-')
+  next.answer()
+  expect(JSON.stringify((await after).tree)).toContain('New text')
+  expect(next.worker.terminate).not.toHaveBeenCalled()
 })
 
 it('parses on the main thread when the worker cannot start or fails', async () => {

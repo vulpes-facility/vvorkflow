@@ -17,9 +17,13 @@ export interface ParseAnswer {
 /** The part of a `Worker` that the parser uses, which a test can replace. */
 export interface ParseWorker {
   postMessage(request: ParseRequest): void
+  terminate(): void
   onmessage: ((event: MessageEvent<ParseAnswer>) => void) | null
   onerror: ((event: ErrorEvent) => void) | null
 }
+
+/** A parse of this many characters can leave a large heap in an idle worker. */
+const largeDocument = 512 * 1024
 
 /**
  * Parses the Markdown texts of the window in one worker, so that a key never
@@ -31,6 +35,7 @@ export class MarkdownParser {
   private readonly start: () => ParseWorker | undefined
   /** The worker; null after it failed, undefined before the first text. */
   private worker?: ParseWorker | null
+  private release = false
   private last = 0
   private readonly waiting = new Map<
     number,
@@ -46,6 +51,7 @@ export class MarkdownParser {
     if (!worker)
       return Promise.resolve().then(() => parseMarkdown(text, prefix))
     const request = { id: (this.last += 1), text, prefix }
+    if (text.length >= largeDocument) this.release = true
     return new Promise((done) => {
       this.waiting.set(request.id, { request, done })
       worker.postMessage(request)
@@ -64,6 +70,15 @@ export class MarkdownParser {
       worker.onmessage = ({ data }) => {
         this.waiting.get(data.id)?.done(data.document)
         this.waiting.delete(data.id)
+        // The tree has crossed to the window. Let the browser release the
+        // parser's memory before the window draws the blocks of a large file.
+        if (this.release && !this.waiting.size) {
+          worker.onmessage = null
+          worker.onerror = null
+          worker.terminate()
+          this.worker = undefined
+          this.release = false
+        }
       }
       worker.onerror = () => this.fail()
     }

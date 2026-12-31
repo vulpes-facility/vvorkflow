@@ -16,6 +16,23 @@ import { usePreview } from './preview-context'
 /** The largest height of a diagram and of a source, in pixels. */
 export const maxBlockHeight = 720
 
+// A source of this many lines fills the frame even at the smallest type.
+// The browser can keep its place without laying out the lines until near.
+function fillsFrame(source: string): boolean {
+  let at = -1
+  for (let line = 0; line < 100; line += 1) {
+    at = source.indexOf('\n', at + 1)
+    if (at < 0) return false
+  }
+  return true
+}
+
+const longSource = {
+  maxHeight: maxBlockHeight,
+  contentVisibility: 'auto',
+  containIntrinsicBlockSize: `auto ${maxBlockHeight}px`,
+} as const
+
 /** The props of the frame of a block. */
 interface BlockFrameProps {
   /** The kind of the block, such as `Formula`, for assistive technology. */
@@ -70,7 +87,13 @@ export function BlockFrame({
         tabIndex={0}
         // A long source scrolls inside itself, so that the page moves little when
         // the picture takes its place.
-        style={{ maxHeight: drawn ? undefined : maxBlockHeight }}
+        style={
+          drawn
+            ? undefined
+            : fillsFrame(source)
+              ? longSource
+              : { maxHeight: maxBlockHeight }
+        }
         className={cn(
           'overflow-x-auto rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring',
           // The space takes the ink outside the box of a formula, which
