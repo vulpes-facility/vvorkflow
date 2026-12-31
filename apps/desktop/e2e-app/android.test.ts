@@ -281,9 +281,11 @@ test(
     await expect(preview.getByRole('img', { name: 'Diagram' })).toBeVisible({
       timeout: 15_000,
     })
-    await expect(
-      preview.locator('pre code').filter({ hasText: 'digraph Build' }),
-    ).toBeVisible()
+    const build = preview.getByRole('img', { name: 'Build' })
+    await expect(build).toBeVisible({ timeout: 15_000 })
+    await expect
+      .poll(() => build.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBeGreaterThan(0)
     await preview.getByRole('link', { name: 'Web' }).click()
     await expect(page.getByRole('dialog')).toContainText('example.org')
     await tap('Cancel')

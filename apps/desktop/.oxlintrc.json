@@ -95,6 +95,14 @@
               {
                 "name": "mermaid",
                 "message": "Only src/shared/markdown/blocks/mermaid-diagram.ts runs Mermaid, in the block worker, which has no way out."
+              },
+              {
+                "name": "@ts-graphviz/ast",
+                "message": "Only the DOT parser of the block worker can read a DOT source."
+              },
+              {
+                "name": "@dagrejs/dagre",
+                "message": "Only the DOT layout of the block worker can run Dagre."
               }
             ]
           }
@@ -104,7 +112,9 @@
     {
       "files": [
         "src/shared/markdown/blocks/math.ts",
-        "src/shared/markdown/blocks/mermaid-diagram.ts"
+        "src/shared/markdown/blocks/mermaid-diagram.ts",
+        "src/shared/markdown/blocks/dot.ts",
+        "src/shared/markdown/blocks/dot-picture.ts"
       ],
       "rules": {
         "no-restricted-imports": "off"

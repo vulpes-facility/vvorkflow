@@ -32,14 +32,20 @@ interface Drawn {
   picture?: DiagramPicture
 }
 
-/** A diagram that stands alone, from a fence with the language `mermaid`. */
-export function Diagram({ children }: { children?: React.ReactNode }) {
+/** The same controls and picture budget for each diagram language. */
+export function Diagram({
+  children,
+  kind = 'mermaid',
+}: {
+  children?: React.ReactNode
+  kind?: 'mermaid' | 'dot'
+}) {
   const source = textOf(children)
   const { scheme, budgets, onOpenDrawing } = usePreview()
   const [element, setElement] = useState<Element | null>(null)
   const job = useMemo<BlockJob>(
-    () => ({ kind: 'mermaid', source, colors: diagramColors(scheme) }),
-    [source, scheme],
+    () => ({ kind, source, colors: diagramColors(scheme) }),
+    [kind, source, scheme],
   )
   // The last picture stays while the user types or changes the theme. It also
   // stays far from the visible part: a browser gives the memory of a picture

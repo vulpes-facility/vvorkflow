@@ -1480,7 +1480,7 @@ test(
 )
 
 test(
-  'the Markdown preview draws a formula and a diagram and keeps the DOT source',
+  'the Markdown preview draws math, Mermaid and DOT with the worker policy of the app core',
   { skip: !app, timeout },
   async () => {
     const folder = project('formulas')
@@ -1500,11 +1500,11 @@ test(
       await session.wait('[aria-label="Markdown preview"] img[alt="Diagram"]')
       await until(
         () =>
-          session.findText(
-            '[aria-label="Markdown preview"] pre code',
-            'digraph Build',
+          session.run<boolean>(
+            `const image = document.querySelector('[aria-label="Markdown preview"] img[alt="Build"]')
+             return !!image && image.complete && image.naturalWidth > 0`,
           ),
-        'the DOT fence stays a code block',
+        'the WebView decodes the DOT picture',
       )
     } finally {
       await session.close()
