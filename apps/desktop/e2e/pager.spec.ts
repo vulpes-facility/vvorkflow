@@ -342,6 +342,58 @@ test('a ledger with changes that the engine could not save says so above its rec
   await expect(messages.getByText('2 records were not saved')).toBeVisible()
 })
 
+test('one Pager engine owns both panes and the clear confirmation', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--pager-engines&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Pager' }).click()
+  const selector = page.getByRole('combobox', { name: 'Pager engine' })
+  const filter = page.getByRole('textbox', { name: 'Filter agents by name' })
+  const dialog = page.getByRole('dialog', { name: 'Clear history?' })
+  const codex = agent(page, /^Codex/)
+  await expect(selector).toHaveValue('')
+  await expect(room(page, 'win-tests 2 members')).toBeVisible()
+  await filter.fill('Codex')
+  await codex.click()
+  await expect(records(page)).toHaveCount(3)
+  await selector.selectOption({ label: 'Build box' })
+  await expect(filter).toHaveValue('')
+  await expect(records(page)).toHaveCount(0)
+  await expect(room(page, 'build 1 member')).toBeVisible()
+  await codex.click()
+  await page.getByRole('button', { name: 'Clear history' }).click()
+  await expect(dialog).toContainText('on Build box.')
+  await dialog.getByRole('button', { name: 'Clear history' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(records(page)).toHaveCount(1)
+  await page.getByRole('button', { name: 'Clear history' }).click()
+  await expect(dialog).toBeVisible()
+  const connection = () =>
+    page.evaluate(() =>
+      window.dispatchEvent(new Event('sample-pager-connection')),
+    )
+  await connection()
+  await expect(dialog).toBeHidden()
+  await expect(selector).toHaveCount(0)
+  await expect(room(page, 'win-tests 2 members')).toBeVisible()
+  await expect(records(page)).toHaveCount(0)
+  await connection()
+  await expect(selector).toHaveValue('')
+  await codex.click()
+  await page.getByRole('button', { name: 'Show older' }).click()
+  await expect(records(page)).toHaveCount(5)
+  await page.getByRole('button', { name: 'Clear history' }).click()
+  await expect(dialog).toContainText('on Local engine.')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  expect(
+    (await audit(page).include('[data-region="side-bar"]').analyze())
+      .violations,
+  ).toEqual([])
+})
+
 test('Clear history names its scope and keeps unacknowledged messages', async ({
   page,
 }) => {

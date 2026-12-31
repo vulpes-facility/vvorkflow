@@ -20,6 +20,7 @@ export const baseKeys = {
   sharing: [...baseScope, 'local-sharing'],
   agentHome: [...baseScope, 'agent-home'],
   pagerHooks: [...baseScope, 'pager-hooks'],
+  pagerEngines: [...baseScope, 'pager-engines'],
   statusLine: [...baseScope, 'claude-status-line'],
   engineDrafts: (engine: string | null) =>
     [...baseScope, 'engine-drafts', engine] as const,

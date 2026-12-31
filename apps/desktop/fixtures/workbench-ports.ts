@@ -82,6 +82,7 @@ export interface WorkbenchArgs {
   onKillTerminal?: TerminalPort['kill']
   agentActions?: AgentPort['actions']
   mail?: AgentPort['mail']
+  pager?: AgentPort['pager']
   listAgents?: AgentPort['list']
   agentHome?: AgentPort['home']
   agentUsage?: AgentPort['usage']
@@ -174,6 +175,7 @@ export function workbenchPorts(args: WorkbenchArgs): WorkbenchPorts {
     agents: {
       actions: args.agentActions,
       mail: args.mail,
+      pager: args.pager,
       list: args.listAgents,
       home: args.agentHome,
       usage: args.agentUsage,

@@ -23,7 +23,7 @@ import type {
   OpenExternalEntry,
 } from '../model/explorer'
 import type { HarnessSource, TerminalStart } from '../model/harnesses'
-import type { MailSource } from '../model/mail'
+import type { MailSource, PagerSources } from '../model/mail'
 import type { FileLinkHost } from '../model/file-links'
 import type { FileSource, LooseFileSource } from '../model/files'
 import type { FileDropSource } from '../model/os-drop'
@@ -290,6 +290,7 @@ export interface AgentPort {
    */
   actions?: AgentActionSource
   mail?: MailSource
+  pager?: PagerSources
   /** Detect programs on the connected engine without launching them. */
   list?: typeof listAgents
   home?: typeof agentHome

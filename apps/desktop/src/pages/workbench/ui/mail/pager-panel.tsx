@@ -98,6 +98,12 @@ function PagerHistory({
         <h2 className="min-w-0 flex-1 truncate font-medium" title={title}>
           {title}
         </h2>
+        <span
+          className="max-w-1/2 truncate text-muted-foreground"
+          title={engineName}
+        >
+          {engineName}
+        </span>
         {target && (
           <IconButton
             icon={X}

@@ -80,6 +80,7 @@ describe('the ports of the workbench stories', () => {
       onKillTerminal: arg('onKillTerminal'),
       agentActions: arg('agentActions'),
       mail: arg('mail'),
+      pager: arg('pager'),
       listAgents: arg('listAgents'),
       agentHome: arg('agentHome'),
       agentUsage: arg('agentUsage'),

@@ -161,6 +161,12 @@ Removing the local identity key also changes it.
 ## Read Pager activity
 
 Open **Pager** in the activity bar or run **Show Pager** from the command palette.\
+Pager starts on **Local engine**, also in a remote workspace.\
+To read the history of another engine, select it in **Engine** in the side bar.\
+This list shows remote engines with an open connection and admin access.\
+The selection applies to the side bar and the Pager tab. It does not change your workspace.\
+If the selected engine becomes unavailable, Pager returns to **Local engine**.
+
 **Rooms** and **Agents** show the rooms and the registered runs in all local workspaces and on directly connected engines.\
 They also show the rooms and the agents of this engine that ended but still have a history, marked **Ended**.
 
@@ -184,7 +190,7 @@ The view is read-only.\
 Reading the history does not acknowledge it or change the agent's notifications.\
 The agent CLI cannot read this history.
 
-To clear one history, select **Clear history** in the **Pager** tab and confirm.\
+To clear one history, select **Clear history** in the **Pager** tab, check the engine name and confirm.\
 For a room, this clears the room log even when you selected one member.\
 To clear the whole history of the engine, use **Clear selection** before **Clear history**.\
 Messages that a recipient has not acknowledged stay.

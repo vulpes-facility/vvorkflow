@@ -2376,11 +2376,32 @@ test(
         await switchEngine(session, confirm, 'Far box')
         await showRemoteFile(session)
         await (await session.wait(pagerTab)).click()
-        const source = await until(async () => {
-          if (await session.find(localRoomDetails)) return 'Local engine'
-          if (await session.findText('p', 'No rooms')) return 'Far box'
-        }, 'the room list of Pager in the remote window')
-        t.diagnostic(`Pager in Far box shows ${source}`)
+        // The room ended before the remote engine connected. Only the
+        // base can show its log, also in a remote workspace.
+        await session.wait(localRoomDetails)
+        const choosePager = async (name: string) => {
+          const option = await until(
+            () =>
+              session.findText(
+                'select[aria-label="Pager engine"] option',
+                name,
+              ),
+            name + ' is available in Pager',
+          )
+          await option.click()
+        }
+        await choosePager('Far box')
+        await until(
+          () => session.findText('p', 'No rooms'),
+          'the empty remote history',
+        )
+        assert.equal(await session.find(localRoomDetails), undefined)
+        await choosePager('Local engine')
+        await session.wait(localRoomDetails)
+        assert.ok(await session.findText(farVersion, 'Far box'))
+        t.diagnostic(
+          'Pager switched between engines inside the remote workspace.',
+        )
         await (await session.wait(workspaceTab)).click()
         const recent = async (selector: string, name: string) =>
           until(
