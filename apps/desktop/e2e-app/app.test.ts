@@ -20,6 +20,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -1064,6 +1065,59 @@ test(
       )
     } finally {
       await session.close()
+    }
+  },
+)
+
+test(
+  'a recent workspace keeps the edits of a folder that moved away',
+  { skip: !app, timeout },
+  async (t) => {
+    const folder = project('recover-folder')
+    const moved = join(base, 'moved-folder')
+    let session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await openFile(session, 'notes.md')
+      const editor = await session.wait('.cm-content')
+      await editor.type('keep my draft')
+      await until(
+        () => session.findText('.cm-content', 'keep my draft'),
+        'the edit shows in the file',
+      )
+      // The workspace saves the state of its tabs once a second.
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+    } finally {
+      await session.close()
+    }
+    renameSync(folder, moved)
+    session = await Session.start(
+      driver,
+      app!,
+      [project('recover-from')],
+      environment(),
+    )
+    try {
+      await opened(session, 'recover-from')
+      await (await session.wait(workspaceTab)).click()
+      const recent = await until(
+        () => session.findText(localRows, 'recover-folder'),
+        'the folder stays in the recent workspaces',
+      )
+      assert.match(await recent.text(), /1 unsaved edit/)
+      await recent.click()
+      await until(
+        () => session.findText('body', 'does not exist'),
+        'the window tells that the folder is gone',
+      )
+      t.diagnostic('The missing folder has one unsaved edit and cannot open.')
+      assert.equal(existsSync(folder), false)
+      assert.equal(
+        readFileSync(join(moved, 'notes.md'), 'utf8'),
+        '# recover-folder\n',
+      )
+    } finally {
+      await session.close()
+      renameSync(moved, folder)
     }
   },
 )
