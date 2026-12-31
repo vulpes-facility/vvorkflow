@@ -295,15 +295,19 @@ test(
     await tap('Cancel')
     await switchView('Edit')
     await expect(readme).toContainText('Workflow draft')
+    const list = page.getByRole('region', { name: 'Workspace list' })
+    const current = list.locator('button[aria-current="true"]')
+    await expect(list).toBeHidden()
     await wide(async () => {
       await expect(readme).toContainText('Workflow draft')
-      t.diagnostic(
-        `Wide editor, file list visible: ${await button('README.md').isVisible()}`,
-      )
+      await expect(current).toContainText('README.md')
+      await expect(current).toContainText('Draft')
       await page.evaluate(`
         window.vvPointers = []
+        window.vvPointerLog = new AbortController()
         document.addEventListener('pointerdown', e =>
-          window.vvPointers.push(e.pointerType), {capture:true})
+          window.vvPointers.push(e.pointerType),
+          {capture:true, signal:window.vvPointerLog.signal})
       `)
       for (const tool of ['stylus', 'mouse']) {
         const box = await readme.boundingBox()
@@ -313,12 +317,29 @@ test(
         const y = origin.screenY + Math.round((box.y + 16) * scale)
         adb('shell', 'input', tool, 'tap', String(x), String(y))
       }
+      await expect
+        .poll(() => page.evaluate('window.vvPointers.join(",")'))
+        .toBe('pen,mouse')
+      await page.evaluate('window.vvPointerLog.abort()')
+      // A real stylus gesture must reach the editor without scrolling.
+      const line = (await readme.locator('.cm-line').first().boundingBox())!
+      const scale = await page.evaluate<number>('devicePixelRatio')
+      const x = (at: number) =>
+        String(origin.screenX + Math.round((line.x + at) * scale))
+      const y = String(
+        origin.screenY + Math.round((line.y + line.height / 2) * scale),
+      )
+      adb('shell', 'input', 'stylus', 'swipe', x(2), y, x(164), y, '320')
+      await expect
+        .poll(() => page.evaluate('window.getSelection()?.toString()'))
+        .toContain('Workflow')
       t.diagnostic(
-        `Wide editor, input: ${await page.evaluate('window.vvPointers.join(",")')}`,
+        'The wide WebView received a pen and a mouse and selected text with the pen.',
       )
       await expect(readme).toContainText('Workflow draft')
     })
     await expect(readme).toContainText('Workflow draft')
+    await expect(list).toBeHidden()
     // The action of More options asks, and the button of the question
     // discards.
     await tap('More options')
@@ -345,7 +366,10 @@ test(
       await page.keyboard.insertText(text)
     }
     await append('2')
-    await tap('Save')
+    adb('shell', 'input', 'keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_S')
+    await expect
+      .poll(() => readFileSync(disk, 'utf8'))
+      .toBe('const value = 12\r\n')
     await tap('More options')
     await expect(button('Discard changes')).toHaveCount(0)
     await tap('More options')
@@ -398,13 +422,11 @@ test(
     await tap(/\/sample$/)
     await wide(async () => {
       await expect(page.locator('.xterm-screen')).toBeVisible()
-      t.diagnostic(
-        `Wide terminal, list visible: ${await button('New terminal').isVisible()}`,
-      )
-      t.diagnostic(
-        `Wide terminal, keys visible: ${await button('Enter').isVisible()}`,
-      )
+      await expect(button('New terminal')).toBeVisible()
+      await expect(current).toBeVisible()
+      await expect(button('Enter')).toBeVisible()
     })
+    await expect(list).toBeHidden()
     async function checkKeyboard(what: string) {
       await until(async () => keyboardShown(), what)
       const input = page.locator('.xterm-helper-textarea')

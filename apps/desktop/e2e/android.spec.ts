@@ -2572,3 +2572,203 @@ test('only an explicit choice opens a copy of a PC file', async ({ page }) => {
     'README.md',
   ])
 })
+
+test.describe('Android tablet', () => {
+  test.use({ viewport: { width: 960, height: 760 } })
+
+  test('the list and detail keep the same edited document through a fold', async ({
+    page,
+  }) => {
+    await page.goto(files)
+    const list = page.getByRole('region', { name: 'Workspace list' })
+    const detail = page.getByRole('region', { name: 'Workspace detail' })
+    await expect(detail).toContainText('Select a file')
+    const row = list.getByRole('button', { name: 'README.md', exact: true })
+    await row.focus()
+    await page.keyboard.press('ArrowUp')
+    await expect(row).not.toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(row).toBeFocused()
+    await page.keyboard.press('Enter')
+    const editor = detail.getByRole('textbox', { name: 'README.md' })
+    await editor.click()
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('End')
+    await page.keyboard.insertText(' draft')
+    await page.keyboard.press('Shift+Home')
+    const text = () => page.evaluate(() => window.getSelection()?.toString())
+    await expect.poll(text).toContain('Atlas API draft')
+    const current = list.locator('[aria-current="true"]')
+    await expect(current).toContainText('Draft')
+    const original = await editor.elementHandle()
+    for (const width of [839, 390, 840, 1152]) {
+      await page.setViewportSize({ width, height: 760 })
+      await expect(list).toBeVisible({ visible: width >= 840 })
+      await expect(editor).toBeVisible()
+      expect(await original!.evaluate((node) => node.isConnected)).toBe(true)
+      await expect.poll(text).toContain('Atlas API draft')
+      await expect(editor).toBeFocused()
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width)
+    }
+    await page.keyboard.press('Control+Shift+v')
+    const preview = detail.getByRole('region', { name: 'Markdown preview' })
+    await expect(preview).toBeFocused()
+    await expect(
+      preview.getByRole('heading', { name: 'Atlas API draft' }),
+    ).toBeVisible()
+    await page.keyboard.press('Control+Shift+v')
+    await expect(editor).toBeFocused()
+    await page.keyboard.press('Control+s')
+    await expect(current).not.toContainText('Draft')
+    await page.keyboard.press('Control+p')
+    await expect(
+      list.getByRole('searchbox', { name: 'File name or path' }),
+    ).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(row).toBeVisible()
+    await row.focus()
+    await page.keyboard.press('Control+Shift+g')
+    await list
+      .getByRole('button', { name: 'job-queue.ts src , modified' })
+      .click()
+    await expect(
+      detail.getByRole('textbox', { name: 'Changes of job-queue.ts' }),
+    ).toBeVisible()
+    await expect(current).toContainText('job-queue.ts')
+  })
+
+  test('the keyboard and the pane width change without reattaching the terminal', async ({
+    page,
+  }) => {
+    await page.goto(files)
+    const list = page.getByRole('region', { name: 'Workspace list' })
+    await list.getByRole('button', { name: 'Terminal', exact: true }).click()
+    await list.locator('button[data-entry]').first().click()
+    const keys = page.getByRole('group', { name: 'Terminal keys' })
+    const input = page.locator('.xterm-helper-textarea')
+    await expect(keys).toBeVisible()
+    await expect(list.locator('[aria-current="true"]')).toBeVisible()
+    const count = () => page.evaluate(() => window.phoneLink!.attachments)
+    await expect.poll(count).toBeGreaterThan(0)
+    const before = await count()
+    const hardware = (attached: boolean) =>
+      page.evaluate((available) => {
+        Object.assign(window, { __VV_HARD_KEYBOARD__: available })
+        window.dispatchEvent(new Event('vvorkflow-keyboard'))
+      }, attached)
+    await input.focus()
+    await hardware(true)
+    await expect(keys).toBeHidden()
+    await page.setViewportSize({ width: 620, height: 820 })
+    await expect(list).toBeHidden()
+    await expect(input).toBeFocused()
+    await page.keyboard.press('Control+p')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Alt+x')
+    await page.keyboard.press('F1')
+    await expect
+      .poll(() => page.evaluate(() => window.phoneLink!.inputs.join('')))
+      .toBe('\x10\x1b\x1bx\x1bOP')
+    await page.setViewportSize({ width: 840, height: 680 })
+    await hardware(false)
+    await expect(keys).toBeVisible()
+    await expect(list).toBeVisible()
+    await expect(input).toBeFocused()
+    expect(await count()).toBe(before)
+    await page.getByRole('button', { name: 'End terminal' }).click()
+    await expect(page.getByText('End this terminal on the PC?')).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await expect(input).toBeAttached()
+  })
+
+  test('a mouse can select and copy the text, and Back closes the menu', async ({
+    page,
+  }) => {
+    await page.goto(files)
+    await page.getByRole('button', { name: 'README.md', exact: true }).click()
+    const editor = page.getByRole('textbox', { name: 'README.md' })
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (value: string) =>
+            Object.assign(window, { copyResult: value }),
+        },
+      })
+    })
+    await editor.click()
+    await editor.click({ button: 'right' })
+    const menu = page.getByRole('menu', { name: 'Text actions' })
+    await expect(menu).toBeVisible()
+    await page.evaluate(() => window.phoneLink!.back())
+    await expect(menu).toBeHidden()
+    await expect(editor).toBeVisible()
+    await editor.click({ button: 'right' })
+    await menu.getByRole('menuitem', { name: 'Select all' }).click()
+    await expect(menu).toBeHidden()
+    await editor.click({ button: 'right' })
+    await menu.getByRole('menuitem', { name: 'Copy' }).click()
+    await expect
+      .poll(() => page.evaluate('window.copyResult'))
+      .toContain('Atlas API')
+  })
+
+  test('a pen drag selects the source and a barrel button opens the menu', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(
+      browserName !== 'chromium',
+      'The pen of DevTools is only in Chromium.',
+    )
+    await page.goto(files)
+    await page.getByRole('button', { name: 'README.md', exact: true }).click()
+    const line = page.locator('.cm-line').first()
+    await expect(line).toContainText('Atlas API')
+    const box = (await line.boundingBox())!
+    const pen = await page.context().newCDPSession(page)
+    const point = {
+      x: box.x + 2,
+      y: box.y + box.height / 2,
+      pointerType: 'pen' as const,
+    }
+    await pen.send('Input.dispatchMouseEvent', {
+      ...point,
+      type: 'mousePressed',
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+    })
+    const end = { ...point, x: point.x + 150 }
+    await pen.send('Input.dispatchMouseEvent', {
+      ...end,
+      type: 'mouseMoved',
+      button: 'left',
+      buttons: 1,
+    })
+    await pen.send('Input.dispatchMouseEvent', {
+      ...end,
+      type: 'mouseReleased',
+      button: 'left',
+      clickCount: 1,
+    })
+    await expect
+      .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+      .toContain('Atlas API')
+    await pen.send('Input.dispatchMouseEvent', {
+      ...end,
+      type: 'mousePressed',
+      button: 'right',
+      buttons: 2,
+      clickCount: 1,
+    })
+    await pen.send('Input.dispatchMouseEvent', {
+      ...end,
+      type: 'mouseReleased',
+      button: 'right',
+      clickCount: 1,
+    })
+    await expect(page.getByRole('menuitem', { name: 'Copy' })).toBeEnabled()
+  })
+})

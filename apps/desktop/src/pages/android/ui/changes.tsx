@@ -3,7 +3,7 @@ import { Folder } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type { ChangedPath, WorktreeWatch } from '@/shared/api'
 import { useActiveEngine } from '@/shared/lib'
-import type { FileRef } from '../model/drafts'
+import { sameFile, type FileRef } from '../model/drafts'
 import { usePorts, type Checkout } from '../model/ports'
 import { statusQuery } from '../model/queries'
 import { Failure, Note, Row, Section, TopBar } from './controls'
@@ -20,6 +20,7 @@ export function Changes({
   offline,
   back,
   open,
+  current,
   openFolder,
 }: {
   title: string
@@ -28,6 +29,7 @@ export function Changes({
   offline: boolean
   back: () => void
   open: (file: FileRef) => void
+  current?: FileRef
   openFolder: (tree: Checkout, path: string) => void
 }) {
   const ports = usePorts()
@@ -59,7 +61,7 @@ export function Changes({
             ) : !status.data ? (
               <Note>Reading the changes…</Note>
             ) : (
-              changeRows(status.data, tree, open, openFolder)
+              changeRows(status.data, tree, open, openFolder, current)
             )
             return trees.length > 1 ? (
               <Section
@@ -83,6 +85,7 @@ function changeRows(
   tree: Checkout,
   open: (file: FileRef) => void,
   openFolder: (tree: Checkout, path: string) => void,
+  current?: FileRef,
 ): ReactNode {
   const shown = changes
     .filter((change) => change.status !== 'ignored')
@@ -94,6 +97,9 @@ function changeRows(
     return (
       <Row
         key={path}
+        current={
+          !!current && sameFile(current, { worktree: tree.worktree, path })
+        }
         icon={folder ? Folder : { file: names.at(-1)! }}
         title={names.at(-1)!}
         detail={names.slice(0, -1).join('/') || undefined}

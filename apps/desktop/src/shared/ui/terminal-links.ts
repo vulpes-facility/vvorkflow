@@ -573,7 +573,11 @@ export function webLinkAt(
 }
 
 /** The position in cells from the top left of the visible screen. */
-function screenPoint(terminal: Terminal, clientX: number, clientY: number) {
+export function screenPoint(
+  terminal: Terminal,
+  clientX: number,
+  clientY: number,
+) {
   const screen = terminal.element?.querySelector('.xterm-screen')
   if (!screen) return
   const box = screen.getBoundingClientRect()
