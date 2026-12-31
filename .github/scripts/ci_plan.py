@@ -12,7 +12,6 @@ APP = "apps/desktop/src-tauri/tauri.conf.json"
 MANIFEST = ".release-please-manifest.json"
 CHANGELOG = "CHANGELOG.md"
 VERSION_FILES = {APP, MANIFEST, CHANGELOG}
-DOC_IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".svg")
 # The branch of the release pull request of release-please.
 RELEASE_PLEASE = "release-please--branches--main--components--vvorkflow"
 JOBS = {"plan", "checks", "notices", "video", "app", "app-windows", "app-macos",
@@ -238,8 +237,7 @@ def select(paths, base, is_pr):
     if paths == VERSION_FILES and version_only(base):
         return "version"
     if all(p in ("README.md", "AGENTS.md", "CLAUDE.md") or
-           (p.startswith("docs/") and p.endswith(".md")) or
-           (p.startswith("docs/images/") and p.endswith(DOC_IMAGES)) for p in paths):
+           p.startswith("docs/") for p in paths):
         return "docs"
     if is_pr and all(p.startswith(("crates/vvorkflow-engine/", "crates/vvorkflow-server/",
                                    "apps/desktop/src-tauri/src/", "apps/desktop/e2e-app/"))
