@@ -37,6 +37,7 @@ import {
   runEnvironment,
   stopRun,
 } from './profile.ts'
+import { documents, memory, meter, scroll, state } from './probe-diagrams.ts'
 import {
   activePanel,
   activeTitle,
@@ -1480,11 +1481,15 @@ test(
 )
 
 test(
-  'a formula of a Markdown preview comes from a worker with the policy of the app core',
+  'a formula and a diagram of a Markdown preview come from a worker with the policy of the app core',
   { skip: !app, timeout },
   async () => {
     const folder = project('formulas')
-    writeFileSync(join(folder, 'math.md'), '# Math\n\n$$\\frac{a}{b}$$\n')
+    const fence = '```'
+    writeFileSync(
+      join(folder, 'math.md'),
+      `# Math\n\n$$\\frac{a}{b}$$\n\n${fence}mermaid\nflowchart LR\n  A --> B\n${fence}\n`,
+    )
     const session = await Session.start(driver, app!, [folder], environment())
     try {
       await openFile(session, 'math.md')
@@ -1492,11 +1497,81 @@ test(
       // The worker draws nothing without its policy, which only the app core
       // gives here (src-tauri/src/worker_policy.rs).
       await session.wait('[aria-label="Markdown preview"] math mfrac')
+      await session.wait('[aria-label="Markdown preview"] img[alt="Diagram"]')
     } finally {
       await session.close()
     }
   },
 )
+
+const probed = [
+  'small',
+  'text120',
+  'boxes120',
+  'chain120',
+  'flow120',
+  'requirement40',
+  'mathtext200',
+  'math200',
+  'math40',
+  // The peak on WebView2 varied across fresh processes. Keep the same
+  // source, meter and scroll for two more fresh profiles of this sample.
+  ...(process.platform === 'win32' ? ['requirement40b', 'requirement40c'] : []),
+]
+for (const name of probed)
+  test(
+    `PROBE memory of ${name}`,
+    { skip: !app, timeout: 330_000 },
+    async () => {
+      const text =
+        documents[
+          name === 'requirement40b' || name === 'requirement40c'
+            ? 'requirement40'
+            : name
+        ]!
+      const folder = project(`probe-${name}`)
+      writeFileSync(join(folder, 'probe.md'), text)
+      const session = await Session.start(driver, app!, [folder], environment())
+      const wait = (time: number) =>
+        new Promise((done) => setTimeout(done, time))
+      try {
+        await openFile(session, 'probe.md')
+        const before = memory()
+        await session.run(meter)
+        await session.keys([Key.control, Key.shift, 'v'])
+        let last = ''
+        let same = 0
+        for (let count = 0; count < 120 && same < 8; count += 1) {
+          await wait(500)
+          const now = JSON.stringify(await session.run(state))
+          same = now === last && now !== 'null' ? same + 1 : 0
+          last = now
+        }
+        console.log(
+          `PROBE ${process.platform} ${name}: ${last}; before ${before}; rest ${memory()}`,
+        )
+        await session.run(scroll)
+        for (let count = 0; count < 140; count += 1) {
+          await wait(1000)
+          const now = (await session.run(state)) as { scrolls: number } | null
+          if (now?.scrolls === 0) break
+        }
+        console.log(
+          `PROBE ${process.platform} ${name}: scrolled ${JSON.stringify(await session.run(state))}; ${memory()}`,
+        )
+        // Only the WebDriver of Edge can collect the garbage of the page.
+        let collected = 'waited'
+        if (process.platform === 'win32')
+          collected = await session.collect().catch(String)
+        await wait(process.platform === 'win32' ? 5_000 : 30_000)
+        console.log(
+          `PROBE ${process.platform} ${name}: ${collected} ${memory()}`,
+        )
+      } finally {
+        await session.close()
+      }
+    },
+  )
 
 test(
   'a video of more than one part plays and seeks from the scheme of the app',

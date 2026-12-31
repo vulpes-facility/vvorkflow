@@ -496,6 +496,15 @@ export class Session {
     )
   }
 
+  /** PROBE: collects the garbage of the page. */
+  async collect(): Promise<string> {
+    await command(`${this.url}/ms/cdp/execute`, 'POST', {
+      cmd: 'HeapProfiler.collectGarbage',
+      params: {},
+    })
+    return 'collected'
+  }
+
   /** Runs an async `script`, which calls its last argument with its value. */
   runAsync<T>(script: string, ...args: unknown[]): Promise<T> {
     return command(`${this.url}/execute/async`, 'POST', { script, args })

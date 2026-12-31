@@ -217,7 +217,7 @@ jobs:
   app:
     needs: video
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -275,7 +275,7 @@ jobs:
   app-windows:
     needs: video
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -481,7 +481,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.android == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       # With emulator 37.3, the mapper of the images of API 37.0 and 37.2 with
       # the Google APIs aborts in the region sampling of SurfaceFlinger on

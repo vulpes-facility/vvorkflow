@@ -1,7 +1,7 @@
 // The formulas in the block worker. Only the worker loads this module, so the
 // library never runs in the window.
 import katex from 'katex'
-import type { BlockAnswer, BlockJob } from './block-renderer'
+import type { BlockAnswer, JobFor } from './block-renderer'
 import { markupWeight } from './markup-weight'
 
 /** The largest source of a formula, in characters. */
@@ -90,7 +90,7 @@ const macros = (defined: () => void) =>
  * (`trust: false`).
  */
 function markupOf(
-  { source, display }: BlockJob,
+  { source, display }: JobFor<'math'>,
   limit: number,
   defined: () => void,
 ): string {
@@ -123,7 +123,7 @@ function markupOf(
  * Renders a formula with the limit for the macros of the library. At the first
  * macro of the source, it starts again with the lower limit for all macros.
  */
-function render(job: BlockJob): string {
+function render(job: JobFor<'math'>): string {
   // A source that writes a name of the library could store a macro in it.
   if (!mark.test(job.source))
     try {
@@ -137,7 +137,7 @@ function render(job: BlockJob): string {
 }
 
 /** Renders a formula as MathML text. */
-export function renderMath(job: BlockJob): BlockAnswer {
+export function renderMath(job: JobFor<'math'>): BlockAnswer {
   try {
     if (job.source.length > sourceLimit)
       throw new LimitError(

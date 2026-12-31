@@ -217,6 +217,7 @@ function FileContent({
       initial={params.viewer}
       file={file}
       path={path}
+      mac={platform === 'macos'}
       near={
         worktree === undefined || !files || !explorer
           ? undefined

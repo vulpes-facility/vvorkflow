@@ -1,5 +1,7 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
+import { DrawingDialog, type Drawing } from '@/shared/image-viewer'
 import { MarkdownPreview, pathOfUrl, useMarkdown } from '@/shared/markdown'
+import { useBackLayer } from '../model/back'
 import { usePinchZoom } from './pinch-zoom'
 
 export function MarkdownFile({
@@ -21,6 +23,9 @@ export function MarkdownFile({
   const markdown = useMarkdown(text)
   const area = useRef<HTMLDivElement>(null)
   usePinchZoom(area, zoom)
+  const [drawing, setDrawing] = useState<Drawing>()
+  const close = () => setDrawing(undefined)
+  useBackLayer(drawing && close)
   return (
     // A pinch zooms the text, and one finger scrolls it.
     <div
@@ -38,8 +43,10 @@ export function MarkdownFile({
             const target = pathOfUrl(url)
             if (target) openPath(target)
           }}
+          onOpenDrawing={setDrawing}
         />
       )}
+      <DrawingDialog drawing={drawing} onClose={close} sheet />
     </div>
   )
 }

@@ -98,6 +98,9 @@ export class WorkerRenderer implements BlockRenderer {
     const leave = this.guard.enter(job)
     const finish = (answer: BlockAnswer) => {
       this.busy = false
+      // What a library used for a picture over a limit stays in the memory of
+      // the worker for a long time, and the next ones would add to it.
+      if (answer.kind === 'problem' && answer.reason === 'limit') this.end()
       setTimeout(leave, TIMES.show)
       const key = keyOf(job)
       this.cache.set(key, answer)
