@@ -961,6 +961,17 @@ process.stdout.write(
         'the program gets a click without a modifier',
       )
       assert.match(reports().join(''), /^<0;\d+;\d+M<0;\d+;\d+m$/)
+      // WebKitWebDriver omits the right mouseup after contextmenu. Only
+      // send system input to the disposable X11 display in CI.
+      const linux = process.platform === 'linux'
+      if (
+        linux &&
+        (process.env.GITHUB_ACTIONS !== 'true' ||
+          process.env.VVORKFLOW_X11_INPUT !== '1')
+      ) {
+        t.diagnostic('The two-button check on Linux needs the CI display.')
+        return
+      }
       const at = await session.run<{
         x: number
         y: number
@@ -968,15 +979,34 @@ process.stdout.write(
         top: number
       }>(
         `const box = document.querySelector('.dv-active-group .xterm-screen').getBoundingClientRect()
-         window.vvMouseTrace = []
-         for (const type of ['pointerdown','pointerup','pointercancel','mousedown','mouseup','contextmenu']) {
-           window.addEventListener(type, event => window.vvMouseTrace.push(type + ':' + event.button + '/' + event.buttons + (event.isTrusted ? '' : '?')), true)
-         }
-         return {x: box.x + box.width / 2, y: box.y + box.height / 2,left: screenX,top: screenY}`,
+         return {x: box.x + box.width / 2, y: box.y + box.height / 2, left: screenX, top: screenY}`,
       )
-      await session.pointAt(at.x, at.y)
-      await session.pressBoth()
-      await session.clickThere()
+      if (linux) {
+        const sent = spawnSync(
+          'xdotool',
+          [
+            'mousemove',
+            String(Math.round(at.left + at.x)),
+            String(Math.round(at.top + at.y)),
+            'mousedown',
+            '1',
+            'mousedown',
+            '3',
+            'mouseup',
+            '3',
+            'mouseup',
+            '1',
+            'click',
+            '1',
+          ],
+          { encoding: 'utf8', timeout: 10000 },
+        )
+        assert.equal(sent.status, 0, String(sent.error ?? sent.stderr))
+      } else {
+        await session.pointAt(at.x, at.y)
+        await session.pressBoth()
+        await session.clickThere()
+      }
       await (
         await session.wait(
           '.dv-active-group textarea[aria-label="Terminal input"]',
@@ -986,69 +1016,12 @@ process.stdout.write(
         async () => received().includes('x'),
         'the following key reaches the program',
       )
-      const buttons = (start: number) =>
+      assert.deepEqual(
         reports()
-          .slice(start)
-          .map((report) => report.replace(/<([0-9]+);\d+;\d+/, '$1'))
-      const trace = () =>
-        session.run<string[]>('return window.vvMouseTrace.splice(0)')
-      const expected = ['0M', '2M', '2m', '0m', '0M', '0m']
-      const webdriver = buttons(2)
-      t.diagnostic(
-        `WebDriver: ${JSON.stringify(await trace())} => ${webdriver.join(' ')}`,
+          .slice(2)
+          .map((report) => report.replace(/<([0-9]+);\d+;\d+/, '$1')),
+        ['0M', '2M', '2m', '0m', '0M', '0m'],
       )
-      if (
-        process.platform === 'linux' &&
-        process.env.GITHUB_ACTIONS === 'true' &&
-        process.env.VVORKFLOW_X11_INPUT === '1'
-      ) {
-        const start = reports().length
-        const sent = spawnSync(
-          'xdotool',
-          [
-            'mousemove',
-            String(Math.round(at.x + at.left)),
-            String(Math.round(at.y + at.top)),
-            'sleep',
-            '0.1',
-            'mousedown',
-            '1',
-            'sleep',
-            '0.1',
-            'mousedown',
-            '3',
-            'sleep',
-            '0.1',
-            'mouseup',
-            '3',
-            'sleep',
-            '0.1',
-            'mouseup',
-            '1',
-            'sleep',
-            '0.1',
-            'click',
-            '1',
-          ],
-          { encoding: 'utf8', timeout: 10000 },
-        )
-        assert.equal(sent.status, 0, String(sent.error ?? sent.stderr))
-        await (
-          await session.wait(
-            '.dv-active-group textarea[aria-label="Terminal input"]',
-          )
-        ).type('y')
-        await until(
-          async () => received().includes('y'),
-          'the key after the X11 mouse input',
-        )
-        const actual = buttons(start)
-        t.diagnostic(
-          `X11: ${JSON.stringify(await trace())} => ${actual.join(' ')}`,
-        )
-        assert.deepEqual(actual, expected)
-      }
-      assert.deepEqual(webdriver, expected)
     } catch (thrown) {
       throw new Error(
         `${String(thrown)}: ${JSON.stringify(received())} ${await screen(session)}`,
