@@ -2223,7 +2223,8 @@ async function openOutsideFiles(
   )
 }
 
-// A room on the disposable local engine, with no link to the remote one.
+// The engines advertise live rooms to each other. Only the local engine
+// has the history of a room that ended before the connection.
 async function localRoom(session: Session) {
   const agent = join(base, 'local-room.mjs')
   writeFileSync(
@@ -2234,12 +2235,17 @@ const env = { ...process.env, CLAUDE_CODE_SESSION_ID: id }
 const vv = (args, input) => execFileSync(process.env.VVORKFLOW_CLI, args, { env, input })
 vv(['agent','hook','claude'], JSON.stringify({hook_event_name:'SessionStart',session_id:id}))
 vv(['room','join','local-room'])
+vv(['room','leave','local-room'])
 console.log('room ' + 'ready')
 `,
   )
   await runInNewTerminal(session, `node "${agent}"`, 'room ready')
   await (await session.wait(pagerTab)).click()
   await session.wait(localRoomDetails)
+  await until(
+    () => session.findText('li', 'local-roomEnded'),
+    'the local room shows from history only',
+  )
 }
 
 const pagerTab = 'button[role="tab"][aria-label="Pager"]'
@@ -2264,14 +2270,9 @@ test(
     const engine = spawn(join(dirname(app!), server), [], {
       stdio: ['ignore', 'ignore', 'inherit'],
       env: {
-        ...process.env,
-        VVORKFLOW_ROOT: join(far, 'projects'),
+        ...runEnvironment(far),
         VVORKFLOW_REMOTE_PORT: String(port),
         VVORKFLOW_TOKEN: token,
-        // The remote engine also has a local endpoint, which must not be
-        // the one of the local engine of the app.
-        XDG_RUNTIME_DIR: join(far, 'run'),
-        LOCALAPPDATA: join(far, 'run'),
       },
     })
     try {
