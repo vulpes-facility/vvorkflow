@@ -1171,10 +1171,16 @@ test(
           'the name of the draft',
         )
       }
+      const dismissed = () =>
+        until(
+          async () => !(await session.find('[role="dialog"]')),
+          'the dialog releases the window',
+        )
       await review()
       await action('Discard…')
       await action('Keep draft')
       await action('Close')
+      await dismissed()
       if (terminal) {
         const tab = '.dv-tab[data-tab-panel-id="' + terminal + '"]'
         await (await session.wait(tab)).click()
@@ -1186,9 +1192,11 @@ test(
           (await session.wait(tab + ' [title^="Close "]')).click()
         await close()
         await action('Cancel')
+        await dismissed()
         await session.wait(tab)
         await close()
         await action('End terminal')
+        await dismissed()
         await until(
           async () => !(await session.find(tab)),
           'the recovered shell ends',
@@ -1209,6 +1217,7 @@ test(
       await review()
       await action('Discard…')
       await action('Discard draft')
+      await dismissed()
       await until(
         async () =>
           !(await session.findText(
