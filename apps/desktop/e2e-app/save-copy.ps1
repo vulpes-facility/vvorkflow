@@ -18,6 +18,28 @@ public static class SaveDialog {
 
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder name, int size);
+  delegate bool Visitor(IntPtr window, IntPtr param);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Visitor visit, IntPtr param);
+  public static string Describe(uint app) {
+    var result = new StringBuilder();
+    EnumWindows((window, _) => {
+      uint id;
+      GetWindowThreadProcessId(window, out id);
+      if (id == app && IsWindowVisible(window)) {
+        var buffer = new StringBuilder(100);
+        GetClassName(window, buffer, buffer.Capacity);
+        result.AppendFormat("[{0} {1} active={2} enabled={3}", window, buffer, window == GetForegroundWindow(), IsWindowEnabled(window));
+        if (buffer.ToString() == "#32770") {
+          GetWindowText(window, buffer, buffer.Capacity);
+          result.AppendFormat(" title={0}", buffer);
+        }
+        result.Append("]");
+      }
+      return true;
+    }, IntPtr.Zero);
+    return result.ToString();
+  }
 
   public static IntPtr Active(uint app) {
     var window = GetForegroundWindow();
@@ -45,6 +67,7 @@ function Press-DialogKey([uint16]$Code, [switch]$Control) {
   [SystemInput]::Pause(200)
 }
 [SystemInput]::Pause(300)
+Write-Output ([SaveDialog]::Describe($App))
 if ($Destination) {
   if (Test-Path -LiteralPath $Destination) { throw 'The copy must be new.' }
   Set-Clipboard -Value $Destination
@@ -59,3 +82,5 @@ while ([SaveDialog]::IsWindowVisible($dialog)) {
   if ([DateTime]::UtcNow -gt $limit) { throw 'The native Save As dialog stayed open.' }
   Start-Sleep -Milliseconds 100
 }
+[SystemInput]::Pause(300)
+Write-Output ([SaveDialog]::Describe($App))

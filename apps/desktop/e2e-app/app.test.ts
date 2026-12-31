@@ -1229,8 +1229,18 @@ test(
           expected,
         )
         const save = async (...args: string[]) => {
+          await session.run(`
+            window.saveTrace = []
+            window.saveBefore = new Set(window.__TAURI_INTERNALS__.callbacks.keys())
+            window.saveStarted = performance.now()
+            for (const name of ['click','focus','blur','error','unhandledrejection'])
+              window.addEventListener(name, e => {
+                if (e.target === window || name === 'click')
+                  window.saveTrace.push([e.type, e.target.tagName, e.target.textContent?.slice(0, 20), e.message])
+              }, true)
+          `)
           await action('Save a copy…')
-          run(
+          const nativeState = run(
             '-File',
             fileURLToPath(new URL('./save-copy.ps1', import.meta.url)),
             '-App',
@@ -1246,13 +1256,15 @@ test(
             'the picker returns control to the draft',
           ).catch(async (error: unknown) => {
             const state = await session.run(
-              `return Array.from(document.querySelectorAll('[role="dialog"]'), element => ({
-                text: element.textContent.slice(0, 500),
+              `return { trace: window.saveTrace, focus:document.hasFocus(), visibility:document.visibilityState,
+                callbacks: [...window.__TAURI_INTERNALS__.callbacks.keys()].filter(key => !window.saveBefore.has(key)).length,
+                requests:performance.getEntriesByType('resource').filter(e => e.startTime > window.saveStarted && e.name.includes("dialog")).map(e=>[new URL(e.name).pathname,e.duration,e.responseStatus]),
+                dialogs:Array.from(document.querySelectorAll('[role="dialog"]'), element => ({
                 enabled: Array.from(element.querySelectorAll('button:enabled'), b => b.textContent)
-              }))`,
+              }))}`,
             )
             throw new Error(
-              `${String(error)} after the native dialog closed: ${JSON.stringify(state)}`,
+              `${String(error)} after the native dialog closed: ${nativeState} ${JSON.stringify(state)}`,
             )
           })
         }
