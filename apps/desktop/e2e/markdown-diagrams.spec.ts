@@ -277,6 +277,31 @@ test('a document draws very large diagrams up to its limit, and a scroll draws n
   await expect(diagram(page).locator('img')).toHaveCount(shown)
 })
 
+test('a long refusal keeps the source and the next diagram can draw', async ({
+  page,
+}) => {
+  const source = [
+    'requirementDiagram',
+    ...Array.from({ length: 1001 }, (_, i) => `element e${i} {\n type: s\n}`),
+  ].join('\n')
+  const good = fence('flowchart LR\n A --> B')
+  await open(page, [fence(source), good].join('\n\n'))
+  const first = diagram(page).first()
+  await expect(first.getByRole('alert')).toContainText('too large')
+  await expect(first.locator('code')).toHaveText(source)
+  const box = first.locator('[tabindex="0"]').first()
+  await box.focus()
+  await page.keyboard.press('End')
+  await expect
+    .poll(() => box.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(0)
+  const next = diagram(page).last()
+  await next.scrollIntoViewIfNeeded()
+  await expect(next.getByRole('img')).toBeVisible()
+  await first.scrollIntoViewIfNeeded()
+  await expect(first.locator('code')).toHaveText(source)
+})
+
 test('a change of the theme draws the diagrams again', async ({ page }) => {
   await open(page, fence('flowchart LR\n  A --> B'))
   await expect(diagram(page).locator('img')).toBeVisible()
