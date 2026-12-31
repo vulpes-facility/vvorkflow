@@ -219,7 +219,8 @@ test(
     const fence = '```'
     appendFileSync(
       join(pc.project, 'README.md'),
-      `\n${fence}mermaid\nflowchart LR\n  A --> B\n${fence}\n`,
+      `\n${fence}mermaid\nflowchart LR\n  A --> B\n${fence}\n\n` +
+        `${fence}dot\ndigraph Build { edit -> test }\n${fence}\n`,
     )
     const label = 'Test PC ' + pc.port
     await page.getByLabel('PC address').fill('10.0.2.2:' + pc.port)
@@ -280,6 +281,9 @@ test(
     await expect(preview.getByRole('img', { name: 'Diagram' })).toBeVisible({
       timeout: 15_000,
     })
+    await expect(
+      preview.locator('pre code').filter({ hasText: 'digraph Build' }),
+    ).toBeVisible()
     await preview.getByRole('link', { name: 'Web' }).click()
     await expect(page.getByRole('dialog')).toContainText('example.org')
     await tap('Cancel')

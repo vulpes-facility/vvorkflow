@@ -1480,14 +1480,15 @@ test(
 )
 
 test(
-  'a formula and a diagram of a Markdown preview come from a worker with the policy of the app core',
+  'the Markdown preview draws a formula and a diagram and keeps the DOT source',
   { skip: !app, timeout },
   async () => {
     const folder = project('formulas')
     const fence = '```'
     writeFileSync(
       join(folder, 'math.md'),
-      `# Math\n\n$$\\frac{a}{b}$$\n\n${fence}mermaid\nflowchart LR\n  A --> B\n${fence}\n`,
+      `# Math\n\n$$\\frac{a}{b}$$\n\n${fence}mermaid\nflowchart LR\n  A --> B\n${fence}\n\n` +
+        `${fence}dot\ndigraph Build { edit -> test }\n${fence}\n`,
     )
     const session = await Session.start(driver, app!, [folder], environment())
     try {
@@ -1497,6 +1498,14 @@ test(
       // gives here (src-tauri/src/worker_policy.rs).
       await session.wait('[aria-label="Markdown preview"] math mfrac')
       await session.wait('[aria-label="Markdown preview"] img[alt="Diagram"]')
+      await until(
+        () =>
+          session.findText(
+            '[aria-label="Markdown preview"] pre code',
+            'digraph Build',
+          ),
+        'the DOT fence stays a code block',
+      )
     } finally {
       await session.close()
     }
