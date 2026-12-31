@@ -33,7 +33,8 @@ export type JobFor<Kind extends BlockJob['kind']> = Extract<
  * - `failed`: the renderer did not start, or it broke.
  */
 export type BlockProblem =
-  | { kind: 'problem'; reason: 'source' | 'limit'; message: string }
+  | { kind: 'problem'; reason: 'source'; message: string }
+  | { kind: 'problem'; reason: 'limit'; message: string; beforeLayout?: true }
   | { kind: 'problem'; reason: 'time' | 'stopped' | 'failed' }
 
 /** What a renderer gives for a block: always text, and never elements. */

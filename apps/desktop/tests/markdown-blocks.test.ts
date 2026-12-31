@@ -128,6 +128,31 @@ describe('the worker that renders the blocks', () => {
     expect(workers[1]!.jobs).toEqual([job('c')])
   })
 
+  it('bounds the number of refusals before layout in one worker', () => {
+    const { blocks, workers } = renderer()
+    const answer = {
+      kind: 'problem',
+      reason: 'limit',
+      message: '',
+      beforeLayout: true,
+    } as const
+    for (let i = 0; i < 8; i++) {
+      blocks.request(job(String(i)))
+      expect(workers[0]!.ended).toBe(false)
+      workers[0]!.send({ kind: 'done', answer })
+    }
+    expect(workers[0]!.ended).toBe(true)
+    blocks.request(job('new'))
+    workers[1]!.send({ kind: 'done', answer })
+    expect(workers[1]!.ended).toBe(false)
+    blocks.request(job('layout'))
+    workers[1]!.send({
+      kind: 'done',
+      answer: { kind: 'problem', reason: 'limit', message: '' },
+    })
+    expect(workers[1]!.ended).toBe(true)
+  })
+
   it('renders again after a failure only when the user asks', () => {
     const { blocks, workers } = renderer()
     const changed = vi.fn()
