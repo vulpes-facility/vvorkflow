@@ -127,6 +127,25 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
    Its question shows the number of unsaved drafts that go with the PC.\
    Remove the device on the PC to revoke its access.
 
+## Window width and input
+
+- The width of the WebView selects the layout.\
+  From `--vv-tablet-min-w` (840 CSS pixels), put the list beside the detail view.\
+  In a narrower window, show the detail view in place of the list.\
+  Keep the same editor, preview, diff or terminal across a resize.\
+  A change of width MUST NOT attach the terminal again or replace a draft.\
+  While both panes show, watch the worktrees of both panes.
+- The activity reports a physical keyboard from the keyboard type and the position of the keyboard in the Android configuration.\
+  Tell the page at document start and when the configuration changes.\
+  Hide the soft keyboard and the terminal key bar while the physical keyboard is available.\
+  Keep the input connection for composition and handwriting.\
+  The [workspace shortcuts](../guides/android.md#use-a-wide-window) leave the keys of the IME, the terminal and open dialogs to them.
+- A pen drag selects text by character position in the editor and by cell and scroll position in the terminal.\
+  Ignore extra finger contacts during the drag.\
+  A pen button or a secondary click opens the actions of the selection.\
+  Leave an ordinary right click to a terminal program that requests mouse reports.\
+  A single finger keeps its normal tap and scroll, and two fingers can change the [text size](#text-size).
+
 ## Workspaces and files
 
 - Show recent workspace files and folders on the PC and the projects under its projects root.\
@@ -343,6 +362,8 @@ CI runs the Android job in the full suite and for each change that reaches the A
 The job runs clippy on the app core for ARM64 Android and builds the debug APK for ARM64 devices.\
 It then builds a debug APK for x86_64, starts an emulator of Android 17 (API 37.2) with KVM on the Linux runner, and runs `apps/desktop/e2e-app/android.test.ts` there with a disposable loopback PC engine.\
 The check opens the licenses in [Settings](#settings) from both screens and checks the focus after each Back.\
+It changes the size of the display with a draft and with a live terminal.\
+It sends stylus and mouse input and saves a file with Ctrl+S.\
 It restarts the app and resets its preferences with a draft and a terminal on that connection.\
 The emulator uses the image for automated tests (`aosp_atd`), because SurfaceFlinger of the images with the Google APIs restarts again and again in emulator 37.3 on the runner.\
 With `VVORKFLOW_ANDROID_RELEASE_CHECK=1`, the check also calls `check_release` and requires a tag or none, which tests the HTTPS path of the app core on Android.\

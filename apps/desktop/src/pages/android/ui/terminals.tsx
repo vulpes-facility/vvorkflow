@@ -262,15 +262,14 @@ export function Shell({
     if (ending || offline || !confirm) return
     setEnding(true)
     lock(true)
-    try {
-      await kill()
-      back()
-    } catch (e) {
-      setError(e)
-      setEnding(false)
-    } finally {
-      lock(false)
-    }
+    await Promise.resolve()
+      .then(kill)
+      .then(back)
+      .catch((e: unknown) => {
+        setError(e)
+        setEnding(false)
+      })
+      .finally(() => lock(false))
   }
   return (
     <>

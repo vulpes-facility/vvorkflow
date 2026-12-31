@@ -257,12 +257,14 @@ Check that both local terminals still work and that the saved pair delivers new 
 
 The Android job of CI builds the debug APK and runs it on an Android 17 emulator with a disposable PC engine for each change that reaches the Android app ([Checks](architecture/android.md#checks)).\
 The check covers pairing and a tap that opens the keyboard on a terminal.\
+It changes between a narrow window and [two panes](architecture/android.md#window-width-and-input) during an edit and a terminal session.\
 It covers the end of a PC shell, and recovery after the PC comes back and after a process restart.\
 It covers a draft that stays when the PC withdraws write access.\
 It also checks the button of a copy of a PC file: **Open copy** is off for a program and on for a text file ([Workspaces and files](architecture/android.md#workspaces-and-files)).\
 A separate check, not in CI, opened a copy in a disposable viewer app.\
 Version 0.17 added the [release APK](architecture/android.md#release-apk) and its update notice.\
-Before a mobile release, repeat the connection, keyboard and recovery checks on a physical Android phone with a Windows PC on a private network.
+Before a mobile release, repeat the connection, keyboard and recovery checks on a physical Android phone with a Windows PC on a private network.\
+On a tablet, check rotation, split screen, keyboard connection and removal, Korean composition, handwriting, pen selection and a palm on the screen.
 
 ### M37 Linux headless engine
 

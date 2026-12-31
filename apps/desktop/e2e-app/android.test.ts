@@ -302,37 +302,57 @@ test(
       await expect(readme).toContainText('Workflow draft')
       await expect(current).toContainText('README.md')
       await expect(current).toContainText('Draft')
-      await page.evaluate(`
-        window.vvPointers = []
-        window.vvPointerLog = new AbortController()
-        document.addEventListener('pointerdown', e =>
-          window.vvPointers.push(e.pointerType),
-          {capture:true, signal:window.vvPointerLog.signal})
-      `)
-      for (const tool of ['stylus', 'mouse']) {
-        const box = await readme.boundingBox()
-        assert.ok(box)
-        const scale = await page.evaluate<number>('devicePixelRatio')
-        const x = origin.screenX + Math.round((box.x + 24) * scale)
-        const y = origin.screenY + Math.round((box.y + 16) * scale)
-        adb('shell', 'input', tool, 'tap', String(x), String(y))
-      }
+      // The edit left the caret at the end of an unwrapped line. Bring
+      // the start back into the pane before using screen coordinates.
+      await readme.press('Control+Home')
+      const first = page
+        .locator('[aria-label="Workspace detail"] .cm-line')
+        .first()
+      await expect(first).toContainText('Workflow')
       await expect
-        .poll(() => page.evaluate('window.vvPointers.join(",")'))
-        .toBe('pen,mouse')
-      await page.evaluate('window.vvPointerLog.abort()')
-      // A real stylus gesture must reach the editor without scrolling.
-      const line = (await readme.locator('.cm-line').first().boundingBox())!
+        .poll(() =>
+          page.evaluate('document.querySelector(".cm-scroller")?.scrollLeft'),
+        )
+        .toBe(0)
+      const line = (await first.boundingBox())!
       const scale = await page.evaluate<number>('devicePixelRatio')
       const x = (at: number) =>
         String(origin.screenX + Math.round((line.x + at) * scale))
       const y = String(
         origin.screenY + Math.round((line.y + line.height / 2) * scale),
       )
-      adb('shell', 'input', 'stylus', 'swipe', x(2), y, x(164), y, '320')
-      await expect
-        .poll(() => page.evaluate('window.getSelection()?.toString()'))
-        .toContain('Workflow')
+      t.diagnostic(`First line at ${x(2)}, ${y}, scale ${scale}`)
+      await page.evaluate(`
+        window.vvPointers = []
+        window.vvMoves = []
+        window.vvLog = e => {
+          if (window.vvMoves.length < 18) window.vvMoves.push([e.type, e.pointerType, e.target.nodeName, e.target.closest('.cm-content')?.ariaLabel, Math.round(e.clientX), Math.round(e.clientY)])
+        }
+        window.vvPointerLog = new AbortController()
+        for(const type of ['pointerdown','pointermove','pointerup','pointercancel']){
+          document.addEventListener(type,window.vvLog,{capture:true,signal:window.vvPointerLog.signal})
+        }
+        document.addEventListener('pointerdown', e =>
+          window.vvPointers.push(e.pointerType),
+          {capture:true, signal:window.vvPointerLog.signal})
+      `)
+      try {
+        for (const tool of ['stylus', 'mouse'])
+          adb('shell', 'input', tool, 'tap', x(20), y)
+        await expect
+          .poll(() => page.evaluate('window.vvPointers.join(",")'))
+          .toBe('pen,mouse')
+        await expect(readme).toContainText('Workflow draft')
+        adb('shell', 'input', 'stylus', 'swipe', x(2), y, x(164), y, '320')
+        await expect
+          .poll(() => page.evaluate('window.getSelection()?.toString()'))
+          .toContain('Workflow')
+      } finally {
+        t.diagnostic(
+          await page.evaluate<string>('JSON.stringify(window.vvMoves)'),
+        )
+        await page.evaluate('window.vvPointerLog.abort()')
+      }
       t.diagnostic(
         'The wide WebView received a pen and a mouse and selected text with the pen.',
       )
