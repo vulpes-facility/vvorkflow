@@ -1,0 +1,288 @@
+import { expect, test, type Page } from '@playwright/test'
+import { diagramSources, fence, refusedDiagrams } from '../fixtures/diagrams.js'
+
+const id = (name: string) => `screens-markdownpreview--${name}`
+const story = (name: string) =>
+  `/iframe.html?id=${id(name)}&viewMode=story&globals=a11y.manual:!true`
+
+/** Gives the story new args, as the host of the preview would. */
+const update = (page: Page, name: string, args: Record<string, unknown>) =>
+  page.evaluate(
+    ({ storyId, args }) => {
+      const preview = (
+        window as unknown as {
+          __STORYBOOK_PREVIEW__: {
+            channel: { emit: (event: string, data: unknown) => void }
+          }
+        }
+      ).__STORYBOOK_PREVIEW__
+      preview.channel.emit('updateStoryArgs', { storyId, updatedArgs: args })
+    },
+    { storyId: id(name), args },
+  )
+
+const preview = (page: Page) =>
+  page.getByRole('region', { name: 'Markdown preview' })
+const diagram = (page: Page) => page.getByRole('group', { name: 'Diagram' })
+
+test.describe('a picture of the worker', () => {
+  test('opens larger with zoom, and gives the focus back', async ({ page }) => {
+    await page.goto(story('diagram-markup'))
+    const image = diagram(page).getByRole('img', { name: 'Two boxes' })
+    await expect(image).toBeVisible()
+    // The picture shrinks to the width of the document.
+    const box = (await image.boundingBox())!
+    expect(box.width / box.height).toBeCloseTo(2, 1)
+    expect(box.height).toBeLessThanOrEqual(720)
+    const open = page.getByRole('button', { name: 'Open larger' })
+    await diagram(page).hover()
+    await open.focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Two boxes' })
+    const large = dialog.getByRole('img', { name: 'Two boxes' })
+    await expect(dialog.getByText('2000 × 1000')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Actual size' }).click()
+    expect((await large.boundingBox())!.width).toBe(2000)
+    // A drawing has no pixels to look at, so its scale ends at four.
+    for (let step = 0; step < 6; step += 1) await page.keyboard.press('+')
+    expect((await large.boundingBox())!.width).toBe(8000)
+    await expect(dialog.getByText('400%')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(open).toBeFocused()
+  })
+
+  for (const [name, markup] of [
+    [
+      'a script',
+      '<svg viewBox="0 0 9 9"><script>globalThis.owned = true</script></svg>',
+    ],
+    [
+      'HTML',
+      '<svg viewBox="0 0 9 9"><foreignObject><img src="/hit" onerror="globalThis.owned = true"/></foreignObject></svg>',
+    ],
+    ['an image', '<svg viewBox="0 0 9 9"><image href="/hit"/></svg>'],
+    ['no SVG', '<img src="/hit" onerror="globalThis.owned = true">'],
+    [
+      'a text that is no tree',
+      '<svg viewBox="0 0 9 9"><text>&nosuch;</text></svg>',
+    ],
+  ] as const)
+    test(`${name} shows the source and no element`, async ({ page }) => {
+      const hits: string[] = []
+      page.on('request', (request) => hits.push(request.url()))
+      await page.goto(story('diagram-markup'))
+      await expect(diagram(page).getByRole('img')).toBeVisible()
+      await update(page, 'diagram-markup', { markup })
+      await expect(page.getByRole('alert')).toHaveText(
+        'The picture has a part that the preview does not show.',
+      )
+      await expect(diagram(page).getByText('flowchart LR')).toBeVisible()
+      expect(
+        await preview(page)
+          .locator('script, img, svg:not(.lucide), image')
+          .count(),
+      ).toBe(0)
+      expect(await page.evaluate('globalThis.owned')).toBeUndefined()
+      expect(hits.filter((url) => /hit/.test(url))).toEqual([])
+    })
+})
+
+/** The text of the picture of a diagram. */
+const drawn = async (page: Page, index = 0) => {
+  const url = await diagram(page).nth(index).locator('img').getAttribute('src')
+  expect(url).toMatch(/^data:image\/svg\+xml,/)
+  return decodeURIComponent(url!.replace('data:image/svg+xml,', ''))
+}
+
+/** Opens a document in the place of the one of the story. */
+async function open(page: Page, text: string) {
+  await page.goto(story('document'))
+  await expect(
+    page.getByRole('heading', { name: 'Release notes' }),
+  ).toBeVisible()
+  await update(page, 'document', { text })
+}
+
+const blockWorker = (page: Page) =>
+  page.workers().find((worker) => worker.url().includes('block-worker'))
+
+test('a document shows its diagrams, and tells why a source has no picture', async ({
+  page,
+}) => {
+  await page.goto(story('diagrams'))
+  await expect(diagram(page)).toHaveCount(6)
+  await expect(
+    diagram(page).getByRole('img', { name: 'The way of a request' }),
+  ).toBeVisible()
+  await diagram(page).last().scrollIntoViewIfNeeded()
+  await expect(page.getByRole('alert')).toHaveText([
+    'The preview does not draw the type venn.',
+    /^Line 2: /,
+  ])
+})
+
+test('each type that the preview draws has a picture with its text', async ({
+  page,
+}) => {
+  test.slow()
+  const all = Object.entries(diagramSources)
+  await open(page, all.map(([, source]) => fence(source)).join('\n\n'))
+  await expect(diagram(page)).toHaveCount(all.length)
+  for (const [index, [name]] of all.entries()) {
+    await diagram(page).nth(index).scrollIntoViewIfNeeded()
+    const image = diagram(page).nth(index).locator('img')
+    await expect(image, name).toBeVisible()
+    await expect
+      .poll(() =>
+        image.evaluate(
+          (element: HTMLImageElement) =>
+            element.complete && element.naturalWidth > 0,
+        ),
+      )
+      .toBe(true)
+    const picture = await drawn(page, index)
+    expect(picture, name).toContain('<text')
+    expect(picture, name).not.toMatch(/<(script|style|a|use|image|foreignO)\b/)
+  }
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+for (const [source, reason] of refusedDiagrams)
+  test(`the preview tells "${reason}"`, async ({ page }) => {
+    await open(page, fence(source))
+    await expect(page.getByRole('alert')).toContainText(reason)
+    await expect(diagram(page).locator('img')).toHaveCount(0)
+    await expect(diagram(page).locator('code')).toBeVisible()
+  })
+
+test('a diagram sets no theme, no limit, no font, no link and no style', async ({
+  page,
+}) => {
+  const hits: string[] = []
+  page.on('request', (request) => hits.push(request.url()))
+  const plain = 'flowchart LR\n  A[One] --> B[Two]'
+  await open(page, fence(plain))
+  await expect(diagram(page).locator('img')).toBeVisible()
+  const expected = await drawn(page)
+  for (const source of [
+    `%%{init: {"theme": "forest", "look": "handDrawn", "layout": "elk", "fontFamily": "Zapf", "themeVariables": {"primaryColor": "#ff0000"}, "themeCSS": "* { fill: red }"}}%%\n${plain}`,
+    `---\nconfig:\n  theme: forest\n  securityLevel: loose\n  fontFamily: "Zapf"\n---\n${plain}`,
+    `%% a comment that the picture hides\n${plain}`,
+    `${plain}\n  click A href "https://example.com/hit" _blank\n  click B call owned()`,
+  ]) {
+    await update(page, 'document', { text: `${fence(source)}\n\nNew` })
+    await expect(page.getByText('New')).toBeVisible()
+    // The link of a node leaves a group with nothing else.
+    await expect
+      .poll(async () => (await drawn(page)).replaceAll(/<\/?g>/g, ''))
+      .toBe(expected.replaceAll(/<\/?g>/g, ''))
+    await expect(diagram(page).locator('code')).toHaveCount(0)
+    await update(page, 'document', { text: 'Nothing' })
+    await expect(diagram(page)).toHaveCount(0)
+  }
+  expect(hits.filter((url) => /hit|example\.com/.test(url))).toEqual([])
+})
+
+test('a document with no diagram loads nothing for them, and a diagram only the code of its type', async ({
+  page,
+}) => {
+  const loaded: string[] = []
+  page.on('request', (request) => loaded.push(new URL(request.url()).pathname))
+  await open(page, 'A text.\n\n```sh\nmermaid --help\n```\n\nThe end.')
+  await expect(page.getByText('The end.')).toBeVisible()
+  await page.waitForTimeout(300)
+  expect(blockWorker(page)).toBeUndefined()
+  expect(loaded.filter((path) => /block-worker|mermaid/i.test(path))).toEqual(
+    [],
+  )
+  for (const type of ['Flowchart', 'Sequence', 'Gantt']) {
+    const before = loaded.length
+    const text = `${type}\n\n${fence(diagramSources[type]!)}`
+    await update(page, 'document', { text })
+    await expect(page.getByText(type, { exact: true })).toBeVisible()
+    await expect(diagram(page).locator('img')).toBeVisible()
+    await expect.poll(() => loaded.length, type).toBeGreaterThan(before)
+  }
+})
+
+test('the last diagram stays in its place while the user types', async ({
+  page,
+}) => {
+  const text = (source: string) => `Before\n\n${fence(source)}\n\nAfter`
+  await open(page, text('flowchart LR\n  A --> B'))
+  await expect(diagram(page).locator('img')).toBeVisible()
+  const first = await drawn(page)
+  const after = page.getByText('After')
+  const place = await after.boundingBox()
+  await update(page, 'document', { text: text('flowchart LR\n  A --') })
+  await expect(page.getByRole('alert')).toBeVisible()
+  expect(await drawn(page)).toBe(first)
+  expect(await after.boundingBox()).toEqual(place)
+  await update(page, 'document', { text: text('flowchart LR\n  A --> C') })
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect.poll(() => drawn(page)).toContain('>C<')
+})
+
+test('a document draws very large diagrams up to its limit, and a scroll draws none again', async ({
+  page,
+}) => {
+  // Counts the jobs of the worker.
+  await page.addInitScript(() => {
+    const target = globalThis as unknown as { jobs: number }
+    target.jobs = 0
+    const post = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (message: { kind?: string }) {
+      if (message.kind === 'mermaid') target.jobs += 1
+      post.call(this, message)
+    }
+  })
+  const jobs = () => page.evaluate('globalThis.jobs')
+  const chain = (name: string) =>
+    Array.from(
+      { length: 340 },
+      (_, index) => `  a${index}[${name}] --> a${index + 1}`,
+    ).join('\n')
+  await open(
+    page,
+    Array.from({ length: 24 }, (_, index) =>
+      fence(`flowchart LR\n${chain(`n${index + 10}`)}`),
+    ).join('\n\n'),
+  )
+  const refused = page.getByText(
+    'The diagrams of the document are too large together.',
+  )
+  await expect(refused).not.toHaveCount(0)
+  const shown = await diagram(page).locator('img').count()
+  expect(shown).toBeGreaterThan(1)
+  expect(shown).toBeLessThan(8)
+  // Each other diagram shows its source with the reason.
+  await expect(refused).toHaveCount(24 - shown)
+  await expect(diagram(page).locator('pre')).toHaveCount(24 - shown)
+  const before = await jobs()
+  const { bottom } = await preview(page).evaluate(async (region) => {
+    const step = region.clientHeight / 2
+    const wait = () => new Promise((done) => setTimeout(done, 30))
+    let bottom = 0
+    for (const way of [step, -step])
+      for (let top = -1; top !== region.scrollTop; await wait()) {
+        top = region.scrollTop
+        region.scrollTop += way
+        bottom = Math.max(bottom, top)
+      }
+    return { bottom }
+  })
+  expect(bottom).toBeGreaterThan(5_000)
+  expect(await jobs()).toBe(before)
+  await expect(diagram(page).locator('img')).toHaveCount(shown)
+})
+
+test('a change of the theme draws the diagrams again', async ({ page }) => {
+  await open(page, fence('flowchart LR\n  A --> B'))
+  await expect(diagram(page).locator('img')).toBeVisible()
+  const dark = await drawn(page)
+  await page.evaluate(() => {
+    document.documentElement.classList.remove('dark')
+  })
+  await expect.poll(() => drawn(page)).not.toBe(dark)
+})

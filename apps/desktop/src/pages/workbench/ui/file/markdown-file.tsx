@@ -9,6 +9,7 @@ import {
   useMemo,
   useState,
 } from 'react'
+import { DrawingDialog, type Drawing } from '@/shared/image-viewer'
 import { useActiveEngine, useSettledValue } from '@/shared/lib'
 import { EmptyState } from '@/shared/ui'
 import { fileQuery, mediaQuery, type TabFile } from '../../model/files'
@@ -48,6 +49,8 @@ interface MarkdownFileProps {
   onOpenPath?: (path: string) => void
   /** Opens a link with a scheme, such as `https` or `mailto`, outside the app. */
   onOpenLink?: (url: string) => void
+  /** The keys of macOS for the zoom of a diagram. */
+  mac: boolean
 }
 
 /**
@@ -68,6 +71,7 @@ export function MarkdownFile({
   near,
   onOpenPath,
   onOpenLink,
+  mac,
 }: MarkdownFileProps) {
   const { remember } = useViewer(panel, initial)
   const engine = useActiveEngine()
@@ -78,6 +82,7 @@ export function MarkdownFile({
     enabled: !inPlace,
   })
   const [remoteImages, setRemoteImages] = useState(false)
+  const [drawing, setDrawing] = useState<Drawing>()
   const { documents } = useContext(TabActions)
   // A key never waits for a parse: the preview reads the draft after it has
   // stayed the same for a pause, as the preview of VS Code does.
@@ -140,22 +145,30 @@ export function MarkdownFile({
   if (text === undefined || markdown === undefined)
     return <div className="h-full bg-editor" />
   return (
-    <MarkdownPreview
-      initialTop={initial?.top}
-      onScroll={remember}
-      markdown={markdown}
-      resolveImage={resolveImage}
-      onImageError={readAgain}
-      remoteImages={remoteImages}
-      onAllowRemoteImages={() => setRemoteImages(true)}
-      onOpenLink={(url) => {
-        // A link with a scheme, such as https or mailto, opens outside the
-        // app; a link with no scheme, as `//host/path`, is a web link.
-        if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return onOpenLink?.(url)
-        if (url.startsWith('//')) return onOpenLink?.(`https:${url}`)
-        const target = pathOfUrl(url)
-        if (target) onOpenPath?.(target)
-      }}
-    />
+    <>
+      <MarkdownPreview
+        initialTop={initial?.top}
+        onScroll={remember}
+        markdown={markdown}
+        resolveImage={resolveImage}
+        onImageError={readAgain}
+        remoteImages={remoteImages}
+        onAllowRemoteImages={() => setRemoteImages(true)}
+        onOpenLink={(url) => {
+          // A link with a scheme, such as https or mailto, opens outside the
+          // app; a link with no scheme, as `//host/path`, is a web link.
+          if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return onOpenLink?.(url)
+          if (url.startsWith('//')) return onOpenLink?.(`https:${url}`)
+          const target = pathOfUrl(url)
+          if (target) onOpenPath?.(target)
+        }}
+        onOpenDrawing={setDrawing}
+      />
+      <DrawingDialog
+        drawing={drawing}
+        onClose={() => setDrawing(undefined)}
+        mac={mac}
+      />
+    </>
   )
 }

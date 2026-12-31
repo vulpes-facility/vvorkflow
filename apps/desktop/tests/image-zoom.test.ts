@@ -6,7 +6,7 @@ import {
   wheelScale,
   zoomKeyAction,
   ZOOM_STEPS,
-} from '../src/pages/workbench/model/image-zoom.ts'
+} from '../src/shared/image-viewer/image-zoom.ts'
 
 describe('fitScale', () => {
   it('shrinks a large image to the view', () => {

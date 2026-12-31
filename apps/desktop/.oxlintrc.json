@@ -91,6 +91,10 @@
               {
                 "name": "katex",
                 "message": "Only src/shared/markdown/blocks/math.ts runs KaTeX, in the block worker, which has no way out."
+              },
+              {
+                "name": "mermaid",
+                "message": "Only src/shared/markdown/blocks/mermaid-diagram.ts runs Mermaid, in the block worker, which has no way out."
               }
             ]
           }
@@ -98,7 +102,10 @@
       }
     },
     {
-      "files": ["src/shared/markdown/blocks/math.ts"],
+      "files": [
+        "src/shared/markdown/blocks/math.ts",
+        "src/shared/markdown/blocks/mermaid-diagram.ts"
+      ],
       "rules": {
         "no-restricted-imports": "off"
       }

@@ -2,6 +2,10 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { BlockAnswer, BlockJob } from '../blocks/block-renderer'
 import { usePreview } from './preview-context'
 
+/** The source of a block, which is the text of its element. */
+export const textOf = (children: React.ReactNode) =>
+  typeof children === 'string' ? children : ''
+
 /** The state of a block of a document. */
 interface Block {
   /** The answer for the source of now; undefined while it is not there. */
@@ -15,8 +19,13 @@ interface Block {
  * preview.
  *
  * @param element The place of the block, which the preview watches.
+ * @param waits Whether the block does not ask now.
  */
-export function useBlock(job: BlockJob, element: Element | null): Block {
+export function useBlock(
+  job: BlockJob,
+  element: Element | null,
+  waits = false,
+): Block {
   const { blocks, nearness } = usePreview()
   const [near, setNear] = useState(!nearness)
   useEffect(
@@ -27,10 +36,7 @@ export function useBlock(job: BlockJob, element: Element | null): Block {
     (changed) => blocks.watch(job, changed),
     () => blocks.answer(job),
   )
-  const missing = answer === undefined
-  useEffect(
-    () => (near && missing ? blocks.request(job) : undefined),
-    [blocks, job, near, missing],
-  )
+  const asks = near && answer === undefined && !waits
+  useEffect(() => (asks ? blocks.request(job) : undefined), [blocks, job, asks])
   return { answer, retry: () => blocks.allow(job) }
 }

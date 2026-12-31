@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
+import { diagrams, oneDiagram } from '../../fixtures/diagrams'
 import { fakeBlocks, formulas } from '../../fixtures/formulas'
 import {
   everything,
@@ -10,6 +11,7 @@ import {
   rawImagesDocument,
   remoteImagesDocument,
 } from '../../fixtures/markdown'
+import { DrawingDialog, type Drawing } from '../../src/shared/image-viewer'
 import {
   type LocalImage,
   MarkdownPreview,
@@ -23,7 +25,18 @@ function TextPreview({
   ...props
 }: Omit<MarkdownPreviewProps, 'markdown'> & { text: string }) {
   const markdown = useMarkdown(text)
-  return markdown ? <MarkdownPreview {...props} markdown={markdown} /> : null
+  const [drawing, setDrawing] = useState<Drawing>()
+  if (!markdown) return null
+  return (
+    <>
+      <MarkdownPreview
+        {...props}
+        markdown={markdown}
+        onOpenDrawing={setDrawing}
+      />
+      <DrawingDialog drawing={drawing} onClose={() => setDrawing(undefined)} />
+    </>
+  )
 }
 
 /** What the stories record, for the e2e test to read. */
@@ -168,6 +181,35 @@ export const FormulaMarkup: StoryObj<{ markup: string }> = {
       text={'In a line $x$ of text.\n\n$$x$$'}
       remoteImages={false}
       blocks={fakeBlocks({ kind: 'mathml', markup, weight: 1 })}
+    />
+  ),
+}
+
+/** Diagrams of some types, a type with no picture, and a mistake. */
+export const Diagrams: Story = { args: { text: diagrams } }
+
+/** The same document in the light theme. */
+export const DiagramsLight: Story = {
+  ...Diagrams,
+  globals: { colorScheme: 'light' },
+}
+
+/** The diagrams at 320 CSS pixels wide: each one shrinks to its line. */
+export const Diagrams320: Story = { ...Diagrams }
+
+/** A diagram whose worker gives the SVG text of `markup`. */
+export const DiagramMarkup: StoryObj<{ markup: string }> = {
+  args: {
+    markup:
+      '<svg viewBox="0 0 2000 1000"><title>Two boxes</title><rect width="900" height="1000" fill="#888"/><rect x="1100" width="900" height="1000" fill="#888"/></svg>',
+  },
+  render: ({ markup }) => (
+    <TextPreview
+      // A new text starts with no earlier picture.
+      key={markup}
+      text={oneDiagram('flowchart LR')}
+      remoteImages={false}
+      blocks={fakeBlocks({ kind: 'svg', markup })}
     />
   ),
 }

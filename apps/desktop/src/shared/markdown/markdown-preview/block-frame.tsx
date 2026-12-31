@@ -1,10 +1,20 @@
-import { Check, Code, Copy, RotateCw, TriangleAlert } from 'lucide-react'
+import {
+  Check,
+  Code,
+  Copy,
+  Maximize2,
+  RotateCw,
+  TriangleAlert,
+} from 'lucide-react'
 import { useState } from 'react'
 import { cn, useClipboardCopy } from '@/shared/lib'
 import { IconButton } from '@/shared/ui'
 import type { BlockAnswer } from '../blocks/block-renderer'
 import { canRetry, problemText } from './block-problem'
 import { usePreview } from './preview-context'
+
+/** The largest height of a diagram and of a source, in pixels. */
+export const maxBlockHeight = 720
 
 /** The props of the frame of a block. */
 interface BlockFrameProps {
@@ -20,6 +30,8 @@ interface BlockFrameProps {
    * Without it, the source shows.
    */
   picture?: React.ReactNode
+  /** Opens the picture in a larger view; none for a block without one. */
+  onOpen?: () => void
 }
 
 /**
@@ -38,6 +50,7 @@ export function BlockFrame({
   retry,
   place,
   picture,
+  onOpen,
 }: BlockFrameProps) {
   const { touch } = usePreview()
   const [open, setOpen] = useState(false)
@@ -55,6 +68,9 @@ export function BlockFrame({
       <div
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The block scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
         tabIndex={0}
+        // A long source scrolls inside itself, so that the page moves little when
+        // the picture takes its place.
+        style={{ maxHeight: drawn ? undefined : maxBlockHeight }}
         className={cn(
           'overflow-x-auto rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring',
           // The space takes the ink outside the box of a formula, which
@@ -83,7 +99,8 @@ export function BlockFrame({
             strokeWidth={1.75}
             aria-hidden
           />
-          <span className="min-w-0 wrap-anywhere whitespace-pre-wrap">
+          {/* The font makes one arrow of the characters `-->` of a source. */}
+          <span className="min-w-0 wrap-anywhere whitespace-pre-wrap [font-variant-ligatures:none]">
             {problemText(problem)}
           </span>
         </div>
@@ -96,6 +113,9 @@ export function BlockFrame({
       >
         {problem && canRetry(problem) && (
           <IconButton icon={RotateCw} label="Draw again" onClick={retry} />
+        )}
+        {onOpen && (
+          <IconButton icon={Maximize2} label="Open larger" onClick={onOpen} />
         )}
         {picture !== undefined && (
           <IconButton

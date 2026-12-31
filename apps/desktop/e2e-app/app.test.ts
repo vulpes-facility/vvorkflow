@@ -1480,11 +1480,15 @@ test(
 )
 
 test(
-  'a formula of a Markdown preview comes from a worker with the policy of the app core',
+  'a formula and a diagram of a Markdown preview come from a worker with the policy of the app core',
   { skip: !app, timeout },
   async () => {
     const folder = project('formulas')
-    writeFileSync(join(folder, 'math.md'), '# Math\n\n$$\\frac{a}{b}$$\n')
+    const fence = '```'
+    writeFileSync(
+      join(folder, 'math.md'),
+      `# Math\n\n$$\\frac{a}{b}$$\n\n${fence}mermaid\nflowchart LR\n  A --> B\n${fence}\n`,
+    )
     const session = await Session.start(driver, app!, [folder], environment())
     try {
       await openFile(session, 'math.md')
@@ -1492,6 +1496,7 @@ test(
       // The worker draws nothing without its policy, which only the app core
       // gives here (src-tauri/src/worker_policy.rs).
       await session.wait('[aria-label="Markdown preview"] math mfrac')
+      await session.wait('[aria-label="Markdown preview"] img[alt="Diagram"]')
     } finally {
       await session.close()
     }

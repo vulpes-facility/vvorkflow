@@ -44,5 +44,5 @@ export class BlockCache {
 }
 
 function sizeOf(key: string, answer: BlockAnswer): number {
-  return key.length + (answer.kind === 'mathml' ? answer.markup.length : 0)
+  return key.length + ('markup' in answer ? answer.markup.length : 0)
 }
