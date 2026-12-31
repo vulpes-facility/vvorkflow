@@ -8,8 +8,6 @@ export const textOf = (children: React.ReactNode) =>
 
 /** The state of a block of a document. */
 interface Block {
-  /** Whether the scroll area of the block is near the visible part. */
-  near: boolean
   /** The answer for the source of now; undefined while it is not there. */
   answer?: BlockAnswer
   /** Renders again after the answer `time`, `stopped` or `failed`. */
@@ -40,5 +38,5 @@ export function useBlock(
   )
   const asks = near && answer === undefined && !waits
   useEffect(() => (asks ? blocks.request(job) : undefined), [blocks, job, asks])
-  return { near, answer, retry: () => blocks.allow(job) }
+  return { answer, retry: () => blocks.allow(job) }
 }
