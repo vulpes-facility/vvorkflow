@@ -277,6 +277,43 @@ test('a document draws very large diagrams up to its limit, and a scroll draws n
   await expect(diagram(page).locator('img')).toHaveCount(shown)
 })
 
+test('a long source keeps its blank lines and its size when the last lines appear', async ({
+  page,
+}) => {
+  const source = [
+    'requirementDiagram',
+    ...Array.from({ length: 1020 }, (_, i) => `element e${i} {\n type: s\n}\n`),
+    '%% ' + 'long line '.repeat(100),
+  ].join('\n')
+  await open(page, fence(source))
+  const group = diagram(page)
+  await expect(group.getByRole('alert')).toContainText('too large')
+  const code = group.locator('code')
+  expect(await code.textContent()).toBe(source)
+  const box = group.locator('[tabindex="0"]').first()
+  const height = await box.evaluate((node) => node.scrollHeight)
+  await box.focus()
+  await page.keyboard.press('End')
+  await expect
+    .poll(() =>
+      box.evaluate((node) =>
+        Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop),
+      ),
+    )
+    .toBeLessThan(2)
+  expect(await box.evaluate((node) => node.scrollHeight)).toBe(height)
+  expect(
+    await box.evaluate((node) => node.scrollWidth > node.clientWidth),
+  ).toBe(true)
+  expect(
+    await code.evaluate((node) => {
+      const selection = window.getSelection()!
+      selection.selectAllChildren(node)
+      return selection.toString() === node.textContent
+    }),
+  ).toBe(true)
+})
+
 test('a long refusal keeps the source and the next diagram can draw', async ({
   page,
 }) => {

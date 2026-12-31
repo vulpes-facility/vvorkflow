@@ -33,6 +33,40 @@ const longSource = {
   containIntrinsicBlockSize: `auto ${maxBlockHeight}px`,
 } as const
 
+/**
+ * Keep the full source in one code element. Most readers of a long document
+ * scroll past the frame without reading its last lines. Let the browser defer
+ * their layout, also when the first lines are already on the screen.
+ */
+function Source({ text, reading }: { text: string; reading: boolean }) {
+  const first = 160
+  let line = 0
+  let start = -1
+  for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) {
+    if (++line === first) start = at + 1
+  }
+  if (line < first * 2) return <code>{text}</code>
+  const height = line - first + (text.endsWith('\n') ? 0 : 1)
+  return (
+    <code>
+      {text.slice(0, start)}
+      <span
+        className="inline-block align-top"
+        style={
+          reading
+            ? undefined
+            : {
+                contentVisibility: 'auto',
+                containIntrinsicBlockSize: `auto ${height}lh`,
+              }
+        }
+      >
+        {text.slice(start)}
+      </span>
+    </code>
+  )
+}
+
 /** The props of the frame of a block. */
 interface BlockFrameProps {
   /** Whether the frame is near the visible part of the document. */
@@ -76,11 +110,12 @@ export function BlockFrame({
   const [open, setOpen] = useState(false)
   // WebKit can move the last line when it puts a scroller back. Keep the
   // scroller once the reader has moved inside the source.
-  const [scrolled, setScrolled] = useState(false)
+  const [reading, setReading] = useState(false)
   const { copied, failed, copy, reset } = useClipboardCopy()
   const problem = answer?.kind === 'problem' ? answer : undefined
   const drawn = picture !== undefined && !open
-  const long = !drawn && !scrolled && fillsFrame(source)
+  const long = !drawn && !reading && fillsFrame(source)
+  const read = long ? () => setReading(true) : undefined
   return (
     <div
       ref={place}
@@ -92,7 +127,8 @@ export function BlockFrame({
       <div
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The block scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
         tabIndex={0}
-        onScroll={long ? () => setScrolled(true) : undefined}
+        onFocus={read}
+        onScroll={read}
         // A long source scrolls inside itself, so that the page moves little when
         // the picture takes its place.
         style={
@@ -115,7 +151,7 @@ export function BlockFrame({
           picture
         ) : (
           <pre className="font-mono text-xs leading-normal">
-            <code>{source}</code>
+            <Source text={source} reading={reading} />
           </pre>
         )}
       </div>
