@@ -1514,13 +1514,21 @@ const probed = [
   'mathtext200',
   'math200',
   'math40',
+  // The peak on WebView2 varied across fresh processes. Keep the same
+  // source, meter and scroll for two more fresh profiles of this sample.
+  ...(process.platform === 'win32' ? ['requirement40b', 'requirement40c'] : []),
 ]
 for (const name of probed)
   test(
     `PROBE memory of ${name}`,
     { skip: !app, timeout: 330_000 },
     async () => {
-      const text = documents[name]!
+      const text =
+        documents[
+          name === 'requirement40b' || name === 'requirement40c'
+            ? 'requirement40'
+            : name
+        ]!
       const folder = project(`probe-${name}`)
       writeFileSync(join(folder, 'probe.md'), text)
       const session = await Session.start(driver, app!, [folder], environment())
