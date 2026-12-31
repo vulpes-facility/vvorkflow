@@ -448,6 +448,25 @@ test(
         `Physical keyboard in the WebView: ${await page.evaluate('!!window.__VV_HARD_KEYBOARD__')}`,
       )
       await expect(button('Enter')).toBeVisible()
+      // A pen selects the cells of the PC terminal through the real
+      // WebView. Only a visible selection rectangle counts as a drag.
+      const printed = page
+        .locator('.xterm-rows > div')
+        .filter({ hasText: 'VV_ORIGIN' })
+        .first()
+      await expect(printed).toBeVisible()
+      const row = (await printed.boundingBox())!
+      const scale = await page.evaluate<number>('devicePixelRatio')
+      const x = (at: number) =>
+        String(origin.screenX + Math.round((row.x + at) * scale))
+      const y = String(
+        origin.screenY + Math.round((row.y + row.height / 2) * scale),
+      )
+      adb('shell', 'input', 'stylus', 'swipe', x(3), y, x(96), y, '350')
+      const selection = page.locator('.xterm-selection > div').first()
+      await expect(selection).toBeVisible()
+      assert.ok((await selection.boundingBox())!.width > 50)
+      t.diagnostic('The stylus selected terminal cells in the wide WebView.')
     })
     await expect(list).toBeHidden()
     async function checkKeyboard(what: string) {

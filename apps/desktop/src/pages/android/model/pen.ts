@@ -30,10 +30,12 @@ export function bindPen(
 ) {
   const options = { signal, capture: true }
   let tip: Contact | undefined
+  const ignored = new Set<number>()
   const release = () => {
     tip = undefined
   }
   const end = (event: PointerEvent) => {
+    if (ignored.delete(event.pointerId)) stop(event)
     if (event.pointerId === tip?.id) release()
   }
   const stop = (event: Event) => {
@@ -101,30 +103,41 @@ export function bindPen(
     },
     options,
   )
-  // A webview can send both touch and pointer events for the pen. A
-  // second contact while the nib is down must not press a key or zoom.
+  // A pen can have only pointer events. Then the first touch is a
+  // second contact even though touches.length is one. Cancel touchstart
+  // too, or WebView can still send a click after the prevented pointerdown.
   window.addEventListener(
     'pointerdown',
     (event) => {
-      if (tip && event.pointerType === 'touch') stop(event)
+      if (tip && event.pointerType === 'touch') {
+        ignored.add(event.pointerId)
+        stop(event)
+      }
     },
     options,
   )
   window.addEventListener(
     'touchstart',
     (event) => {
-      if (tip && event.touches.length > 1) stop(event)
+      if (ignored.size || (tip && event.touches.length > 1)) stop(event)
     },
     { ...options, passive: false },
   )
   window.addEventListener(
     'touchmove',
     (event) => {
-      if (tip) stop(event)
+      if (tip || ignored.size) stop(event)
     },
     { ...options, passive: false },
   )
   window.addEventListener('pointerup', end, options)
   window.addEventListener('pointercancel', end, options)
-  window.addEventListener('blur', release, { signal })
+  window.addEventListener(
+    'blur',
+    () => {
+      ignored.clear()
+      release()
+    },
+    { signal },
+  )
 }

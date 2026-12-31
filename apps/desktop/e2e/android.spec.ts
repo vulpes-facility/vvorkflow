@@ -2714,6 +2714,99 @@ test.describe('Android tablet', () => {
       .toContain('Atlas API')
   })
 
+  test('a pen can select terminal cells while a second contact cannot tap a key', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(
+      browserName !== 'chromium',
+      'DevTools supplies both input sources in Chromium.',
+    )
+    await page.goto(terminalStory)
+    await expect(page.locator('.xterm-rows')).toContainText('Coverage report')
+    const start = await cellOf(page, 'Coverage')
+    const end = await cellOf(page, ' report')
+    // Start and end inside the first half of each cell.
+    const offset = (end.x - start.x) / ('Coverage'.length * 4)
+    start.x -= offset
+    end.x -= offset
+    const keys = page.getByRole('group', { name: 'Terminal keys' })
+    const enter = keys.getByRole('button', { name: 'Enter', exact: true })
+    const button = (await enter.boundingBox())!
+    await enter.evaluate((node) => {
+      node.addEventListener('click', () =>
+        node.setAttribute('data-pressed', 'yes'),
+      )
+    })
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (value: string) =>
+            Object.assign(window, { copyResult: value }),
+        },
+      })
+    })
+    const input = await page.context().newCDPSession(page)
+    await input.send('Emulation.setTouchEmulationEnabled', {
+      enabled: true,
+      maxTouchPoints: 2,
+    })
+    const pen = { pointerType: 'pen' as const, button: 'left' as const }
+    const link = await cellOf(page, 'https://ci')
+    await input.send('Input.dispatchMouseEvent', {
+      ...link,
+      pointerType: 'pen',
+      type: 'mouseMoved',
+    })
+    await expect(
+      page.locator('.xterm-screen.xterm-cursor-pointer'),
+    ).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await input.send('Input.dispatchMouseEvent', {
+      ...start,
+      ...pen,
+      type: 'mousePressed',
+      buttons: 1,
+      clickCount: 1,
+    })
+    await input.send('Input.dispatchMouseEvent', {
+      ...end,
+      ...pen,
+      type: 'mouseMoved',
+      buttons: 1,
+    })
+    const tap = async () => {
+      await input.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [
+          {
+            x: button.x + button.width / 2,
+            y: button.y + button.height / 2,
+            id: 0,
+          },
+        ],
+      })
+      await input.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      })
+    }
+    await tap()
+    await input.send('Input.dispatchMouseEvent', {
+      ...end,
+      ...pen,
+      type: 'mouseReleased',
+      clickCount: 1,
+    })
+    await expect(enter).not.toHaveAttribute('data-pressed', 'yes')
+    await page.mouse.click(end.x, end.y, { button: 'right' })
+    await page.getByRole('menuitem', { name: 'Copy' }).click()
+    await expect.poll(() => page.evaluate('window.copyResult')).toBe('Coverage')
+    await expect(page.getByRole('menu', { name: 'Text actions' })).toBeHidden()
+    await tap()
+    await expect(enter).toHaveAttribute('data-pressed', 'yes')
+  })
+
   test('a pen drag selects the source and a barrel button opens the menu', async ({
     page,
     browserName,
