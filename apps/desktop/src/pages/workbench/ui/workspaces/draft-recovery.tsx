@@ -17,7 +17,9 @@ export function useDraftRecovery(props: Recovery) {
   const [review, setReview] = useState<WorkspaceTab>()
   const count = drafts.length
   const message = workspace?.missingFolder
-    ? 'The workspace folder is missing. You can still close its terminals.'
+    ? count
+      ? 'The workspace folder is missing. The backup has unsaved edits.'
+      : 'The workspace folder is missing. You can still close its terminals.'
     : 'A folder with unsaved edits is unavailable.'
   const notice: Notice | undefined =
     count || workspace?.missingFolder

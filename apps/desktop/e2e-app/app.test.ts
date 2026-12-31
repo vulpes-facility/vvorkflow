@@ -1089,6 +1089,7 @@ test(
       await session.close()
     }
     session = await Session.start(driver, app!, [folder], env)
+    let terminal: string | undefined
     try {
       await openFile(session, 'notes.md')
       const editor = await session.wait('.cm-content')
@@ -1097,6 +1098,18 @@ test(
         () => session.findText('.cm-content', 'keep my draft'),
         'the edit shows in the file',
       )
+      // Unix can move an open working directory. Keep a shell in it
+      // while the editor and engine leave this workspace.
+      if (!windows) {
+        terminal = (
+          await runInNewTerminal(session, printLine('-kept'), '42-kept')
+        ).panel
+        const notes = await until(
+          () => session.findText('.dv-tab', 'notes.md'),
+          'the draft tab',
+        )
+        await notes.click()
+      }
       // The switch waits for the edit to reach the backup.
       await switchWorkspace(session, 'recover-from')
       await opened(session, 'recover-from')
@@ -1162,6 +1175,25 @@ test(
       await action('Discard…')
       await action('Keep draft')
       await action('Close')
+      if (terminal) {
+        const tab = '.dv-tab[data-tab-panel-id="' + terminal + '"]'
+        await (await session.wait(tab)).click()
+        await until(
+          async () => (await screen(session)).includes('42-kept'),
+          'the original shell is still open with its screen',
+        )
+        const close = async () =>
+          (await session.wait(tab + ' [title^="Close "]')).click()
+        await close()
+        await action('Cancel')
+        await session.wait(tab)
+        await close()
+        await action('End terminal')
+        await until(
+          async () => !(await session.find(tab)),
+          'the recovered shell ends',
+        )
+      }
       const showTab = async (selector: string) => {
         const tab = await session.wait(selector)
         const selected = selector + '[aria-selected="true"]'

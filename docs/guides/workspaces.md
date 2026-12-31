@@ -28,6 +28,21 @@ Keep that directory private and out of version control.\
 If a backup fails or exceeds 16 MiB, save the affected files and retry before leaving.\
 After a crash, edits since the last successful backup can be lost.
 
+## Recover work after a folder moves
+
+If a local folder disappears with unsaved edits or running terminals, open it from **Workspaces**.\
+The window can show your work without creating the folder again.\
+You can stop its terminals and save untitled files as usual.
+
+For edits to missing files, select **Review drafts** in the status bar.\
+Check the file path and the text. Use **Copy text** or **Save a copy** to keep the edit elsewhere.\
+The backup keeps the draft. To edit the original, restore the folder to its previous path and reopen the workspace.
+
+To remove an edit from the backup, select **Discard** and then **Discard draft**.\
+This does not change the file on disk.\
+After you resolve all edits and stop the terminals, switch to another workspace.\
+You can then select **Remove from recent** for the missing folder.
+
 ## Close the app
 
 The app connects to its local engine even when all workspaces are remote.\
