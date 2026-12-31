@@ -8,8 +8,10 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 
 ## Index
 
-- `README.md` - What vvorkflow is, its features, the supported systems, the installation, the first start, the links to the guides, and the license notice.
+- `README.md` - What vvorkflow is, its features, where to download it, the links to the documentation, and the license notice.
+- `docs/images/` - The desktop workbench screenshot that `README.md` shows.
 - `docs/development.md` - The requirements, the start from source, the tasks, the macOS preview app, the Android build and its check, and the generator commands.
+- `docs/guides/install.md` - The user guide of the packages, installation steps, updates, and the first start.
 - `docs/guides/workspaces.md` - The user guide of the workspace windows, the projects folder, the backups, and what continues after a close or an update of the app.
 - `docs/guides/files-and-search.md` - The user guide of the Explorer, linked worktrees, search, Source Control, the line history, external apps, and the PDF and Office previews.
 - `docs/guides/terminals.md` - The user guide of the file links and the inline images in a terminal.

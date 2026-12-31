@@ -36,6 +36,7 @@ class SelectTests(unittest.TestCase):
         self.assertEqual(ci.select(engine, "", True), "native")
         self.assertEqual(ci.select(engine, "", False), "full")
         self.assertEqual(ci.select({"docs/architecture.md"}, "", True), "docs")
+        self.assertEqual(ci.select({"README.md", "docs/images/workbench.png"}, "", True), "docs")
         for path in ("apps/desktop/src/page.tsx", ".github/workflows/ci.yml",
                      "crates/vvorkflow-protocol/src/lib.rs", "pnpm-lock.yaml"):
             self.assertEqual(ci.select(engine | {path}, "", True), "full")

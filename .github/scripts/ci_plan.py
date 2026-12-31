@@ -237,7 +237,7 @@ def select(paths, base, is_pr):
     if paths == VERSION_FILES and version_only(base):
         return "version"
     if all(p in ("README.md", "AGENTS.md", "CLAUDE.md") or
-           (p.startswith("docs/") and p.endswith(".md")) for p in paths):
+           p.startswith("docs/") for p in paths):
         return "docs"
     if is_pr and all(p.startswith(("crates/vvorkflow-engine/", "crates/vvorkflow-server/",
                                    "apps/desktop/src-tauri/src/", "apps/desktop/e2e-app/"))
