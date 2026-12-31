@@ -1080,6 +1080,7 @@ test(
     const env = runEnvironment(profile)
     if (windows) t.after(() => stopRun([], profile, app!))
     const folder = project('recover-folder', env.VVORKFLOW_ROOT)
+    writeFileSync(join(folder, 'empty.txt'), 'remove this line')
     const moved = join(profile, 'moved-folder')
     const other = project('recover-from', env.VVORKFLOW_ROOT)
     let session = await Session.start(driver, app!, [other], env)
@@ -1097,6 +1098,19 @@ test(
       await until(
         () => session.findText('.cm-content', 'keep my draft'),
         'the edit shows in the file',
+      )
+      await openFile(session, 'empty.txt')
+      const empty = await until(
+        () => session.findText('.cm-content', 'remove this line'),
+        'the second file opens',
+      )
+      await empty.click()
+      await session.keys([Key.control, 'a'])
+      await session.keys([Key.backspace])
+      await until(
+        async () =>
+          !(await session.findText('.cm-content', 'remove this line')),
+        'the second edit leaves no text',
       )
       // Unix can move an open working directory. Keep a shell in it
       // while the editor and engine leave this workspace.
@@ -1131,7 +1145,7 @@ test(
         () =>
           session.findText(
             localRows + '[data-key$="recover-folder"]',
-            '1 unsaved edit',
+            '2 unsaved edits',
           ),
         'the recent folder shows its unsaved edit',
       ).catch(async (error: unknown) => {
@@ -1157,19 +1171,33 @@ test(
         })
         await item.click()
       }
+      const dialog = '[role="dialog"][data-open]'
+      const draft = () =>
+        session.run<string>(
+          'return document.querySelector(\'[data-open] textarea[aria-label="Draft text"]\').value',
+        )
+      const checkEmpty = async () => {
+        await until(
+          () => session.findText(dialog, 'This edit leaves the file empty.'),
+          'the empty draft still counts as an edit',
+        )
+        assert.equal(await draft(), '')
+        assert.ok(
+          await session.findText(dialog + ' button:disabled', 'Copy text'),
+        )
+      }
       const review = async () => {
         await action('Review drafts', '[data-slot="status-notice"] button')
         await session.wait('textarea[aria-label="Draft text"]')
-        assert.match(
-          await session.run<string>(
-            'return document.querySelector(\'textarea[aria-label="Draft text"]\').value',
-          ),
-          /keep my draft/,
-        )
+        const first = await session.findText(dialog, 'notes.md')
+        if (first) await action('Next')
+        await checkEmpty()
+        await action(first ? 'Previous' : 'Next')
         await until(
-          () => session.findText('[role="dialog"]', 'notes.md'),
+          () => session.findText(dialog, 'notes.md'),
           'the name of the draft',
         )
+        assert.match(await draft(), /keep my draft/)
       }
       const dismissed = () =>
         until(
@@ -1177,6 +1205,65 @@ test(
           'the dialog releases the window',
         )
       await review()
+      if (
+        windows &&
+        process.env.GITHUB_ACTIONS === 'true' &&
+        process.env.VVORKFLOW_SYSTEM_INPUT === '1'
+      ) {
+        const expected = await draft()
+        await action('Copy text')
+        await until(
+          () => session.findText('[role="dialog"] button', 'Copied'),
+          'the clipboard takes the draft',
+        )
+        const run = (...args: string[]) => {
+          const result = spawnSync('pwsh', ['-NoProfile', '-Sta', ...args], {
+            encoding: 'utf8',
+            timeout: 30_000,
+          })
+          assert.equal(result.status, 0, String(result.error ?? result.stderr))
+          return result.stdout.replaceAll('\r\n', '\n')
+        }
+        assert.equal(
+          run('-Command', '[Console]::Write((Get-Clipboard -Raw))'),
+          expected,
+        )
+        const save = async (...args: string[]) => {
+          await action('Save a copy…')
+          run(
+            '-File',
+            fileURLToPath(new URL('./save-copy.ps1', import.meta.url)),
+            '-App',
+            String(session.app!.pid),
+            ...args,
+          )
+          await until(
+            () =>
+              session.findText(
+                '[role="dialog"] button:enabled',
+                'Save a copy…',
+              ),
+            'the picker returns control to the draft',
+          )
+        }
+        const path = join(profile, 'recovered copy.md')
+        await save()
+        assert.equal(existsSync(path), false)
+        assert.equal(
+          await session.find('[role="dialog"] [role="status"]'),
+          undefined,
+        )
+        await save('-Destination', path)
+        await until(
+          () =>
+            session.findText(
+              '[role="dialog"] [role="status"]',
+              'recovered copy.md',
+            ),
+          'the dialog shows the path of the copy',
+        )
+        assert.equal(readFileSync(path, 'utf8'), expected)
+      }
       await action('Discard…')
       await action('Keep draft')
       await action('Close')
@@ -1217,6 +1304,9 @@ test(
       await review()
       await action('Discard…')
       await action('Discard draft')
+      await checkEmpty()
+      await action('Discard…')
+      await action('Discard draft')
       await dismissed()
       await until(
         async () =>
@@ -1242,6 +1332,10 @@ test(
         )
       }, 'the folder can leave the recent workspaces')
       assert.equal(existsSync(folder), false)
+      assert.equal(
+        readFileSync(join(moved, 'empty.txt'), 'utf8'),
+        'remove this line',
+      )
       assert.equal(
         readFileSync(join(moved, 'notes.md'), 'utf8'),
         '# recover-folder\n',
