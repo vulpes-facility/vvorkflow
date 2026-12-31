@@ -42,6 +42,7 @@ import {
   WelcomePanel,
 } from './editor-area/panels'
 import { useUntitledSaves } from './editor-area/use-untitled-saves'
+import { useDraftRecovery } from './workspaces/draft-recovery'
 import { useEditorDock } from './editor-area/use-editor-dock'
 import { tabOpener } from './editor-area/tab-opener'
 import { ExplorerSection } from './explorer/explorer-section'
@@ -458,6 +459,13 @@ function Page(ports: WorkbenchPorts) {
   const remoteFolders = !!remoteGroup && !!workspaceList?.folderSource
   // Keep original roots for tabs, backups, transfers, terminal links and saves.
   const worktrees = worktreePaths(repositories)
+  const recovery = useDraftRecovery({
+    journal,
+    workspace,
+    worktrees,
+    loose: looseFiles,
+    chooseSavePath: local ? ports.files.chooseSavePath : undefined,
+  })
   const layout = useExplorerLayout(
     // Wait for this window's preferences before the first Explorer read.
     settingsSource?.editExplorer && settings.isPending
@@ -644,6 +652,7 @@ function Page(ports: WorkbenchPorts) {
     backupError,
     switchNotice,
     ...activeNotices,
+    recovery.notice,
     actionError,
     dropNotice,
     agentNotice,
@@ -1528,6 +1537,7 @@ function Page(ports: WorkbenchPorts) {
           />
         )}
         {untitled.dialog}
+        {recovery.dialog}
         {onCreateProject && (
           <NameDialog
             open={newProjectOpen}

@@ -651,9 +651,7 @@ fn a_recent_workspace_keeps_the_draft_count_of_its_last_local_state() {
     assert!(listed.iter().all(|entry| entry.drafts.is_none()));
 }
 
-/// Forget takes a workspace out of the recent workspaces and keeps its
-/// state, so that its tabs come back when it opens again. It refuses while
-/// a terminal of the workspace runs, and while its last state has a draft.
+/// Only a resume with work to recover gets the backup, without a root.
 #[test]
 fn a_missing_recent_folder_neither_opens_nor_shares_or_loses_work() {
     let place = place();
@@ -694,9 +692,16 @@ fn a_missing_recent_folder_neither_opens_nor_shares_or_loses_work() {
                 .unwrap_err();
             assert_eq!(error.code, ErrorCode::NotFound);
         }
+        let recovered = place.engine.recover_missing_folder(&key, terminal).unwrap();
         if drafts > 0 || terminal {
+            let workspace = recovered.unwrap();
+            assert_eq!(workspace.key, key);
+            assert!(workspace.projects.is_empty() && workspace.file.is_none());
+            assert_eq!(workspace.state, Some(json!({"groups":[]})));
             let error = forget().unwrap_err();
             assert_eq!(error.code, ErrorCode::FailedPrecondition);
+        } else {
+            assert!(recovered.is_none());
         }
         assert!(!path.exists());
         if let Some(session) = session {
@@ -709,10 +714,20 @@ fn a_missing_recent_folder_neither_opens_nor_shares_or_loses_work() {
         }
     }
     std::fs::rename(&moved, &path).unwrap();
+    assert!(
+        place
+            .engine
+            .recover_missing_folder(&key, true)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(open(&place, &path).projects, std::slice::from_ref(&key));
     forget().unwrap();
 }
 
+/// Forget takes a workspace out of the recent workspaces and keeps its
+/// state, so that its tabs come back when it opens again. It refuses while
+/// a terminal of the workspace runs, and while its last state has a draft.
 #[test]
 fn forget_keeps_the_state_and_waits_for_the_terminals_and_the_drafts() {
     let place = place();

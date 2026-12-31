@@ -121,6 +121,7 @@ export function Workbench({
     () =>
       current && {
         key: current.key,
+        missingFolder: !current.file && current.projects.length === 0,
         state: current.state,
         continues,
         save: saveState,

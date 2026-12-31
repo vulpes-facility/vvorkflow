@@ -1,10 +1,11 @@
 import { createContext } from 'react'
 import type {
   EditorSnapshot,
+  WorkspaceTab,
   WorkspaceTabs,
   WorkspaceView,
 } from './workspace-tabs'
-import { errorText } from '@/shared/lib'
+import { createEmitter, errorText } from '@/shared/lib'
 
 /**
  * Whether two values of the saved state are the same: the same items in the
@@ -43,6 +44,8 @@ export class WorkspaceJournal {
   private urgent = false
   private readers = new Map<string, () => EditorSnapshot>()
   private unavailable?: WorkspaceTabs['unavailable']
+  private readonly recovery = createEmitter()
+  private discarding?: WorkspaceTab
   expanded?: string[]
   search?: WorkspaceTabs['search']
   detached = new Set<string>()
@@ -50,6 +53,27 @@ export class WorkspaceJournal {
 
   onFailure(report: (problem?: string) => void) {
     this.report = report
+  }
+
+  subscribeRecovery = this.recovery.subscribe
+
+  /** Only the window that has activated this workspace can show its drafts. */
+  missing(key: string | undefined) {
+    return key && this.workspace?.key === key ? this.unavailable : undefined
+  }
+
+  /** The draft stays in the view until a write without it succeeds. */
+  async discard(key: string, tab: WorkspaceTab) {
+    const before = this.missing(key)
+    if (!before?.includes(tab) || this.discarding) return false
+    this.discarding = tab
+    this.changed()
+    const saved = await this.flush()
+    this.discarding = undefined
+    if (!saved || before !== this.missing(key)) return false
+    this.unavailable = before.filter((entry) => entry !== tab)
+    this.recovery.emit()
+    return true
   }
   expand(ids: string[]) {
     if (same(ids, this.expanded)) return
@@ -90,6 +114,7 @@ export class WorkspaceJournal {
       this.search = state?.search
       this.detached = new Set(state?.detached)
     }
+    this.recovery.emit()
   }
   register(id: string, read: () => EditorSnapshot) {
     this.readers.set(id, read)
@@ -139,7 +164,10 @@ export class WorkspaceJournal {
           if (!workspace || !capture) break
           written = this.revision
           const state = capture()
-          if (this.unavailable?.length) state.unavailable = this.unavailable
+          const kept = this.discarding
+            ? this.unavailable?.filter((tab) => tab !== this.discarding)
+            : this.unavailable
+          if (kept?.length) state.unavailable = kept
           if (this.expanded) state.expanded = this.expanded
           if (this.search) state.search = this.search
           if (this.detached.size) state.detached = [...this.detached]

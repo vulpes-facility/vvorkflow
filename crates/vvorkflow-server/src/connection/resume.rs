@@ -9,9 +9,9 @@ use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use vvorkflow_engine::{Admission, Engine, Grant};
 use vvorkflow_protocol::{
-    EngineError, ListRecentWorkspaces, ListSessions, OpenFolder, OpenWorkspace, Request, Response,
-    ResumeProject, ResumeProjects, ResumeSessions, ResumeTarget, ResumeWorkspace, Resumed,
-    ResumedWorkspace, ServerMessage, Workspace, locks,
+    EngineError, ErrorCode, ListRecentWorkspaces, ListSessions, OpenFolder, OpenWorkspace, Request,
+    Response, ResumeProject, ResumeProjects, ResumeSessions, ResumeTarget, ResumeWorkspace,
+    Resumed, ResumedWorkspace, ServerMessage, Workspace, locks,
 };
 
 use super::dispatch::{Handled, Reader};
@@ -20,6 +20,13 @@ use super::{ConnectionGrant, Lifetime, engine, sessions, stopped};
 
 const SECTION: Duration = Duration::from_secs(2);
 const PARALLEL: usize = 4;
+
+// Only a missing local path needs the session list before it can open.
+// Ordinary project reads and the session list still run in parallel.
+enum Attempt<T> {
+    Ready(Option<T>),
+    Missing { path: String, error: EngineError },
+}
 
 pub(super) fn handle(reader: &mut Reader<'_>, id: u64, request: ResumeWorkspace) -> Handled {
     let attached = reader.attached;
@@ -36,10 +43,28 @@ pub(super) fn handle(reader: &mut Reader<'_>, id: u64, request: ResumeWorkspace)
     let sessions = session_list(reader, access.grant.terminal());
     reader.spawn(id, async move {
         let (opened, sessions) = tokio::join!(access.open(request, last), sessions);
-        let result = Resumed {
-            opened: opened?,
-            sessions,
+        let opened = match opened? {
+            Attempt::Ready(opened) => opened,
+            Attempt::Missing { path, error } => {
+                let running = matches!(&sessions, ResumeSessions::Listed { value }
+                    if value.iter().any(|session| session.workspace.as_deref() == Some(&path)));
+                let workspace = access
+                    .worker(move |access| {
+                        access
+                            .engine
+                            .recover_missing_folder(&path, running)?
+                            .ok_or(error)
+                    })
+                    .await?;
+                Some(ResumedWorkspace {
+                    workspace,
+                    projects: ResumeProjects::Entries {
+                        entries: Vec::new(),
+                    },
+                })
+            }
         };
+        let result = Resumed { opened, sessions };
         // Like answer(), count bytes on the spawned task. Never queue
         // behind a repository that still holds the last blocking permit.
         let answer = bounded(id, result, crate::MAX_MESSAGE)?;
@@ -142,7 +167,7 @@ impl Access {
         &self,
         target: ResumeTarget,
         last: &Mutex<LastOpen>,
-    ) -> Result<Option<Workspace>, EngineError> {
+    ) -> Result<Attempt<Workspace>, EngineError> {
         let (path, approve, picked_folder_version) = match target {
             ResumeTarget::Last => {
                 let Response::RecentWorkspaces(recent) =
@@ -151,7 +176,7 @@ impl Access {
                     return Err(EngineError::failed("Unexpected reply to workspace.recent."));
                 };
                 let Some(entry) = recent.into_iter().next() else {
-                    return Ok(None);
+                    return Ok(Attempt::Ready(None));
                 };
                 (entry.key, None, None)
             }
@@ -162,34 +187,40 @@ impl Access {
             } => (path, approve, picked_folder_version),
         };
         let mut last = locks::lock(last);
-        let Response::Workspace(mut workspace) =
-            self.read(Request::OpenWorkspace(OpenWorkspace {
-                path,
-                approve,
-                picked_folder_version,
-                watch: None,
-            }))?
-        else {
-            return Err(EngineError::failed("Unexpected reply to workspace.open."));
+        let local = self.remote.is_none() && picked_folder_version.is_none();
+        let mut workspace = match self.read(Request::OpenWorkspace(OpenWorkspace {
+            path: path.clone(),
+            approve,
+            picked_folder_version,
+            watch: None,
+        })) {
+            Ok(Response::Workspace(workspace)) => workspace,
+            Ok(_) => return Err(EngineError::failed("Unexpected reply to workspace.open.")),
+            Err(error) if local && error.code == ErrorCode::NotFound => {
+                return Ok(Attempt::Missing { path, error });
+            }
+            Err(error) => return Err(error),
         };
         if self.remote.is_some() {
             workspace.state = None;
         }
         *last = Some((workspace.key.clone(), workspace.version.clone()));
-        Ok(Some(workspace))
+        Ok(Attempt::Ready(Some(workspace)))
     }
 
     async fn open(
         &self,
         request: ResumeWorkspace,
         last: Arc<Mutex<LastOpen>>,
-    ) -> Result<Option<ResumedWorkspace>, EngineError> {
+    ) -> Result<Attempt<ResumedWorkspace>, EngineError> {
         let ResumeWorkspace { target } = request;
-        let Some(workspace) = self
+        let workspace = match self
             .worker(move |access| access.workspace(target, &last))
             .await?
-        else {
-            return Ok(None);
+        {
+            Attempt::Ready(Some(workspace)) => workspace,
+            Attempt::Ready(None) => return Ok(Attempt::Ready(None)),
+            Attempt::Missing { path, error } => return Ok(Attempt::Missing { path, error }),
         };
         let projects = stream::iter(0..workspace.projects.len())
             .map(|i| {
@@ -211,10 +242,10 @@ impl Access {
             })
             .buffer_unordered(PARALLEL);
         let projects = repositories(workspace.projects.len(), projects, SECTION).await?;
-        Ok(Some(ResumedWorkspace {
+        Ok(Attempt::Ready(Some(ResumedWorkspace {
             workspace,
             projects,
-        }))
+        })))
     }
 }
 

@@ -6,6 +6,56 @@ import {
 } from '../src/pages/workbench/model/workspace-tabs'
 
 describe('workspace backups', () => {
+  it('keeps missing drafts until a confirmed removal reaches the right backup', async () => {
+    const journal = new WorkspaceJournal()
+    const writes: WorkspaceTabs[] = []
+    const saved = (path: string, text: string) => ({
+      kind: 'file' as const,
+      path,
+      worktree: '/gone',
+      editor: {
+        anchor: 0,
+        head: 0,
+        top: 0,
+        left: 0,
+        draft: { text, expected: 'before' },
+      },
+    })
+    const empty = saved('a.md', '')
+    const other = saved('b.md', 'keep\r\n')
+    const state = { groups: [], unavailable: [empty, other] }
+    let reject = true
+    const changed = vi.fn()
+    const unsubscribe = journal.subscribeRecovery(changed)
+    journal.activate(
+      {
+        key: 'a',
+        save: (_key, next) => {
+          if (reject) throw new Error('No space')
+          writes.push(next)
+        },
+      },
+      () => ({ groups: [] }),
+      state,
+    )
+    expect(journal.missing('other')).toBeUndefined()
+    expect(await journal.discard('other', empty)).toBe(false)
+    expect(await journal.discard('a', empty)).toBe(false)
+    expect(journal.missing('a')).toEqual([empty, other])
+    reject = false
+    expect(await journal.flush()).toBe(true)
+    expect(writes[0]?.unavailable).toEqual([empty, other])
+    const discard = journal.discard('a', empty)
+    expect(await journal.discard('a', other)).toBe(false)
+    expect(await discard).toBe(true)
+    expect(writes[1]?.unavailable).toEqual([other])
+    expect(await journal.discard('a', empty)).toBe(false)
+    expect(await journal.discard('a', other)).toBe(true)
+    expect(writes[2]?.unavailable).toBeUndefined()
+    expect(changed).toHaveBeenCalledTimes(3)
+    unsubscribe()
+  })
+
   it('includes edits made while the engine saves and never races an older write', async () => {
     const journal = new WorkspaceJournal()
     const writes: string[] = []

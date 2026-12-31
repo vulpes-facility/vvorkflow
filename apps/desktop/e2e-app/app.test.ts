@@ -1129,18 +1129,74 @@ test(
         throw new Error(`${String(error)}: ${JSON.stringify(rows)}`)
       })
       await recent.click()
-      // An error of a workspace open is a project error in Explorer.
-      await (await session.wait('[role="tab"][aria-label="Explorer"]')).click()
-      await until(
-        () => session.findText('body', 'does not exist'),
-        'the window tells that the folder is gone',
-      ).catch(async (error: unknown) => {
-        const body = await session.run<string>(
-          'return document.body.textContent',
+      const action = async (
+        name: string,
+        selector = '[role="dialog"][data-open] button',
+      ) => {
+        const item = await until(
+          () => session.findText(selector, name),
+          `the window offers ${name}`,
+        ).catch(async (error: unknown) => {
+          const body = await session.run<string>(
+            'return document.body.textContent',
+          )
+          throw new Error(`${String(error)}: ${body.slice(0, 1800)}`)
+        })
+        await item.click()
+      }
+      const review = async () => {
+        await action('Review drafts', '[data-slot="status-notice"] button')
+        await session.wait('textarea[aria-label="Draft text"]')
+        assert.match(
+          await session.run<string>(
+            'return document.querySelector(\'textarea[aria-label="Draft text"]\').value',
+          ),
+          /keep my draft/,
         )
-        throw new Error(`${String(error)}: ${body.slice(0, 1800)}`)
-      })
-      t.diagnostic('The missing folder has one unsaved edit and cannot open.')
+        await until(
+          () => session.findText('[role="dialog"]', 'notes.md'),
+          'the name of the draft',
+        )
+      }
+      await review()
+      await action('Discard…')
+      await action('Keep draft')
+      await action('Close')
+      // A switch writes the backup. It still has the same draft.
+      await switchWorkspace(session, 'recover-from')
+      await opened(session, 'recover-from')
+      await switchWorkspace(session, 'recover-folder')
+      await review()
+      await action('Discard…')
+      await action('Discard draft')
+      await until(
+        async () =>
+          !(await session.findText(
+            '[data-slot="status-notice"] button',
+            'Review drafts',
+          )),
+        'the confirmed discard reaches the backup',
+      )
+      await switchWorkspace(session, 'recover-from')
+      await opened(session, 'recover-from')
+      const tab = await session.wait(workspaceTab)
+      if (
+        await session.run<boolean>(
+          'return document.querySelector(arguments[0]).getAttribute("aria-selected") !== "true"',
+          workspaceTab,
+        )
+      )
+        await tab.click()
+      await until(async () => {
+        const row = await session.findText(localRows, 'recover-folder')
+        return (
+          row &&
+          !(await session.findText(
+            localRows + '[data-key$="recover-folder"]',
+            'unsaved edit',
+          ))
+        )
+      }, 'the folder can leave the recent workspaces')
       assert.equal(existsSync(folder), false)
       assert.equal(
         readFileSync(join(moved, 'notes.md'), 'utf8'),

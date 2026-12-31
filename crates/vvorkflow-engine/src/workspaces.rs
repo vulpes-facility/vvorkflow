@@ -557,6 +557,51 @@ impl Engine {
         self.recent().workspaces
     }
 
+    /// Gives a local resume the backup of a missing recent folder. This is
+    /// never an open, an approval or a grant of access to the old path.
+    /// The server checks the sessions of all engine versions together.
+    pub fn recover_missing_folder(
+        &self,
+        key: &str,
+        running: bool,
+    ) -> Result<Option<Workspace>, EngineError> {
+        let _reach = crate::sharing::local();
+        let _held = self.changes()?;
+        let Some(entry) = self
+            .recent()
+            .workspaces
+            .into_iter()
+            .find(|entry| entry.key == key && entry.file.is_none())
+        else {
+            return Ok(None);
+        };
+        let edits = entry.drafts.unwrap_or(0) > 0;
+        if !edits && !running {
+            return Ok(None);
+        }
+        // A dangling link or a replacement folder is not the lost folder.
+        if !matches!(std::fs::symlink_metadata(absolute(key)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(None);
+        }
+        let state = self.read_state(key, None);
+        if edits && state.is_none() {
+            return Err(EngineError::failed(
+                "The workspace backup could not be read.",
+            ));
+        }
+        Ok(Some(Workspace {
+            key: entry.key,
+            name: entry.name,
+            version: None,
+            file: None,
+            projects: Vec::new(),
+            settings: WorkspaceSettings::default(),
+            state,
+        }))
+    }
+
     /// Keeps the state of the tabs of a workspace, in place of the last one.
     ///
     /// Refuses a state of more than 16 MiB as JSON (`tooLarge`), and fails

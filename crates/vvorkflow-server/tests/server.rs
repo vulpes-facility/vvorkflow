@@ -3061,6 +3061,61 @@ async fn a_remote_token_never_gives_access_to_the_display_store() {
 }
 
 #[tokio::test]
+async fn resume_recovers_only_a_missing_recent_folder_with_work() {
+    let place = place();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let path = place.root.join("moved");
+    std::fs::create_dir(&path).unwrap();
+    let original = local(&mut socket, 2, "workspace.open", json!({"path": path})).await;
+    let key = &original["result"]["key"];
+    assert!(key.is_string(), "{original}");
+    let away = place.root.join("away");
+    std::fs::rename(&path, &away).unwrap();
+    let target = json!({"target":{"kind":"path","path":key,"approve":true}});
+    let empty = local(&mut socket, 3, "workspace.resume", target.clone()).await;
+    assert_eq!(empty["error"]["code"], "notFound", "{empty}");
+    let state = json!({"groups":[{"tabs":[{"editor":{"draft":{"text":"mine"}}}]}]});
+    let saved = local(
+        &mut socket,
+        4,
+        "workspace.saveState",
+        json!({"key":key,"state":state,"drafts":1}),
+    )
+    .await;
+    assert_eq!(saved["result"], json!({}), "{saved}");
+    for (id, request) in [(5, target.clone()), (6, json!({"target":{"kind":"last"}}))] {
+        let answer = local(&mut socket, id, "workspace.resume", request).await;
+        let opened = &answer["result"]["opened"];
+        assert_eq!(opened["workspace"]["key"], *key, "{answer}");
+        assert_eq!(opened["workspace"]["state"], state);
+        assert_eq!(opened["workspace"]["projects"], json!([]));
+        assert_eq!(opened["projects"]["entries"], json!([]));
+        assert!(!path.exists());
+    }
+    let raw = local(
+        &mut socket,
+        7,
+        "workspace.open",
+        json!({"path": key,"approve":true}),
+    )
+    .await;
+    assert_eq!(raw["error"]["code"], "notFound");
+    let refused = local(&mut socket, 8, "workspace.forget", json!({"key":key})).await;
+    assert_eq!(refused["error"]["code"], "failedPrecondition", "{refused}");
+    let missing = json!({"target":{"kind":"path","path":place.root.join("unknown")}});
+    let unknown = local(&mut socket, 9, "workspace.resume", missing).await;
+    assert_eq!(unknown["error"]["code"], "notFound");
+    std::fs::rename(&away, &path).unwrap();
+    let restored = local(&mut socket, 10, "workspace.resume", target).await;
+    let opened = &restored["result"]["opened"]["workspace"];
+    assert_eq!(opened["projects"], json!([key]), "{restored}");
+    assert_eq!(opened["state"], state);
+    server.abort();
+}
+
+#[tokio::test]
 async fn resume_opens_once_and_preserves_the_state_and_project_order() {
     let place = place();
     let server = start(&place, limits());
