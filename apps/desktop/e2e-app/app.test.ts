@@ -2223,11 +2223,33 @@ async function openOutsideFiles(
   )
 }
 
+// A room on the disposable local engine, with no link to the remote one.
+async function localRoom(session: Session) {
+  const agent = join(base, 'local-room.mjs')
+  writeFileSync(
+    agent,
+    `import { execFileSync } from 'node:child_process'
+const id = '44444444-4444-4444-8444-444444444444'
+const env = { ...process.env, CLAUDE_CODE_SESSION_ID: id }
+const vv = (args, input) => execFileSync(process.env.VVORKFLOW_CLI, args, { env, input })
+vv(['agent','hook','claude'], JSON.stringify({hook_event_name:'SessionStart',session_id:id}))
+vv(['room','join','local-room'])
+console.log('room ' + 'ready')
+`,
+  )
+  await runInNewTerminal(session, `node "${agent}"`, 'room ready')
+  await (await session.wait(pagerTab)).click()
+  await session.wait(localRoomDetails)
+}
+
+const pagerTab = 'button[role="tab"][aria-label="Pager"]'
+const localRoomDetails = '[aria-label="local-room details"]'
+
 // Each later start of the app uses the remote engine.
 test(
   'a folder of a saved remote engine moves only this window, and the app remembers its engine',
   { skip: !app, timeout },
-  async () => {
+  async (t) => {
     const far = join(base, 'far')
     mkdirSync(join(far, 'projects', 'remote'), { recursive: true })
     mkdirSync(join(far, 'run'), { recursive: true })
@@ -2262,6 +2284,7 @@ test(
       )
       try {
         await opened(session, 'access')
+        await localRoom(session)
         // Exercise the real webview permissions before changing engines.
         await until(
           () =>
@@ -2351,6 +2374,12 @@ test(
         )
         await switchEngine(session, confirm, 'Far box')
         await showRemoteFile(session)
+        await (await session.wait(pagerTab)).click()
+        const source = await until(async () => {
+          if (await session.find(localRoomDetails)) return 'Local engine'
+          if (await session.findText('p', 'No rooms')) return 'Far box'
+        }, 'the room list of Pager in the remote window')
+        t.diagnostic(`Pager in Far box shows ${source}`)
         await (await session.wait(workspaceTab)).click()
         const recent = async (selector: string, name: string) =>
           until(
