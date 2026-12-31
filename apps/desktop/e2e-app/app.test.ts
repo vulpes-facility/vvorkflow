@@ -912,9 +912,9 @@ process.stdin.on('data', (data) => {
 )
 
 test(
-  'a program that asks for the mouse gets no part of a Ctrl+click on a link that the app opens',
+  'a program gets both mouse releases and no part of a Ctrl+click on a link that the app opens',
   { skip: !app || process.platform === 'darwin', timeout },
-  async (t) => {
+  async () => {
     const folder = project('terminal-mouse')
     // The program keeps the bytes of its input, as Claude Code gets them.
     writeFileSync(
@@ -977,8 +977,11 @@ process.stdout.write(
         async () => received().includes('x'),
         'the following key reaches the program',
       )
-      t.diagnostic(
-        `Mouse input with two buttons and a single click: ${JSON.stringify(received())}`,
+      assert.deepEqual(
+        reports()
+          .slice(2)
+          .map((report) => report.replace(/<([0-9]+);\d+;\d+/, '$1')),
+        ['0M', '2M', '2m', '0m', '0M', '0m'],
       )
     } catch (thrown) {
       throw new Error(

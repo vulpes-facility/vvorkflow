@@ -771,6 +771,75 @@ for (const [platform, modifier] of [
   })
 }
 
+test('the program gets both releases, drags and the next click after two buttons go down', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux')
+  await askForMouse(page)
+  await hover(page, 'pnpm test')
+  const buttons = ['left', 'middle', 'right'] as const
+  for (const [first, second, release, last] of [
+    [0, 2, 2, 0],
+    [0, 2, 0, 2],
+    [2, 0, 0, 2],
+    [2, 0, 2, 0],
+    [0, 1, 1, 0],
+    [1, 2, 1, 2],
+  ] as const) {
+    await page.mouse.down({ button: buttons[first] })
+    await page.mouse.down({ button: buttons[second] })
+    await page.mouse.up({ button: buttons[release] })
+    await page.mouse.up({ button: buttons[last] })
+    await page.mouse.down()
+    await page.mouse.up()
+    expect(await mouseReports(page)).toEqual([
+      first + 'M',
+      second + 'M',
+      release + 'm',
+      last + 'm',
+      '0M',
+      '0m',
+    ])
+  }
+  const row = await line(page, 'pnpm test').boundingBox()
+  await page.mouse.down()
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(row!.x + 55, row!.y + 6)
+  await page.mouse.up({ button: 'right' })
+  await page.mouse.move(row!.x + 80, row!.y + 6)
+  await page.mouse.up()
+  expect(await mouseReports(page)).toEqual([
+    '0M',
+    '2M',
+    '32M',
+    '2m',
+    '32M',
+    '0m',
+  ])
+  // A mode change during a press must still remove the document listeners.
+  await page.mouse.down()
+  await page.mouse.down({ button: 'right' })
+  await page.evaluate(() => window.terminalOutput!('\x1b[?1002l'))
+  await page.mouse.up()
+  await page.mouse.up({ button: 'right' })
+  expect(await mouseReports(page)).toEqual(['0M', '2M'])
+  // Chromium asks for the menu on release, after reporting stopped.
+  // WebKit can ask on press, while the program still owns the mouse.
+  const menu = page.getByRole('menu')
+  if (await menu.isVisible()) {
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+  }
+  await hover(page, 'pnpm test')
+  await page.evaluate(() => window.terminalOutput!('\x1b[?1000h'))
+  await page.mouse.down()
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(row!.x + 120, row!.y + 6)
+  await page.mouse.up()
+  await page.mouse.up({ button: 'right' })
+  expect(await mouseReports(page)).toEqual(['0M', '2M', '0m', '2m'])
+})
+
 test('the first Escape closes the command palette with the pointer still on a hyperlink', async ({
   page,
 }) => {
