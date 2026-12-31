@@ -444,6 +444,9 @@ test(
       await expect(page.locator('.xterm-screen')).toBeVisible()
       await expect(button('New terminal')).toBeVisible()
       await expect(current).toBeVisible()
+      t.diagnostic(
+        `Physical keyboard in the WebView: ${await page.evaluate('!!window.__VV_HARD_KEYBOARD__')}`,
+      )
       await expect(button('Enter')).toBeVisible()
     })
     await expect(list).toBeHidden()

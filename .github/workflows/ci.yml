@@ -571,6 +571,11 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
             --name check --package "$AVD"
+          # The phone check opens the soft keyboard with a finger. A physical
+          # keyboard hides both the IME and the row of terminal keys.
+          config="$ANDROID_AVD_HOME/check.avd/config.ini"
+          sed -i '/^hw\.keyboard[[:space:]]*=/d' "$config"
+          echo "hw.keyboard=no" >> "$config"
           # The install of the debug APK did not fit the default data partition.
           echo "disk.dataPartition.size=8G" >> "$ANDROID_AVD_HOME/check.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
@@ -593,6 +598,7 @@ jobs:
             exit 1
           fi
           adb -s "$SERIAL" shell getprop ro.build.version.release_or_codename
+          adb -s "$SERIAL" shell am get-config
 
       - name: Install the debug APK
         run: |
