@@ -1244,7 +1244,17 @@ test(
                 'Save a copy…',
               ),
             'the picker returns control to the draft',
-          )
+          ).catch(async (error: unknown) => {
+            const state = await session.run(
+              `return Array.from(document.querySelectorAll('[role="dialog"]'), element => ({
+                text: element.textContent.slice(0, 500),
+                enabled: Array.from(element.querySelectorAll('button:enabled'), b => b.textContent)
+              }))`,
+            )
+            throw new Error(
+              `${String(error)} after the native dialog closed: ${JSON.stringify(state)}`,
+            )
+          })
         }
         const path = join(profile, 'recovered copy.md')
         await save()

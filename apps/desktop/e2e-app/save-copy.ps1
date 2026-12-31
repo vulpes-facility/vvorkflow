@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:VVORKFLOW_SYSTEM_INPUT -ne '1') {
   throw 'Run only in the system input job.'
 }
-Add-Type -AssemblyName System.Windows.Forms
+. (Join-Path $PSScriptRoot 'system-input.ps1') -App $App -LoadOnly
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;
@@ -16,27 +16,46 @@ public static class SaveDialog {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
 
-  public static bool Active(uint app) {
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+
+  public static IntPtr Active(uint app) {
     var window = GetForegroundWindow();
     var name = new StringBuilder(64);
     uint id;
     GetWindowThreadProcessId(window, out id);
     GetClassName(window, name, name.Capacity);
-    return id == app && name.ToString() == "#32770";
+    return id == app && name.ToString() == "#32770" && IsWindowEnabled(window)
+      ? window : IntPtr.Zero;
   }
 }
 '@
 $limit = [DateTime]::UtcNow.AddSeconds(10)
-while (![SaveDialog]::Active($App)) {
+while (($dialog = [SaveDialog]::Active($App)) -eq [IntPtr]::Zero) {
   if ([DateTime]::UtcNow -gt $limit) { throw 'Save As did not take the foreground.' }
   Start-Sleep -Milliseconds 100
 }
-if (!$Destination) {
-  [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-  return
+function Press-DialogKey([uint16]$Code, [switch]$Control) {
+  if ([SaveDialog]::Active($App) -ne $dialog) { throw 'Save As lost the foreground.' }
+  if ($Control) { [SystemInput]::Key(0x11, $false) }
+  [SystemInput]::Key($Code, $false)
+  [SystemInput]::Pause(40)
+  [SystemInput]::Key($Code, $true)
+  if ($Control) { [SystemInput]::Key(0x11, $true) }
+  [SystemInput]::Pause(200)
 }
-if (Test-Path -LiteralPath $Destination) { throw 'The copy must be new.' }
-Set-Clipboard -Value $Destination
-[System.Windows.Forms.SendKeys]::SendWait('^a^v')
-if (![SaveDialog]::Active($App)) { throw 'Save As lost the foreground.' }
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+[SystemInput]::Pause(300)
+if ($Destination) {
+  if (Test-Path -LiteralPath $Destination) { throw 'The copy must be new.' }
+  Set-Clipboard -Value $Destination
+  Press-DialogKey 0x41 -Control # Select all
+  Press-DialogKey 0x56 -Control # Paste
+  Press-DialogKey 0x0D # Enter
+} else {
+  Press-DialogKey 0x1B # Escape
+}
+$limit = [DateTime]::UtcNow.AddSeconds(10)
+while ([SaveDialog]::IsWindowVisible($dialog)) {
+  if ([DateTime]::UtcNow -gt $limit) { throw 'The native Save As dialog stayed open.' }
+  Start-Sleep -Milliseconds 100
+}
