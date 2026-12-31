@@ -35,6 +35,8 @@ const longSource = {
 
 /** The props of the frame of a block. */
 interface BlockFrameProps {
+  /** Whether the frame is near the visible part of the document. */
+  near: boolean
   /** The kind of the block, such as `Formula`, for assistive technology. */
   name: string
   source: string
@@ -61,6 +63,7 @@ interface BlockFrameProps {
  * nothing moves while the user types.
  */
 export function BlockFrame({
+  near,
   name,
   source,
   answer,
@@ -71,9 +74,13 @@ export function BlockFrame({
 }: BlockFrameProps) {
   const { touch } = usePreview()
   const [open, setOpen] = useState(false)
+  // WebKit can move the last line when it puts a scroller back. Keep the
+  // scroller once the reader has moved inside the source.
+  const [scrolled, setScrolled] = useState(false)
   const { copied, failed, copy, reset } = useClipboardCopy()
   const problem = answer?.kind === 'problem' ? answer : undefined
   const drawn = picture !== undefined && !open
+  const long = !drawn && !scrolled && fillsFrame(source)
   return (
     <div
       ref={place}
@@ -85,17 +92,20 @@ export function BlockFrame({
       <div
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The block scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
         tabIndex={0}
+        onScroll={long ? () => setScrolled(true) : undefined}
         // A long source scrolls inside itself, so that the page moves little when
         // the picture takes its place.
         style={
-          drawn
-            ? undefined
-            : fillsFrame(source)
-              ? longSource
-              : { maxHeight: maxBlockHeight }
+          drawn ? undefined : long ? longSource : { maxHeight: maxBlockHeight }
         }
         className={cn(
-          'overflow-x-auto rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring',
+          'rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring',
+          // Far from the screen, give up the layer that scrolls a long source.
+          // Keep the text and the scroll position. A keyboard can focus it
+          // before the observer sees the change.
+          long && !near
+            ? 'overflow-hidden focus:overflow-auto'
+            : 'overflow-x-auto',
           // The space takes the ink outside the box of a formula, which
           // would scroll else.
           drawn ? 'py-2' : 'bg-muted p-3',

@@ -285,7 +285,8 @@ test('a long refusal keeps the source and the next diagram can draw', async ({
     ...Array.from({ length: 1001 }, (_, i) => `element e${i} {\n type: s\n}`),
   ].join('\n')
   const good = fence('flowchart LR\n A --> B')
-  await open(page, [fence(source), good].join('\n\n'))
+  const middle = 'The next picture.\n\n'.repeat(300)
+  await open(page, [fence(source), fence(source), middle, good].join('\n\n'))
   const first = diagram(page).first()
   await expect(first.getByRole('alert')).toContainText('too large')
   await expect(first.locator('code')).toHaveText(source)
@@ -295,11 +296,39 @@ test('a long refusal keeps the source and the next diagram can draw', async ({
   await expect
     .poll(() => box.evaluate((node) => node.scrollTop))
     .toBeGreaterThan(0)
+  await expect
+    .poll(() =>
+      box.evaluate((node) =>
+        Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop),
+      ),
+    )
+    .toBeLessThan(2)
+  const position = await box.evaluate((node) => node.scrollTop)
+  await preview(page).focus()
   const next = diagram(page).last()
   await next.scrollIntoViewIfNeeded()
   await expect(next.getByRole('img')).toBeVisible()
+  const unread = diagram(page).nth(1).locator('[tabindex="0"]').first()
+  await expect(unread).toHaveCSS('overflow-y', 'hidden')
   await first.scrollIntoViewIfNeeded()
+  await expect(unread).toHaveCSS('overflow-y', 'auto')
+  await expect.poll(() => box.evaluate((node) => node.scrollTop)).toBe(position)
   await expect(first.locator('code')).toHaveText(source)
+  await box.focus()
+  await page.keyboard.press('Home')
+  await expect.poll(() => box.evaluate((node) => node.scrollTop)).toBe(0)
+  // Check the write without replacing a user's clipboard.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          Object.assign(window, { copiedSource: text })
+        },
+      },
+    })
+  })
+  await first.getByRole('button', { name: 'Copy source' }).click()
+  expect(await page.evaluate('window.copiedSource')).toBe(source)
 })
 
 test('a change of the theme draws the diagrams again', async ({ page }) => {
