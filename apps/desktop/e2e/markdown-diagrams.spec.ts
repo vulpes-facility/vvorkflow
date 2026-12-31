@@ -277,7 +277,7 @@ test('a document draws very large diagrams up to its limit, and a scroll draws n
   await expect(diagram(page).locator('img')).toHaveCount(shown)
 })
 
-test('a long source keeps its blank lines and its size when the last lines appear', async ({
+test('a long source keeps its blank lines and both scroll ranges on focus', async ({
   page,
 }) => {
   const source = [
@@ -292,6 +292,7 @@ test('a long source keeps its blank lines and its size when the last lines appea
   expect(await code.textContent()).toBe(source)
   const box = group.locator('[tabindex="0"]').first()
   const height = await box.evaluate((node) => node.scrollHeight)
+  const width = await box.evaluate((node) => node.scrollWidth)
   await box.focus()
   await page.keyboard.press('End')
   await expect
@@ -302,9 +303,19 @@ test('a long source keeps its blank lines and its size when the last lines appea
     )
     .toBeLessThan(2)
   expect(await box.evaluate((node) => node.scrollHeight)).toBe(height)
+  expect(await box.evaluate((node) => node.scrollWidth)).toBe(width)
   expect(
     await box.evaluate((node) => node.scrollWidth > node.clientWidth),
   ).toBe(true)
+  await box.hover()
+  await page.mouse.wheel(width, 0)
+  await expect
+    .poll(() =>
+      box.evaluate((node) =>
+        Math.abs(node.scrollWidth - node.clientWidth - node.scrollLeft),
+      ),
+    )
+    .toBeLessThan(2)
   expect(
     await code.evaluate((node) => {
       const selection = window.getSelection()!
@@ -346,9 +357,10 @@ test('a long refusal keeps the source and the next diagram can draw', async ({
   await next.scrollIntoViewIfNeeded()
   await expect(next.getByRole('img')).toBeVisible()
   const unread = diagram(page).nth(1).locator('[tabindex="0"]').first()
-  await expect(unread).toHaveCSS('overflow-y', 'hidden')
+  await expect(unread).not.toBeInViewport()
+  expect(await unread.locator('code').textContent()).toBe(source)
   await first.scrollIntoViewIfNeeded()
-  await expect(unread).toHaveCSS('overflow-y', 'auto')
+  expect(await unread.evaluate((node) => node.scrollTop)).toBe(0)
   await expect.poll(() => box.evaluate((node) => node.scrollTop)).toBe(position)
   await expect(first.locator('code')).toHaveText(source)
   await box.focus()

@@ -48,7 +48,7 @@ export function Diagram({ children }: { children?: React.ReactNode }) {
   const room = useRoom(budgets.diagrams, drawn.picture?.url.length)?.room
   // One more diagram would only take the time of the worker.
   const full = useCrowded(budgets.diagrams) && !room
-  const { answer: rendered, retry, near } = useBlock(job, element, full)
+  const { answer: rendered, retry } = useBlock(job, element, full)
   const markup = rendered?.kind === 'svg' ? rendered.markup : undefined
   if (markup !== undefined && drawn.markup !== markup) {
     const picture = diagramPicture(markup)
@@ -62,7 +62,6 @@ export function Diagram({ children }: { children?: React.ReactNode }) {
   return (
     <BlockFrame
       name="Diagram"
-      near={near}
       source={source}
       answer={answer}
       retry={retry}
