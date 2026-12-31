@@ -42,7 +42,6 @@ export class WorkerRenderer implements BlockRenderer {
   /** The jobs that wait, one for each block that asked. */
   private readonly waiting = new Set<{ job: BlockJob }>()
   private worker?: BlockWorker
-  private parseRefusals = 0
   private busy = false
   private timer?: ReturnType<typeof setTimeout>
 
@@ -99,12 +98,9 @@ export class WorkerRenderer implements BlockRenderer {
     const leave = this.guard.enter(job)
     const finish = (answer: BlockAnswer) => {
       this.busy = false
-      // A limit on a picture can leave a large layout in the worker. A
-      // refusal while parsing has no layout. Bound those refusals too, but
-      // avoid loading a new copy of the library for each one on a scroll.
-      if (answer.kind === 'problem' && answer.reason === 'limit') {
-        if (!answer.beforeLayout || ++this.parseRefusals >= 8) this.end()
-      }
+      // What a library used for a picture over a limit stays in the memory of
+      // the worker for a long time, and the next ones would add to it.
+      if (answer.kind === 'problem' && answer.reason === 'limit') this.end()
       setTimeout(leave, TIMES.show)
       const key = keyOf(job)
       this.cache.set(key, answer)
@@ -136,7 +132,6 @@ export class WorkerRenderer implements BlockRenderer {
   private end() {
     clearTimeout(this.timer)
     const { worker } = this
-    this.parseRefusals = 0
     this.worker = undefined
     if (!worker) return
     worker.onmessage = worker.onerror = null

@@ -23,12 +23,12 @@ function useFormula(source: string, display: boolean, element: Element | null) {
     () => ({ kind: 'math', source, display }),
     [source, display],
   )
-  const { answer, retry, near } = useBlock(job, element)
+  const { answer, retry } = useBlock(job, element)
   const weight = answer?.kind === 'mathml' ? answer.weight : undefined
   const told = useRoom(budgets.formulas, weight)
-  if (weight === undefined) return { answer, retry, near }
-  if (told?.weight !== weight) return { answer: undefined, retry, near }
-  return { answer: told.room ? answer : tooMany, retry, near }
+  if (weight === undefined) return { answer, retry }
+  if (told?.weight !== weight) return { answer: undefined, retry }
+  return { answer: told.room ? answer : tooMany, retry }
 }
 
 /** A formula in a line of text. */
@@ -94,7 +94,7 @@ export function Formula({
 export function FormulaBlock({ children }: { children?: React.ReactNode }) {
   const source = textOf(children)
   const [element, setElement] = useState<Element | null>(null)
-  const { answer, retry, near } = useFormula(source, true, element)
+  const { answer, retry } = useFormula(source, true, element)
   // The last formula, which stays while the user types.
   const [last, setLast] = useState<{ answer: Mathml; source: string }>()
   if (answer?.kind === 'mathml' && last?.answer !== answer)
@@ -103,7 +103,6 @@ export function FormulaBlock({ children }: { children?: React.ReactNode }) {
   return (
     <BlockFrame
       name="Formula"
-      near={near}
       source={source}
       answer={answer}
       retry={retry}

@@ -218,9 +218,7 @@ The text of a document can come from anybody, so the worker has no way out, and 
    A text cannot become code.
 4. The page gives the worker a time for each block, and ends it after that time.\
    A worker that has no work ends after 30 seconds.\
-   A worker ends after a limit on a formula, a diagram layout or an SVG picture.\
-   Before layout, the parser can refuse up to eight diagrams that exceed its limits on the same worker.\
-   The worker ends at the eighth refusal. This bounds the work between restarts without loading the same library for each refusal.
+   A worker also ends after any block exceeds a limit, so the next block starts with a new worker.
 5. Before a block draws, the web UI stores a mark with a hash of its source, and removes it after the block shows or fails.\
    The app opens its tabs again at each start, so a block with a mark waits for **Draw again**, and one document cannot end each start of the window.\
    The mark never has the text.\
@@ -258,9 +256,9 @@ On Android, the window stayed under 400 MB after all of these documents, one aft
 
 The [diagram checks](https://github.com/vulpes-facility/vvorkflow/pull/532) scroll through 40 large requirement diagrams and three documents of 120 diagrams each.\
 The checks count both pictures and blocks that show the source and a reason.\
-The largest observed values of the renderer before a forced collection were 546 MiB of peak working set on Windows, 804 MiB of peak resident memory on Linux and 481 MiB of sampled proportional memory on Android.\
-On macOS, three runs of the requirement diagrams and three runs of the large boxes reached a peak physical footprint of 866 MiB.\
-These observations use different system counters and do not set a memory limit.
+The checks measure the renderer before a forced collection.\
+They use the peak working set on Windows, peak resident memory on Linux, samples of proportional memory on Android and the peak physical footprint on macOS.\
+These observations give a baseline for each system. They do not set a memory limit.
 
 These points stay open:
 

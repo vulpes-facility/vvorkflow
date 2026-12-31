@@ -813,9 +813,9 @@ The preview draws a fenced block with the language `mermaid` as a diagram.
    A drawn diagram MUST keep its picture, also far from the visible part of the preview.\
    A browser gives the memory of a picture back late, so a picture that goes and comes again with each scroll would add up.
 9. A source with at least 100 line breaks keeps the height of its frame while it is far from the visible part.\
-   With at least 320 line breaks, the browser can also defer the layout after the first 160 lines.\
-   The rest of the text reserves its line heights until the user focuses or scrolls the frame.\
-   The source MUST keep its text, keyboard access and scroll position when the user returns.
+   The browser can defer the layout of the frame as a whole.\
+   The source MUST keep its text, keyboard access and scroll position when the user returns.\
+   Focusing the source MUST NOT change either scroll range.
 
 Known gaps:
 

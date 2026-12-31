@@ -28,49 +28,13 @@ function fillsFrame(source: string): boolean {
 }
 
 const longSource = {
-  maxHeight: maxBlockHeight,
+  width: 'max-content',
   contentVisibility: 'auto',
   containIntrinsicBlockSize: `auto ${maxBlockHeight}px`,
 } as const
 
-/**
- * Keep the full source in one code element. Most readers of a long document
- * scroll past the frame without reading its last lines. Let the browser defer
- * their layout, also when the first lines are already on the screen.
- */
-function Source({ text, reading }: { text: string; reading: boolean }) {
-  const first = 160
-  let line = 0
-  let start = -1
-  for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) {
-    if (++line === first) start = at + 1
-  }
-  if (line < first * 2) return <code>{text}</code>
-  const height = line - first + (text.endsWith('\n') ? 0 : 1)
-  return (
-    <code>
-      {text.slice(0, start)}
-      <span
-        className="inline-block align-top"
-        style={
-          reading
-            ? undefined
-            : {
-                contentVisibility: 'auto',
-                containIntrinsicBlockSize: `auto ${height}lh`,
-              }
-        }
-      >
-        {text.slice(start)}
-      </span>
-    </code>
-  )
-}
-
 /** The props of the frame of a block. */
 interface BlockFrameProps {
-  /** Whether the frame is near the visible part of the document. */
-  near: boolean
   /** The kind of the block, such as `Formula`, for assistive technology. */
   name: string
   source: string
@@ -97,7 +61,6 @@ interface BlockFrameProps {
  * nothing moves while the user types.
  */
 export function BlockFrame({
-  near,
   name,
   source,
   answer,
@@ -108,14 +71,9 @@ export function BlockFrame({
 }: BlockFrameProps) {
   const { touch } = usePreview()
   const [open, setOpen] = useState(false)
-  // WebKit can move the last line when it puts a scroller back. Keep the
-  // scroller once the reader has moved inside the source.
-  const [reading, setReading] = useState(false)
   const { copied, failed, copy, reset } = useClipboardCopy()
   const problem = answer?.kind === 'problem' ? answer : undefined
   const drawn = picture !== undefined && !open
-  const long = !drawn && !reading && fillsFrame(source)
-  const read = long ? () => setReading(true) : undefined
   return (
     <div
       ref={place}
@@ -127,21 +85,11 @@ export function BlockFrame({
       <div
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The block scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
         tabIndex={0}
-        onFocus={read}
-        onScroll={read}
         // A long source scrolls inside itself, so that the page moves little when
         // the picture takes its place.
-        style={
-          drawn ? undefined : long ? longSource : { maxHeight: maxBlockHeight }
-        }
+        style={drawn ? undefined : { maxHeight: maxBlockHeight }}
         className={cn(
-          'rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring',
-          // Far from the screen, give up the layer that scrolls a long source.
-          // Keep the text and the scroll position. A keyboard can focus it
-          // before the observer sees the change.
-          long && !near
-            ? 'overflow-hidden focus:overflow-auto'
-            : 'overflow-x-auto',
+          'overflow-x-auto rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring',
           // The space takes the ink outside the box of a formula, which
           // would scroll else.
           drawn ? 'py-2' : 'bg-muted p-3',
@@ -150,8 +98,11 @@ export function BlockFrame({
         {drawn ? (
           picture
         ) : (
-          <pre className="font-mono text-xs leading-normal">
-            <Source text={source} reading={reading} />
+          <pre
+            style={fillsFrame(source) ? longSource : undefined}
+            className="font-mono text-xs leading-normal"
+          >
+            <code>{source}</code>
           </pre>
         )}
       </div>

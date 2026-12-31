@@ -53,7 +53,7 @@ const problem = (reason: 'source' | 'limit', message: string): BlockAnswer => ({
 })
 
 /** The answer for a source that the library refuses. */
-function refusalOf(error: unknown, beforeLayout = false): BlockAnswer {
+function refusalOf(error: unknown): BlockAnswer {
   if (!(error instanceof MermaidError)) throw error
   const { code, line, shortMessage } = error
   switch (code) {
@@ -61,12 +61,7 @@ function refusalOf(error: unknown, beforeLayout = false): BlockAnswer {
     case 'SEMANTIC':
       return problem('source', `Line ${line}: ${shortMessage}`.slice(0, 300))
     case 'LIMIT':
-      return {
-        kind: 'problem',
-        reason: 'limit',
-        message: 'The diagram is too large.',
-        ...(beforeLayout && { beforeLayout: true }),
-      }
+      return problem('limit', 'The diagram is too large.')
     case 'UNSUPPORTED_DIAGRAM':
       return problem('source', 'The first line has no type of a diagram.')
     default:
@@ -90,7 +85,6 @@ export async function loadDiagram({
     return () => problem('limit', `The preview does not draw the type ${type}.`)
   await mermaid.preload({ types: [type] })
   return async () => {
-    let beforeLayout = true
     try {
       const { parse } = await mermaid.prepare(source)
       // A diagram inside a diagram can have each type.
@@ -99,10 +93,9 @@ export async function loadDiagram({
           'limit',
           'The preview does not draw a diagram inside a diagram.',
         )
-      beforeLayout = false
       return { kind: 'svg', markup: mermaid.renderSync(source).svg }
     } catch (error) {
-      return refusalOf(error, beforeLayout)
+      return refusalOf(error)
     }
   }
 }
