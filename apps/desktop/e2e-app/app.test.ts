@@ -914,7 +914,7 @@ process.stdin.on('data', (data) => {
 test(
   'a program that asks for the mouse gets no part of a Ctrl+click on a link that the app opens',
   { skip: !app || process.platform === 'darwin', timeout },
-  async () => {
+  async (t) => {
     const folder = project('terminal-mouse')
     // The program keeps the bytes of its input, as Claude Code gets them.
     writeFileSync(
@@ -961,6 +961,25 @@ process.stdout.write(
         'the program gets a click without a modifier',
       )
       assert.match(reports().join(''), /^<0;\d+;\d+M<0;\d+;\d+m$/)
+      const at = await session.run<{ x: number; y: number }>(
+        `const box = document.querySelector('.dv-active-group .xterm-screen').getBoundingClientRect()
+         return {x: box.x + box.width / 2, y: box.y + box.height / 2}`,
+      )
+      await session.pointAt(at.x, at.y)
+      await session.pressBoth()
+      await session.clickThere()
+      await (
+        await session.wait(
+          '.dv-active-group textarea[aria-label="Terminal input"]',
+        )
+      ).type('x')
+      await until(
+        async () => received().includes('x'),
+        'the following key reaches the program',
+      )
+      t.diagnostic(
+        `Mouse input with two buttons and a single click: ${JSON.stringify(received())}`,
+      )
     } catch (thrown) {
       throw new Error(
         `${String(thrown)}: ${JSON.stringify(received())} ${await screen(session)}`,
