@@ -116,8 +116,8 @@ const environment = () => ({
 })
 
 /** A new project in the projects root, with a file. */
-function project(name: string): string {
-  const folder = join(root, name)
+function project(name: string, projects = root): string {
+  const folder = join(projects, name)
   mkdirSync(folder, { recursive: true })
   writeFileSync(join(folder, 'notes.md'), `# ${name}\n`)
   return folder
@@ -1073,16 +1073,22 @@ test(
   'a recent workspace keeps the edits of a folder that moved away',
   { skip: !app, timeout },
   async (t) => {
-    const folder = project('recover-folder')
-    const moved = join(base, 'moved-folder')
-    const other = project('recover-from')
-    let session = await Session.start(driver, app!, [other], environment())
+    // Windows holds a directory handle for each open worktree until the
+    // engine exits. Only that case gets a separate, disposable profile.
+    const windows = process.platform === 'win32'
+    const profile = windows ? join(base, 'recovery') : base
+    const env = runEnvironment(profile)
+    if (windows) t.after(() => stopRun([], profile, app!))
+    const folder = project('recover-folder', env.VVORKFLOW_ROOT)
+    const moved = join(profile, 'moved-folder')
+    const other = project('recover-from', env.VVORKFLOW_ROOT)
+    let session = await Session.start(driver, app!, [other], env)
     try {
       await opened(session, 'recover-from')
     } finally {
       await session.close()
     }
-    session = await Session.start(driver, app!, [folder], environment())
+    session = await Session.start(driver, app!, [folder], env)
     try {
       await openFile(session, 'notes.md')
       const editor = await session.wait('.cm-content')
@@ -1091,9 +1097,19 @@ test(
         () => session.findText('.cm-content', 'keep my draft'),
         'the edit shows in the file',
       )
-      // A switch flushes the backup and releases the folder watch. A
-      // Windows watch can still hold the folder when the app first closes.
+      // The switch waits for the edit to reach the backup.
       await switchWorkspace(session, 'recover-from')
+      await opened(session, 'recover-from')
+    } finally {
+      await session.close()
+    }
+    if (windows) stopRun([], profile, app!)
+    await until(async () => {
+      renameSync(folder, moved)
+      return true
+    }, 'the engine releases the folder')
+    session = await Session.start(driver, app!, [other], env)
+    try {
       await opened(session, 'recover-from')
       await (await session.wait(workspaceTab)).click()
       // The first list can be the saved display from before the backup.
@@ -1112,15 +1128,18 @@ test(
         )
         throw new Error(`${String(error)}: ${JSON.stringify(rows)}`)
       })
-      await until(async () => {
-        renameSync(folder, moved)
-        return true
-      }, 'the watch releases the folder')
       await recent.click()
+      // An error of a workspace open is a project error in Explorer.
+      await (await session.wait('[role="tab"][aria-label="Explorer"]')).click()
       await until(
         () => session.findText('body', 'does not exist'),
         'the window tells that the folder is gone',
-      )
+      ).catch(async (error: unknown) => {
+        const body = await session.run<string>(
+          'return document.body.textContent',
+        )
+        throw new Error(`${String(error)}: ${body.slice(0, 1800)}`)
+      })
       t.diagnostic('The missing folder has one unsaved edit and cannot open.')
       assert.equal(existsSync(folder), false)
       assert.equal(
