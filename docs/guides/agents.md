@@ -41,7 +41,9 @@ Return to **Agents** to refresh expired reports, or select **Refresh** in the he
 If a read fails, **Stale as of** identifies the last available figures.
 
 All windows on the same engine share the last report for each agent.\
-The engine saves this report in its private settings folder.\
+The engine saves one private copy of the report.\
+When you start the server without `--app-settings`, it keeps the report in the local data folder of your OS account, separately for each projects root.\
+This also applies to a [local forward](remote-engines.md#connect-through-a-local-forward).\
 After you restart the app or the computer, **Agents** shows the saved figures while the engine checks for updates.\
 The time on a saved report is the time of the original reading.\
 The engine keeps no history.\

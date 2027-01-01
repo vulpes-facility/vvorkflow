@@ -25,9 +25,9 @@ pub(super) struct File {
 }
 
 impl File {
-    pub(super) fn new(settings: &Path, agent: Agent, profile: Option<Arc<Profile>>) -> Self {
+    pub(super) fn new(folder: &Path, agent: Agent, profile: Option<Arc<Profile>>) -> Self {
         Self {
-            path: settings.with_file_name(format!("agent-usage-{}.json", agent_name(agent))),
+            path: folder.join(format!("agent-usage-{}.json", agent_name(agent))),
             profile,
         }
     }

@@ -38,13 +38,13 @@ pub(crate) struct Profile {
     files: std::sync::RwLock<()>,
 }
 
-/// Compute the same identifier for discovery and handover. A probe must
-/// never create the private handover key.
-fn profile_key(root: &Path, settings: &Path) -> String {
+/// Identify an engine profile without creating its private handover key.
+/// The location can be a managed listener file or the standalone data folder.
+pub(crate) fn profile_key(root: &Path, location: &Path) -> String {
     let mut hash = Sha256::new();
     hash.update(root.as_os_str().as_encoded_bytes());
     hash.update([0]);
-    hash.update(settings.as_os_str().as_encoded_bytes());
+    hash.update(location.as_os_str().as_encoded_bytes());
     hash.update([u8::from(cfg!(debug_assertions))]);
     format!("{:x}", hash.finalize())
 }

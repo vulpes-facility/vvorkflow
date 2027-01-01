@@ -167,9 +167,9 @@ pub(crate) struct Usage {
 }
 
 impl Usage {
-    pub(crate) fn load(settings: &Path, profile: Option<Arc<Profile>>) -> Self {
+    pub(crate) fn load(folder: &Path, profile: Option<Arc<Profile>>) -> Self {
         let provider =
-            |agent| Provider::load(agent, saved::File::new(settings, agent, profile.clone()));
+            |agent| Provider::load(agent, saved::File::new(folder, agent, profile.clone()));
         Self {
             claude: provider(Agent::Claude),
             codex: provider(Agent::Codex),

@@ -17,7 +17,7 @@ use vvorkflow_engine::RealPath;
 use vvorkflow_protocol::{EngineError, locks};
 mod primary;
 pub use primary::managed;
-pub(crate) use primary::{Profile, SECONDARY};
+pub(crate) use primary::{Profile, SECONDARY, profile_key};
 
 pub(crate) const PATH: &str = "/access/v1";
 const STOPPED: &str = "The local engine is unavailable. Connect to the local engine first.";

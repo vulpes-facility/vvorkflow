@@ -17,8 +17,8 @@ fn report(at: u64) -> AgentUsage {
 #[tokio::test]
 async fn a_restart_keeps_the_last_complete_reading_and_does_not_extend_its_lifetime() {
     let root = tempfile::tempdir().unwrap();
-    let settings = root.path().join("config/listener.json");
-    let open = || Usage::load(&settings, None);
+    let folder = root.path().join("config");
+    let open = || Usage::load(&folder, None);
     let original = report(now() - 30);
     let first = open();
     first
@@ -47,8 +47,7 @@ async fn a_restart_keeps_the_last_complete_reading_and_does_not_extend_its_lifet
         .await;
     assert_eq!(second.read(Agent::Claude, false).await.1, before);
     assert_eq!(before.windows[0].remaining_bps, 0);
-    let saved =
-        std::fs::read_to_string(settings.with_file_name("agent-usage-claude.json")).unwrap();
+    let saved = std::fs::read_to_string(folder.join("agent-usage-claude.json")).unwrap();
     assert!(!saved.contains("private"));
     let tokens = UsageDetails {
         lifetime_tokens: Some(500),
@@ -94,8 +93,8 @@ async fn a_restart_keeps_the_last_complete_reading_and_does_not_extend_its_lifet
 async fn a_bad_file_affects_only_its_provider_and_a_failed_write_keeps_memory() {
     use crate::agent_tools::private_file;
     let root = tempfile::tempdir().unwrap();
-    let settings = root.path().join("config/listener.json");
-    let file = settings.with_file_name("agent-usage-codex.json");
+    let folder = root.path().join("config");
+    let file = folder.join("agent-usage-codex.json");
     let initial = report(now());
     let write = |version, report: &AgentUsage| {
         private_file::write(
@@ -104,7 +103,7 @@ async fn a_bad_file_affects_only_its_provider_and_a_failed_write_keeps_memory() 
         )
         .unwrap();
     };
-    let load = || Usage::load(&settings, None);
+    let load = || Usage::load(&folder, None);
     let good = load();
     let agy = AgentUsage {
         agent: Agent::Agy,
