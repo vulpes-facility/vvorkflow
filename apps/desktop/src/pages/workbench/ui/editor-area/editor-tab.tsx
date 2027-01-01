@@ -535,6 +535,9 @@ export function EditorTab({
         // the action, because a closed or moved tab is gone. When no tab is
         // left, it goes to the activity bar.
         finalFocus={() => {
+          // Reveal in Explorer can focus the row before this menu closes.
+          if (document.activeElement?.closest('[data-region="side-bar"]'))
+            return false
           const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
           const target = tab?.isConnected
             ? tab
