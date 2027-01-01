@@ -651,6 +651,80 @@ fn a_recent_workspace_keeps_the_draft_count_of_its_last_local_state() {
     assert!(listed.iter().all(|entry| entry.drafts.is_none()));
 }
 
+/// Only a resume with work to recover gets the backup, without a root.
+#[test]
+fn a_missing_recent_folder_neither_opens_nor_shares_or_loses_work() {
+    let place = place();
+    let path = place.root.join("api");
+    let key = open(&place, &path).key;
+    let open_again = |approve| OpenWorkspace {
+        path: key.clone(),
+        watch: None,
+        approve,
+        picked_folder_version: None,
+    };
+    let forget = || {
+        place
+            .engine
+            .forget_workspace(ForgetWorkspace { key: key.clone() })
+    };
+    let moved = place.root.join("moved");
+    std::fs::rename(&path, &moved).unwrap();
+    for (drafts, terminal) in [(0, false), (1, false), (1, true), (0, true)] {
+        save(&place, &key, Some(drafts));
+        let session = terminal.then(|| {
+            let info = place
+                .engine
+                .create_session(CreateSession {
+                    columns: 80,
+                    rows: 24,
+                    worktree: None,
+                    profile: None,
+                    workspace: Some(key.clone()),
+                })
+                .unwrap();
+            place.engine.sessions().get(&info.id).unwrap()
+        });
+        for approve in [None, Some(true)] {
+            let error = place
+                .engine
+                .open_workspace(open_again(approve))
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::NotFound);
+        }
+        let recovered = place.engine.recover_missing_folder(&key, terminal).unwrap();
+        if drafts > 0 || terminal {
+            let workspace = recovered.unwrap();
+            assert_eq!(workspace.key, key);
+            assert!(workspace.projects.is_empty() && workspace.file.is_none());
+            assert_eq!(workspace.state, Some(json!({"groups":[]})));
+            let error = forget().unwrap_err();
+            assert_eq!(error.code, ErrorCode::FailedPrecondition);
+        } else {
+            assert!(recovered.is_none());
+        }
+        assert!(!path.exists());
+        if let Some(session) = session {
+            session.kill();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !session.has_ended() {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+    std::fs::rename(&moved, &path).unwrap();
+    assert!(
+        place
+            .engine
+            .recover_missing_folder(&key, true)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(open(&place, &path).projects, std::slice::from_ref(&key));
+    forget().unwrap();
+}
+
 /// Forget takes a workspace out of the recent workspaces and keeps its
 /// state, so that its tabs come back when it opens again. It refuses while
 /// a terminal of the workspace runs, and while its last state has a draft.

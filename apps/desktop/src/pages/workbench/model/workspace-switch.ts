@@ -400,6 +400,15 @@ export class WorkspaceSwitch {
       continues || same ? undefined : steps.tabs(workspace.state, roots),
       continues || same || visit ? undefined : steps.sessions(),
     ])
+    if (
+      !continues &&
+      !same &&
+      !workspace.file &&
+      !workspace.projects.length &&
+      workspace.state != null &&
+      !state
+    )
+      throw new Error('The workspace backup could not be read.')
     if (!current()) return undefined
     this.mark(request, 'open')
     if (!(await steps.flush()) || !current()) return undefined

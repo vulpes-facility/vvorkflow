@@ -20,6 +20,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -115,8 +116,8 @@ const environment = () => ({
 })
 
 /** A new project in the projects root, with a file. */
-function project(name: string): string {
-  const folder = join(root, name)
+function project(name: string, projects = root): string {
+  const folder = join(projects, name)
   mkdirSync(folder, { recursive: true })
   writeFileSync(join(folder, 'notes.md'), `# ${name}\n`)
   return folder
@@ -1064,6 +1065,291 @@ test(
       )
     } finally {
       await session.close()
+    }
+  },
+)
+
+test(
+  'a recent workspace keeps the edits of a folder that moved away',
+  { skip: !app, timeout },
+  async (t) => {
+    // Windows holds a directory handle for each open worktree until the
+    // engine exits. Only that case gets a separate, disposable profile.
+    const windows = process.platform === 'win32'
+    const profile = windows ? join(base, 'recovery') : base
+    const env = runEnvironment(profile)
+    if (windows) {
+      t.after(() => stopRun([], profile, app!))
+      // Save As starts in a known folder of the disposable user profile.
+      // A missing folder puts a location warning in front of the picker.
+      for (const name of ['Desktop', 'Documents'])
+        mkdirSync(join(env.USERPROFILE!, name), { recursive: true })
+    }
+    const folder = project('recover-folder', env.VVORKFLOW_ROOT)
+    writeFileSync(join(folder, 'empty.txt'), 'remove this line')
+    const moved = join(profile, 'moved-folder')
+    const other = project('recover-from', env.VVORKFLOW_ROOT)
+    let session = await Session.start(driver, app!, [other], env)
+    try {
+      await opened(session, 'recover-from')
+    } finally {
+      await session.close()
+    }
+    session = await Session.start(driver, app!, [folder], env)
+    let terminal: string | undefined
+    try {
+      await openFile(session, 'notes.md')
+      const editor = await session.wait('.cm-content')
+      await editor.type('keep my draft')
+      await until(
+        () => session.findText('.cm-content', 'keep my draft'),
+        'the edit shows in the file',
+      )
+      await openFile(session, 'empty.txt')
+      const empty = await until(
+        () => session.findText('.cm-content', 'remove this line'),
+        'the second file opens',
+      )
+      await empty.click()
+      await session.keys([Key.control, 'a'])
+      await session.keys([Key.backspace])
+      await until(
+        async () =>
+          !(await session.findText('.cm-content', 'remove this line')),
+        'the second edit leaves no text',
+      )
+      // Unix can move an open working directory. Keep a shell in it
+      // while the editor and engine leave this workspace.
+      if (!windows) {
+        terminal = (
+          await runInNewTerminal(session, printLine('-kept'), '42-kept')
+        ).panel
+        const notes = await until(
+          () => session.findText('.dv-tab', 'notes.md'),
+          'the draft tab',
+        )
+        await notes.click()
+      }
+      // The switch waits for the edit to reach the backup.
+      await switchWorkspace(session, 'recover-from')
+      await opened(session, 'recover-from')
+    } finally {
+      await session.close()
+    }
+    if (windows) stopRun([], profile, app!)
+    await until(async () => {
+      renameSync(folder, moved)
+      return true
+    }, 'the engine releases the folder')
+    session = await Session.start(driver, app!, [other], env)
+    try {
+      await opened(session, 'recover-from')
+      await (await session.wait(workspaceTab)).click()
+      // The first list can be the saved display from before the backup.
+      // Wait for the facts of the live row, even if its path is clipped.
+      const recent = await until(
+        () =>
+          session.findText(
+            localRows + '[data-key$="recover-folder"]',
+            '2 unsaved edits',
+          ),
+        'the recent folder shows its unsaved edit',
+      ).catch(async (error: unknown) => {
+        const rows = await session.run<string[]>(
+          'return Array.from(document.querySelectorAll(arguments[0]), row => [row.dataset.key, row.textContent])',
+          localRows,
+        )
+        throw new Error(`${String(error)}: ${JSON.stringify(rows)}`)
+      })
+      await recent.click()
+      const action = async (
+        name: string,
+        selector = '[role="dialog"][data-open] button',
+      ) => {
+        const item = await until(
+          () => session.findText(selector, name),
+          `the window offers ${name}`,
+        ).catch(async (error: unknown) => {
+          const body = await session.run<string>(
+            'return document.body.textContent',
+          )
+          throw new Error(`${String(error)}: ${body.slice(0, 1800)}`)
+        })
+        await item.click()
+      }
+      const dialog = '[role="dialog"][data-open]'
+      const draft = () =>
+        session.run<string>(
+          'return document.querySelector(\'[data-open] textarea[aria-label="Draft text"]\').value',
+        )
+      const checkEmpty = async () => {
+        await until(
+          () => session.findText(dialog, 'This edit leaves the file empty.'),
+          'the empty draft still counts as an edit',
+        )
+        assert.equal(await draft(), '')
+        assert.ok(
+          await session.findText(dialog + ' button:disabled', 'Copy text'),
+        )
+      }
+      const review = async () => {
+        await action('Review drafts', '[data-slot="status-notice"] button')
+        await session.wait('textarea[aria-label="Draft text"]')
+        const first = await session.findText(dialog, 'notes.md')
+        if (first) await action('Next')
+        await checkEmpty()
+        await action(first ? 'Previous' : 'Next')
+        await until(
+          () => session.findText(dialog, 'notes.md'),
+          'the name of the draft',
+        )
+        assert.match(await draft(), /keep my draft/)
+      }
+      const dismissed = () =>
+        until(
+          async () => !(await session.find('[role="dialog"]')),
+          'the dialog releases the window',
+        )
+      await review()
+      if (
+        windows &&
+        process.env.GITHUB_ACTIONS === 'true' &&
+        process.env.VVORKFLOW_SYSTEM_INPUT === '1'
+      ) {
+        const expected = await draft()
+        await action('Copy text')
+        await until(
+          () => session.findText('[role="dialog"] button', 'Copied'),
+          'the clipboard takes the draft',
+        )
+        const run = (...args: string[]) => {
+          const result = spawnSync('pwsh', ['-NoProfile', '-Sta', ...args], {
+            encoding: 'utf8',
+            timeout: 30_000,
+          })
+          assert.equal(result.status, 0, String(result.error ?? result.stderr))
+          return result.stdout.replaceAll('\r\n', '\n')
+        }
+        assert.equal(
+          run('-Command', '[Console]::Write((Get-Clipboard -Raw))'),
+          expected,
+        )
+        const save = async (...args: string[]) => {
+          await action('Save a copy…')
+          run(
+            '-File',
+            fileURLToPath(new URL('./save-copy.ps1', import.meta.url)),
+            '-App',
+            String(session.app!.pid),
+            ...args,
+          )
+          await until(
+            () =>
+              session.findText(
+                '[role="dialog"] button:enabled',
+                'Save a copy…',
+              ),
+            'the picker returns control to the draft',
+          )
+        }
+        const path = join(profile, 'recovered copy.md')
+        await save()
+        assert.equal(existsSync(path), false)
+        assert.equal(await draft(), expected)
+        assert.equal(
+          await session.find('[role="dialog"] [role="status"]'),
+          undefined,
+        )
+        await save('-Destination', path)
+        await until(
+          () =>
+            session.findText(
+              '[role="dialog"] [role="status"]',
+              'recovered copy.md',
+            ),
+          'the dialog shows the path of the copy',
+        )
+        assert.equal(readFileSync(path, 'utf8'), expected)
+      }
+      await action('Discard…')
+      await action('Keep draft')
+      await action('Close')
+      await dismissed()
+      if (terminal) {
+        const tab = '.dv-tab[data-tab-panel-id="' + terminal + '"]'
+        await (await session.wait(tab)).click()
+        await until(
+          async () => (await screen(session)).includes('42-kept'),
+          'the original shell is still open with its screen',
+        )
+        const close = async () =>
+          (await session.wait(tab + ' [title^="Close "]')).click()
+        await close()
+        await action('Cancel')
+        await dismissed()
+        await session.wait(tab)
+        await close()
+        await action('End terminal')
+        await dismissed()
+        await until(
+          async () => !(await session.find(tab)),
+          'the recovered shell ends',
+        )
+      }
+      const showTab = async (selector: string) => {
+        const tab = await session.wait(selector)
+        const selected = selector + '[aria-selected="true"]'
+        if (!(await session.find(selected))) await tab.click()
+        await session.wait(selected)
+      }
+      // The recent row left Workspaces selected. A switch keeps that view.
+      await showTab('[role="tab"][aria-label="Explorer"]')
+      // A switch writes the backup. It still has the same draft.
+      await switchWorkspace(session, 'recover-from')
+      await opened(session, 'recover-from')
+      await switchWorkspace(session, 'recover-folder')
+      await review()
+      await action('Discard…')
+      await action('Discard draft')
+      await checkEmpty()
+      await action('Discard…')
+      await action('Discard draft')
+      await dismissed()
+      await until(
+        async () =>
+          !(await session.findText(
+            '[data-slot="status-notice"] button',
+            'Review drafts',
+          )),
+        'the confirmed discard reaches the backup',
+      )
+      await switchWorkspace(session, 'recover-from')
+      await opened(session, 'recover-from')
+      await showTab(workspaceTab)
+      await until(async () => {
+        const row = await session.find(
+          localRows + '[data-key$="recover-folder"]',
+        )
+        return (
+          row &&
+          !(await session.findText(
+            localRows + '[data-key$="recover-folder"]',
+            'unsaved edit',
+          ))
+        )
+      }, 'the folder can leave the recent workspaces')
+      assert.equal(existsSync(folder), false)
+      assert.equal(
+        readFileSync(join(moved, 'empty.txt'), 'utf8'),
+        'remove this line',
+      )
+      assert.equal(
+        readFileSync(join(moved, 'notes.md'), 'utf8'),
+        '# recover-folder\n',
+      )
+    } finally {
+      await session.close()
+      if (existsSync(moved)) renameSync(moved, folder)
     }
   },
 )

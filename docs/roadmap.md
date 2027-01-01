@@ -11,6 +11,9 @@ The [desktop Explorer](architecture/workbench.md#remote-explorer-transfers) down
 The status bar shows progress and **Cancel**.\
 The final notice lists skipped and failed entries with their reasons.
 
+Check [local workspace recovery](guides/workspaces.md#recover-work-after-a-folder-moves) with a missing folder, unsaved edits, running terminals and both together.\
+Keep the backup until the user confirms a discard. Check the original files after the folder returns.
+
 ## Version 0.22
 
 Version 0.22 adds these changes to [version 0.21](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.21.0):

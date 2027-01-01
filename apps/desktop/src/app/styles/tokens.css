@@ -154,6 +154,8 @@
   --vv-dialog-inset: 16px;
   /* The height of the dialog of the third-party licenses, in a high window. */
   --vv-licenses-dialog-h: 40rem;
+  /* Leave room for the path and the actions of a draft on a short screen. */
+  --vv-draft-preview-max-h: 40vh;
   /* The widest badge at the pointer of an Explorer drag; a longer name ends with an ellipsis. */
   --vv-drag-badge-max-w: 28rem;
   --vv-radius-none: 0px;

@@ -136,6 +136,8 @@ export type WorkspaceTabs = z.infer<typeof tabs>
  * "Workspaces").
  */
 export interface WorkspaceView {
+  /** A local resume can recover work without opening the missing folder. */
+  missingFolder?: boolean
   /** The key of the workspace in the engine. */
   key: string
   /** The state of its tabs that the engine kept, or none. */

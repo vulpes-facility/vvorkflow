@@ -223,7 +223,10 @@ An app of an earlier version skips that field, as each field of the state that i
 The counts of the drafts count an untitled tab with text as each other draft, also in a backup of a remote workspace.\
 The app keeps the undo and redo history of a draft when its serialized length is below 262144 UTF-16 code units.\
 If the original changes, the editor MUST keep the draft and check its original version on Save.\
-If the worktree is unavailable, the app retains the draft until that worktree opens again.\
+If the worktree is unavailable, the app retains the draft until that worktree opens again or the user discards the draft.\
+**Review drafts** shows the file path and text, including an edit that leaves the file empty.\
+The user can copy the text or save a separate local file. Neither action removes the draft.\
+**Discard draft** needs confirmation and a successful write of the backup without that draft.\
 The Explorer keeps the expanded folders.\
 Search keeps the query and options and reads new results only from the worktrees in this workspace.\
 The expanded folders and the query are a change only when they differ from the kept ones, so a view that shows the state that it restored starts no backup.
@@ -238,10 +241,18 @@ A failed terminal close shows the error and leaves the tab available.
 The desktop uses [workspace resume](protocol.md#workspace-resume) at startup and when switching workspaces.
 [Android](android.md#workspaces-and-files) uses it when the user selects a workspace or project.
 A command-line path takes precedence over the most recent workspace.
-A successful resume remembers the open once and keeps its version for subsequent writes.
+A normal resume remembers the open once and keeps its version for subsequent writes.
 If there is no permitted recent workspace, the client shows Welcome.
 The session list includes unowned sessions and sessions of earlier engines.
 An engine that owns a session watches its end before it returns the ID.
+
+If a local folder no longer exists, the desktop can resume its backup and terminals without opening the folder.\
+The engine MUST check the exact key of a recent folder, the absence of the path, and the draft count or a running session for that key.\
+The session list includes the earlier engines. A failed list cannot establish that a terminal runs.\
+A workspace file, a folder picker result and a remote request cannot use this exception.\
+The reply has no projects and grants no access to the path. It MUST NOT record a successful open.\
+The window keeps the usual claim. The checks of `workspace.forget` still apply.\
+If a declared backup cannot be read, the app MUST NOT replace it with an empty state.
 
 A client that uses resume MUST start collecting session events before the request.
 It MUST verify the active connection and reconcile events before restoring terminals.

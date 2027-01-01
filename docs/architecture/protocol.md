@@ -157,7 +157,8 @@ Only a project that the workspace returned can supply a path to `folder.open`.
 The result has `opened` and `sessions`.
 With no permitted recent entry, `opened` is null.
 Otherwise it contains the `workspace` and `projects`.
-Failure to open the workspace fails the request.
+Failure to open the workspace fails the request, except for the [local recovery of a missing folder](workspaces.md#first-visit).\
+That reply uses the existing workspace key and state with no workspace file, no projects and no project entries.
 The workspace keeps the version and the order of projects from the open.
 The entries of `projects.entries` have that order.
 Each entry has a repository in `value`, an engine `error`, or `deferred: true` if the read did not finish in time.
