@@ -17,7 +17,8 @@ import {
 } from '@/shared/ui'
 import type { LooseFileSource } from '../../model/files'
 import type { WorkspaceJournal } from '../../model/workspace-journal'
-import type { WorkspaceTab, WorkspaceView } from '../../model/workspace-tabs'
+import type { Draft } from '../../model/workspace-drafts'
+import type { WorkspaceView } from '../../model/workspace-tabs'
 
 export interface Recovery {
   journal: WorkspaceJournal
@@ -25,13 +26,6 @@ export interface Recovery {
   loose?: LooseFileSource
   worktrees: readonly string[]
   chooseSavePath?: (name: string) => Promise<string | undefined>
-}
-
-export type Draft = Extract<
-  WorkspaceTab,
-  { kind: 'file' | 'diff' | 'preview' }
-> & {
-  editor: { draft: { text: string } }
 }
 
 export function DraftReview({
@@ -111,11 +105,16 @@ export function DraftReview({
           value={text}
         />
         <p className="text-ui text-muted-foreground">
-          {confirm
-            ? 'This removes the unsaved edit from the backup. It does not change files on disk.'
-            : text
-              ? 'The draft stays in the backup until you discard it. Restore the folder and reopen the workspace to edit the original.'
-              : 'This edit leaves the file empty. The backup keeps that change.'}
+          {confirm ? (
+            'This removes the unsaved edit from the backup. It does not change files on disk.'
+          ) : (
+            <>
+              {!text && 'This edit leaves the file empty. '}
+              {tab.reviewOnly || worktrees.includes(tab.worktree)
+                ? 'The backup keeps this draft separate from the file. You can save a copy.'
+                : 'The backup keeps this draft. Restore the folder, then use File > Open folder… to open it again.'}
+            </>
+          )}
         </p>
         {saved && (
           <p role="status" className="text-ui wrap-anywhere">

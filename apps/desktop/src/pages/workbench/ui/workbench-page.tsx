@@ -521,6 +521,7 @@ function Page(ports: WorkbenchPorts) {
     journal,
     terminals,
     workspace,
+    worktrees,
     looseFiles,
     requestedTerminal: ports.terminals.requested,
     onActivate: (panel) => {

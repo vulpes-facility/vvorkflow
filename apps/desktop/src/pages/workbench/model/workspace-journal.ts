@@ -1,4 +1,11 @@
 import { createContext } from 'react'
+import { sameDraft } from './editor-documents'
+import {
+  forReview,
+  hasDraft,
+  selectDrafts,
+  type Draft,
+} from './workspace-drafts'
 import type {
   EditorSnapshot,
   WorkspaceTab,
@@ -62,6 +69,47 @@ export class WorkspaceJournal {
     return key && this.workspace?.key === key ? this.unavailable : undefined
   }
 
+  /** Keep the exact backup when a live edit prevents its restore. */
+  keepDraft(worktree: string, path: string, editor: EditorSnapshot) {
+    const draft = editor.draft
+    if (!this.workspace || !draft) return
+    const before = this.unavailable ?? []
+    if (
+      before.some(
+        (tab) =>
+          hasDraft(tab) &&
+          tab.worktree === worktree &&
+          tab.path === path &&
+          sameDraft(draft, tab.editor.draft),
+      )
+    )
+      return
+    this.unavailable = [
+      ...before,
+      { kind: 'file', worktree, path, editor, reviewOnly: true },
+    ]
+    this.changed()
+    this.recovery.emit()
+  }
+
+  /** A new panel must hold the draft before it leaves Review drafts. */
+  restoreMissing(
+    key: string,
+    worktrees: readonly string[],
+    open: (tab: Draft) => boolean,
+  ) {
+    const before = this.missing(key)
+    if (!before?.length || this.discarding) return
+    const { edits, unavailable } = selectDrafts(before, new Set(worktrees))
+    if (!edits.size) return
+    for (const tab of edits.values()) {
+      if (!open(tab)) unavailable.push(forReview(tab))
+    }
+    this.unavailable = unavailable
+    this.changed()
+    this.recovery.emit()
+  }
+
   /** The draft stays in the view until a write without it succeeds. */
   async discard(key: string, tab: WorkspaceTab) {
     const before = this.missing(key)
@@ -70,8 +118,9 @@ export class WorkspaceJournal {
     this.changed()
     const saved = await this.flush()
     this.discarding = undefined
-    if (!saved || before !== this.missing(key)) return false
-    this.unavailable = before.filter((entry) => entry !== tab)
+    const current = this.missing(key)
+    if (!saved || !current?.includes(tab)) return false
+    this.unavailable = current.filter((entry) => entry !== tab)
     this.recovery.emit()
     return true
   }

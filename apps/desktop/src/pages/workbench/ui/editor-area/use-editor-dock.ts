@@ -28,6 +28,7 @@ import {
   closeWorkspaceTabs,
   keepTab,
   openBrowser,
+  openDraft,
   openSettings,
   openTerminals,
   openUntitled,
@@ -58,6 +59,7 @@ export interface EditorDockInputs {
   terminals: TerminalSession[] | undefined
   /** The workspace that the window shows. */
   workspace: WorkspaceView | undefined
+  worktrees: readonly string[]
   /** The files outside the worktrees, on the local engine only. */
   looseFiles: LooseFileSource | undefined
   /** The session whose tab takes the focus, such as a new terminal. */
@@ -93,6 +95,7 @@ export function useEditorDock({
   journal,
   terminals,
   workspace,
+  worktrees,
   looseFiles,
   requestedTerminal,
   onActivate,
@@ -310,6 +313,16 @@ export function useEditorDock({
     showWorkspace(api)
     openNewTerminals(api)
   }, [terminals, workspace, showWorkspace, openNewTerminals])
+
+  // The worktrees of a continued workspace can arrive after the workspace.
+  // The live journal, including terminals and unrelated panels, stays in place.
+  useLayoutEffect(() => {
+    const api = editor.current
+    if (!api || !workspace?.continues || !worktrees.length) return
+    journal.restoreMissing(workspace.key, worktrees, (tab) =>
+      openDraft(api, tab),
+    )
+  }, [journal, workspace, worktrees])
 
   return {
     editor,

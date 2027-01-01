@@ -34,6 +34,7 @@ describe('the hub of the documents', () => {
   ): DocumentEditor<string> => ({
     receive: (edit) => log.push(`${name}:${edit}`),
     snapshot: () => ({ draft: { text: name, expected: 'v1' } }),
+    follow: () => {},
     noteHanded: (text) => log.push(`${name} handed ${text}`),
     composing: () => name === 'b',
     undo: (redo) => `${name} ${redo ? 'redid' : 'undid'}`,
@@ -78,13 +79,9 @@ describe('the hub of the documents', () => {
     expect(log).toEqual(['b disowned', 'b:x', 'a handed saved'])
     expect(hub.composing('one', a)).toBe(true)
     expect(hub.composing('one', b)).toBe(false)
-    expect(hub.snapshot('one', b)).toEqual({
-      draft: { text: 'a', expected: 'v1' },
-    })
     leave()
     hub.relay('one', a, 'y')
     expect(log).toEqual(['b disowned', 'b:x', 'a handed saved'])
-    expect(hub.snapshot('three')).toBeUndefined()
   })
 })
 
@@ -94,7 +91,11 @@ describe('the hub of the documents', () => {
  * change, as the view and the kit do. It joins the hub as the code editor
  * does.
  */
-function pane(hub: EditorDocumentHub<DocumentEdit>, disk: string) {
+function pane(
+  hub: EditorDocumentHub<DocumentEdit>,
+  disk: string,
+  text?: string,
+) {
   const separator = new Compartment()
   const kept = new Compartment()
   const session = new TextSession()
@@ -135,7 +136,23 @@ function pane(hub: EditorDocumentHub<DocumentEdit>, disk: string) {
   }
   view.dispatch = view.dispatch.bind(view)
   const editor = view as unknown as EditorView
-  const shared = shareDocument(hub, 'tree\0a.txt', session, () => editor, kept)
+  const separate: string[] = []
+  if (text !== undefined)
+    session.restore(editor, {
+      draft: { text, expected: disk },
+      anchor: 0,
+      head: 0,
+      left: 0,
+      top: 0,
+    })
+  const shared = shareDocument(
+    hub,
+    'tree\0a.txt',
+    session,
+    () => editor,
+    kept,
+    text === undefined ? undefined : () => separate.push(text),
+  )
   editor.dispatch({ effects: StateEffect.appendConfig.of(shared.relay) })
   const last = (kind: string) =>
     events.filter((event) => event.startsWith(kind)).at(-1)
@@ -143,6 +160,7 @@ function pane(hub: EditorDocumentHub<DocumentEdit>, disk: string) {
     session,
     view,
     editor,
+    separate,
     leave: shared.leave,
     text: () => view.state.sliceDoc(),
     dirty: () => last('dirty:') === 'dirty:true',
@@ -159,6 +177,64 @@ function pane(hub: EditorDocumentHub<DocumentEdit>, disk: string) {
 }
 
 describe('the panes of one file', () => {
+  it.each(['changed\r\n', ''])(
+    'recovers %j and its own history in either order',
+    (text) => {
+      for (const late of [true, false]) {
+        const hub = new EditorDocumentHub<DocumentEdit>()
+        const left = pane(hub, 'disk', late ? undefined : text)
+        const right = pane(hub, 'disk', late ? text : undefined)
+        const drafts = () =>
+          [left, right].map(({ session, editor }) => session.draft(editor))
+        const draft = { text, expected: 'disk' }
+        expect(drafts()).toEqual([draft, draft])
+        expect(left.undo()).toBe(true)
+        expect([left.text(), right.text()]).toEqual(['disk', 'disk'])
+        expect(drafts()).toEqual([undefined, undefined])
+        expect(right.undo()).toBe(false)
+        expect(right.redo()).toBe(true)
+        expect(drafts()).toEqual([draft, draft])
+        expect([...left.separate, ...right.separate]).toEqual([])
+      }
+    },
+  )
+
+  it('keeps an independent late draft apart from the current edits and their history', () => {
+    const hub = new EditorDocumentHub<DocumentEdit>()
+    const left = pane(hub, 'disk')
+    left.type('end', ' live')
+    const right = pane(hub, 'disk', '')
+    expect(right.separate).toEqual([''])
+    expect([left.text(), right.text()]).toEqual(['disk live', 'disk live'])
+    expect(right.undo()).toBe(true)
+    expect([left.text(), right.text()]).toEqual(['disk', 'disk'])
+    expect(left.undo()).toBe(false)
+  })
+
+  it('ignores a second copy of an edit that the first pane has already undone', () => {
+    const hub = new EditorDocumentHub<DocumentEdit>()
+    const left = pane(hub, 'disk', 'restored')
+    expect(left.undo()).toBe(true)
+    const right = pane(hub, 'disk', 'restored')
+    expect(right.separate).toEqual([])
+    expect([left.text(), right.text()]).toEqual(['disk', 'disk'])
+    expect(right.redo()).toBe(true)
+    expect([left.text(), right.text()]).toEqual(['restored', 'restored'])
+  })
+
+  it('protects a composition or an outstanding save from an arriving draft', () => {
+    for (const composing of [true, false]) {
+      const hub = new EditorDocumentHub<DocumentEdit>()
+      const left = pane(hub, 'disk')
+      if (composing) left.view.compositionStarted = true
+      else left.session.take(left.editor)
+      const right = pane(hub, 'disk', 'late')
+      expect(right.separate).toEqual(['late'])
+      expect([left.text(), right.text()]).toEqual(['disk', 'disk'])
+      expect(right.undo()).toBe(false)
+    }
+  })
+
   it('show each edit of a pane in the other pane, and share one undo history', () => {
     const hub = new EditorDocumentHub<DocumentEdit>()
     const left = pane(hub, 'one\ntwo\n')

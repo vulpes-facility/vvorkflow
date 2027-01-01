@@ -1,15 +1,12 @@
 import { useState, useSyncExternalStore } from 'react'
 import type { Notice } from '../../model/notices'
 import type { WorkspaceTab } from '../../model/workspace-tabs'
-import { DraftReview, type Draft, type Recovery } from './draft-review'
-
-function hasDraft(tab: WorkspaceTab): tab is Draft {
-  return 'worktree' in tab && 'editor' in tab && !!tab.editor?.draft
-}
+import { hasDraft } from '../../model/workspace-drafts'
+import { DraftReview, type Recovery } from './draft-review'
 
 /** The backup still belongs to the original path. Never open it for a copy. */
 export function useDraftRecovery(props: Recovery) {
-  const { journal, workspace } = props
+  const { journal, workspace, worktrees } = props
   const missing = useSyncExternalStore(journal.subscribeRecovery, () =>
     journal.missing(workspace?.key),
   )
@@ -20,7 +17,9 @@ export function useDraftRecovery(props: Recovery) {
     ? count
       ? 'The workspace folder is missing. The backup has unsaved edits.'
       : 'The workspace folder is missing. You can still close its terminals.'
-    : 'A folder with unsaved edits is unavailable.'
+    : drafts.some((draft) => worktrees.includes(draft.worktree))
+      ? 'The backup has other unsaved edits.'
+      : 'A folder with unsaved edits is unavailable.'
   const notice: Notice | undefined =
     count || workspace?.missingFolder
       ? {
