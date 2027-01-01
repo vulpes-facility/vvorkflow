@@ -3,8 +3,20 @@ import type { BlockAnswer, BlockJob } from './block-renderer'
 /** The most characters that the cache keeps, as sources and as answers. */
 const cacheLimit = 8_000_000
 
-/** The name of a job: two blocks with the same source are one job. */
-export const keyOf = (job: BlockJob) => JSON.stringify(job)
+const keys = new WeakMap<BlockJob, string>()
+
+/**
+ * Two blocks with the same source and options are one job. The preview makes
+ * a new job on each change, but reads its answer many times during a scroll.
+ */
+export function keyOf(job: BlockJob): string {
+  let key = keys.get(job)
+  if (key === undefined) {
+    key = JSON.stringify(job)
+    keys.set(job, key)
+  }
+  return key
+}
 
 /**
  * The last answers of the window, so that a block does not flicker when the
@@ -44,5 +56,5 @@ export class BlockCache {
 }
 
 function sizeOf(key: string, answer: BlockAnswer): number {
-  return key.length + (answer.kind === 'mathml' ? answer.markup.length : 0)
+  return key.length + ('markup' in answer ? answer.markup.length : 0)
 }

@@ -1,10 +1,11 @@
-import { lazy, Suspense, useLayoutEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { ErrorMark } from '@/shared/ui'
 import type { BlockAnswer, BlockJob } from '../blocks/block-renderer'
 import { BlockFrame } from './block-frame'
 import { canRetry, problemText } from './block-problem'
 import { usePreview } from './preview-context'
-import { useBlock } from './use-block'
+import { textOf, useBlock } from './use-block'
+import { useRoom } from './weight-budget'
 
 const MathView = lazy(() => import('./math/math-view'))
 
@@ -17,30 +18,18 @@ const tooMany: BlockAnswer = {
 
 /** The state of a formula, inside the limit of its document. */
 function useFormula(source: string, display: boolean, element: Element | null) {
-  const { budget } = usePreview()
+  const { budgets } = usePreview()
   const job = useMemo<BlockJob>(
     () => ({ kind: 'math', source, display }),
     [source, display],
   )
   const { answer, retry } = useBlock(job, element)
   const weight = answer?.kind === 'mathml' ? answer.weight : undefined
-  // The budget tells the room for each weight before the paint. Until then
-  // there is no answer, so a formula with no room never makes its elements.
-  const [told, setTold] = useState<{ weight: number; room: boolean }>()
-  useLayoutEffect(
-    () =>
-      weight === undefined
-        ? undefined
-        : budget.take(weight, (room) => setTold({ weight, room })),
-    [budget, weight],
-  )
+  const told = useRoom(budgets.formulas, weight)
   if (weight === undefined) return { answer, retry }
   if (told?.weight !== weight) return { answer: undefined, retry }
   return { answer: told.room ? answer : tooMany, retry }
 }
-
-const textOf = (children: React.ReactNode) =>
-  typeof children === 'string' ? children : ''
 
 /** A formula in a line of text. */
 export function Formula({

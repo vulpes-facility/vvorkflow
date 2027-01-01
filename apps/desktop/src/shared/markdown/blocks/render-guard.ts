@@ -33,7 +33,7 @@ export class RenderGuard {
 
   /** Whether the window ended during an earlier render of `job`. */
   stops(job: BlockJob): boolean {
-    return this.stopped.has(hashOf(job.source))
+    return this.stopped.size > 0 && this.stopped.has(hashOf(job.source))
   }
 
   /**

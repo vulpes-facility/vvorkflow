@@ -1,10 +1,26 @@
-/** One block of a document to render: its source and how it shows. */
-export interface BlockJob {
-  kind: 'math'
-  source: string
-  /** Whether the formula has a line of its own. */
-  display: boolean
+/** The colors of a diagram, from the theme of the page. */
+export interface DiagramColors {
+  dark: boolean
+  background?: string
+  text?: string
+  line?: string
 }
+
+/** One block of a document to render: its source and how it shows. */
+export type BlockJob =
+  | {
+      kind: 'math'
+      source: string
+      /** Whether the formula has a line of its own. */
+      display: boolean
+    }
+  | { kind: 'mermaid'; source: string; colors: DiagramColors }
+
+/** A job for one library. */
+export type JobFor<Kind extends BlockJob['kind']> = Extract<
+  BlockJob,
+  { kind: Kind }
+>
 
 /**
  * Why a block shows its source and no picture:
@@ -28,6 +44,7 @@ export type BlockAnswer =
       /** How much work the layout of the formula is (`markupWeight`). */
       weight: number
     }
+  | { kind: 'svg'; markup: string }
   | BlockProblem
 
 /**

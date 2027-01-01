@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
@@ -216,6 +216,11 @@ test(
       port: number
       project: string
     }
+    const fence = '```'
+    appendFileSync(
+      join(pc.project, 'README.md'),
+      `\n${fence}mermaid\nflowchart LR\n  A --> B\n${fence}\n`,
+    )
     const label = 'Test PC ' + pc.port
     await page.getByLabel('PC address').fill('10.0.2.2:' + pc.port)
     await page.getByLabel('PC name').fill(label)
@@ -272,6 +277,9 @@ test(
     await expect(preview.getByRole('heading')).toContainText('Workflow draft')
     // The worker draws nothing without the policy that the app core gives it.
     await expect(preview.locator('math mfrac')).toHaveCount(1)
+    await expect(preview.getByRole('img', { name: 'Diagram' })).toBeVisible({
+      timeout: 15_000,
+    })
     await preview.getByRole('link', { name: 'Web' }).click()
     await expect(page.getByRole('dialog')).toContainText('example.org')
     await tap('Cancel')

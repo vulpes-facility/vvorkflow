@@ -643,6 +643,7 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    It first makes a Markdown image from each `img` of raw HTML (rule 13).\
    The preview of a file reads the draft of its editor after the draft has stayed the same for 300 ms, as the preview of VS Code does.\
    One worker for each window parses each text (`MarkdownParser`), and the preview keeps its last tree until the next one comes, which renders in a React transition, so a key never waits for a parse or a render.\
+   After a document of 524288 UTF-16 code units or more, the parser ends the worker when the queue is empty.\
    When the worker cannot start or fails, each text parses on the main thread.\
    The worker has no DOM, so the build takes the decoder of character references that needs none (`decode-named-character-reference`, an alias in `vite.config.ts`).
 2. A source or a target that has a scheme other than `http`, `https`, and (for a link) `mailto` is blocked, also when the scheme has a tab, capitals, a space, or percent escapes.\
@@ -664,7 +665,8 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    A table and a code block scroll inside themselves.\
    An image keeps its element only near the visible part of the preview (`Nearness`): it becomes near within one height of the scroll region above or below, and gives its element back beyond three heights, so that the browser can release its decoded pixels.\
    The place of a far image keeps the box of the image (`imageBox`), so the text does not move.
-7. The image viewer fits the view and never enlarges.\
+7. The image viewer (`src/shared/image-viewer/`) fits the view and never enlarges.\
+   The media viewer has it in a tab, and a [diagram](#diagrams) opens it in a dialog.\
    Its buttons and the keys `+`, `-`, and `0` zoom, and its pixel size shows as data.\
    The wheel with Ctrl, or with Option on macOS, zooms one step for each wheel event around the point under the pointer, with the keys of the image preview of VS Code.\
    A touchpad pinch zooms the image around the pointer by the scale of the pinch, in the range of the steps (the pinch rule of the [terminal zoom](../architecture/terminals.md#zoom), rule 8).\
@@ -674,7 +676,8 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    Only the scroll area of the image takes these events.\
    It cancels the gesture so that a wheel event for the same pinch cannot zoom the image again.\
    The wheel without a zoom key scrolls.\
-   A transparent image sits on a checkerboard of two surface colors (`checkerboard`).
+   A transparent image sits on a checkerboard of two surface colors (`checkerboard`).\
+   A diagram has no checkerboard, because its colors are for the theme of the app.
 8. A video and an audio file use the native controls, with no autoplay and `preload="metadata"`.\
    A tab that is not active pauses, remembers the position, and removes the source (`load()` frees the decoder).\
    The tab that is active again restores the source and the position, paused.
@@ -768,6 +771,7 @@ The preview draws the TeX formulas of a document with KaTeX and shows them as Ma
 7. The TeX source is the text alternative of a formula (`alttext`).\
    A formula as a block is a group with the name Formula and one focus stop, which also scrolls a wide formula with the keyboard.\
    **Show source** and **Copy source** show with the pointer over the block, with the focus in it and after a touch.\
+   A source is at most 720 pixels high and scrolls inside itself, so that the page moves little when the picture takes its place.\
    The source has all that the drawn formula hides, such as a comment.
 8. A formula that does not draw shows its source and the reason as text.\
    In a line, the reason is in the tooltip of an error icon, and on Android it is text after the source.\
@@ -782,6 +786,42 @@ Known gaps:
 - A formula that defines a macro expands fewer macros in all ([Block worker](../architecture/limits.md#block-worker)).\
   `\Set`, `\set` and `\Braket` define `|`, so their formulas have this lower limit too.
 - A formula has no larger view.
+
+### Diagrams
+
+The preview draws a fenced block with the language `mermaid` as a diagram.
+
+1. These types show as a picture, with the names of the Mermaid documentation: flowchart, sequence, class, state, entity relationship, Gantt, pie, Git graph, mindmap, timeline, quadrant, XY chart, architecture, Sankey, user journey, C4, packet, kanban, requirement, radar, treemap, tree view, Ishikawa, JSON, ZenUML, Wardley and Cynefin.\
+   Each other type, and a diagram inside a diagram, shows its source and the reason.\
+   The list is a list of the types that draw (`src/shared/markdown/blocks/mermaid-diagram.ts`), so a type of a later version stays off until its memory and time are known ([Block worker](../architecture/limits.md#block-worker)).
+2. The block worker of the [formulas](#formulas) draws the diagrams with the same guard, times and buttons.\
+   The library MUST NOT run in the window; oxlint refuses the import of `mermaid` in each other module.\
+   Only the code of the type of a diagram loads.
+3. The SVG text of the worker MUST NOT go into the page as markup.\
+   `diagramPicture` writes a new SVG text from its lists of elements and attributes, and the page shows it only as an image, which runs no script and loads nothing.\
+   One element outside the list refuses the whole picture, and an attribute outside the list goes away.\
+   So a diagram has no link, no movement and no style sheet.
+4. The settings in a diagram, such as its front matter, MUST NOT change the theme, the look, the layout, the font or a limit.\
+   The colors come from the theme of the page and the design tokens, and a change of the theme draws the diagrams again.
+5. A diagram shrinks to the width of the document and to a height of 720 pixels, and is never larger than its own size.\
+   **Open larger** shows it in the size of the window with the zoom of the [image viewer](#markdown-preview-and-media-viewer), and on Android with a pinch.
+6. The text alternative is the title that the document gives with `accTitle`, or else "Diagram".\
+   **Show source** and **Copy source** give the source, with all that the picture hides, such as a comment.
+7. While the user types, a diagram keeps its last picture, and the reason of a mistake lies over its bottom edge.
+8. The diagrams of a document share a budget ([Block worker](../architecture/limits.md#block-worker)), as the formulas do.\
+   When a diagram has no room, it and each diagram that did not draw yet show their source and the reason.\
+   A drawn diagram MUST keep its picture, also far from the visible part of the preview.\
+   A browser gives the memory of a picture back late, so a picture that goes and comes again with each scroll would add up.
+9. A source with at least 100 line breaks keeps the height of its frame while it is far from the visible part.\
+   The browser can defer the layout of the frame as a whole.\
+   The source MUST keep its text, keyboard access and scroll position when the user returns.\
+   Focusing the source MUST NOT change either scroll range.
+
+Known gaps:
+
+- A picture is an image, so its text cannot be selected or found.
+- The labels of a Sankey diagram have a low contrast in the dark theme.
+- An icon or an image of a node does not show; a diagram with an image shows its source.
 
 ## Android
 

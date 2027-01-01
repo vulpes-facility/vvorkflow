@@ -309,11 +309,13 @@
     {
       "sources": [
         "src/shared/markdown/**",
+        "fixtures/diagrams.ts",
         "fixtures/formulas.ts",
         "fixtures/markdown.ts",
         "stories/screens/markdown-preview.stories.tsx"
       ],
       "specs": [
+        "e2e/markdown-diagrams.spec.ts",
         "e2e/markdown-formulas.spec.ts",
         "e2e/markdown-preview.spec.ts",
         "e2e/files.spec.ts",
@@ -323,12 +325,12 @@
     {
       "sources": [
         "src/pages/workbench/ui/media-viewer/**",
-        "src/pages/workbench/model/image-zoom.ts",
+        "src/shared/image-viewer/**",
         "src/pages/workbench/model/media.ts",
         "fixtures/media/**",
         "stories/screens/media-viewer.stories.tsx"
       ],
-      "specs": ["e2e/media-viewer.spec.ts"]
+      "specs": ["e2e/markdown-diagrams.spec.ts", "e2e/media-viewer.spec.ts"]
     },
     {
       "sources": [

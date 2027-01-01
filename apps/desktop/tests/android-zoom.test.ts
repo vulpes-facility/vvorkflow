@@ -12,13 +12,11 @@ import { caretGuard } from '../src/pages/android/model/settle'
 
 describe('the step of a pinch', () => {
   it('takes a step when the fingers move 10 % apart or together since the last step', () => {
-    expect(pinchStep(100, 100)).toBeUndefined()
-    expect(pinchStep(100, 110)).toBeUndefined()
-    expect(pinchStep(100, 110.5)).toBe(1)
-    expect(pinchStep(100, 90)).toBeUndefined()
-    expect(pinchStep(100, 89.5)).toBe(-1)
-    // Fingers at the same point have no scale yet.
-    expect(pinchStep(0, 40)).toBeUndefined()
+    expect(pinchStep(100 / 100)).toBeUndefined()
+    expect(pinchStep(110 / 100)).toBeUndefined()
+    expect(pinchStep(110.5 / 100)).toBe(1)
+    expect(pinchStep(90 / 100)).toBeUndefined()
+    expect(pinchStep(89.5 / 100)).toBe(-1)
   })
 })
 
