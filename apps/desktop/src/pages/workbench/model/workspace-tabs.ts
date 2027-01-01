@@ -31,6 +31,8 @@ const tab = z.union([
     language: z.string().optional(),
     viewer: viewerState.optional(),
     editor: editorState.optional(),
+    /** A separate edit must stay in Review drafts after the open file is saved. */
+    reviewOnly: z.literal(true).optional(),
     /** A Markdown preview in the panel of its editor. */
     inPlace: z.boolean().optional(),
     /** The preview tab of its group: a file tab, with no draft. */

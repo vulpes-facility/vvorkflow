@@ -16,6 +16,7 @@ import type { WorkspaceJournal } from '../model/workspace-journal'
 import type { RunSwitch } from '../model/workspace-list'
 import { WorkspaceSwitch, type SessionProblem } from '../model/workspace-switch'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
+import { hasDraft, restoreDrafts } from '../model/workspace-drafts'
 import {
   absoluteParent,
   childPath,
@@ -65,24 +66,12 @@ async function existingTabs(
 ): Promise<WorkspaceTabs | undefined> {
   const parsed = parseTabs(state)
   if (!parsed) return undefined
-  const unavailable = [
+  const missing = [
     ...(parsed.unavailable ?? []),
-    ...parsed.groups.flatMap((group) => group.tabs),
-  ].filter(
-    (tab) =>
-      'worktree' in tab &&
-      'editor' in tab &&
-      tab.editor?.draft &&
-      !roots.has(tab.worktree),
-  )
-  const found = (parsed.unavailable ?? []).filter(
-    (tab) =>
-      'worktree' in tab &&
-      'editor' in tab &&
-      tab.editor?.draft &&
-      roots.has(tab.worktree),
-  )
-  if (found.length) parsed.groups.push({ tabs: found })
+    ...parsed.groups.flatMap((group) =>
+      group.tabs.filter((tab) => hasDraft(tab) && !roots.has(tab.worktree)),
+    ),
+  ]
   const listings = new Map<string, Promise<Set<string>>>()
   const names = (worktree: string, folder: string) => {
     const key = `${worktree}\0${folder}`
@@ -127,7 +116,7 @@ async function existingTabs(
       return { ...group, tabs, active }
     }),
   )
-  return { ...parsed, groups, unavailable }
+  return { ...parsed, ...restoreDrafts(groups, missing, roots) }
 }
 
 /**

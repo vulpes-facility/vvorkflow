@@ -318,6 +318,7 @@ export function DiffEditor({
             current,
             () => made.main,
             parts.history,
+            kept ? undefined : initialMemory.current?.keepDraft,
           )
         : undefined
     if (shared)

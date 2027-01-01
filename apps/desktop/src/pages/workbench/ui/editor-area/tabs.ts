@@ -7,6 +7,7 @@ import type {
 } from 'dockview-react'
 import type { IdeOpen, TerminalSession } from '@/shared/api'
 import { groupRect } from './editor-group-sizes'
+import type { Draft } from '../../model/workspace-drafts'
 import { isMarkdown } from '@/shared/markdown'
 import { hostOf } from '../../model/browser'
 import type { CloseGuard } from '../../model/close-guard'
@@ -766,6 +767,23 @@ function addFile(
     position,
     inactive,
   })
+}
+
+/**
+ * A live panel can still be reading the file or composing text. Do not add
+ * a duplicate panel to replace its text. Keep that draft in Review drafts.
+ */
+export function openDraft(api: DockviewApi, tab: Draft) {
+  const { worktree, path, kind, editor, pinned, language, inPlace } = tab
+  if (
+    findFilePanel(api, 'file', worktree, path) ||
+    findFilePanel(api, 'diff', worktree, path)
+  )
+    return false
+  // workspaceState reads these parameters until the editor registers,
+  // including a switch or close while the file is still loading.
+  addFile(api, kind, worktree, path, { editor, pinned, language, inPlace })
+  return true
 }
 
 /** The id of the panel of an untitled tab, by its name. */

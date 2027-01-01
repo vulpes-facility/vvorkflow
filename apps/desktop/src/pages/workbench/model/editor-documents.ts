@@ -16,6 +16,14 @@ export interface DocumentSnapshot {
   handed?: string
 }
 
+/** Two edits with the same bytes but different base versions are distinct. */
+export function sameDraft(
+  a: NonNullable<DocumentSnapshot['draft']>,
+  b: DocumentSnapshot['draft'],
+) {
+  return a.text === b?.text && a.expected === b.expected
+}
+
 /**
  * An editor of a document, as the hub of its documents sees it. `Edit` is an
  * edit of the editor, which the other editors of the document apply.
@@ -25,6 +33,8 @@ export interface DocumentEditor<Edit> {
   receive(edit: Edit): void
   /** What a new editor of the document takes from this one. */
   snapshot(): DocumentSnapshot
+  /** Take the shared text without adding it to undo history. */
+  follow(snapshot: DocumentSnapshot): void
   /** Takes the text of a save that another editor of the document gave. */
   noteHanded(text: string): void
   /** Whether an input method composition is open in the editor. */
@@ -58,22 +68,56 @@ export interface DocumentEditor<Edit> {
 export class EditorDocumentHub<Edit> {
   private readonly documents = new Map<string, Set<DocumentEditor<Edit>>>()
   private readonly owners = new Map<string, DocumentEditor<Edit>>()
+  private readonly restored = new Map<
+    string,
+    NonNullable<DocumentSnapshot['draft']>
+  >()
 
   /**
    * Adds an editor to the editors of its document. The first editor owns
    * the undo history; a later one drops its own, unless it brings the only
-   * history of the document, as a restored pane can.
+   * history of the document, as a restored pane can. An editor with a
+   * backup gives a way to keep its draft apart if the open text must win.
    *
    * @returns The removal of the editor, which gives the history to another
    *   editor of the document.
    */
-  join(key: string, editor: DocumentEditor<Edit>): () => void {
+  join(
+    key: string,
+    editor: DocumentEditor<Edit>,
+    keepDraft?: () => void,
+  ): () => void {
     const editors = this.documents.get(key) ?? new Set()
+    const owner = this.owners.get(key)
+    const open = owner?.snapshot()
+    const draft = keepDraft && editor.snapshot().draft
+    const different = draft && open && !sameDraft(draft, open.draft)
+    const previous = this.restored.get(key)
+    // The original of a diff can arrive after the file. Only an untouched
+    // document can take the late draft, together with its undo history.
+    const adopt =
+      different &&
+      !previous &&
+      !open.draft &&
+      open.handed === undefined &&
+      owner?.depth() === 0 &&
+      !this.composing(key)
+    if (adopt) {
+      for (const other of editors) other.follow({ draft })
+    } else if (open) {
+      // A second pane of the same backup can arrive after an edit or an
+      // undo. Never replay it or attach its old history to the new text.
+      if (different && !sameDraft(draft, previous)) keepDraft?.()
+      editor.follow(open)
+    }
+    if (draft && (!different || adopt)) this.restored.set(key, draft)
     editors.add(editor)
     this.documents.set(key, editors)
-    const owner = this.owners.get(key)
     if (!owner) this.owners.set(key, editor)
-    else if (owner.depth() === 0 && editor.depth() > 0) {
+    else if (
+      adopt ||
+      (!different && owner.depth() === 0 && editor.depth() > 0)
+    ) {
       owner.disown()
       this.owners.set(key, editor)
     } else editor.disown()
@@ -86,8 +130,10 @@ export class EditorDocumentHub<Edit> {
           this.owners.set(key, next)
         } else this.owners.delete(key)
       }
-      if (!editors.size && this.documents.get(key) === editors)
+      if (!editors.size && this.documents.get(key) === editors) {
         this.documents.delete(key)
+        this.restored.delete(key)
+      }
     }
   }
 
@@ -121,15 +167,6 @@ export class EditorDocumentHub<Edit> {
   /** Gives an edit of `from` to the other editors of its document. */
   relay(key: string, from: DocumentEditor<Edit>, edit: Edit) {
     for (const other of this.peers(key, from)) other.receive(edit)
-  }
-
-  /**
-   * What a new editor of a document takes from an open editor of it.
-   *
-   * @returns Undefined when no other editor of the document is open.
-   */
-  snapshot(key: string, except?: DocumentEditor<Edit>) {
-    return this.others(key, except)[0]?.snapshot()
   }
 
   /**

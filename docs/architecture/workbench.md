@@ -572,6 +572,9 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 18. The panes of a file and its diff show one text: each edit of a pane and **Use disk version** go to the other panes.\
     The panes share one undo history, as in VS Code: an undo or a redo in a pane undoes or redoes the last edit of the file, whichever pane made it, and the cursor of the pane goes to that edit.\
     One pane of the file keeps the history, as in the split view of CodeMirror, and the next pane takes it when that pane closes.\
+    A pane with a [draft](workspaces.md#workspace-backups) can finish its first read after a pane without edits.\
+    The panes MUST take the draft and its undo history together, in either order.\
+    A second pane of the same backup MUST NOT repeat an edit that the user has undone.\
     Each pane keeps its own cursor, scroll and search.\
     A new pane of a file with unsaved edits shows them, and no pane takes a new text of the disk while another pane composes text with an input method.\
     The question before a close counts the panes of a file as one: a pane closes with no question while another pane of its file stays open, and the close of the last panes asks once and saves once.\

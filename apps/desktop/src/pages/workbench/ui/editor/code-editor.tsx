@@ -226,6 +226,7 @@ export function CodeEditor({
             current,
             () => view.current,
             parts.history,
+            initialMemory.current?.keepDraft,
           )
         : undefined
     if (shared)

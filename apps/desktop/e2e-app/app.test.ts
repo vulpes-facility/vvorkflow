@@ -11,7 +11,7 @@ import {
   spawnSync,
   type ChildProcess,
 } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   copyFileSync,
   existsSync,
@@ -27,7 +27,7 @@ import {
 import { createServer as createWebServer } from 'node:http'
 import { createServer, connect, type Socket, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, toNamespacedPath } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
@@ -1411,6 +1411,212 @@ test(
     } finally {
       await session.close()
       if (existsSync(moved)) renameSync(moved, folder)
+    }
+  },
+)
+
+test(
+  'Open folder restores a draft in the same window before the file opens again',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async (t) => {
+    // Use a private engine so the test can release the directory before
+    // moving it. Only the native picker is outside WebDriver.
+    const profile = join(base, 'same-window')
+    const env = runEnvironment(profile)
+    t.after(() => stopRun([], profile, app!))
+    // The picker needs a start folder in the disposable profile.
+    for (const name of ['Desktop', 'Documents'])
+      mkdirSync(join(env.USERPROFILE!, name), { recursive: true })
+    const folder = project('return-here', env.VVORKFLOW_ROOT)
+    const other = project('return-from', env.VVORKFLOW_ROOT)
+    const moved = join(profile, 'moved-folder')
+    const edit = 'unsaved in the original window'
+    const text = () => session.findText('.dv-active-group .cm-content', edit)
+    let session = await Session.start(driver, app!, [folder], env)
+    try {
+      await openFile(session, 'notes.md')
+      await (await session.wait('.cm-content')).type(edit)
+      await until(text, 'the editor shows the unsaved change')
+    } finally {
+      await session.close()
+    }
+    stopRun([], profile, app!)
+    await until(async () => {
+      renameSync(folder, moved)
+      return true
+    }, 'the first engine releases the folder')
+
+    session = await Session.start(driver, app!, [other], env)
+    try {
+      await opened(session, 'return-from')
+      await switchWorkspace(session, 'return-here')
+      const review = () =>
+        session.findText('[data-slot="status-notice"] button', 'Review drafts')
+      await until(review, 'the draft is in the backup of the missing folder')
+      renameSync(moved, folder)
+      const file = await until(
+        () => session.findText('[role="menubar"] [role="menuitem"]', 'File'),
+        'the menu bar shows',
+      )
+      await file.click()
+      const item = await until(
+        () =>
+          session.findText('[role="menu"] [role="menuitem"]', 'Open folder…'),
+        'the File menu offers Open folder',
+      )
+      await item.click()
+      const picker = spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-File',
+          fileURLToPath(new URL('./open-folder.ps1', import.meta.url)),
+          '-Application',
+          String(session.app!.pid),
+          '-Folder',
+          folder,
+        ],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true },
+      )
+      assert.equal(picker.status, 0, String(picker.error ?? picker.stderr))
+      await opened(session, 'return-here')
+      await until(text, 'the draft returns before the Explorer opens a preview')
+      assert.equal(await review(), undefined)
+      const row = await until(
+        () => session.findText('[role="treeitem"]', 'notes.md'),
+        'the original file is in the Explorer',
+      )
+      await row.click()
+      await until(text, 'the preview leaves the draft intact')
+      await switchWorkspace(session, 'return-from')
+      await opened(session, 'return-from')
+      await switchWorkspace(session, 'return-here')
+      await until(text, 'the backup keeps the draft after a switch')
+      assert.equal(
+        await session.run<number>(
+          `return [...document.querySelectorAll('.dv-tab')].filter(tab => tab.textContent.includes('notes.md')).length`,
+        ),
+        1,
+      )
+      assert.equal(
+        readFileSync(join(folder, 'notes.md'), 'utf8'),
+        '# return-here\n',
+      )
+    } finally {
+      await session.close()
+      if (existsSync(moved)) renameSync(moved, folder)
+    }
+  },
+)
+
+test(
+  'a restored draft survives an earlier preview and a second edit remains available for review',
+  { skip: !app, timeout },
+  async () => {
+    // An earlier release could save a preview of the original alongside its
+    // unavailable draft. Open this backup directly, as on the first upgrade.
+    const folder = project('draft-overlap')
+    const worktree = toNamespacedPath(realpathSync.native(folder))
+    const hash = (text: string) =>
+      createHash('sha256').update(text).digest('hex')
+    const saved = (path: string, text: string) => ({
+      kind: 'file',
+      worktree,
+      path,
+      editor: {
+        anchor: 0,
+        head: 0,
+        top: 0,
+        left: 0,
+        draft: { text, expected: hash('on disk') },
+      },
+    })
+    for (const name of ['before.txt', 'both.txt'])
+      writeFileSync(join(folder, name), 'on disk')
+    const state = {
+      groups: [
+        {
+          active: 0,
+          tabs: [
+            { kind: 'file', worktree, path: 'before.txt', preview: true },
+            saved('both.txt', 'second edit'),
+          ],
+        },
+      ],
+      unavailable: [saved('before.txt', 'first edit'), saved('both.txt', '')],
+    }
+    const dir = join(root, '.vvorkflow', 'state')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, hash(worktree) + '.json'),
+      JSON.stringify({ key: worktree, state }),
+      { flag: 'wx' },
+    )
+
+    for (let start = 0; start < 2; start++) {
+      const session = await Session.start(driver, app!, [folder], environment())
+      try {
+        await opened(session, 'draft-overlap')
+        for (const [name, text] of [
+          ['before.txt', 'first edit'],
+          ['both.txt', 'second edit'],
+        ] as const) {
+          const tab = await until(
+            () => session.findText('.dv-tab', name),
+            name + ' opens',
+          )
+          await tab.click()
+          const editor = await until(
+            () => session.findText('.dv-active-group .cm-content', text),
+            name + ' retains the edit',
+          )
+          const file = join(folder, name)
+          const save = name === 'both.txt'
+          assert.equal(
+            readFileSync(file, 'utf8'),
+            start && save ? text : 'on disk',
+          )
+          if (save && !start) {
+            // The earlier edit must not replace this saved text at restart.
+            await editor.click()
+            await session.keys([Key.control, 's'])
+            await until(
+              async () => readFileSync(file, 'utf8') === text,
+              'the newer edit is saved',
+            )
+          }
+        }
+        const review = await until(
+          () =>
+            session.findText(
+              '[data-slot="status-notice"] button',
+              'Review drafts',
+            ),
+          'the other edit stays in the backup',
+        )
+        await review.click()
+        await session.wait('textarea[aria-label="Draft text"]')
+        assert.equal(
+          await session.run<string>(
+            'return document.querySelector(\'textarea[aria-label="Draft text"]\').value',
+          ),
+          '',
+        )
+        await (
+          await until(
+            () => session.findText('[role="dialog"] button', 'Close'),
+            'close the review without discarding the draft',
+          )
+        ).click()
+        await until(
+          async () =>
+            !(await session.find('textarea[aria-label="Draft text"]')),
+          'the review closes',
+        )
+      } finally {
+        await session.close()
+      }
     }
   },
 )

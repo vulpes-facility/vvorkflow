@@ -223,7 +223,19 @@ An app of an earlier version skips that field, as each field of the state that i
 The counts of the drafts count an untitled tab with text as each other draft, also in a backup of a remote workspace.\
 The app keeps the undo and redo history of a draft when its serialized length is below 262144 UTF-16 code units.\
 If the original changes, the editor MUST keep the draft and check its original version on Save.\
-If the worktree is unavailable, the app retains the draft until that worktree opens again or the user discards the draft.\
+If the worktree is unavailable, the app retains the draft until that worktree opens again or the user discards the draft.
+
+When a worktree opens again, the window MUST match each draft by worktree and relative path.\
+The window MUST also check for these drafts when it keeps the tabs of the same workspace.\
+A file tab, its split panes and its editable diff share one text and one undo history.\
+A clean preview MUST NOT replace a draft, even when the preview reads the file first.\
+The backup MUST keep the draft while the editor reads the file.
+
+If the text or the original version of two drafts differs, the open edit stays in the editor.\
+The window keeps the other draft in `unavailable` with `reviewOnly` set to `true`.\
+This draft MUST stay separate when the user saves or closes the file, switches workspaces or restarts the app.\
+The same rule applies if the open editor has a pending save, an input method composition or edits to undo or redo.
+
 **Review drafts** shows the file path and text, including an edit that leaves the file empty.\
 The user can copy the text or save a separate local file. Neither action removes the draft.\
 **Discard draft** needs confirmation and a successful write of the backup without that draft.\

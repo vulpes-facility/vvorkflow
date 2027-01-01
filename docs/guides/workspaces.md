@@ -36,7 +36,15 @@ You can stop its terminals and save untitled files as usual.
 
 For edits to missing files, select **Review drafts** in the status bar.\
 Check the file path and the text. Use **Copy text** or **Save a copy** to keep the edit elsewhere.\
-The backup keeps the draft. To edit the original, restore the folder to its previous path and reopen the workspace.
+The backup keeps the draft.
+
+To edit the original, restore the folder to its previous path.\
+Select **File** > **Open folder…** and select that folder, even if its workspace is already open.\
+Check the text in the editor before you save the file.
+
+If **Review drafts** still shows a draft for the same file, the backup keeps that draft separately.\
+Saving or closing the file does not remove the separate draft.\
+Use **Save a copy** to compare the two versions before you discard one.
 
 To remove an edit from the backup, select **Discard** and then **Discard draft**.\
 This does not change the file on disk.\
