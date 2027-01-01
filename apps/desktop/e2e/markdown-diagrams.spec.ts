@@ -420,18 +420,26 @@ test('a long refusal keeps the source and the next diagram can draw', async ({
   await expect(first.locator('code')).toHaveText(source)
   const box = first.locator('[tabindex="0"]').first()
   await box.focus()
-  await page.keyboard.press('End')
-  await expect
-    .poll(() => box.evaluate((node) => node.scrollTop))
-    .toBeGreaterThan(0)
-  await expect
-    .poll(() =>
-      box.evaluate((node) =>
-        Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop),
-      ),
+  // End can stop half a pixel past the last position sampled during the scroll.
+  const scroll = await box.evaluateHandle((node) => {
+    const end = { top: 0 }
+    node.addEventListener(
+      'scrollend',
+      () => {
+        end.top = node.scrollTop
+      },
+      { once: true },
     )
-    .toBeLessThan(2)
-  const position = await box.evaluate((node) => node.scrollTop)
+    return end
+  })
+  await page.keyboard.press('End')
+  const endPosition = async () => (await scroll.jsonValue()).top
+  await expect.poll(endPosition).toBeGreaterThan(0)
+  const position = await endPosition()
+  const bottom = await box.evaluate(
+    (node) => node.scrollHeight - node.clientHeight,
+  )
+  expect(Math.abs(bottom - position)).toBeLessThan(2)
   await preview(page).focus()
   const next = diagram(page).last()
   await next.scrollIntoViewIfNeeded()
