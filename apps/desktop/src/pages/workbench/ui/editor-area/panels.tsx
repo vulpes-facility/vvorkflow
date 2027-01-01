@@ -6,7 +6,7 @@ import { CloseGuardContext } from '../../model/close-guard'
 import { ChangesContext } from '../../model/changes'
 import { looseFile, worktreeFile } from '../../model/files'
 import { shortcutOf } from '../../model/shortcuts'
-import { terminalFileLinks } from '../../model/terminal-files'
+import { openDocumentLink, terminalFileLinks } from '../../model/file-links'
 import { languageOf } from '../../model/languages'
 import { isDocument } from '../../model/documents'
 import { DocumentFile } from '../file/document-file'
@@ -17,6 +17,7 @@ import { BrowserView } from '../browser/browser-view'
 import { FileView } from '../file/file-view'
 import { MarkdownFile } from '../file/markdown-file'
 import { MediaFile } from '../file/media-file'
+import { OutsideFileBar } from '../file/outside-file-bar'
 import {
   AgentPorts,
   AppPorts,
@@ -36,7 +37,6 @@ import { UntitledView } from '../file/untitled-view'
 import { Welcome } from '../welcome/welcome'
 import type { EditorTabParams } from './editor-tab'
 import { focusContent } from './focus-tab'
-import { openFile } from './tabs'
 import { absoluteName } from '@/shared/lib'
 
 export function WelcomePanel() {
@@ -110,7 +110,7 @@ export function TerminalPanel({
       visibility.dispose()
     }
   }, [api])
-  const { appearance, terminalFiles } = state
+  const { appearance, fileLinks } = state
   const session = sessions?.find(
     (candidate) => candidate.id === params.sessionId,
   )
@@ -133,8 +133,8 @@ export function TerminalPanel({
       screenReaderMode={state.terminalScreenReader}
       onOpenLink={openLink}
       fileLinks={
-        terminalFiles &&
-        ((tracksMouse) => terminalFileLinks({ ...terminalFiles, tracksMouse }))
+        fileLinks &&
+        ((tracksMouse) => terminalFileLinks(fileLinks, session.id, tracksMouse))
       }
     />
   ) : null
@@ -142,10 +142,19 @@ export function TerminalPanel({
 
 /** A file, a diff or a review in a tab, with the word wrap of the tab. */
 export function FilePanel(panel: IDockviewPanelProps<EditorTabParams>) {
-  return (
-    <TabWordWrap value={panel.params.wordWrap}>
+  const { loose: looseFiles } = useContext(FilePorts)
+  const { wordWrap, loose, path } = panel.params
+  const content = (
+    <TabWordWrap value={wordWrap}>
       <FileContent {...panel} />
     </TabWordWrap>
+  )
+  if (loose === undefined || !looseFiles || !path) return content
+  return (
+    <div className="flex h-full flex-col">
+      <OutsideFileBar path={path} readOnly={!looseFiles.local} />
+      <div className="min-h-0 flex-1">{content}</div>
+    </div>
   )
 }
 
@@ -157,12 +166,13 @@ function FileContent({
   const { platform, openLink } = useContext(AppPorts)
   const {
     source: files,
+    explorer,
     loose: looseFiles,
     git,
     repositories,
   } = useContext(FilePorts)
   const { home } = useContext(AgentPorts)
-  const { associations } = useContext(PanelState)
+  const { associations, fileLinks } = useContext(PanelState)
   const guard = useContext(CloseGuardContext)
   const changes = useContext(ChangesContext)
   if (!params.path) return null
@@ -207,15 +217,20 @@ function FileContent({
       initial={params.viewer}
       file={file}
       path={path}
+      mac={platform === 'macos'}
       near={
-        worktree === undefined || !files
+        worktree === undefined || !files || !explorer
           ? undefined
-          : (other) => worktreeFile(files, worktree, other, changes)
+          : {
+              worktree,
+              locate: explorer.locateLinks,
+              file: (other) => worktreeFile(files, worktree, other, changes),
+            }
       }
-      onOpenFile={
-        worktree === undefined
+      onOpenPath={
+        worktree === undefined || !fileLinks
           ? undefined
-          : (other) => openFile(containerApi, worktree, other)
+          : (link) => openDocumentLink(fileLinks, { worktree, path }, link)
       }
       onOpenLink={openLink}
     />

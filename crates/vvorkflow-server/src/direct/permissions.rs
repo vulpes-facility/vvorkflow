@@ -52,6 +52,12 @@ impl Permissions {
             | WriteLoose(_)
             | CreateLoose(_)
             | CreateDirectory(_)
+            | TransferMkdir(_)
+            | TransferBegin(_)
+            | TransferWrite(_)
+            | TransferCommit(_)
+            | TransferAbort(_)
+            | TransferPutSmall(_)
             | RenameEntry(_)
             | CopyEntry(_)
             | DeleteEntry(_)
@@ -71,6 +77,10 @@ impl Permissions {
             | CloseLoose(_)
             | ReadLoose(_)
             | ReadCopyRange(_)
+            | TransferList(_)
+            | TransferRead(_)
+            | TransferReadSmall(_)
+            | TransferAbortRead(_)
             | LocateEntry(_)
             | ReadStatus(_)
             | GitState(_)
@@ -121,12 +131,107 @@ mod tests {
         assert!(Permissions([Permission::Read].into()).allows(&request));
     }
 
-    /// A device locates a path of its terminal only with `files.read`.
     #[test]
-    fn locating_a_terminal_path_requires_the_read_grant() {
+    fn transfer_reads_and_their_cursors_need_file_access() {
+        use vvorkflow_protocol::{
+            TransferAbortRead, TransferList, TransferRead, TransferReadSmall,
+        };
+        for request in [
+            Request::TransferList(TransferList {
+                worktree: "tree".into(),
+                path: String::new(),
+                children: true,
+                cursor: None,
+            }),
+            Request::TransferRead(TransferRead {
+                worktree: "tree".into(),
+                path: "a".into(),
+                offset: "0".into(),
+                revision: None,
+                length: 1,
+            }),
+            Request::TransferReadSmall(TransferReadSmall {
+                worktree: "tree".into(),
+                sources: vec![],
+            }),
+            Request::TransferAbortRead(TransferAbortRead {
+                worktree: "tree".into(),
+                token: "id".into(),
+            }),
+        ] {
+            assert!(Permissions([Permission::Read].into()).allows(&request));
+            assert!(
+                !Permissions([Permission::Terminal, Permission::Write, Permission::Admin].into())
+                    .allows(&request)
+            );
+        }
+    }
+
+    #[test]
+    fn all_upload_requests_require_the_write_grant() {
+        use vvorkflow_protocol::{
+            CreateDirectory, TransferAbort, TransferBegin, TransferCommit, TransferPutSmall,
+            TransferWrite,
+        };
+        for request in [
+            Request::TransferMkdir(CreateDirectory {
+                worktree: "t".into(),
+                path: "a".into(),
+            }),
+            Request::TransferBegin(TransferBegin {
+                worktree: "t".into(),
+                path: "a".into(),
+                size: "0".into(),
+                execute: 0,
+            }),
+            Request::TransferWrite(TransferWrite {
+                worktree: "t".into(),
+                upload: "id".into(),
+                offset: "0".into(),
+                data: "YQ==".into(),
+            }),
+            Request::TransferCommit(TransferCommit {
+                worktree: "t".into(),
+                upload: "id".into(),
+                name: None,
+            }),
+            Request::TransferAbort(TransferAbort {
+                worktree: "t".into(),
+                upload: "id".into(),
+            }),
+            Request::TransferPutSmall(TransferPutSmall {
+                worktree: "t".into(),
+                files: vec![],
+            }),
+        ] {
+            assert!(Permissions([Permission::Write].into()).allows(&request));
+            assert!(
+                !Permissions(
+                    [
+                        Permission::Terminal,
+                        Permission::Read,
+                        Permission::Admin,
+                        Permission::Mail
+                    ]
+                    .into()
+                )
+                .allows(&request)
+            );
+        }
+    }
+
+    /// A device locates the path of a link only with `files.read`.
+    #[test]
+    fn locating_the_path_of_a_link_requires_the_read_grant() {
         let request = Request::LocateEntry(vvorkflow_protocol::LocateEntry {
-            path: "~/notes.md".into(),
+            base: vvorkflow_protocol::LocateBase::Terminal {
+                reported: None,
+                session: None,
+                started: None,
+            },
+            paths: vec!["~/notes.md".into()],
             worktrees: Vec::new(),
+            outside: true,
         });
         for permission in [
             Permission::Write,

@@ -6,6 +6,10 @@ import babel from '@rolldown/plugin-babel'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import { webNotices } from './scripts/notices.ts'
+import { workerPolicy } from './scripts/worker-policy.ts'
+
+// The third-party notices of a build of the app (scripts/notices.ts).
+const notices = webNotices()
 
 // https://vite.dev/config/
 // https://v2.tauri.app/start/frontend/vite/
@@ -22,9 +26,11 @@ export default defineConfig(({ mode }) => ({
     react(),
     babel({ presets: [reactCompilerPreset()] }),
     tailwindcss(),
-    // The third-party notices of a build of the app (scripts/notices.ts).
-    ...webNotices(),
+    notices.page,
+    workerPolicy,
   ],
+  // The block worker loads each library in a file of its own.
+  worker: { format: 'es', plugins: () => [notices.worker] },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

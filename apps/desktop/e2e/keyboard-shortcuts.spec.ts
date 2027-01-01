@@ -114,6 +114,12 @@ for (const { id, keys, spoken, modifier } of [
       const tree = await list.ariaSnapshot()
       expect(tree).toContain(spoken)
       expect(tree).not.toContain(keys[0])
+      await filter.fill('toggle markdown')
+      await expect(list.getByRole('term')).toHaveText('Toggle Markdown preview')
+      await expect(list.locator('[data-slot="kbd"]')).toHaveText([
+        ...keys.slice(0, 2),
+        'V',
+      ])
       await filter.fill('pointer')
       await expect(count).toHaveText('22 results')
       await filter.fill('pointer divider')

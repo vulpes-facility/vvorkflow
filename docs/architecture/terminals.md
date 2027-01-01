@@ -236,8 +236,8 @@ It has no rule for one program, such as Claude Code or Codex.
    A link shows the pointer cursor and an underline while the pointer is on it.\
    The link MUST stay, with its pointer and its underline, while the program draws its row again and the pointer does not move, as Claude Code draws its screen many times in a second.\
    xterm.js asks for the links of a row again after each draw of the row of the link, and a file link waits for the engine.\
-   Thus each terminal, and so its engine, keeps the answers of the paths of the last line that xterm.js asked for, by the current folder and the text of the path, and gives them at once for the same paths.\
-   A move of the pointer to another line, another current folder, a change to the extensions in rule 11 or a failed check asks the engine again.\
+   Thus each terminal, and so its engine, keeps the answers of the paths of the last line that xterm.js asked for, by the reported folder and the text of the path, and gives them at once for the same paths.\
+   A move of the pointer to another line, another reported folder, a change to the extensions in rule 11 or a failed check asks the engine again.\
    A click always looks for the file again: a file that is deleted after the check keeps its underline until the pointer moves to another line, and a click on it tells that it is not there.
 2. A link in plain text can continue on the next rows of a line that wraps, and the whole link opens from each of its rows.\
    The empty cells at the end of a row that wraps are not text:\
@@ -271,21 +271,39 @@ It has no rule for one program, such as Claude Code or Codex.
    It is a `file:` hyperlink, such as `file:///C:/repo/src/main.rs` on Windows or `file://host/home/me/repo/src/main.rs` on Linux and macOS, or a path in plain text:
    - an absolute path: `C:\repo\src\main.rs`, `C:/repo/src/main.rs`, `\\server\share\notes.md` or `/home/me/repo/src/main.rs`;
    - a path in the home folder of the user of the engine: `~/notes/todo.md`, or `~\notes\todo.md` on Windows (rule 15);
-   - a path relative to the current folder of the terminal: `src/main.rs`, `./build.rs`, `../shared/button.tsx` or `src\main.rs`;
-   - a file name with an extension, such as `README.md`, only with a line.
+   - a relative path (rule 8): `src/main.rs`, `./build.rs`, `../shared/button.tsx` or `src\main.rs`;
+   - a file name with an extension, such as `README.md` or `.gitignore`.
+
+   The rules find each text that can name a file, and the engine decides which ones do (rule 10).\
+   Two texts can overlap, such as a path with and without the word after it.\
+   The longest text that names a file is the link, and the other texts are none:
+   - A path ends before a space, a quote, a bracket, `,`, `;`, `:`, `*`, `?`, and the curly quotes, the brackets and the punctuation of Korean, Japanese and Chinese text.\
+     A `.` at its end is not part of it.
+   - A path starts at the start of the line, or after one of these characters, also after a colon, as in `error:src/main.rs`.\
+     It does not start in a URL, such as `ftp://host/path`.
+   - A text in quotes also counts as a whole, so `"my notes/plan 1.md"` can name a file with spaces, and `` `app/[id]/page.tsx` `` one with brackets.\
+     The quotes are `"`, `'`, a backtick, `“”`, `‘’`, `「」`, `『』` and `《》`.
+   - Korean, Japanese and Chinese write a word right after a path.\
+     So a path also counts without the word in these scripts that follows an ASCII character at its end: `src/main.rs에서` gives `src/main.rs`.
+   - A name that is not ASCII also counts in its composed (NFC) and its decomposed (NFD) form, because a file that comes from macOS can have the other form of a name that looks the same.
+
+   The terminal asks for at most 128 of these texts for a row, of at most 4,096 characters each.\
+   Known limits: a word after a name that is not ASCII, as in `그림/폴더에`, stays a part of the path, because a cut could name another file.\
+   A path with spaces and no quotes is not found, and a file name with no extension, such as `Makefile`, needs a folder before it, as in `./Makefile`.
+
 6. A line and a column can follow the path: `:12`, `:12:5`, `(12)` or `(12,5)`, and `#L12` or `#L12C5` after a `file:` URL.\
    They count from 1.
 7. The host of a `file:` URL does not change the path, because the program that writes it runs on the computer of the engine.
-8. The current folder starts as the folder of the session.\
-   The shell can report a new folder with OSC 7 (`file://host/path`), as for Terminal.app and GNOME Terminal, or with OSC 9;9 (`path`), as for Windows Terminal.\
+8. The engine tries a relative path in the folder that the shell reported last, then in the current folder of the foreground process of the terminal, and then in the folder of the session ([Paths of links](files.md#paths-of-links), rule 2).\
+   The shell can report its folder with OSC 7 (`file://host/path`), as for Terminal.app and GNOME Terminal, or with OSC 9;9 (`path`), as for Windows Terminal.\
    The whole decoded path is the folder, also the root `/` and a name that ends with `:12`, because a folder has no line.\
-   Known limit: a shell that does not report its folder keeps the folder of the session, so a relative path after a `cd` can name no file.\
-   A terminal that opens again, such as after a reload, starts again from the folder of the session.
+   A terminal that opens again, such as after a reload, knows no reported folder until the shell reports one again.\
+   Known limit: on Windows, the engine does not read the folder of the process, so a relative path after a `cd` that the shell does not report can name no file.
 9. On Windows, the paths of the engine compare without case, and the path takes the name of the entry on the disk.
-10. A path in plain text is a link only when it names a file or a folder of an open worktree, or a file outside them that the engine finds with `entry.locate` (rule 15).\
-    The terminal asks the engine through the same folder reads as the Explorer, while the pointer is on the line.\
+10. A path in plain text is a link only when it names a file or a folder of an open worktree, or a file outside them that the engine finds with `entry.locate` (rule 15), so a word such as `example.com` is a link only when a file has that name.\
+    The terminal asks the engine while the pointer is on the line.\
     A folder outside the open worktrees is not a link.\
-    A path on a share of another computer, such as `\\server\share\notes.md`, is not a link either, because a lookup of a share can make the engine wait.\
+    A path on a share of another computer, such as `\\server\share\notes.md`, and a file outside the open worktrees on a network drive or behind an automount point are not links either, because a lookup there can make the engine wait ([Engine](../conventions/engine.md), rule 12).\
     A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
 11. A click on a folder shows it in the Explorer, selected and with the focus.\
     For a file path in plain text or a `file:` hyperlink, compare the last extension of the file that the engine found with **Open terminal links in default app** ([Settings](workbench.md#settings), rule 6), without regard to case.\
@@ -296,10 +314,24 @@ It has no rule for one program, such as Claude Code or Codex.
     When the extension does not match, these rules apply:
     - A file of an open worktree opens in an editor tab at its line and column.
     - In a window of the local engine, a click on a file outside the open worktrees asks first, and then opens that one file in a tab at its line and column ([Files outside the worktrees](files.md#files-outside-the-worktrees)).
-    - A PDF or an Office document outside the worktrees, and each file outside them in a window of a remote engine, cannot open in a tab.\
+    - In a window of a remote engine, the click opens that file in a tab that only reads it, with no question.
+    - A PDF or an Office document outside the worktrees cannot open in a tab.\
       The click tells in the status bar that the file is not in an open folder of the workspace ([Shared workspaces](peers.md#shared-workspaces), rule 5).\
       When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.
-12. Links do not change the mouse reports that a program asks for.\
+12. A click on a link goes to the app or to the program, and never to both.\
+    A program that asks for mouse reports, such as Claude Code, can open a link itself, on the computer of the engine.\
+    So when the app takes a click with the modifier of rule 1, the program MUST get no press, no drag and no release of it.\
+    The press decides: the app takes the click when the modifier is down and the link shows its pointer and its underline.\
+    The link opens at the release on the same link.\
+    If the release is not on the link, or the link goes away during the press, nothing opens, and the program still gets no part of the click.\
+    A press of another button during the click is a part of the click.\
+    The program gets each other click whole, such as a click without the modifier, a click where the terminal shows no link, a press on a path before the check of rule 10 ends, or a press while another button is down.\
+    Links do not change the moves of the mouse with no button and the wheel.\
+    When a second button goes down, xterm.js 6.1 installs the same listeners for a drag and a release before it removes the old ones.\
+    The browser keeps only one copy of each, so the program loses the releases of both buttons and of later clicks.\
+    The adapter in `xterm-internals.ts` gives each additional press its own callbacks to the same listeners.\
+    The mouse mode and the encoding of each report stay with xterm.js.\
+    Known limit: a mouse report can tell Shift, Alt and Ctrl, but not Command, so a Command+click where the terminal shows no link reaches the program as a click without a modifier.\
     Use **Shift+right-click** when the program requests mouse reports and **Right-click** otherwise.\
     On a file link or a `file:` hyperlink, the menu shows the items of the link (rule 16) before the items of the terminal menu.\
     A menu that the keyboard opens has no items of a link.
@@ -316,28 +348,14 @@ It has no rule for one program, such as Claude Code or Codex.
     The press on the address makes no mouse events, so the terminal does not take the focus for it.\
     On a page that enables these taps, a tap elsewhere focuses the terminal input in the same gesture.\
     The desktop keeps the modifier of rule 1 also on a touch screen.
-15. A path that starts with `~/`, or `~\` on Windows, names a place in the home folder of the user of the engine, which the client never knows.\
-    The terminal asks the engine with `entry.locate` (protocol 19), which takes the path as the program wrote it and the worktrees that the workbench knows, and the engine expands `~` by the rules of its own system.\
-    On Linux and macOS the home folder is `HOME`, and a missing, empty or relative `HOME` gives no link.\
-    On Windows it is the profile folder of the known folders (`SHGetKnownFolderPath` with `FOLDERID_Profile`), not the `USERPROFILE` variable.\
-    The engine joins the rest of the path to the home folder after its links, so a linked home folder works, and a rest with a root or a drive, such as `~//etc/hosts` or `~\C:\Windows`, gives no link.\
-    `~user/` and a `~` alone are not expanded.\
-    The answer never holds the absolute path that the engine found, so it never tells the home folder or a folder out of the reach of the client.\
-    For a remote client, the engine decides from the text of the path before it looks it up, and then checks the entry that it leads to, as for each remote path ([Shared workspaces](peers.md#shared-workspaces), rule 1): an entry out of the reach gets the answer `none`.\
-    A path in the private folder `.vvorkflow` of the projects root gets `none` for each client, whether or not a worktree that holds it is open.\
-    The engine finds an entry only in an open worktree that the request names, and the workbench uses a `worktree` answer only for one of its worktrees.\
-    `entry.locate` requires `files.read` for a device.\
-    The connection keeps each token of a `loose` answer, under the admission of the connection.\
-    A token ends after 10 minutes, after a contraction of what the engine shares, when the connection ends, which a change of the grants of the device also does, and when the file changes, by its revision; a token that no longer holds goes at its next use.\
-    A connection keeps at most 64 tokens, and a new one ends the oldest.\
-    The terminal also asks for an absolute path outside the open worktrees, and a `loose` answer is a link (rule 10) with the click of rule 11 and the menu of rule 16.\
-    The answer is one of these:
-    - `worktree`: an entry of a worktree of the request that the rules of an entry allow, also the worktree itself, with the worktree as the client opened it and the path in it; the link then opens as rule 11 says;
-    - `loose`: a regular file outside the worktrees of the request, by an opaque token and the name of the file; the token reaches that one file, never its folder, its other files, git, a search or a watch;
-    - `none`: one answer for a path that does not exist, that the client does not reach, that has a `.git` name, that is in the private folder, or that is not a file or a folder.
+15. The engine finds each path of rule 5, also one in the home folder of its user, which the client never knows ([Paths of links](files.md#paths-of-links)).\
+    The terminal sends the paths of a line in one request with `entry.locate`, as the program wrote them.\
+    It keeps no error and no `late` answer, so it asks again for such a path.\
+    A `late` path is no link, and neither is a shorter text in it, because that text can name another file.\
+    Known limit: xterm.js asks for the links of a row only when the pointer comes to the row, so the next question comes when the pointer is back from another row.
 16. The menu of a link to a file has **Open in default app**, **Open with…** where the system has its chooser, and the action of the file manager of the system: **Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**.\
     For a file of an open worktree whose extension matches rule 11, the menu starts with **Open in tab**, which keeps the line and column.\
-    In a window of the local engine, each file outside the open worktrees that supports a [tab](files.md#files-outside-the-worktrees) also has **Open in tab** first, with the question for that tab.\
+    Each file outside the open worktrees that supports a [tab](files.md#files-outside-the-worktrees) also has **Open in tab** first, which opens it as the click of rule 11 does.\
     The menu of a link to a folder has only the action of the file manager, because the default app of a folder is the file manager.\
     They are the actions of the Explorer menu, through the same command of the app core ([External apps and file managers](files.md#external-apps-and-file-managers)), and they open each type of file, as the system does.\
     A file outside the open worktrees opens by the token of its `loose` answer.\

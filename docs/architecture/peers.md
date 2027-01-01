@@ -38,11 +38,34 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    `folder.browse` reads the folders of one folder for the folder picker of a window on another computer, and never its files.\
    For a device with no terminal permission, it reads only in the reach of this rule.\
    A device with the terminal permission, or a client with the token of the loopback listener, can already run each command on the engine computer, so it reads each folder of a volume of that computer, except the private folder of the projects root.\
+   The same device, with the read permission, can also open one file outside the shared projects, from a link that the user clicks in a terminal ([Files outside the worktrees](files.md#files-outside-the-worktrees)), because a command in that terminal can read the same file.\
+   It only reads the file, and gets no reach to the folder of the file.\
+   For `entry.locate` too, the private folder, a `.git` name, a share, a place that is not on a volume of the engine computer, and an entry that is not a regular file give the answer of a path that does not exist, for each device.\
+   A device with the terminal permission alone gets no file, and a device with the read permission alone keeps the reach of the shared projects, with the same answer for a file that is not there and a file out of its reach.\
+   So the app and `vvorkflow-server pair` MUST tell, where the owner grants the terminal permission, that such a device can read and change files outside the shared projects.\
    The engine process gives that grant to the engine through a port (`vvorkflow_engine::Grant`), and a request with no grant has the reach of a device with no terminal.\
    A browse needs the read permission, and answers the real path of the folder, the folder above it when the device reaches that folder too, its folders by name up to the [limit](limits.md#memory-limits), whether the folder can open as a workspace, why not, and whether that open shares it.\
    A link counts only when it leads to a folder in the reach, on a volume of the engine computer, so an answer never names a link that leads out.\
    A device with no terminal can open only a folder that it can open today, and its open never shares; a workspace that the owner hid does not open from the picker, for each device.
 6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
+
+### Transfer connections
+
+The app core records the current connection of the remote window before it opens a transfer dialog or accepts a drop.\
+The selection MUST stay on that connection while the user chooses and while the job waits.\
+Only the first job of that window opens a transfer connection.\
+For that job it opens a second connection to the same listener with the same loopback token or the same device identity and pinned peer certificate.\
+It uses one of the normal client places.\
+The engine checks the grant and the reach of the worktree on each request.\
+A list, a read or a request to stop a read needs `files.read`.\
+Creation of a folder and each upload request, including commit and abort, need `files.write`.\
+The engine checks the current sharing policy again before publication.
+
+The transfer MUST stop when either connection ends, including when the owner removes a grant or disables remote access.\
+A new connection of the window MUST NOT resume a queued or active job.\
+The app core closes the second connection as soon as the job ends, also on cancellation.\
+This releases the engine's open folder handles without waiting for the idle timeout.\
+The transfer has no terminal sessions, events for the web UI or new listening port.
 
 ### Shared workspaces
 
@@ -83,7 +106,9 @@ The owner decides which workspaces the other devices see, and which projects out
 5. The reach of a remote client is the projects root, except its private folder `.vvorkflow`, and the approved projects of the visible workspaces.\
    Hiding hides the workspace, not the files: a folder of the projects root stays in the reach when the owner hides its workspace.\
    A workspace file outside the reach is usable only through the requests of rule 1, and its watch reports only that file, never its folder.\
-   A shared folder that holds the projects root keeps the private folder of the root out of each request, also through a link, and refuses a copy, a move or a delete of a folder that holds it.
+   A shared folder that holds the projects root keeps the private folder of the root out of each request, also through a link, and refuses a copy, a move or a delete of a folder that holds it.\
+   Two requests have a larger reach for a device with the terminal permission, because it can already run each command as the user: the folder picker, and a file that the user opens from a link of a terminal ([Remote engine](#remote-engine), rule 5).\
+   No other request does.
 6. A remote `workspace.write` can list only projects in the reach, and it never adds an approved project: the engine keeps only the approved projects that the file still lists.\
    Under the lock of the changes, just before the write lands, the engine reads the hidden list, the approvals and the recent workspaces again, and refuses the write when the workspace is no longer visible.\
    A write of a client on the computer of the engine approves what the owner wrote.\
@@ -148,7 +173,7 @@ The engine tests in `crates/vvorkflow-engine/tests/browse.rs` cover the browse a
 The unit tests in `crates/vvorkflow-engine/src/sharing.rs` cover the commit after a contraction, a watch that a contraction comes during, the spellings of a hidden key and the volume checks on Windows, macOS and Linux, and the unit test in `crates/vvorkflow-server/src/connection.rs` covers a watch that a worker registers while its connection ends.\
 The unit tests in `crates/vvorkflow-server/src/hidden.rs` cover the rules of the list and its marker, the lock with eight stores of one root, a late reset, two roots and the watch of an engine; the unit test in `crates/vvorkflow-server/src/sharing.rs` covers the wait for the connections that a change ends, the one in `crates/vvorkflow-server/src/direct/access/primary.rs` covers the refusal of a secondary engine, the one in `crates/vvorkflow-server/src/connection.rs` covers the stop of the writer before the end of its connection, and `crates/vvorkflow-server/tests/server.rs` covers a hide and a show on the local access endpoint with a remote client.\
 The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover the row and the dialog of Settings and the menu of the Workspaces view, and the unit tests in `apps/desktop/tests/sharing.test.ts` cover the numbers of the row.\
-The [workspace commands](../../README.md#manage-workspace-visibility-from-the-terminal) run against a disposable engine in `crates/vvorkflow-server/tests/admin.rs`.
+The [workspace commands](../guides/linux-engine.md#manage-workspace-visibility) run against a disposable engine in `crates/vvorkflow-server/tests/admin.rs`.
 
 ### Permissions for workspace resume
 
@@ -156,8 +181,8 @@ A device MUST have Read files for `workspace.resume`.
 The engine uses the same recent list, picker identity, workspace approval, sharing and volume checks as the individual requests.
 It filters the workspace before it assigns project slots.
 A project outside the device's reach has no slot, path or error in the reply.
-A hint cannot add a project or authorize an unregistered worktree.
-The app core MUST replace hints from the WebView and keep the local managed root off remote routes.
+Each checkout MUST pass the same reach checks as for `folder.open`.
+The engine MUST use the selected checkout's name if the main checkout is outside the reach.
 
 Only the terminal permission allows the session section on a paired device.
 A read-only device receives `permissionDenied` in that section and can still open a permitted workspace.
@@ -167,7 +192,7 @@ The desktop owns those backups by peer and canonical workspace key.
 
 ### Local administration
 
-The [server CLI](../../README.md#manage-a-headless-engine-on-linux) and the desktop app use the same local access client.\
+The [server CLI](../guides/linux-engine.md#connect-another-device) and the desktop app use the same local access client.\
 Only the primary of the selected profile can change the listener, pair devices or change permissions.\
 The CLI checks the endpoint lock, primary status, profile header and `hello` release, protocol and projects root.\
 It then requests the managed state from `/access/v1`.\
@@ -238,7 +263,7 @@ The update preserves the device identity, permissions and routes.
    Older engines can omit the snapshot.\
    The manager MUST distinguish missing status from a disconnected link.
 7. For the current remote connection, compare the stable `engineVersion` from the current authenticated greeting with the release of the app.\
-   If the engine is older, **Server update available** takes the place of the engine icon and opens the [Linux update commands](../../README.md#update-the-linux-user-service) over the list.\
+   If the engine is older, **Server update available** takes the place of the engine icon and opens the [Linux update commands](../guides/linux-engine.md#update-the-service) over the list.\
    The header of the section of that engine in the [Workspaces view](workbench.md#workspaces-view) (rule 12) has the same button.\
    Each command has its own copy button.\
    The app MUST NOT use a display label for the comparison, query a release feed for this notice or run a command on the server.\
@@ -267,7 +292,7 @@ vvorkflow MUST NOT open router ports, change firewall rules or require a specifi
 3. The engine MUST enforce device permissions on each request.\
    Separate mail, file reads, file writes, terminal control and administration.\
    The `mail` permission alone MUST NOT allow file access, shell input or engine shutdown.\
-   Terminal access can run commands with the OS user's permissions.\
+   Terminal access can run commands with the OS user's permissions, and so read and change files outside the shared projects.\
    Revocation MUST close active connections and reject new ones.
 4. Keep existing loopback connections during migration.\
    A direct connection MUST NOT fall back to a plain WebSocket or send an old bearer token to a new address.\
@@ -299,7 +324,7 @@ An open remote workbench keeps its edits and pauses its transport.\
 When connections resume, the workbench MUST restore file watches and terminal attachments without replaying writes.\
 It MUST NOT end terminal sessions.
 
-The owner opens a two-minute window for one incoming [pairing request](../../README.md#pair-two-computers).\
+The owner opens a two-minute window for one incoming [pairing request](../guides/remote-engines.md#pair-two-computers).\
 A pairing socket has a separate prefix and MUST NOT carry workbench or mail requests.\
 Both devices exchange public certificates and prove possession with mutual TLS 1.3.\
 The temporary pins only apply to this socket.\
@@ -360,7 +385,7 @@ The pairing exchange MUST use the final permission list and keep the same code c
 
 #### How the engine checks permissions
 
-The [setup guide](../../README.md#connect-directly-with-device-certificates) shows how to exchange public certificates.\
+The [setup guide](../guides/remote-engines.md#connect-with-device-certificates) shows how to exchange public certificates.\
 For manual setup, `VVORKFLOW_DIRECT_ADDR` selects the listener.\
 The app stores the expected engine certificate in the OS credential store.\
 The local app and daemon share a device identity per OS account.\

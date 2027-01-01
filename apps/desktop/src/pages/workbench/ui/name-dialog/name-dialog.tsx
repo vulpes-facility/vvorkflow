@@ -18,6 +18,9 @@ interface NameDialogProps {
   onOpenChange: (open: boolean) => void
   /** The title, such as `New project`. */
   title: string
+  description?: string
+  /** A native transfer owns the question until its next state arrives. */
+  controlledSubmit?: boolean
   /** The label of the button that does the action, such as `Create`. */
   action: string
   /**
@@ -55,6 +58,8 @@ export function NameDialog({
   open,
   onOpenChange,
   title,
+  description,
+  controlledSubmit,
   action,
   initialName = '',
   requestId,
@@ -102,12 +107,13 @@ export function NameDialog({
         <NameForm
           key={opening.id}
           title={title}
+          description={description}
           action={action}
           initialName={initialName}
           onSkip={onSkip}
           signal={opening.closed.signal}
           onSubmit={onSubmit}
-          onDone={close}
+          onDone={controlledSubmit ? undefined : close}
         />
       </DialogContent>
     </Dialog>
@@ -116,6 +122,7 @@ export function NameDialog({
 
 function NameForm({
   title,
+  description,
   action,
   initialName,
   onSkip,
@@ -124,13 +131,14 @@ function NameForm({
   onDone,
 }: {
   title: string
+  description?: string
   action: string
   initialName: string
   onSkip?: () => void
   /** Aborts when this opening of the dialog closes. */
   signal: AbortSignal
   onSubmit: (name: string, signal: AbortSignal) => Promise<void>
-  onDone: () => void
+  onDone?: () => void
 }) {
   const [name, setName] = useState(initialName)
   const input = useRef<HTMLInputElement>(null)
@@ -159,7 +167,7 @@ function NameForm({
     await Promise.resolve()
       .then(() => onSubmit(name.trim(), signal))
       .then(() => {
-        if (!signal.aborted) onDone()
+        if (!signal.aborted) onDone?.()
       })
       .catch((thrown: unknown) => {
         if (!signal.aborted) setError(errorText(thrown))
@@ -180,9 +188,9 @@ function NameForm({
       <DialogHeader>
         <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
         {onSkip && (
-          <DialogDescription>
-            This name is already in use. Choose a different name, skip this item
-            or cancel the rest.
+          <DialogDescription className="wrap-anywhere">
+            {description ?? 'This name is already in use.'} Choose a different
+            name, skip this item or cancel the rest.
           </DialogDescription>
         )}
       </DialogHeader>

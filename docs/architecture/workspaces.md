@@ -19,18 +19,21 @@
    The engine refuses a name that is in the root already, and does not change that folder.\
    The engine does not run `git init`: the user does that in a terminal.
 5. Explorer groups the open worktrees of one repository by the hash of its common Git directory.\
-   The engine reads `git worktree list --porcelain -z` to find linked checkouts.\
-   It MUST check the real path and the repository before it opens a checkout.\
-   It MUST open registered checkouts inside the selected checkout, including `.claude/worktrees/<name>`, and in the managed folder.\
-   The default managed folder is `.worktrees` in the projects root.\
-   The user MAY select another local folder in Settings.\
-   The engine lists other paths as pending until the user selects and confirms a path in Explorer.\
-   The app keeps this approval for the engine, project and exact checkout path in app settings.\
-   Project and workspace settings MUST NOT grant approval.\
-   The engine MUST omit paths out of the reach of a remote client from both lists on a remote connection ([Shared workspaces](peers.md#shared-workspaces)).\
+   The selected checkout stays current, including a submodule or a checkout with a separate Git directory.\
+   The engine MUST also open each verified local checkout, in any folder.\
+   It MUST skip an invalid, duplicate, missing or bare checkout without stopping discovery.\
+   For automatic discovery of the main checkout, the common directory MUST be its `.git` directory.\
+   The engine reads the [Git registration files](https://git-scm.com/docs/gitrepository-layout) directly because `git worktree list` can look up a target before the engine checks its path.\
+   It reads up to 4,096 entries in `worktrees` in the common directory and at most 64 KiB per file.\
+   Only regular files without links can supply the registration, the branch and the checkout marker.\
+   The engine MUST check the path text before a lookup, refuse device names and network paths to another share, and check the real UTF-8 path, volume and reserved names.\
+   The `gitdir` file of each other linked checkout MUST name its `.git` file, which MUST point back to that registration.\
+   The registration's `commondir` MUST point to the same common directory.\
+   A remote request MUST pass both the text and the real path checks of [Shared workspaces](peers.md#shared-workspaces).\
+   The reply gives no path, name, count or error for an omitted checkout.\
    A nested checkout has its own Explorer tree, search results and file events.\
-   A checkout refuses the requests for each registered checkout inside it, also for a checkout that is pending or that a later open of another checkout leaves out.\
-   Git stores registration data in `.git/worktrees`. The app MUST NOT open this directory as a checkout.
+   The parent MUST exclude a registered nested checkout even when its backlink is broken.\
+   The app MUST NOT open Git data as a checkout.
 6. The desktop app can also open other folders on its own computer, as in VS Code.\
    A remote client can open only the projects in the root and the projects of the workspaces that the owner shared ([Shared workspaces](peers.md#shared-workspaces)).
 
@@ -125,6 +128,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
    Under the write lock, the engine checks the version before it replaces the file.\
    A stale version MUST give `conflict`.\
    The app retries independent additions, removals and settings changes on the latest definition.\
+   A [move of a project](workbench.md#worktree-visibility-and-order) can retry if only settings changed.\
+   If the project list changed, the app MUST leave the current order in place, read it again and tell the user to check it.\
    If two users change the same setting to different values, the app shows both choices and lets the user retry or dismiss the change.
 5. A remote watch requires `files.read` and a save requires `files.write`.\
    The engine MUST check the reach of the client on each read and write ([Shared workspaces](peers.md#shared-workspaces)).\
@@ -164,7 +169,7 @@ The client MUST use its own state, including when the host grants read access on
 A failed read MUST preserve the old backup.\
 An explicit file save still needs write permission on the host.
 
-The removal of a remote engine, a paired device or an Android PC also deletes its local backups, its approved worktrees and its agent commands.\
+The removal of a remote engine, a paired device or an Android PC also deletes its local backups and its agent commands.\
 The desktop app and Android use the same rule.\
 If the backups contain one or more unsaved drafts, the question before the removal MUST show their number and tell that the drafts go too.\
 Without drafts, the question stays the same.\
@@ -218,7 +223,10 @@ An app of an earlier version skips that field, as each field of the state that i
 The counts of the drafts count an untitled tab with text as each other draft, also in a backup of a remote workspace.\
 The app keeps the undo and redo history of a draft when its serialized length is below 262144 UTF-16 code units.\
 If the original changes, the editor MUST keep the draft and check its original version on Save.\
-If the worktree is unavailable, the app retains the draft until that worktree opens again.\
+If the worktree is unavailable, the app retains the draft until that worktree opens again or the user discards the draft.\
+**Review drafts** shows the file path and text, including an edit that leaves the file empty.\
+The user can copy the text or save a separate local file. Neither action removes the draft.\
+**Discard draft** needs confirmation and a successful write of the backup without that draft.\
 The Explorer keeps the expanded folders.\
 Search keeps the query and options and reads new results only from the worktrees in this workspace.\
 The expanded folders and the query are a change only when they differ from the kept ones, so a view that shows the state that it restored starts no backup.
@@ -233,10 +241,18 @@ A failed terminal close shows the error and leaves the tab available.
 The desktop uses [workspace resume](protocol.md#workspace-resume) at startup and when switching workspaces.
 [Android](android.md#workspaces-and-files) uses it when the user selects a workspace or project.
 A command-line path takes precedence over the most recent workspace.
-A successful resume remembers the open once and keeps its version for subsequent writes.
+A normal resume remembers the open once and keeps its version for subsequent writes.
 If there is no permitted recent workspace, the client shows Welcome.
 The session list includes unowned sessions and sessions of earlier engines.
 An engine that owns a session watches its end before it returns the ID.
+
+If a local folder no longer exists, the desktop can resume its backup and terminals without opening the folder.\
+The engine MUST check the exact key of a recent folder, the absence of the path, and the draft count or a running session for that key.\
+The session list includes the earlier engines. A failed list cannot establish that a terminal runs.\
+A workspace file, a folder picker result and a remote request cannot use this exception.\
+The reply has no projects and grants no access to the path. It MUST NOT record a successful open.\
+The window keeps the usual claim. The checks of `workspace.forget` still apply.\
+If a declared backup cannot be read, the app MUST NOT replace it with an empty state.
 
 A client that uses resume MUST start collecting session events before the request.
 It MUST verify the active connection and reconcile events before restoring terminals.

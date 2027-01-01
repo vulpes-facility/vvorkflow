@@ -46,6 +46,7 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
    The button keeps the same width for each count.\
    It opens the list over the content of the window.\
    The current notice opens the same list with the focus on its entry.\
+   If the entry is absent, selecting the notice adds it to the list again.\
    The list MUST NOT move or resize the editor or the status bar.
 3. Each entry shows its source, local time and full message.\
    **Copy** writes the message to the clipboard with its line breaks.\
@@ -56,6 +57,13 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
 4. Work that runs, such as a [switch of the workspace](workspaces.md#workspace-switches), shows in the place of the notice with an indeterminate progress mark.\
    It is the result of the last action, so a notice that can lose edits comes first.\
    As the wait of a chord, it has no entry in the list.
+5. The **Remove** button (X) of an entry removes only that entry.\
+   Its name and tooltip give the source and the position in the list.\
+   The focus moves to the next entry, or to the previous entry if the user removes the last one.\
+   **Clear all** in the header clears the list of this window without confirmation.\
+   When the list becomes empty, the focus moves to the message "No notifications yet." and the header hides **Clear all**.\
+   Neither action dismisses a current notice or changes its actions.\
+   A new failure with the same message has its own entry and counts as unseen when the list is closed.
 
 ## Tray
 
@@ -122,6 +130,8 @@ It adds the current window claims to the answer for this page.\
 The [first answer](limits.md#desktop-display-values) contains only the lists for the open engines and the base, and facts and terminal profiles for the current engine.\
 An open Workspaces view can also request the saved sections and sharing.
 An open local Agents view can request local inventory.\
+Each local window also gets the last available allowance reports so that the first frame of **Agents** has the meters even if the window opens in Explorer.\
+This step does not start an agent program.\
 Opening Workspaces or Engine settings later requests the display values for that view from the local engine.
 The app checks the catalog again before it gives the window these values.\
 When the base fails, Settings still opens and the status bar reports the problem.\
@@ -142,6 +152,8 @@ Each piece of data has one key.
    `['base']` is the scope of the data of the app core and the base engine, such as the settings, the engine catalog, the access of the local engine, the sharing list, and the inventory of the local agents and plugins.\
    `['engine', id]` is the scope of the data of one engine, such as the files, the folders, the git state, the sessions, the search, and the Pager.\
    The id is the id of the engine in the catalog, or `local` for the local engine.\
+   The [Pager view](#pager-view) uses the selected engine ID and the workspace key for its data.\
+   Its list of available engines has the key `['base', 'pager-engines']`.\
    On Android, the id is the id of the PC of the connection.
 2. The active engine of a window supplies the content of its workspace.\
    The page reads the id of the active engine from the catalog and gives it to its views with `ActiveEngine` in `apps/desktop/src/shared/lib/state/query-scope.ts`.\
@@ -186,7 +198,7 @@ The workbench page reads the engine, the app core and the system only through it
 9. `WorkbenchLayout` in `apps/desktop/src/pages/workbench/ui/workbench-layout.tsx` is the window shell, which places the activity bar, the side bar or its drawer, the title bar, the editor area, and the status bar.\
    `WorkbenchProviders` in `apps/desktop/src/pages/workbench/ui/workbench-providers.tsx` gives the contexts of rule 3 and the other contexts of the panels.
 10. A flow of the page that changes state in more than one part is a hook next to the part that starts it, and it takes only the ports and the values of the flow:
-    - `useTerminalFiles` in `apps/desktop/src/pages/workbench/ui/terminal/use-terminal-files.ts` gives the file links of the terminals and the question for a file outside the worktrees, and opens their tabs through `TabOpener`.
+    - `useFileLinks` in `apps/desktop/src/pages/workbench/ui/file/use-file-links.ts` gives the file links of the terminals and of the Markdown documents, and the question for a file outside the worktrees, and opens their tabs through `TabOpener`.
     - `useProjectRemoval` in `apps/desktop/src/pages/workbench/ui/explorer/use-project-removal.ts` is Remove from workspace.\
       `apps/desktop/tests/project-removal.test.ts` checks which tabs and terminals go, and that a refusal of the engine changes nothing.
     - `usePageActions` in `apps/desktop/src/pages/workbench/ui/page-actions.ts` gives the actions of the Welcome and Settings tabs, with the availability of their commands.\
@@ -574,7 +586,10 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     A double-click on the divider between two groups gives the two parts at its sides equal sizes, and the other parts of that split keep their sizes; a part that is a split of more groups changes size as one part.\
     **Reset editor group sizes**, in the command palette, restores a maximized group, and then gives equal sizes to the parts of each split.\
     A terminal on Windows and Linux gives Ctrl+1 to Ctrl+9 to its program and Ctrl+Shift with a digit to the workbench ([Terminal](../conventions/design.md#terminal)), so the second keys focus a group from a terminal; a page of a browser tab keeps its keys.
-20. **Toggle Markdown preview** (`Ctrl+Shift+V`) MUST switch a saved Markdown file between its editor and its rendered view in the same panel.\
+20. **Toggle Markdown preview** (`mod+Shift+V`) MUST switch a saved Markdown file between its editor and its rendered view in the same panel.\
+    The default key is `Cmd+Shift+V` on macOS and `Ctrl+Shift+V` on Windows and Linux.\
+    In the editor and the preview, the command MUST take the key once and prevent a paste.\
+    Other text fields keep the key. On macOS, a focused [terminal](../conventions/design.md#terminal) keeps `Cmd+Shift+V` to paste its selection.\
     The tab keeps its group, position, pin and preview tab state. The new view gets the keyboard focus.\
     The editor stays open with its selection, scroll position and undo history. The switch does not read the file again.\
     The workspace keeps the current view of the tab and restores it with the workspace.\
@@ -666,7 +681,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    On macOS and Linux, Wry gives AppKit points and GTK widget coordinates, respectively.\
    The adapter MUST divide Windows coordinates by the device pixel ratio.\
    For the other systems, it MUST first remove the display scale from that ratio to keep only the page zoom.
-2. The zone under the pointer (`data-drop-zone`) sets the action of the drop:
+2. In a local window, the zone under the pointer (`data-drop-zone`) sets the action of the drop.
 
    | Zone                              | Action                                                                                                                                                                                                                                                                        |
    | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -678,7 +693,8 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 3. While the drag moves, a border on a zone or a ring on a row shows where the drop goes.\
    The words of the highlight depend only on the zone and the workspace, even when the system gives no paths until the drop.\
    The highlight is over the layout and never moves it ([Shell](../conventions/design.md#shell)).
-4. A window of a remote engine takes no drop, because the dropped paths are paths of this computer: a drop shows the notice `Local files cannot be dropped into a remote engine.` in the status bar.
+4. In a remote window, only a row of a worktree, folder or file can accept an [upload](#remote-explorer-transfers).\
+   A drop in the rest of the Explorer, in the editor or on a terminal shows `To upload, drop files on a worktree, folder or file row in the Explorer.`
 5. Only after a native drop does the app core read the paths of that window ([Files](files.md#drops-from-the-system)).\
    The app core copies with `import_dropped_entries` only into a folder that the local engine resolves in an open worktree (`resolveEntry`), and `inspect_dropped_paths` gives the real path and the kind of each dropped path.\
    It checks the whole tree of each dropped path first, and copies nothing when a name exists in the folder, also in another letter case on Windows and macOS, when a folder would go into itself, or when the tree has a link, a special file such as a FIFO, or an entry named `.git` in any letter case.\
@@ -690,15 +706,96 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 `apps/desktop/e2e-app/system-input.test.ts` drags a file from another program onto a row of the Explorer in the app on Windows, only on a runner of CI (`file-drag.ps1`), so a real drop checks the position in CSS pixels.\
 Known limit: CI does not check a real drag of the system on macOS and Linux.
 
+## Remote Explorer transfers
+
+Only the app core can use the [transfer connection](peers.md#transfer-connections) of a remote window.\
+The generic request of the web UI MUST refuse transfer methods.\
+A transfer MUST NOT send a local system path from the page to the file system.\
+The engine reads transfer sources separately from the [copies that other apps open](files.md#copies-of-remote-files).
+
+1. In a remote desktop window, **Download…** on an Explorer row takes the selected files and folders in tree order.\
+   A selected folder includes all its descendants once.\
+   One regular file opens the system **Save** dialog.\
+   The app uses the row type to choose the dialog and checks the type again with the engine when the job starts.\
+   For folders or multiple entries the system asks for the destination folder.
+2. **Upload files…**, **Upload folder…** and a system drop use the folder of the row.\
+   A worktree row uses the root of that worktree.\
+   A file row uses its parent.\
+   A ring and the name of the destination show where a drop will go.\
+   The app MUST disable an action without its grant and show the reason in the menu.\
+   Only a current greeting can enable the actions.\
+   An earlier protocol needs an update ([Explorer transfers](protocol.md#explorer-transfers)).
+3. For a name in use or an invalid name at the top level, the name dialog offers a suggested name, **Skip** and **Cancel**.\
+   The receiver checks each new name again, also after the transfer of the last part.\
+   It MUST NOT merge folders.\
+   It skips a conflicting or invalid name below a selected folder.\
+   This includes two names that differ only in case on a volume that treats them as the same name.\
+   Only the system **Save** dialog can authorize [replacement](files.md#transfer-destinations).
+4. A command MUST open the system picker immediately, also while a transfer runs.\
+   A selection joins the queue after confirmation.\
+   Closing the picker without a selection adds no job and no notice.\
+   The first job in the window runs until it finishes, fails or stops.\
+   Later jobs wait in order.\
+   The status bar shows the direction, completed files and folders, transferred size, waiting jobs, current path and **Cancel**.\
+   For a file it shows how much of that file has moved and its size in decimal units, for example `1.2 GB of 5.0 GB`.\
+   A folder needs no estimate of its total size.\
+   Progress MUST NOT move the editor or add a notification on each change.\
+   A notice about unsaved edits keeps its priority and the user can still cancel the transfer.
+5. The final notice gives the counts of saved, skipped and failed entries.\
+   Its history entry lists each skipped or failed path and the reason.\
+   **Copy** takes every page of the report.\
+   A stop keeps the completed entries.\
+   These controls are for the desktop only.\
+   The app does not drag remote items out of the window or paste dropped paths into a remote terminal.
+
+Explorer shows the [incomplete file](files.md#transfer-destinations) with its `.part` suffix.\
+If the receiver cannot remove it, the report tells the user which file to check.\
+If a final name is in use, the client can give a new name in the same folder or abort.\
+If the decision time ends, the client MUST explain that the file needs a new transfer and offer **Retry**, **Skip** and **Cancel**.\
+If the connection ends before the commit answer arrives, the file can be complete at the destination.\
+The client MUST report the result as unconfirmed and MUST NOT retry automatically.
+
+## Worktree visibility and order
+
+1. The desktop MUST start with the projects and checkouts that the engine opened.\
+   The path of a checkout identifies its row, even for a detached HEAD or two branches with the same name.\
+   The [Explorer controls](../conventions/design.md#explorer) can hide any worktree, including the current or last one.\
+   Each project stays in the tree.
+2. **Show hidden worktrees** on a project displays the hidden rows in place until the user hides them again or leaves the view.\
+   The rows MUST NOT load children or start status reads.\
+   **Show in Explorer** restores one row.\
+   A request to reveal a file in a hidden checkout shows its worktree row.\
+   Search, Quick Open and the worktree list of Source Control MUST omit hidden checkouts, even while Explorer shows their rows.
+3. These choices change no file in the checkout and no Git registration or grant.\
+   An open editor, a draft, a review, a terminal and its links keep their roots and watches.\
+   The app MUST NOT use saved paths to open folders.
+4. The app core keeps `explorerViews` in the app [settings](#settings), by engine, workspace key and repository ID.\
+   For a plain folder the first path identifies the project.\
+   Each change names the scope and an action.\
+   Under the settings lock, the app core appends new paths in discovery order, changes one hidden flag or puts one row before or after a sibling.\
+   When the target is gone, the closest remaining neighbors of the requested position determine the gap.\
+   A missing source makes no change.\
+   A path that comes back takes its old position and visibility.\
+   The app keeps at most 64 missing paths per project, 128 views and 16,384 rows in total, and removes the oldest first.\
+   Forgetting a workspace or removing an engine clears its views.
+5. The project order belongs to the [workspace file](workspaces.md#workspace-file-changes).\
+   The desktop MUST offer a project move only for a complete, writable project list.\
+   Project rows of the same repository move together.\
+   A worktree action MUST NOT write or create a workspace file.
+
 ## Explorer drags
 
 1. The user can drag entries of the Explorer with the mouse, as in VS Code.\
    A drag of a selected file or folder takes each selected file and folder once, with a selected folder for its whole subtree, and a drag of another row, such as a row that is not selected or a worktree, takes that row alone.\
-   A repository row starts no drag, and a worktree row drags only to a terminal.
+   A project or worktree row can move beside another row of the same parent.\
+   The top half of the target places the row before it, and the bottom half places it after it.\
+   A line shows this position.\
+   A worktree MUST stay in its project.\
+   A visible worktree can still supply its path to a terminal.
 2. The drag uses pointer events with a capture on the tree, as the tab drags do ([Tabs](#tabs), rule 6), and no HTML drag and drop, so the drop handler of Tauri stays for the drops of the system ([Drops from the system](#drops-from-the-system)).\
    The drag starts after the pointer moves 6 CSS pixels with the button down.\
    So a click with a modifier still selects, and the click after a drag selects and opens nothing.
-3. The target under the pointer sets the action of the drop:
+3. For file and folder drags, the target under the pointer sets the action of the drop.
 
    | Target                            | Action                                                                                                                                                                    |
    | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -757,14 +854,14 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
 1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
 2. The menus and their items:
 
-   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-   | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-   | File      | New window (`mod+Shift+N`), New text file (`mod+N`), New project…, Quick Open (`mod+P`), Open folder… (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS), Open workspace…, Open Recent, Add project to workspace…, New terminal (`Ctrl+Shift+~`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+T`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit                                                                                                                                                                                                                                                                                             |
-   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), [Toggle Markdown preview](#tabs) (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Alt+Left` on Windows, `Ctrl+Alt+-` on Linux, `Ctrl+-` on macOS), Go forward (`Alt+Right` on Windows, `Ctrl+Shift+_` on Linux and macOS), Split editor right (`mod+\`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
-   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-   | Help      | Keyboard shortcuts on all systems. On Windows and Linux, also Check for updates and then, after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+   | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+   | File      | New window (`mod+Shift+N`), New text file (`mod+N`), New project…, Quick Open (`mod+P`), Open folder… (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS), Open workspace…, Open Recent, Add project to workspace…, New terminal (`Ctrl+Shift+~`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+T`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit                                                                                                                                                                                                                                                                                            |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), [Toggle Markdown preview](#tabs) (`mod+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Alt+Left` on Windows, `Ctrl+Alt+-` on Linux, `Ctrl+-` on macOS), Go forward (`Alt+Right` on Windows, `Ctrl+Shift+_` on Linux and macOS), Split editor right (`mod+\`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+   | Help      | Keyboard shortcuts on all systems. On Windows and Linux, also Check for updates and then, after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 3. One list of the web UI defines the menus.\
    An item can be a command, an edit action, a system item, a separator, or a submenu.\
@@ -828,13 +925,19 @@ A project file cannot change these commands.
 For each detected agent with its default command, the view also calls `agent.usage` on the active engine.\
 The engine resolves the built-in provider name again and uses its own working directory.\
 Direct peers MUST have the terminal grant.\
-The engine keeps one report per agent in memory for the life of its process.\
-Windows and Android clients on the same engine share this report.\
-A new window or an app restart can use it as long as the engine still runs.\
+The engine restores one [private report](limits.md#agent-launches) per agent at startup.\
+Clients of the same engine share these reports.\
+The answer to `agent.list` can include the last `usage` report for each program.\
+After a remote engine grants terminal access, the window requests this list in the background.\
+The local window can show its reports from the [first answer](#first-render-of-a-desktop-window) before the list arrives.\
+The view MUST keep the last figures and their original time visible during a read.\
+These display values MUST NOT make a live query fresh or prevent its first subscription.
+
 The engine MUST read Codex and Antigravity again on the first request after a limit resets or after 15 minutes, whichever comes first.\
 A missing timestamp or a stale report also requires another read.\
 Concurrent requests share one provider read with a ten-second deadline.\
 A failed read keeps the last report and marks it stale.\
+A Codex answer with only a token count MUST NOT replace a report with limits.\
 Repeated failures MUST NOT send the same change again.
 
 A request MAY set `refresh` to `true` to read a provider before the report expires.\
@@ -857,7 +960,7 @@ A closed view waits until it opens again.
   Other conversations use different servers, so this client cannot depend on their `account/rateLimits/updated` events.
 - Antigravity uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/).\
   The adapter MUST ignore the token counts of the usage command.
-- The optional [Claude Code adapter](../../README.md#account-usage) sends only numerical status fields from an authenticated workspace terminal on this engine.\
+- The optional [Claude Code adapter](../guides/agents.md#show-the-usage-of-claude-code) sends only numerical status fields from an authenticated workspace terminal on this engine.\
   This adapter also works with a custom start command because the engine only reads the report.\
   The most recent report with limits supplies the balance and session totals.\
   Until the first such report, the view can show the latest session totals alone.\
@@ -873,13 +976,7 @@ The shell interprets the argument line.\
 Project files and workspace settings cannot supply that line or select the shell for this action.
 
 Codex uses the same **Start** action as the other agents.\
-Until Codex detects vvorkflow directly, **Start** supplies `KITTY_WINDOW_ID=0` to the Codex process and its children for [inline images](terminals.md#inline-images).\
-The shell MUST keep its previous environment after Codex exits.\
-On Windows, **Start** sets the hint in a child `cmd.exe` when the terminal runs `cmd.exe`.\
-**Start** writes `^&^&` after `set KITTY_WINDOW_ID=0` so that only the child reads `&&`.\
-The command after `/c` MUST start with `set`, without outer quotes.
-Both shells then read the same quotes around the path, saved words and text such as `--profile "R&D"` in an edited argument line.\
-Commands that the user types and plugin management commands do not get this hint.\
+**Start** MUST NOT set or clear `KITTY_WINDOW_ID` in the shell or the agent process.\
 The app MUST NOT override the Codex daemon settings.\
 [Pager](mail.md) can register after the first prompt.\
 The engine uses the calling console when available and the conversation's working directory for detached hooks.
@@ -943,7 +1040,7 @@ Without a change, running sessions cause no notice.
 **Pager** shows the registration and the version for each local agent.\
 A cache alone does not establish registration.\
 If two sources are active, resolve the conflict in the agent.\
-Only a detected default command in a local workspace can run the [install or uninstall command](../../README.md#install-the-pager-plugin).\
+Only a detected default command in a local workspace can run the [install or uninstall command](../guides/pager.md#install-the-pager-plugin).\
 Before installation, the desktop checks the [requirements in the IDE](../../crates/vvorkflow-server/mail/compatibility.json).\
 If the check fails, the app shows the error on hover and keyboard focus and keeps the terminal closed.\
 Uninstall does not require this check.
@@ -975,6 +1072,7 @@ A peer engine and a remote client never reach them.
    A first prompt contributes only its size in UTF-8 bytes.
 4. `vv ide agents` lists the agents of the workspace, and the profiles, models, efforts and defaults that the launch policy allows the caller.
 5. `vv ide open <path> [--line N] [--col N] [--diff]` reads the path forms of terminal links ([Links](terminals.md)): absolute and relative paths, file URLs, and a line and a column after the path.\
+   `vv` joins a relative path to its own folder, and the engine finds the file as for each link ([Paths of links](files.md#paths-of-links)).\
    It refuses a path outside the open worktrees, Git data, the private folder `.vvorkflow`, a link out of a worktree, a folder, a file that is not UTF-8 text, and `--diff` outside Git.\
    It sends `ide.open` to the workbenches that watch the workspace, which open the file or its diff in a background tab (rule 9), and returns `opened`, `worktree`, `path`, `diff`, `line`, `column` and `reason`.
 6. `vv ide launch <claude|codex|agy|shell> [--prompt <text>|-] [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` starts a terminal as the launch policy allows ([Limits](limits.md#agent-launches)).\
@@ -1000,7 +1098,8 @@ A peer engine and a remote client never reach them.
    For the same reason, the engine refuses a policy that is on and approves such a profile with models or efforts ([Protocol](protocol.md#ide-actions-of-agents), rule 1).\
    The launch never types into a terminal, and the terminal closes when the agent exits, which frees its place.
 7. A launched agent gets the private `vv` and `VVORKFLOW_CLI` as each workspace terminal does, so its startup hook registers it, and `MailRun.launchedBy` names the agent that launched it.\
-   It never gets the session variables of an agent that started the engine or `CLAUDE_CODE_EFFORT_LEVEL`, and Codex gets `KITTY_WINDOW_ID=0`.\
+   It never gets the session variables of an agent that started the engine or `CLAUDE_CODE_EFFORT_LEVEL`.\
+   The engine MUST NOT set or clear `KITTY_WINDOW_ID` for a launch.\
    The ledger of the agent that launched it keeps a `launch` record.
 8. `agent.catalog` reads the models and the efforts of the programs in the background with no window, each at most 10 seconds, the three at once ([Protocol](protocol.md#ide-actions-of-agents)).\
    Codex answers `model/list` of its app server with its plugins off, at most 10 pages and 256 models, without the hidden ones.\
@@ -1021,6 +1120,20 @@ A peer engine and a remote client never reach them.
     `apps/desktop/e2e/agent-actions.spec.ts` checks these rules on the workbench, and the `app` jobs of CI check them with a real agent terminal.
 
 ## Pager view
+
+The side bar and the tab start on the local base engine in each workspace, also in a remote window.\
+**Engine** changes only the Pager view.\
+The app core offers each remote engine with an open admin connection in a workbench window once.\
+For a paired device, the greeting MUST include `admin`.\
+The local forward uses the full access of its token.\
+The app core MUST NOT open a remote connection for Pager or replace the stream of a window.
+
+The app core accepts only `mail.read`, `mail.history` and `mail.clear` on this route.\
+It checks the connection again for each request.\
+The engine checks its grant.\
+A change of the source resets the selection, both filters, the pages of records and the clear dialog.\
+When the last admin connection to the selected engine closes, the view returns to the local engine.\
+The app MUST NOT send a failed clear to another engine.
 
 1. **Pager** in the activity bar and **Show Pager** in the command palette open a read-only view.\
    **Rooms** and **Agents** show the live state: the runs in all local workspaces, the runs advertised by direct peers, and their rooms.\
@@ -1059,7 +1172,8 @@ A peer engine and a remote client never reach them.
    A registration, membership, description or peer roster change invalidates the snapshot, and so does each change of a history shard: a delivery, a failed delivery, an acknowledgment, a room record, a clear or an expiry.\
    A read that changes no shard sends no event, so a read after the event does not start a loop.\
    The event contains no mail data.\
-   When the Pager side bar or the Pager tab is visible, the window reads the next snapshot after a change or reconnection without polling.
+   The app core sends only the engine ID to the windows on a change of mail or connection.\
+   When the Pager side bar or the Pager tab is visible, the window reads the next snapshot of its selected engine after a change or reconnection without polling.
 4. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
    Without a target, it answers the index: each agent ledger and each room log, with no message body, and the count of its changes that the engine could not save in the last day ([History](mail.md#history), rule 5).\
    With a target, an agent or a room, it answers one page of records, newest first, and the `nextCursor` of the next page.\
@@ -1080,8 +1194,8 @@ A peer engine and a remote client never reach them.
    A setting of a lower layer takes the place of the same setting of a layer above it: the project over the workspace, and the workspace over the app.
 2. The app core keeps the app settings in `settings.json` in the config folder of the app, on each computer, and the web UI reads and changes them through it.\
    A file that is missing or that the app cannot read gives the defaults.\
-   A window sends only the settings that it changes, as a JSON Merge Patch (RFC 7396): a map, such as `agentCommands`, has only its changed entries, and `null` gives a setting its default or takes an entry away.\
-   `approvedWorktrees` has the approvals of all engines, so a window sends each approval to add or to take away (`add` and `remove`), and never the whole list.\
+   A window sends [worktree view actions](#worktree-visibility-and-order) and a JSON Merge Patch (RFC 7396) for the other settings that it changes.\
+   A map such as `agentCommands` has only its changed entries, and `null` gives a setting its default or takes an entry away.\
    The app core applies each change to the settings of now under one lock, which the removal of an engine or a device also uses, so a window with an older copy never writes back a setting or an entry that it did not change.\
    It refuses a setting that it does not know, and a value out of its range.\
    After each change, the app core sends `settings-changed`, with no settings in it, to each workbench window but the one that made the change, and to each window after a change of its own, such as the removal of an engine; the window then reads the settings again.
@@ -1116,7 +1230,6 @@ A peer engine and a remote client never reach them.
    | Screen reader mode of the terminals | App                     | Off                                                                               |
    | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](terminals.md#profiles))             |
    | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
-   | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                        |
    | Hotkeys                             | App                     | Built-in shortcuts for the platform                                               |
    | Window zoom ([Zoom](#zoom))         | App                     | 100%, which the zoom commands change; the tab has no control for it               |
 

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { hold, rowEdge } from './explorer-drag.js'
 import { tabToControl } from './keyboard.js'
 import { screenProblems } from './screen-checks.js'
 
@@ -70,10 +71,17 @@ const screens = [
   'screens-workbench--explorer',
   'screens-workbench--explorer-cut',
   'screens-workbench--explorer-selection',
+  'screens-workbench--worktree-order',
+  'screens-workbench--worktree-order-light',
+  'screens-workbench--worktrees-hidden',
+  'screens-workbench--worktrees-hidden-light',
+  'screens-workbench--worktrees-revealed',
+  'screens-workbench--worktrees-revealed-light',
   'screens-workbench--open-with-apps',
   'screens-workbench--open-with-windows',
   'screens-workbench--open-with-unavailable',
   'screens-workbench--remote-explorer',
+  'screens-workbench--read-only-explorer',
   'screens-workbench--explorer-light',
   'screens-workbench--recent-workspaces',
   'screens-workbench--recent-workspaces-light',
@@ -152,6 +160,7 @@ const screens = [
   'screens-workbench--notifications',
   'screens-workbench--notifications-light',
   'screens-workbench--notifications-reflow-320',
+  'screens-workbench--notifications-cleared',
   'screens-workbench--reconnecting',
   'screens-workbench--file-notice',
   'screens-workbench--file-notice-light',
@@ -258,6 +267,18 @@ const screens = [
   'screens-markdownpreview--document-light',
   'screens-markdownpreview--remote-blocked',
   'screens-markdownpreview--remote-allowed',
+  'screens-markdownpreview--missing-images',
+  'screens-markdownpreview--missing-images-light',
+  'screens-markdownpreview--missing-images-320',
+  'screens-markdownpreview--raw-images',
+  'screens-markdownpreview--raw-images-light',
+  'screens-markdownpreview--raw-images-320',
+  'screens-markdownpreview--diagrams',
+  'screens-markdownpreview--diagrams-light',
+  'screens-markdownpreview--diagrams-320',
+  'screens-markdownpreview--formulas',
+  'screens-markdownpreview--formulas-light',
+  'screens-markdownpreview--formulas-320',
   'screens-markdownpreview--hostile',
   'screens-markdownpreview--reflow-320',
   'screens-markdownpreview--long-lines-320',
@@ -388,6 +409,10 @@ const viewports: Record<string, { width: number; height: number }> = {
   },
   'screens-markdownpreview--reflow-320': { width: 320, height: 640 },
   'screens-markdownpreview--long-lines-320': { width: 320, height: 640 },
+  'screens-markdownpreview--missing-images-320': { width: 320, height: 640 },
+  'screens-markdownpreview--raw-images-320': { width: 320, height: 640 },
+  'screens-markdownpreview--diagrams-320': { width: 320, height: 640 },
+  'screens-markdownpreview--formulas-320': { width: 320, height: 640 },
   'screens-mediaviewer--reflow-320': { width: 320, height: 480 },
   'screens-details--reflow-320': { width: 320, height: 640 },
   'screens-workbench--agents-reflow-320': { width: 320, height: 640 },
@@ -655,6 +680,12 @@ for (const id of screens) {
         .getByRole('button', { name: 'Notifications, 2 unseen errors' })
         .click()
       await page.getByRole('list', { name: 'Recent notices' }).waitFor()
+      if (id === 'screens-workbench--notifications-cleared') {
+        await page
+          .getByRole('button', { name: 'Clear all', exact: true })
+          .click()
+        await expect(page.getByText('No notifications yet.')).toBeFocused()
+      }
     }
 
     if (id === 'screens-workbench--reconnecting') {
@@ -1374,6 +1405,16 @@ for (const id of screens) {
       })
     }
 
+    if (id.startsWith('screens-workbench--worktree-order'))
+      await page.getByTitle(/^Hide from Explorer · feat\/terminal-tabs/).hover()
+    if (id.startsWith('screens-workbench--worktrees-hidden'))
+      await page.getByTitle(/^Show hidden worktrees/).waitFor()
+    if (id.startsWith('screens-workbench--worktrees-revealed'))
+      await page
+        .getByTitle(/^Show in Explorer/)
+        .first()
+        .waitFor()
+
     // WCAG 2.2 Level A and AA, the target sizes, and no horizontal scroll.
     expect(await screenProblems(page)).toEqual({
       violations: [],
@@ -1391,6 +1432,26 @@ for (const id of screens) {
       path: `screens/${testInfo.project.name}/${id}.png`,
       fullPage: id.startsWith('foundations-'),
     })
+
+    if (id.startsWith('screens-workbench--worktree-order')) {
+      // Use a real pointer so the captured edge comes from the same
+      // hit test as the reorder. Escape leaves the original order intact.
+      const row = (name: RegExp) => page.getByRole('treeitem', { name })
+      await hold(page, row(/^feat\/explorer/), row(/^feat\/terminal-tabs/), {
+        at: rowEdge('before'),
+      })
+      await expect(page.locator('html')).toHaveAttribute(
+        'data-explorer-drag',
+        'move',
+      )
+      await expect(page.getByText('Move before', { exact: true })).toBeVisible()
+      await page.screenshot({
+        path: `screens/${testInfo.project.name}/${id.replace('worktree-order', 'worktree-drag')}.png`,
+      })
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      await expect(page.locator('html[data-explorer-drag]')).toHaveCount(0)
+    }
 
     if (id === 'screens-workbench--close-terminal') {
       // A nested scroller can have a large min-content width even when the

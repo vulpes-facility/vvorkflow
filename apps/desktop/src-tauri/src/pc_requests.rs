@@ -26,15 +26,14 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
         return Err(EngineError::denied("Share a folder on the PC."));
     }
     if let ResumeWorkspace(resume) = &request
-        && (!matches!(
+        && !matches!(
             &resume.target,
             vvorkflow_protocol::ResumeTarget::Path {
                 approve: None,
                 picked_folder_version: None,
                 ..
             }
-        ) || resume.worktree_root.is_some()
-            || !resume.approvals.is_empty())
+        )
     {
         return Err(EngineError::denied("Select a shared workspace on the PC."));
     }
@@ -134,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn resume_accepts_only_a_path_without_desktop_scope_or_approval() {
+    fn resume_accepts_only_a_path_without_sharing_approval() {
         let path = json!({"kind":"path", "path":"/srv/app"});
         let resume = |params| admit(&mut request("workspace.resume", params));
         resume(json!({"target":path})).unwrap();
@@ -142,8 +141,6 @@ mod tests {
             json!({"target":{"kind":"last"}}),
             json!({"target":{"kind":"path","path":"/srv","approve":true}}),
             json!({"target":{"kind":"path","path":"/srv","pickedFolderVersion":"1:2"}}),
-            json!({"target":path,"worktreeRoot":"/srv"}),
-            json!({"target":path,"approvals":[{"project":"/srv/app","paths":["/other"]}]}),
         ] {
             assert_eq!(
                 resume(params).unwrap_err().code,

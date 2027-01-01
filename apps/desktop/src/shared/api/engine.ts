@@ -9,7 +9,7 @@ import { serialQueue } from '../lib/timing/serial-queue'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 21
+export const PROTOCOL_VERSION = 22
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -123,6 +123,28 @@ export const methods = {
     params: types.read_copy_range,
     result: types.copy_range,
   },
+  'transfer.list': { params: types.transfer_list, result: types.transfer_page },
+  'transfer.read': { params: types.transfer_read, result: types.transfer_part },
+  'transfer.readSmall': {
+    params: types.transfer_read_small,
+    result: types.transfer_files,
+  },
+  'transfer.abortRead': {
+    params: types.transfer_abort_read,
+    result: types.done,
+  },
+  'transfer.mkdir': { params: types.create_directory, result: types.done },
+  'transfer.begin': {
+    params: types.transfer_begin,
+    result: types.transfer_started,
+  },
+  'transfer.write': { params: types.transfer_write, result: types.done },
+  'transfer.commit': { params: types.transfer_commit, result: types.done },
+  'transfer.abort': { params: types.transfer_abort, result: types.done },
+  'transfer.putSmall': {
+    params: types.transfer_put_small,
+    result: types.transfer_written,
+  },
   'directory.create': { params: types.create_directory, result: types.done },
   'entry.copy': { params: types.rename_entry, result: types.done },
   'entry.rename': { params: types.rename_entry, result: types.done },
@@ -136,7 +158,10 @@ export const methods = {
     result: types.resolved_entry,
   },
   'entry.locate': { params: types.locate_entry, result: types.located },
-  'entry.openLoose': { params: types.loose_ref, result: types.done },
+  'entry.openLoose': {
+    params: types.loose_ref,
+    result: types.resolved_entry,
+  },
   'entry.closeLoose': { params: types.loose_ref, result: types.done },
   'file.readLoose': { params: types.loose_ref, result: types.file_text },
   'file.writeLoose': { params: types.write_loose, result: types.file_version },
@@ -144,7 +169,7 @@ export const methods = {
     params: types.create_loose,
     result: types.loose_created,
   },
-  'worktree.watch': { params: types.worktree_ref, result: types.done },
+  'worktree.watch': { params: types.watch_worktree, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   'search.files': { params: types.search_files, result: types.file_matches },
   'search.replace': {
@@ -176,7 +201,6 @@ export type Welcome = z.infer<typeof welcomeSchema>
 export type Project = z.infer<typeof types.project>
 export type Repository = z.infer<typeof types.repository>
 export type DirectoryEntry = z.infer<typeof types.directory_entry>
-export type Location = z.infer<typeof types.located>['located']
 export type ChangedPath = z.infer<typeof types.changed_path>
 export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
@@ -205,6 +229,8 @@ export interface WorktreeChange {
   worktree: string
   /** The changed paths, or `null` when each path can be new. */
   paths: string[] | null
+  /** The names and kinds of the entries stayed the same. */
+  listingUnchanged?: boolean
 }
 
 /** A request that the engine refused or could not do. */
@@ -236,10 +262,14 @@ function refusal(thrown: unknown): EngineRequestError {
 async function request<M extends Method>(
   method: M,
   params: z.input<(typeof methods)[M]['params']>,
+  pager?: { engine: string | null },
 ): Promise<z.output<(typeof methods)[M]['result']>> {
   let value: unknown
   try {
-    value = await invoke('request', { request: { method, params } })
+    value = await invoke(pager ? 'pager_request' : 'request', {
+      ...pager,
+      request: { method, params },
+    })
   } catch (thrown) {
     throw refusal(thrown)
   }
@@ -307,13 +337,19 @@ export async function command<T>(
 }
 
 const appSettings = z.object({
-  worktreeRoot: z.string().nullable().optional(),
-  approvedWorktrees: z
+  explorerViews: z
     .array(
       z.object({
-        engine: z.string().nullable(),
-        project: z.string(),
-        path: z.string(),
+        engine: z.string(),
+        workspace: z.string(),
+        repository: z.string(),
+        rows: z.array(
+          z.object({
+            path: z.string(),
+            hidden: z.boolean(),
+            missing: z.number().optional(),
+          }),
+        ),
       }),
     )
     .optional(),
@@ -478,8 +514,8 @@ export function readSettings(): Promise<AppSettings> {
 const settingsWrites = serialQueue()
 
 /**
- * Applies a change of the settings of the app, a JSON Merge Patch with the
- * approvals to add or remove, to the settings of now, and gives them back.
+ * Applies Explorer actions and a JSON Merge Patch for other settings to
+ * the latest app settings, and gives them back.
  * The window sends each change after the answer to the change before it, so
  * that the settings take the changes in the order of the user.
  *
@@ -618,7 +654,7 @@ export function addEngine(
 
 /**
  * Removes a remote engine with its token, its local workspace backups and its
- * approved worktrees. The backups go first, so a failure keeps the engine.
+ * agent commands. The backups go first, so a failure keeps the engine.
  *
  * @throws {EngineRequestError} `failedPrecondition` for the engine in use, or
  * for backups that stay.
@@ -675,35 +711,102 @@ export function openFolder(path: string): Promise<Repository> {
   return request('folder.open', { path })
 }
 
+/** What the paths of links are relative to: `LocateBase` of the protocol. */
+export type LinkBase =
+  | {
+      kind: 'terminal'
+      /** The folder that the shell reported last. */
+      reported?: string
+      /** The session, whose foreground process has a folder. */
+      session?: string
+      /** The folder where the session started. */
+      started?: string
+    }
+  | { kind: 'document'; worktree: string; path: string }
+
+/** A question for the places of links, among the worktrees of the client. */
+export interface LinkPaths {
+  base: LinkBase
+  paths: readonly string[]
+  worktrees: readonly string[]
+  /** Whether a file outside the worktrees is a link: only for a click. */
+  outside: boolean
+}
+
+/** Where the path of a link is: `Location` of the protocol. */
+export type Location =
+  | {
+      kind: 'worktree'
+      worktree: string
+      path: string
+      entry: 'file' | 'folder'
+    }
+  | { kind: 'loose'; token: string; name: string }
+  | { kind: 'missing'; worktree: string; path: string }
+  | { kind: 'none' }
+  /** The engine did not find the place in time: another question can. */
+  | { kind: 'late' }
+
+export type LocateLinks = (links: LinkPaths) => Promise<Location[]>
+
+/** The most paths that the engine takes in one request. */
+const MAX_LINK_PATHS = 128
+
 /**
- * Finds where a path that a terminal names is, on the computer of the engine
- * (docs/architecture/terminals.md, "Links"): an entry of one of `worktrees`,
- * the worktrees that the client knows, a file outside them by an opaque
- * token, or no link. The engine expands `~/` and `~\` itself, and its answer
- * never holds the absolute path. Since protocol 19.
+ * Finds where the paths of links are, on the computer of the engine
+ * (docs/architecture/files.md, "Paths of links"), in the order of the paths:
+ * an entry of one of the worktrees, a file outside them by an opaque token,
+ * a path in a worktree with no entry, no link, or no answer in time. The
+ * engine alone joins and expands a path, and its answer never holds an
+ * absolute one. Since protocol 19, and more than one path since protocol 22.
  */
-export async function locateEntry(
-  path: string,
-  worktrees: readonly string[],
-): Promise<Location> {
-  return (await request('entry.locate', { path, worktrees: [...worktrees] }))
-    .located
+export const locateLinks: LocateLinks = async ({
+  paths,
+  worktrees,
+  ...rest
+}) => {
+  const found: Location[] = []
+  for (let from = 0; from < paths.length; from += MAX_LINK_PATHS) {
+    const { located } = await request('entry.locate', {
+      ...rest,
+      paths: paths.slice(from, from + MAX_LINK_PATHS),
+      worktrees: [...worktrees],
+    })
+    found.push(...located)
+  }
+  return found
+}
+
+/** Finds where one path is, and rejects when the engine needs too long. */
+export async function locateLink(
+  locate: LocateLinks,
+  { path, ...question }: Omit<LinkPaths, 'paths'> & { path: string },
+): Promise<Exclude<Location, { kind: 'late' }>> {
+  const [found] = await locate({ ...question, paths: [path] })
+  if (found?.kind === 'late')
+    throw new Error(`The search for ${path} took too long.`)
+  return found ?? { kind: 'none' }
 }
 
 /**
- * The files outside the open worktrees of the local engine, each by the
- * token that `entry.locate` gave the window (docs/architecture/files.md,
- * "Files outside the worktrees"). The engine answers each of them only for
- * the local app, on the connection that got the token. Since protocol 20.
+ * The files outside the open worktrees, each by the token that
+ * `entry.locate` gave the window (docs/architecture/files.md, "Files outside
+ * the worktrees"). The engine answers only on the connection that got the
+ * token, and `resolve`, `write` and `create` only for the local app. Since
+ * protocol 20, and the reads for a remote window since protocol 22.
  */
 export const looseFiles = {
   /** The path of the file of a token on this computer, for the question. */
   async resolve(token: string): Promise<string> {
     return (await request('entry.resolveLoose', { token })).path
   },
-  /** Keeps a token for a tab, with no time, until {@link looseFiles.close}. */
-  async open(token: string): Promise<void> {
-    await request('entry.openLoose', { token })
+  /**
+   * Keeps a token for a tab, with no time, until {@link looseFiles.close}.
+   *
+   * @returns The path of its file on the computer of the engine.
+   */
+  async open(token: string): Promise<string> {
+    return (await request('entry.openLoose', { token })).path
   },
   async close(token: string): Promise<void> {
     await request('entry.closeLoose', { token })
@@ -1001,8 +1104,11 @@ export async function* searchText(
  *   writes to its log. Throws `permissionDenied` for a worktree that is not
  *   open.
  */
-export async function watchWorktree(worktree: string): Promise<void> {
-  await request('worktree.watch', { worktree })
+export async function watchWorktree(
+  worktree: string,
+  registrationsOnly = false,
+): Promise<void> {
+  await request('worktree.watch', { worktree, registrationsOnly })
 }
 
 export async function unwatchWorktree(worktree: string): Promise<void> {
@@ -1487,6 +1593,23 @@ export function readMailHistory(query: MailHistoryQuery) {
 /** Clears the history of an agent, of a room, or of the whole engine. */
 export async function clearMailHistory(target?: MailHistoryTarget) {
   await request('mail.clear', target ? { target } : {})
+}
+
+/** The admin connections of the open windows. The base is always local. */
+export function pagerEngines() {
+  return command('pager_engines', {}, z.array(z.string()))
+}
+
+/** Keep the destination with each read and with the confirmed clear. */
+export function pagerRequests(engine: string | null) {
+  return {
+    read: () => request('mail.read', {}, { engine }),
+    history: (query: MailHistoryQuery) =>
+      request('mail.history', query, { engine }),
+    async clear(target?: MailHistoryTarget) {
+      await request('mail.clear', target ? { target } : {}, { engine })
+    },
+  }
 }
 
 /** Locate installed programs on the connected engine without running them. */

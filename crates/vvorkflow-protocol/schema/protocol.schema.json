@@ -405,6 +405,118 @@
             "string",
             "null"
           ]
+        },
+        "usage": {
+          "description": "The last report for display until the first live usage answer.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "agent": {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "agy"
+              ]
+            },
+            "details": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "lifetimeTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "sessionCostMicrosUsd": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "sessionInputTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "sessionOutputTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              }
+            },
+            "stale": {
+              "type": "boolean"
+            },
+            "updatedAt": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "maximum": 253402300799,
+              "minimum": 1
+            },
+            "windows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "period": {
+                    "type": "string"
+                  },
+                  "remainingBps": {
+                    "description": "A value of 10000 means the full allowance remains.",
+                    "type": "integer",
+                    "format": "uint16",
+                    "maximum": 10000,
+                    "minimum": 0
+                  },
+                  "resetsAt": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "maximum": 253402300799,
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "period",
+                  "remainingBps"
+                ]
+              },
+              "maxItems": 128
+            }
+          },
+          "required": [
+            "agent",
+            "stale",
+            "windows"
+          ]
         }
       },
       "required": [
@@ -1169,6 +1281,118 @@
                                     "string",
                                     "null"
                                   ]
+                                },
+                                "usage": {
+                                  "description": "The last report for display until the first live usage answer.",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "agent": {
+                                      "type": "string",
+                                      "enum": [
+                                        "claude",
+                                        "codex",
+                                        "agy"
+                                      ]
+                                    },
+                                    "details": {
+                                      "type": [
+                                        "object",
+                                        "null"
+                                      ],
+                                      "properties": {
+                                        "lifetimeTokens": {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint64",
+                                          "minimum": 0
+                                        },
+                                        "sessionCostMicrosUsd": {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint64",
+                                          "minimum": 0
+                                        },
+                                        "sessionInputTokens": {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint64",
+                                          "minimum": 0
+                                        },
+                                        "sessionOutputTokens": {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint64",
+                                          "minimum": 0
+                                        }
+                                      }
+                                    },
+                                    "stale": {
+                                      "type": "boolean"
+                                    },
+                                    "updatedAt": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint64",
+                                      "maximum": 253402300799,
+                                      "minimum": 1
+                                    },
+                                    "windows": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "group": {
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "period": {
+                                            "type": "string"
+                                          },
+                                          "remainingBps": {
+                                            "description": "A value of 10000 means the full allowance remains.",
+                                            "type": "integer",
+                                            "format": "uint16",
+                                            "maximum": 10000,
+                                            "minimum": 0
+                                          },
+                                          "resetsAt": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint64",
+                                            "maximum": 253402300799,
+                                            "minimum": 1
+                                          }
+                                        },
+                                        "required": [
+                                          "period",
+                                          "remainingBps"
+                                        ]
+                                      },
+                                      "maxItems": 128
+                                    }
+                                  },
+                                  "required": [
+                                    "agent",
+                                    "stale",
+                                    "windows"
+                                  ]
                                 }
                               },
                               "required": [
@@ -1203,6 +1427,120 @@
               "value"
             ]
           }
+        },
+        "usage": {
+          "description": "Local readings for the first frame of a local window. Never published.",
+          "type": "array",
+          "items": {
+            "description": "Times are UTC seconds. Only the client converts them to local time.",
+            "type": "object",
+            "properties": {
+              "agent": {
+                "type": "string",
+                "enum": [
+                  "claude",
+                  "codex",
+                  "agy"
+                ]
+              },
+              "details": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "lifetimeTokens": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "sessionCostMicrosUsd": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "sessionInputTokens": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "sessionOutputTokens": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0
+                  }
+                }
+              },
+              "stale": {
+                "type": "boolean"
+              },
+              "updatedAt": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "maximum": 253402300799,
+                "minimum": 1
+              },
+              "windows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "group": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "period": {
+                      "type": "string"
+                    },
+                    "remainingBps": {
+                      "description": "A value of 10000 means the full allowance remains.",
+                      "type": "integer",
+                      "format": "uint16",
+                      "maximum": 10000,
+                      "minimum": 0
+                    },
+                    "resetsAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint64",
+                      "maximum": 253402300799,
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "period",
+                    "remainingBps"
+                  ]
+                },
+                "maxItems": 128
+              }
+            },
+            "required": [
+              "agent",
+              "stale",
+              "windows"
+            ]
+          },
+          "maxItems": 3
         },
         "version": {
           "type": "object",
@@ -1393,6 +1731,10 @@
               "description": "The changes of a watched worktree, in 100 ms or more.",
               "type": "object",
               "properties": {
+                "listingUnchanged": {
+                  "description": "The changes leave the names and kinds in folder listings unchanged.",
+                  "type": "boolean"
+                },
                 "paths": {
                   "description": "At most 256 changed paths, relative to the worktree, with `/` between\nthe names; or none, when each path of the worktree can be new.",
                   "type": [
@@ -2681,47 +3023,50 @@
       }
     },
     "locate_entry": {
-      "description": "Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, \"Links\"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.",
+      "description": "Finds where the paths of links are, on the computer of the engine\n(`docs/architecture/files.md`, \"Paths of links\"): of the output of a\nterminal and of a Markdown document. It answers only an authenticated\nworkbench client with `files.read`.",
       "type": "object",
       "properties": {
-        "path": {
-          "description": "An absolute path, or a path that starts with `~/` or `~\\`.",
-          "type": "string"
-        },
-        "worktrees": {
-          "description": "The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "path",
-        "worktrees"
-      ]
-    },
-    "located": {
-      "description": "Where a path of [`LocateEntry`] is. The answer never holds the absolute\npath that the engine found, so it never tells the home folder or a folder\nout of the reach of the client.",
-      "type": "object",
-      "properties": {
-        "located": {
-          "description": "The place of a located path.",
+        "base": {
+          "description": "What the paths of [`LocateEntry`] are relative to.",
           "oneOf": [
             {
-              "description": "An entry of an open worktree: the worktree, as the client opened it,\nand the path in it, with `/` between the names.",
+              "description": "The output of a terminal. A path is absolute, starts with `~/` or\n`~\\` for the home folder of the user of the engine, or is relative.\nThe engine tries a relative path in each of these folders that it\nknows, in this order: the one that the shell reported last, the one\nof the foreground process of the session, and the one where the\nsession started.",
               "type": "object",
               "properties": {
-                "entry": {
-                  "type": "string",
-                  "enum": [
-                    "file",
-                    "folder"
-                  ]
-                },
                 "kind": {
                   "type": "string",
-                  "const": "worktree"
+                  "const": "terminal"
+                },
+                "reported": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "session": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "started": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "description": "A document of an open worktree, by its path in it. A path is relative\nto the folder of the document, or to the worktree when it starts with\n`/`, as on GitHub.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "document"
                 },
                 "path": {
                   "type": "string"
@@ -2733,45 +3078,145 @@
               "required": [
                 "kind",
                 "worktree",
-                "path",
-                "entry"
-              ]
-            },
-            {
-              "description": "A file outside the open worktrees, which an opaque token names for\nthis connection only. The token reaches that one file, never its\nfolder, and ends after 10 minutes, when the connection ends, and when\nthe file changes. `name` is the name of the file, for the menus.",
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "loose"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "token": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "kind",
-                "token",
-                "name"
-              ]
-            },
-            {
-              "description": "No link: a path that does not exist, that the client does not reach,\nor that is not a file or a folder. Each case gives this one answer.",
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "none"
-                }
-              },
-              "required": [
-                "kind"
+                "path"
               ]
             }
           ]
+        },
+        "outside": {
+          "description": "Whether a file outside the worktrees gives [`Location::Loose`]. The\nclient MUST ask for one only for a link that the user can click.",
+          "type": "boolean"
+        },
+        "paths": {
+          "description": "The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`]. A path of more than\n[`LocateEntry::PATH_BYTES`] is no link.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "worktrees": {
+          "description": "The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "base",
+        "paths",
+        "worktrees",
+        "outside"
+      ]
+    },
+    "located": {
+      "description": "Where each path of [`LocateEntry`] is, in their order. The answer never\nholds the absolute path that the engine found, so it never tells the home\nfolder or a folder out of the reach of the client.",
+      "type": "object",
+      "properties": {
+        "located": {
+          "type": "array",
+          "items": {
+            "description": "The place of a located path.",
+            "oneOf": [
+              {
+                "description": "An entry of an open worktree: the worktree, as the client opened it,\nand the path in it, with `/` between the names.",
+                "type": "object",
+                "properties": {
+                  "entry": {
+                    "type": "string",
+                    "enum": [
+                      "file",
+                      "folder"
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "worktree"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "worktree": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "worktree",
+                  "path",
+                  "entry"
+                ]
+              },
+              {
+                "description": "A file outside the open worktrees, which an opaque token names for\nthis connection only. The token reaches that one file, never its\nfolder, and ends after 10 minutes, when the connection ends, and when\nthe file changes. `name` is the name of the file, for the menus.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "loose"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "token",
+                  "name"
+                ]
+              },
+              {
+                "description": "A path in an open worktree of the client where no entry is.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "missing"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "worktree": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "worktree",
+                  "path"
+                ]
+              },
+              {
+                "description": "No link: a path outside the open worktrees that does not exist, and a\npath that the client does not reach or that is not a file or a folder.\nEach case gives this one answer.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "none"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "The engine did not find the place in time, such as on a drive that\ndoes not answer. The client MUST NOT keep it as an answer: another\nrequest can find the place.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "late"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            ]
+          }
         }
       },
       "required": [
@@ -2799,7 +3244,7 @@
       ]
     },
     "loose_ref": {
-      "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+      "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.",
       "type": "object",
       "properties": {
         "token": {
@@ -3289,23 +3734,9 @@
       "description": "Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.",
       "type": "object",
       "properties": {
-        "approved": {
-          "description": "Exact linked worktree paths approved for this project.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
         "path": {
           "description": "An absolute path on the machine of the engine.",
           "type": "string"
-        },
-        "worktreeRoot": {
-          "description": "The user-selected base for linked worktrees on this machine.",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -3711,6 +4142,118 @@
                             "type": [
                               "string",
                               "null"
+                            ]
+                          },
+                          "usage": {
+                            "description": "The last report for display until the first live usage answer.",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "agent": {
+                                "type": "string",
+                                "enum": [
+                                  "claude",
+                                  "codex",
+                                  "agy"
+                                ]
+                              },
+                              "details": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "lifetimeTokens": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "uint64",
+                                    "minimum": 0
+                                  },
+                                  "sessionCostMicrosUsd": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "uint64",
+                                    "minimum": 0
+                                  },
+                                  "sessionInputTokens": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "uint64",
+                                    "minimum": 0
+                                  },
+                                  "sessionOutputTokens": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "uint64",
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              "stale": {
+                                "type": "boolean"
+                              },
+                              "updatedAt": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "uint64",
+                                "maximum": 253402300799,
+                                "minimum": 1
+                              },
+                              "windows": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "group": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "period": {
+                                      "type": "string"
+                                    },
+                                    "remainingBps": {
+                                      "description": "A value of 10000 means the full allowance remains.",
+                                      "type": "integer",
+                                      "format": "uint16",
+                                      "maximum": 10000,
+                                      "minimum": 0
+                                    },
+                                    "resetsAt": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint64",
+                                      "maximum": 253402300799,
+                                      "minimum": 1
+                                    }
+                                  },
+                                  "required": [
+                                    "period",
+                                    "remainingBps"
+                                  ]
+                                },
+                                "maxItems": 128
+                              }
+                            },
+                            "required": [
+                              "agent",
+                              "stale",
+                              "windows"
                             ]
                           }
                         },
@@ -4224,15 +4767,8 @@
           "type": "boolean"
         },
         "name": {
-          "description": "The name of the folder of the main worktree.",
+          "description": "The name of the main worktree, or the selected one if the main is absent.",
           "type": "string"
-        },
-        "pending": {
-          "description": "Git lists these paths, but the engine has not opened them.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         },
         "repositoryId": {
           "description": "Stable group key even if the main checkout is not open.",
@@ -4753,6 +5289,118 @@
                                       "string",
                                       "null"
                                     ]
+                                  },
+                                  "usage": {
+                                    "description": "The last report for display until the first live usage answer.",
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ],
+                                    "properties": {
+                                      "agent": {
+                                        "type": "string",
+                                        "enum": [
+                                          "claude",
+                                          "codex",
+                                          "agy"
+                                        ]
+                                      },
+                                      "details": {
+                                        "type": [
+                                          "object",
+                                          "null"
+                                        ],
+                                        "properties": {
+                                          "lifetimeTokens": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint64",
+                                            "minimum": 0
+                                          },
+                                          "sessionCostMicrosUsd": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint64",
+                                            "minimum": 0
+                                          },
+                                          "sessionInputTokens": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint64",
+                                            "minimum": 0
+                                          },
+                                          "sessionOutputTokens": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint64",
+                                            "minimum": 0
+                                          }
+                                        }
+                                      },
+                                      "stale": {
+                                        "type": "boolean"
+                                      },
+                                      "updatedAt": {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ],
+                                        "format": "uint64",
+                                        "maximum": 253402300799,
+                                        "minimum": 1
+                                      },
+                                      "windows": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "group": {
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ]
+                                            },
+                                            "period": {
+                                              "type": "string"
+                                            },
+                                            "remainingBps": {
+                                              "description": "A value of 10000 means the full allowance remains.",
+                                              "type": "integer",
+                                              "format": "uint16",
+                                              "maximum": 10000,
+                                              "minimum": 0
+                                            },
+                                            "resetsAt": {
+                                              "type": [
+                                                "integer",
+                                                "null"
+                                              ],
+                                              "format": "uint64",
+                                              "maximum": 253402300799,
+                                              "minimum": 1
+                                            }
+                                          },
+                                          "required": [
+                                            "period",
+                                            "remainingBps"
+                                          ]
+                                        },
+                                        "maxItems": 128
+                                      }
+                                    },
+                                    "required": [
+                                      "agent",
+                                      "stale",
+                                      "windows"
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -4965,23 +5613,9 @@
               "description": "Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.",
               "type": "object",
               "properties": {
-                "approved": {
-                  "description": "Exact linked worktree paths approved for this project.",
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
                 "path": {
                   "description": "An absolute path on the machine of the engine.",
                   "type": "string"
-                },
-                "worktreeRoot": {
-                  "description": "The user-selected base for linked worktrees on this machine.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
                 }
               },
               "required": [
@@ -5091,7 +5725,7 @@
           ]
         },
         {
-          "description": "Finds where a path that a terminal names is. Answers a [`Located`].\nSince protocol 19.",
+          "description": "Finds where the paths of links are. Answers a [`Located`]. Since\nprotocol 19, with a base and more than one path since protocol 22.",
           "type": "object",
           "properties": {
             "method": {
@@ -5099,12 +5733,76 @@
               "const": "entry.locate"
             },
             "params": {
-              "description": "Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, \"Links\"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.",
+              "description": "Finds where the paths of links are, on the computer of the engine\n(`docs/architecture/files.md`, \"Paths of links\"): of the output of a\nterminal and of a Markdown document. It answers only an authenticated\nworkbench client with `files.read`.",
               "type": "object",
               "properties": {
-                "path": {
-                  "description": "An absolute path, or a path that starts with `~/` or `~\\`.",
-                  "type": "string"
+                "base": {
+                  "description": "What the paths of [`LocateEntry`] are relative to.",
+                  "oneOf": [
+                    {
+                      "description": "The output of a terminal. A path is absolute, starts with `~/` or\n`~\\` for the home folder of the user of the engine, or is relative.\nThe engine tries a relative path in each of these folders that it\nknows, in this order: the one that the shell reported last, the one\nof the foreground process of the session, and the one where the\nsession started.",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "terminal"
+                        },
+                        "reported": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "session": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "started": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    {
+                      "description": "A document of an open worktree, by its path in it. A path is relative\nto the folder of the document, or to the worktree when it starts with\n`/`, as on GitHub.",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "document"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "worktree": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "worktree",
+                        "path"
+                      ]
+                    }
+                  ]
+                },
+                "outside": {
+                  "description": "Whether a file outside the worktrees gives [`Location::Loose`]. The\nclient MUST ask for one only for a link that the user can click.",
+                  "type": "boolean"
+                },
+                "paths": {
+                  "description": "The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`]. A path of more than\n[`LocateEntry::PATH_BYTES`] is no link.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "worktrees": {
                   "description": "The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.",
@@ -5115,8 +5813,10 @@
                 }
               },
               "required": [
-                "path",
-                "worktrees"
+                "base",
+                "paths",
+                "worktrees",
+                "outside"
               ]
             }
           },
@@ -5152,7 +5852,7 @@
           ]
         },
         {
-          "description": "Keeps the loose file of a token of [`Location::Loose`] for a tab of a\nlocal desktop, until [`Request::CloseLoose`]. Answers [`Done`]. Since\nprotocol 20.",
+          "description": "Keeps the loose file of a token of [`Location::Loose`] for a tab,\nuntil [`Request::CloseLoose`]. Answers the [`ResolvedEntry`] of the\nfile. Since protocol 20; for a client on another computer, and with\nthe entry in the answer, since protocol 22.",
           "type": "object",
           "properties": {
             "method": {
@@ -5160,7 +5860,7 @@
               "const": "entry.openLoose"
             },
             "params": {
-              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.",
               "type": "object",
               "properties": {
                 "token": {
@@ -5186,7 +5886,7 @@
               "const": "entry.closeLoose"
             },
             "params": {
-              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.",
               "type": "object",
               "properties": {
                 "token": {
@@ -6112,7 +6812,7 @@
               "const": "file.readLoose"
             },
             "params": {
-              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.",
               "type": "object",
               "properties": {
                 "token": {
@@ -6378,6 +7078,397 @@
           ]
         },
         {
+          "description": "Inspects a transfer source without following links. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.list"
+            },
+            "params": {
+              "description": "Inspect the entry itself, or a page of its children. The cursor belongs\nto this connection and this folder, and each page consumes its cursor.",
+              "type": "object",
+              "properties": {
+                "children": {
+                  "type": "boolean"
+                },
+                "cursor": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "children"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Reads one part of a transfer source. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.read"
+            },
+            "params": {
+              "description": "The first read starts at zero with no revision. Further reads must use\nthe returned revision and the next byte, on the same connection.",
+              "type": "object",
+              "properties": {
+                "length": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "offset": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "offset",
+                "length"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Reads a bounded batch of small files. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.readSmall"
+            },
+            "params": {
+              "description": "Results are in request order. A change or an error fails only its file.",
+              "type": "object",
+              "properties": {
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "description": "A listing supplies the length. A file that grew cannot expand the batch.",
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "size": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "size"
+                    ]
+                  }
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "sources"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Releases a cursor or an unfinished read. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.abortRead"
+            },
+            "params": {
+              "description": "Stop a directory cursor or a file read before its end.",
+              "type": "object",
+              "properties": {
+                "token": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "token"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Creates one new folder without following links. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.mkdir"
+            },
+            "params": {
+              "description": "Makes a folder in a worktree.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The new folder, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Creates one incomplete file for an upload. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.begin"
+            },
+            "params": {
+              "description": "Create an incomplete file. Only the three Unix execute bits can cross.",
+              "type": "object",
+              "properties": {
+                "execute": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "path": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "size",
+                "execute"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Appends one acknowledged part to an upload. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.write"
+            },
+            "params": {
+              "description": "Data is Base64. The offset is the next byte in decimal text.",
+              "type": "object",
+              "properties": {
+                "data": {
+                  "type": "string"
+                },
+                "offset": {
+                  "type": "string"
+                },
+                "upload": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "upload",
+                "offset",
+                "data"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Publishes one complete file without replacement. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.commit"
+            },
+            "params": {
+              "description": "Only a name conflict permits another commit with a new leaf.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "upload": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "upload"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Discards an unfinished file. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.abort"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "upload": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "upload"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Publishes a small batch with one result per file. Since protocol 22.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "transfer.putSmall"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "string"
+                      },
+                      "execute": {
+                        "type": "integer",
+                        "format": "uint16",
+                        "maximum": 65535,
+                        "minimum": 0
+                      },
+                      "path": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "data",
+                      "execute"
+                    ]
+                  }
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "files"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Makes a folder. Answers [`Done`].",
           "type": "object",
           "properties": {
@@ -6524,9 +7615,14 @@
               "const": "worktree.watch"
             },
             "params": {
-              "description": "Names an open worktree.",
+              "description": "Replaces the watch of this worktree on this connection.",
               "type": "object",
               "properties": {
+                "registrationsOnly": {
+                  "description": "Watch only the Git registrations while no file view needs the tree.",
+                  "type": "boolean",
+                  "default": false
+                },
                 "worktree": {
                   "description": "The absolute path of the worktree, as `folder.open` answered it.",
                   "type": "string"
@@ -6882,28 +7978,6 @@
               "description": "Resumes one workspace on the current connection, without changing its watch.",
               "type": "object",
               "properties": {
-                "approvals": {
-                  "type": "array",
-                  "items": {
-                    "description": "Exact linked worktree approvals for one project of this engine.",
-                    "type": "object",
-                    "properties": {
-                      "paths": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
-                      "project": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "project",
-                      "paths"
-                    ]
-                  }
-                },
                 "target": {
                   "description": "The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].",
                   "oneOf": [
@@ -6949,12 +8023,6 @@
                         "path"
                       ]
                     }
-                  ]
-                },
-                "worktreeRoot": {
-                  "type": [
-                    "string",
-                    "null"
                   ]
                 }
               },
@@ -7648,28 +8716,6 @@
       "description": "Resumes one workspace on the current connection, without changing its watch.",
       "type": "object",
       "properties": {
-        "approvals": {
-          "type": "array",
-          "items": {
-            "description": "Exact linked worktree approvals for one project of this engine.",
-            "type": "object",
-            "properties": {
-              "paths": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "project": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "project",
-              "paths"
-            ]
-          }
-        },
         "target": {
           "description": "The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].",
           "oneOf": [
@@ -7716,12 +8762,6 @@
               ]
             }
           ]
-        },
-        "worktreeRoot": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "additionalProperties": false,
@@ -7761,15 +8801,8 @@
                                     "type": "boolean"
                                   },
                                   "name": {
-                                    "description": "The name of the folder of the main worktree.",
+                                    "description": "The name of the main worktree, or the selected one if the main is absent.",
                                     "type": "string"
-                                  },
-                                  "pending": {
-                                    "description": "Git lists these paths, but the engine has not opened them.",
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
                                   },
                                   "repositoryId": {
                                     "description": "Stable group key even if the main checkout is not open.",
@@ -8599,6 +9632,470 @@
         "default"
       ]
     },
+    "transfer_abort": {
+      "type": "object",
+      "properties": {
+        "upload": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "upload"
+      ]
+    },
+    "transfer_abort_read": {
+      "description": "Stop a directory cursor or a file read before its end.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "token"
+      ]
+    },
+    "transfer_begin": {
+      "description": "Create an incomplete file. Only the three Unix execute bits can cross.",
+      "type": "object",
+      "properties": {
+        "execute": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "size",
+        "execute"
+      ]
+    },
+    "transfer_commit": {
+      "description": "Only a name conflict permits another commit with a new leaf.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "upload": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "upload"
+      ]
+    },
+    "transfer_files": {
+      "type": "object",
+      "properties": {
+        "reads": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "data": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "file"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "data"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "failed"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "reads"
+      ]
+    },
+    "transfer_list": {
+      "description": "Inspect the entry itself, or a page of its children. The cursor belongs\nto this connection and this folder, and each page consumes its cursor.",
+      "type": "object",
+      "properties": {
+        "children": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "children"
+      ]
+    },
+    "transfer_page": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "description": "A name is one component. The client never uses a skipped name as a path.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "file"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name",
+                  "size"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "folder"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "skipped"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name",
+                  "reason"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "transfer_part": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "size": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "size",
+        "revision",
+        "data"
+      ]
+    },
+    "transfer_put_small": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "string"
+              },
+              "execute": {
+                "type": "integer",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "data",
+              "execute"
+            ]
+          }
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "files"
+      ]
+    },
+    "transfer_read": {
+      "description": "The first read starts at zero with no revision. Further reads must use\nthe returned revision and the next byte, on the same connection.",
+      "type": "object",
+      "properties": {
+        "length": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "offset": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "offset",
+        "length"
+      ]
+    },
+    "transfer_read_small": {
+      "description": "Results are in request order. A change or an error fails only its file.",
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "description": "A listing supplies the length. A file that grew cannot expand the batch.",
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "path",
+              "size"
+            ]
+          }
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "sources"
+      ]
+    },
+    "transfer_started": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "description": "The actual temporary leaf for a report after a lost connection.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "upload": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "upload"
+      ]
+    },
+    "transfer_write": {
+      "description": "Data is Base64. The offset is the next byte in decimal text.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "string"
+        },
+        "upload": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "upload",
+        "offset",
+        "data"
+      ]
+    },
+    "transfer_written": {
+      "type": "object",
+      "properties": {
+        "writes": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "stored"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "description": "A refused or failed request.",
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `unavailable`, the client cannot reach the engine, for example\nwhen the network is down or no engine listens, and the same request can\nsucceed later. An engine that answers, also with a refusal such as the\nrefusal of another protocol version, never gives `unavailable`;\n`connectionRefused`, the client of the engine could not open the\nconnection because one side refuses it, for example an engine of another\nprotocol version, a refused token or certificate, or an engine that does\nnot start, and the same request fails again until one side changes. Only\nthe client of the engine gives `unavailable` and `connectionRefused`, and\nan engine passes them on only to a client after `hello`, which has the\nprotocol of the engine (from 21). The variants have no doc comments of\ntheir own, so that the schema keeps them as one plain enum.",
+                        "type": "string",
+                        "enum": [
+                          "notFound",
+                          "permissionDenied",
+                          "invalidArgument",
+                          "failedPrecondition",
+                          "conflict",
+                          "notText",
+                          "tooLarge",
+                          "unavailable",
+                          "connectionRefused"
+                        ]
+                      },
+                      "message": {
+                        "description": "A sentence for the user.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "message"
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "failed"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "error"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "writes"
+      ]
+    },
     "watch_ide": {
       "description": "Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.",
       "type": "object",
@@ -8610,6 +10107,24 @@
           ]
         }
       }
+    },
+    "watch_worktree": {
+      "description": "Replaces the watch of this worktree on this connection.",
+      "type": "object",
+      "properties": {
+        "registrationsOnly": {
+          "description": "Watch only the Git registrations while no file view needs the tree.",
+          "type": "boolean",
+          "default": false
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree"
+      ]
     },
     "welcome": {
       "description": "The answer to [`Hello`] when the engine speaks the protocol of the client.",
@@ -9017,11 +10532,26 @@
     "read_range",
     "read_copy_range",
     "copy_range",
+    "transfer_list",
+    "transfer_page",
+    "transfer_read",
+    "transfer_part",
+    "transfer_read_small",
+    "transfer_files",
+    "transfer_abort_read",
+    "transfer_begin",
+    "transfer_write",
+    "transfer_commit",
+    "transfer_abort",
+    "transfer_put_small",
+    "transfer_started",
+    "transfer_written",
     "file_range",
     "create_directory",
     "rename_entry",
     "delete_entry",
     "worktree_ref",
+    "watch_worktree",
     "file_list",
     "search_text",
     "replace_matches",
@@ -9048,5 +10578,5 @@
     "watch_ide",
     "engine_error"
   ],
-  "x-protocol-version": 21
+  "x-protocol-version": 22
 }

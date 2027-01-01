@@ -1,7 +1,6 @@
 import {
   Bot,
   FileCode2,
-  GitBranch,
   Keyboard,
   ListFilter,
   Palette,
@@ -55,7 +54,6 @@ const groups = [
     items: ['claude', 'codex', 'agy', 'launches'],
   },
   { id: 'plugins', name: 'Plugins', icon: Plug, items: ['mail', 'statusLine'] },
-  { id: 'git', name: 'Source Control', icon: GitBranch, items: ['worktrees'] },
   {
     id: 'engine',
     name: 'Engine',

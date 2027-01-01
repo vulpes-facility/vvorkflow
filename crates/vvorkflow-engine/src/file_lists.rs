@@ -193,6 +193,15 @@ impl FileLists {
         })
     }
 
+    /// Drop the list when the last file watch stops. A build already in
+    /// progress still answers its callers but can no longer fill this slot.
+    pub(crate) fn release(&self, key: &str, watched: impl FnOnce() -> bool) {
+        let mut slots = locks::lock(&self.slots);
+        if slots.contains_key(key) && !watched() {
+            slots.remove(key);
+        }
+    }
+
     /// The list of `key`. `generation` is the count of the changes of the
     /// watch of the worktree, or none when no watch runs: a list with the
     /// same generation is current. Otherwise `build` makes the list on a
@@ -418,6 +427,183 @@ mod tests {
     }
 
     static NEVER: AtomicBool = AtomicBool::new(false);
+
+    use crate::Engine;
+    use vvorkflow_protocol::{OpenFolder, SearchFiles, SearchText, WatchWorktree};
+
+    fn repository(trees: usize) -> (tempfile::TempDir, Engine, Vec<String>) {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let main = base.join("app");
+        std::fs::create_dir(&main).unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .current_dir(&main)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args([
+                    "-c",
+                    "user.name=vvorkflow",
+                    "-c",
+                    "user.email=vvorkflow@example.com",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-q"]);
+        std::fs::write(main.join("notes.txt"), "a search result\n").unwrap();
+        git(&["add", "notes.txt"]);
+        git(&["commit", "-qm", "start"]);
+        for i in 1..trees {
+            git(&["worktree", "add", "-q", "--detach", &format!("../tree{i}")]);
+        }
+        let engine = Engine::new(&base).unwrap();
+        let repo = engine
+            .open_folder(OpenFolder {
+                path: main.to_str().unwrap().into(),
+            })
+            .unwrap();
+        let paths: Vec<_> = repo.worktrees.into_iter().map(|w| w.path).collect();
+        assert_eq!(paths.len(), trees);
+        (temp, engine, paths)
+    }
+
+    #[test]
+    fn the_first_search_does_not_wait_or_keep_a_list_from_before_the_watch() {
+        let (_temp, engine, paths) = repository(1);
+        let tree = &paths[0];
+        let list = |query: &str| {
+            engine
+                .search_files(
+                    &SearchFiles {
+                        worktrees: paths.clone(),
+                        query: query.into(),
+                    },
+                    &NEVER,
+                )
+                .unwrap()
+                .files
+        };
+        let search = |query: &str| {
+            let mut count = 0;
+            engine
+                .search_text(
+                    &SearchText {
+                        worktree: tree.clone(),
+                        query: query.into(),
+                        ..Default::default()
+                    },
+                    &NEVER,
+                    |page| count += page.len(),
+                )
+                .unwrap();
+            count
+        };
+        let watch = |registrations_only| {
+            engine
+                .watch_worktree(
+                    &WatchWorktree {
+                        worktree: tree.clone(),
+                        registrations_only,
+                    },
+                    1,
+                    Arc::new(|| {}),
+                )
+                .unwrap();
+        };
+        let builds = || engine.file_lists.builds.load(Ordering::Relaxed);
+        watch(true);
+        assert_eq!(list("not").len(), 1);
+        assert_eq!(engine.file_lists.kept(), 0);
+        std::fs::write(std::path::Path::new(tree).join("new.md"), "between").unwrap();
+        // Even another request while the watch is pending sees the edit.
+        assert_eq!(search("between"), 1);
+        std::fs::write(std::path::Path::new(tree).join("new.txt"), "between").unwrap();
+        assert_eq!(builds(), 2);
+        watch(false);
+        assert_eq!(builds(), 3);
+        assert_eq!(engine.file_lists.kept(), 1);
+        for _ in 0..2 {
+            watch(false);
+            assert_eq!(list("new").len(), 2);
+            assert_eq!(search("between"), 2);
+            assert_eq!(builds(), 3, "unchanged searches reuse the watched list");
+        }
+        watch(true);
+        assert_eq!(engine.file_lists.kept(), 0);
+        engine.forget_watches(1);
+    }
+
+    #[test]
+    fn thirty_watched_trees_list_once_for_quick_open_and_text_search() {
+        let (_temp, engine, paths) = repository(30);
+        let watch = |tree: &str, registrations_only, client| {
+            engine
+                .watch_worktree(
+                    &WatchWorktree {
+                        worktree: tree.to_owned(),
+                        registrations_only,
+                    },
+                    client,
+                    Arc::new(|| {}),
+                )
+                .unwrap();
+        };
+        let count = || engine.file_lists.builds.load(Ordering::Relaxed);
+        watch(&paths[0], true, 1);
+        assert!(engine.watches.generation(&paths[0]).is_none());
+        assert_eq!(count(), 0);
+        for path in &paths {
+            watch(path, false, 1);
+        }
+        for text in ["not", "notes"] {
+            let result = engine
+                .search_files(
+                    &SearchFiles {
+                        worktrees: paths.clone(),
+                        query: text.into(),
+                    },
+                    &NEVER,
+                )
+                .unwrap();
+            assert_eq!(result.files.len(), 30);
+            assert_eq!(count(), 30, "Quick Open {text}");
+        }
+        for text in ["search", "result"] {
+            for tree in &paths {
+                let mut matches = 0;
+                engine
+                    .search_text(
+                        &SearchText {
+                            worktree: tree.clone(),
+                            query: text.into(),
+                            ..Default::default()
+                        },
+                        &NEVER,
+                        |found| matches += found.len(),
+                    )
+                    .unwrap();
+                assert_eq!(matches, 1);
+            }
+            assert_eq!(count(), 30, "Search {text}");
+        }
+        watch(&paths[1], false, 2);
+        watch(&paths[0], true, 1);
+        assert_eq!(engine.file_lists.kept(), 29);
+        for path in &paths[1..] {
+            engine.unwatch_worktree(path, 1);
+        }
+        assert_eq!(engine.file_lists.kept(), 1);
+        engine.forget_watches(2);
+        assert_eq!(engine.file_lists.kept(), 0);
+        engine.forget_watches(1);
+    }
 
     #[test]
     fn a_list_keeps_its_paths_sorted_once_in_one_text() {

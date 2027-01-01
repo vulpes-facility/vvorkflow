@@ -87,30 +87,16 @@ export function localImagePaths(images: readonly ImageSource[]): string[] {
 }
 
 /**
- * The path in the worktree of a local image or link of a document, from its
- * path as the document wrote it: relative to the folder of the document, or
- * to the worktree when it starts with `/`. The query and the fragment do not
- * count.
- *
- * @returns The relative path, or undefined for a path that leaves the
- *   worktree or names it.
+ * The path of a relative URL that a document wrote for a link or an image:
+ * decoded, with no query and no fragment. The engine alone finds where it
+ * leads (docs/architecture/files.md, "Paths of links").
  */
-export function pathInWorktree(
-  document: string,
-  written: string,
-): string | undefined {
-  let path = written.split(/[?#]/)[0] ?? ''
+export function pathOfUrl(url: string): string {
+  const path = url.split(/[?#]/)[0] ?? ''
   try {
-    path = decodeURIComponent(path)
+    return decodeURIComponent(path)
   } catch {
     // A path that is not percent-encoded stays as it is.
+    return path
   }
-  path = path.replaceAll('\\', '/')
-  const parts = path.startsWith('/') ? [] : document.split('/').slice(0, -1)
-  for (const name of path.split('/')) {
-    if (name === '' || name === '.') continue
-    if (name !== '..') parts.push(name)
-    else if (parts.pop() === undefined) return undefined
-  }
-  return parts.length > 0 ? parts.join('/') : undefined
 }

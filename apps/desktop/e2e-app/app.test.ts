@@ -20,6 +20,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -115,8 +116,8 @@ const environment = () => ({
 })
 
 /** A new project in the projects root, with a file. */
-function project(name: string): string {
-  const folder = join(root, name)
+function project(name: string, projects = root): string {
+  const folder = join(projects, name)
   mkdirSync(folder, { recursive: true })
   writeFileSync(join(folder, 'notes.md'), `# ${name}\n`)
   return folder
@@ -205,6 +206,32 @@ async function runInNewTerminal(
     `${shows} shows`,
   )
   return { title: await activeTitle(session), panel }
+}
+
+/**
+ * Points at the link that starts a line of the terminal, until it shows. The
+ * pointer stays on the line for the answer of the engine, because the terminal
+ * drops the answer when the pointer reaches a line with no path.
+ */
+async function pointAtLink(session: Session, text: string) {
+  await until(async () => {
+    // Each time that the terminal shows, WebGL draws its text again.
+    await screen(session)
+    const at = await session.run<{ x: number; y: number } | null>(
+      `const row = [...document.querySelectorAll('.dv-active-group .xterm-rows > div')].find((row) => row.textContent.startsWith(arguments[0]))
+       const box = row?.getBoundingClientRect()
+       return box?.width ? { x: box.x + 12, y: box.y + box.height / 2 } : null`,
+      text,
+    )
+    if (!at) throw new Error('No line starts with the path.')
+    await session.pointAt(at.x, at.y + 60)
+    await session.pointAt(at.x, at.y)
+    return until(
+      () => session.find('.xterm-screen.xterm-cursor-pointer'),
+      'the link takes the pointer',
+      2_000,
+    )
+  }, `the link ${text} shows`)
 }
 
 /** Opens a file of the Explorer with the keyboard. */
@@ -886,6 +913,138 @@ process.stdin.on('data', (data) => {
 )
 
 test(
+  'a program gets both mouse releases and no part of a Ctrl+click on a link that the app opens',
+  { skip: !app || process.platform === 'darwin', timeout },
+  async (t) => {
+    const folder = project('terminal-mouse')
+    // The program keeps the bytes of its input, as Claude Code gets them.
+    writeFileSync(
+      join(folder, 'mouse.js'),
+      `const { appendFileSync } = require('node:fs')
+process.stdin.setRawMode(true)
+process.stdin.on('data', (data) => {
+  appendFileSync('mouse.log', data)
+  if (!data.includes('q')) return
+  process.stdout.write('\\x1b[?1002l\\x1b[?1006l')
+  process.exit(0)
+})
+process.stdout.write(
+  '\\x1b[2J\\x1b[H\\x1b[?1002h\\x1b[?1006h' +
+    'notes.md:1 is a link\\r\\nmouse-ready\\r\\n',
+)
+`,
+    )
+    const log = join(folder, 'mouse.log')
+    writeFileSync(log, '')
+    const received = () => readFileSync(log, 'latin1')
+    const reports = () => received().match(/<\d+;\d+;\d+[Mm]/g) ?? []
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await opened(session, 'notes.md')
+      const { panel } = await runInNewTerminal(
+        session,
+        'node mouse.js',
+        'mouse-ready',
+      )
+      await pointAtLink(session, 'notes.md:1')
+      await session.clickThere([Key.control])
+      await until(
+        () =>
+          session.findText('[role="tab"][aria-selected="true"]', 'notes.md'),
+        'the link opens in a tab',
+      )
+      await (await session.wait(`[data-tab-panel-id="${panel}"]`)).click()
+      await pointAtLink(session, 'notes.md:1')
+      await session.clickThere()
+      // The first reports are of the click without a modifier.
+      await until(
+        async () => reports().length >= 2,
+        'the program gets a click without a modifier',
+      )
+      assert.match(reports().join(''), /^<0;\d+;\d+M<0;\d+;\d+m$/)
+      // WebKitWebDriver omits the right mouseup after contextmenu. Only
+      // send system input to the disposable X11 display in CI.
+      const linux = process.platform === 'linux'
+      if (
+        linux &&
+        (process.env.GITHUB_ACTIONS !== 'true' ||
+          process.env.VVORKFLOW_X11_INPUT !== '1')
+      ) {
+        t.diagnostic('The two-button check on Linux needs the CI display.')
+        return
+      }
+      const at = await session.run<{
+        x: number
+        y: number
+        left: number
+        top: number
+      }>(
+        `const box = document.querySelector('.dv-active-group .xterm-screen').getBoundingClientRect()
+         return {x: box.x + box.width / 2, y: box.y + box.height / 2, left: screenX, top: screenY}`,
+      )
+      if (linux) {
+        const sent = spawnSync(
+          'xdotool',
+          [
+            'mousemove',
+            String(Math.round(at.left + at.x)),
+            String(Math.round(at.top + at.y)),
+            'mousedown',
+            '1',
+            'mousedown',
+            '3',
+            'mouseup',
+            '3',
+            'mouseup',
+            '1',
+            'click',
+            '1',
+          ],
+          { encoding: 'utf8', timeout: 10000 },
+        )
+        assert.equal(sent.status, 0, String(sent.error ?? sent.stderr))
+      } else {
+        await session.pointAt(at.x, at.y)
+        await session.pressBoth()
+        await session.clickThere()
+      }
+      await (
+        await session.wait(
+          '.dv-active-group textarea[aria-label="Terminal input"]',
+        )
+      ).type('x')
+      await until(
+        async () => received().includes('x'),
+        'the following key reaches the program',
+      )
+      assert.deepEqual(
+        reports()
+          .slice(2)
+          .map((report) => report.replace(/<([0-9]+);\d+;\d+/, '$1')),
+        ['0M', '2M', '2m', '0m', '0M', '0m'],
+      )
+    } catch (thrown) {
+      throw new Error(
+        `${String(thrown)}: ${JSON.stringify(received())} ${await screen(session)}`,
+      )
+    } finally {
+      const selector = '.dv-active-group textarea[aria-label="Terminal input"]'
+      const input = await session.find(selector)
+      if (input) {
+        await input.type('q')
+        await until(async () => received().includes('q'), 'the program ends')
+        await input.type(`exit${Key.enter}`)
+        await until(
+          async () => !(await session.find(selector)),
+          'the test shell exits',
+        )
+      }
+      await session.close()
+    }
+  },
+)
+
+test(
   'clear keeps the terminal usable and the cleared lines stay gone after reattach',
   { skip: !app, timeout },
   async () => {
@@ -967,6 +1126,291 @@ test(
       )
     } finally {
       await session.close()
+    }
+  },
+)
+
+test(
+  'a recent workspace keeps the edits of a folder that moved away',
+  { skip: !app, timeout },
+  async (t) => {
+    // Windows holds a directory handle for each open worktree until the
+    // engine exits. Only that case gets a separate, disposable profile.
+    const windows = process.platform === 'win32'
+    const profile = windows ? join(base, 'recovery') : base
+    const env = runEnvironment(profile)
+    if (windows) {
+      t.after(() => stopRun([], profile, app!))
+      // Save As starts in a known folder of the disposable user profile.
+      // A missing folder puts a location warning in front of the picker.
+      for (const name of ['Desktop', 'Documents'])
+        mkdirSync(join(env.USERPROFILE!, name), { recursive: true })
+    }
+    const folder = project('recover-folder', env.VVORKFLOW_ROOT)
+    writeFileSync(join(folder, 'empty.txt'), 'remove this line')
+    const moved = join(profile, 'moved-folder')
+    const other = project('recover-from', env.VVORKFLOW_ROOT)
+    let session = await Session.start(driver, app!, [other], env)
+    try {
+      await opened(session, 'recover-from')
+    } finally {
+      await session.close()
+    }
+    session = await Session.start(driver, app!, [folder], env)
+    let terminal: string | undefined
+    try {
+      await openFile(session, 'notes.md')
+      const editor = await session.wait('.cm-content')
+      await editor.type('keep my draft')
+      await until(
+        () => session.findText('.cm-content', 'keep my draft'),
+        'the edit shows in the file',
+      )
+      await openFile(session, 'empty.txt')
+      const empty = await until(
+        () => session.findText('.cm-content', 'remove this line'),
+        'the second file opens',
+      )
+      await empty.click()
+      await session.keys([Key.control, 'a'])
+      await session.keys([Key.backspace])
+      await until(
+        async () =>
+          !(await session.findText('.cm-content', 'remove this line')),
+        'the second edit leaves no text',
+      )
+      // Unix can move an open working directory. Keep a shell in it
+      // while the editor and engine leave this workspace.
+      if (!windows) {
+        terminal = (
+          await runInNewTerminal(session, printLine('-kept'), '42-kept')
+        ).panel
+        const notes = await until(
+          () => session.findText('.dv-tab', 'notes.md'),
+          'the draft tab',
+        )
+        await notes.click()
+      }
+      // The switch waits for the edit to reach the backup.
+      await switchWorkspace(session, 'recover-from')
+      await opened(session, 'recover-from')
+    } finally {
+      await session.close()
+    }
+    if (windows) stopRun([], profile, app!)
+    await until(async () => {
+      renameSync(folder, moved)
+      return true
+    }, 'the engine releases the folder')
+    session = await Session.start(driver, app!, [other], env)
+    try {
+      await opened(session, 'recover-from')
+      await (await session.wait(workspaceTab)).click()
+      // The first list can be the saved display from before the backup.
+      // Wait for the facts of the live row, even if its path is clipped.
+      const recent = await until(
+        () =>
+          session.findText(
+            localRows + '[data-key$="recover-folder"]',
+            '2 unsaved edits',
+          ),
+        'the recent folder shows its unsaved edit',
+      ).catch(async (error: unknown) => {
+        const rows = await session.run<string[]>(
+          'return Array.from(document.querySelectorAll(arguments[0]), row => [row.dataset.key, row.textContent])',
+          localRows,
+        )
+        throw new Error(`${String(error)}: ${JSON.stringify(rows)}`)
+      })
+      await recent.click()
+      const action = async (
+        name: string,
+        selector = '[role="dialog"][data-open] button',
+      ) => {
+        const item = await until(
+          () => session.findText(selector, name),
+          `the window offers ${name}`,
+        ).catch(async (error: unknown) => {
+          const body = await session.run<string>(
+            'return document.body.textContent',
+          )
+          throw new Error(`${String(error)}: ${body.slice(0, 1800)}`)
+        })
+        await item.click()
+      }
+      const dialog = '[role="dialog"][data-open]'
+      const draft = () =>
+        session.run<string>(
+          'return document.querySelector(\'[data-open] textarea[aria-label="Draft text"]\').value',
+        )
+      const checkEmpty = async () => {
+        await until(
+          () => session.findText(dialog, 'This edit leaves the file empty.'),
+          'the empty draft still counts as an edit',
+        )
+        assert.equal(await draft(), '')
+        assert.ok(
+          await session.findText(dialog + ' button:disabled', 'Copy text'),
+        )
+      }
+      const review = async () => {
+        await action('Review drafts', '[data-slot="status-notice"] button')
+        await session.wait('textarea[aria-label="Draft text"]')
+        const first = await session.findText(dialog, 'notes.md')
+        if (first) await action('Next')
+        await checkEmpty()
+        await action(first ? 'Previous' : 'Next')
+        await until(
+          () => session.findText(dialog, 'notes.md'),
+          'the name of the draft',
+        )
+        assert.match(await draft(), /keep my draft/)
+      }
+      const dismissed = () =>
+        until(
+          async () => !(await session.find('[role="dialog"]')),
+          'the dialog releases the window',
+        )
+      await review()
+      if (
+        windows &&
+        process.env.GITHUB_ACTIONS === 'true' &&
+        process.env.VVORKFLOW_SYSTEM_INPUT === '1'
+      ) {
+        const expected = await draft()
+        await action('Copy text')
+        await until(
+          () => session.findText('[role="dialog"] button', 'Copied'),
+          'the clipboard takes the draft',
+        )
+        const run = (...args: string[]) => {
+          const result = spawnSync('pwsh', ['-NoProfile', '-Sta', ...args], {
+            encoding: 'utf8',
+            timeout: 30_000,
+          })
+          assert.equal(result.status, 0, String(result.error ?? result.stderr))
+          return result.stdout.replaceAll('\r\n', '\n')
+        }
+        assert.equal(
+          run('-Command', '[Console]::Write((Get-Clipboard -Raw))'),
+          expected,
+        )
+        const save = async (...args: string[]) => {
+          await action('Save a copy…')
+          run(
+            '-File',
+            fileURLToPath(new URL('./save-copy.ps1', import.meta.url)),
+            '-App',
+            String(session.app!.pid),
+            ...args,
+          )
+          await until(
+            () =>
+              session.findText(
+                '[role="dialog"] button:enabled',
+                'Save a copy…',
+              ),
+            'the picker returns control to the draft',
+          )
+        }
+        const path = join(profile, 'recovered copy.md')
+        await save()
+        assert.equal(existsSync(path), false)
+        assert.equal(await draft(), expected)
+        assert.equal(
+          await session.find('[role="dialog"] [role="status"]'),
+          undefined,
+        )
+        await save('-Destination', path)
+        await until(
+          () =>
+            session.findText(
+              '[role="dialog"] [role="status"]',
+              'recovered copy.md',
+            ),
+          'the dialog shows the path of the copy',
+        )
+        assert.equal(readFileSync(path, 'utf8'), expected)
+      }
+      await action('Discard…')
+      await action('Keep draft')
+      await action('Close')
+      await dismissed()
+      if (terminal) {
+        const tab = '.dv-tab[data-tab-panel-id="' + terminal + '"]'
+        await (await session.wait(tab)).click()
+        await until(
+          async () => (await screen(session)).includes('42-kept'),
+          'the original shell is still open with its screen',
+        )
+        const close = async () =>
+          (await session.wait(tab + ' [title^="Close "]')).click()
+        await close()
+        await action('Cancel')
+        await dismissed()
+        await session.wait(tab)
+        await close()
+        await action('End terminal')
+        await dismissed()
+        await until(
+          async () => !(await session.find(tab)),
+          'the recovered shell ends',
+        )
+      }
+      const showTab = async (selector: string) => {
+        const tab = await session.wait(selector)
+        const selected = selector + '[aria-selected="true"]'
+        if (!(await session.find(selected))) await tab.click()
+        await session.wait(selected)
+      }
+      // The recent row left Workspaces selected. A switch keeps that view.
+      await showTab('[role="tab"][aria-label="Explorer"]')
+      // A switch writes the backup. It still has the same draft.
+      await switchWorkspace(session, 'recover-from')
+      await opened(session, 'recover-from')
+      await switchWorkspace(session, 'recover-folder')
+      await review()
+      await action('Discard…')
+      await action('Discard draft')
+      await checkEmpty()
+      await action('Discard…')
+      await action('Discard draft')
+      await dismissed()
+      await until(
+        async () =>
+          !(await session.findText(
+            '[data-slot="status-notice"] button',
+            'Review drafts',
+          )),
+        'the confirmed discard reaches the backup',
+      )
+      await switchWorkspace(session, 'recover-from')
+      await opened(session, 'recover-from')
+      await showTab(workspaceTab)
+      await until(async () => {
+        const row = await session.find(
+          localRows + '[data-key$="recover-folder"]',
+        )
+        return (
+          row &&
+          !(await session.findText(
+            localRows + '[data-key$="recover-folder"]',
+            'unsaved edit',
+          ))
+        )
+      }, 'the folder can leave the recent workspaces')
+      assert.equal(existsSync(folder), false)
+      assert.equal(
+        readFileSync(join(moved, 'empty.txt'), 'utf8'),
+        'remove this line',
+      )
+      assert.equal(
+        readFileSync(join(moved, 'notes.md'), 'utf8'),
+        '# recover-folder\n',
+      )
+    } finally {
+      await session.close()
+      if (existsSync(moved)) renameSync(moved, folder)
     }
   },
 )
@@ -1376,6 +1820,73 @@ test(
       await session.wait('.dv-active-group video')
       const clip = await loaded(session, 'video')
       assert.ok(clip.ok, `the video loads: ${clip.detail}`)
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'the Markdown preview draws math, Mermaid and DOT with the worker policy of the app core',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('formulas')
+    const fence = '```'
+    const dot = 'digraph Build { edit -> test; test -> test [label="Retry"] }'
+    writeFileSync(
+      join(folder, 'math.md'),
+      `# Math\n\n$$\\frac{a}{b}$$\n\n${fence}mermaid\nflowchart LR\n  A --> B\n${fence}\n\n` +
+        `${fence}dot\n${dot}\n${fence}\n`,
+    )
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await openFile(session, 'math.md')
+      await session.keys([Key.control, Key.shift, 'v'])
+      // The worker draws nothing without its policy, which only the app core
+      // gives here (src-tauri/src/worker_policy.rs).
+      await session.wait('[aria-label="Markdown preview"] math mfrac')
+      await session.wait('[aria-label="Markdown preview"] img[alt="Diagram"]')
+      await until(
+        () =>
+          session.run<boolean>(
+            `const image = document.querySelector('[aria-label="Markdown preview"] img[alt="Build"]')
+             return !!image && image.complete && image.naturalWidth > 0`,
+          ),
+        'the WebView decodes the DOT picture',
+      )
+      // Keep the system clipboard of a developer out of this check.
+      if (
+        process.platform === 'win32' &&
+        process.env.GITHUB_ACTIONS === 'true' &&
+        process.env.VVORKFLOW_SYSTEM_INPUT === '1'
+      ) {
+        const group = '[role="group"]:has(img[alt="Build"])'
+        const point = await session.run<{ x: number; y: number }>(
+          `const box = document.querySelector('img[alt="Build"]').getBoundingClientRect()
+           return { x: box.left + box.width / 2, y: box.top + box.height / 2 }`,
+        )
+        await session.pointAt(point.x, point.y)
+        await (
+          await session.wait(group + ' button[aria-label="Copy source"]')
+        ).click()
+        await session.wait(group + ' button[aria-label="Copied"]')
+        const clipboard = spawnSync(
+          'pwsh',
+          [
+            '-NoProfile',
+            '-Sta',
+            '-Command',
+            '[Console]::Write((Get-Clipboard -Raw))',
+          ],
+          { encoding: 'utf8', timeout: 10000 },
+        )
+        assert.equal(
+          clipboard.status,
+          0,
+          String(clipboard.error ?? clipboard.stderr),
+        )
+        assert.equal(clipboard.stdout, dot)
+      }
     } finally {
       await session.close()
     }
@@ -1882,6 +2393,10 @@ async function remoteGate(port: number) {
         else upstream.resume()
       }
     },
+    /** Ends each connection, as a network that is gone for a moment. */
+    drop() {
+      for (const upstream of connections) upstream.destroy()
+    },
     close() {
       for (const socket of connections) socket.destroy()
       proxy.close()
@@ -2000,11 +2515,142 @@ async function checkWarmRows(session: Session) {
   )
 }
 
+/** An image of 2 x 2 pixels. */
+const IMAGE = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR42mNoAAMGCAUAKg4GAQj2DKEAAAAASUVORK5CYII=',
+  'base64',
+)
+
+/** A file outside the folders of the remote engine opens in a tab from a
+ * link of its terminal, which only reads it (docs/architecture/files.md,
+ * "Files outside the worktrees"), also after its connection was lost. */
+async function openOutsideFiles(
+  session: Session,
+  outside: string,
+  drop: () => void,
+) {
+  mkdirSync(outside, { recursive: true })
+  const path = (name: string) => join(realpathSync.native(outside), name)
+  writeFileSync(path('hosts.txt'), 'far text\n')
+  writeFileSync(path('plan.md'), '# Far plan\n')
+  writeFileSync(path('shot.png'), IMAGE)
+  const names = ['hosts.txt', 'plan.md', 'shot.png']
+  writeFileSync(
+    path('links.cjs'),
+    `process.stdout.write('\\x1b[2J\\x1b[H' + ${JSON.stringify([
+      ...names.map(path),
+      'links-ready',
+    ])}.join('\\r\\n') + '\\r\\n')`,
+  )
+  const { panel } = await runInNewTerminal(
+    session,
+    `node "${path('links.cjs').replaceAll('\\', '/')}"`,
+    'links-ready',
+  )
+  const show = async (title: string) =>
+    (
+      await until(
+        () => session.findText('[role="tab"][data-tab-panel-id]', title),
+        `the tab ${title} is there`,
+      )
+    ).click()
+  const showTerminal = async () =>
+    (await session.wait(`[data-tab-panel-id="${panel}"]`)).click()
+  /** The text of the active tab, whose rows are not of the terminal. */
+  const shown = () =>
+    session.run<string>(
+      `return document.querySelector('.dv-active-group .cm-content')?.textContent ?? ''`,
+    )
+  for (const name of names) {
+    await showTerminal()
+    await pointAtLink(session, path(name))
+    await session.clickThere([Key.control])
+    await until(
+      () => session.findText('[role="tab"][aria-selected="true"]', name),
+      `the link opens ${name} in a tab`,
+    )
+    assert.equal(await session.find('[role="dialog"]'), undefined)
+    await until(
+      () =>
+        session.findText(
+          '.dv-active-group p',
+          `Read-only: outside the open folders${path(name)}`,
+        ),
+      `the tab of ${name} tells its path and that it only reads`,
+    )
+  }
+  await until(
+    () =>
+      session.run<boolean>(
+        `const image = document.querySelector('.dv-active-group img[alt="shot.png"]')
+         return image?.naturalWidth === 2`,
+      ),
+    'the image of the remote engine shows',
+  )
+  await show('plan.md')
+  await until(
+    async () => (await shown()).includes('# Far plan'),
+    'the Markdown file shows',
+  )
+  await show('hosts.txt')
+  await until(
+    async () => (await shown()).includes('far text'),
+    'the text file shows',
+  )
+
+  // The token of the tab ends with its connection, and a read finds the
+  // file again.
+  drop()
+  writeFileSync(path('hosts.txt'), 'far text after the loss\n')
+  await until(
+    async () => {
+      await showTerminal()
+      await show('hosts.txt')
+      await pause(500)
+      return (await shown()).includes('far text after the loss')
+    },
+    'the tab reads its file again after the connection was lost',
+    60_000,
+  )
+  assert.equal(
+    readFileSync(path('hosts.txt'), 'utf8'),
+    'far text after the loss\n',
+  )
+}
+
+// The engines advertise live rooms to each other. Only the local engine
+// has the history of a room that ended before the connection.
+async function localRoom(session: Session) {
+  const agent = join(base, 'local-room.mjs')
+  writeFileSync(
+    agent,
+    `import { execFileSync } from 'node:child_process'
+const id = '44444444-4444-4444-8444-444444444444'
+const env = { ...process.env, CLAUDE_CODE_SESSION_ID: id }
+const vv = (args, input) => execFileSync(process.env.VVORKFLOW_CLI, args, { env, input })
+vv(['agent','hook','claude'], JSON.stringify({hook_event_name:'SessionStart',session_id:id}))
+vv(['room','join','local-room'])
+vv(['room','leave','local-room'])
+console.log('room ' + 'ready')
+`,
+  )
+  await runInNewTerminal(session, `node "${agent}"`, 'room ready')
+  await (await session.wait(pagerTab)).click()
+  await session.wait(localRoomDetails)
+  await until(
+    () => session.findText('li', 'local-roomEnded'),
+    'the local room shows from history only',
+  )
+}
+
+const pagerTab = 'button[role="tab"][aria-label="Pager"]'
+const localRoomDetails = '[aria-label="local-room details"]'
+
 // Each later start of the app uses the remote engine.
 test(
   'a folder of a saved remote engine moves only this window, and the app remembers its engine',
   { skip: !app, timeout },
-  async () => {
+  async (t) => {
     const far = join(base, 'far')
     mkdirSync(join(far, 'projects', 'remote'), { recursive: true })
     mkdirSync(join(far, 'run'), { recursive: true })
@@ -2019,14 +2665,9 @@ test(
     const engine = spawn(join(dirname(app!), server), [], {
       stdio: ['ignore', 'ignore', 'inherit'],
       env: {
-        ...process.env,
-        VVORKFLOW_ROOT: join(far, 'projects'),
+        ...runEnvironment(far),
         VVORKFLOW_REMOTE_PORT: String(port),
         VVORKFLOW_TOKEN: token,
-        // The remote engine also has a local endpoint, which must not be
-        // the one of the local engine of the app.
-        XDG_RUNTIME_DIR: join(far, 'run'),
-        LOCALAPPDATA: join(far, 'run'),
       },
     })
     try {
@@ -2039,6 +2680,7 @@ test(
       )
       try {
         await opened(session, 'access')
+        await localRoom(session)
         // Exercise the real webview permissions before changing engines.
         await until(
           () =>
@@ -2128,6 +2770,33 @@ test(
         )
         await switchEngine(session, confirm, 'Far box')
         await showRemoteFile(session)
+        await (await session.wait(pagerTab)).click()
+        // The room ended before the remote engine connected. Only the
+        // base can show its log, also in a remote workspace.
+        await session.wait(localRoomDetails)
+        const choosePager = async (name: string) => {
+          const option = await until(
+            () =>
+              session.findText(
+                'select[aria-label="Pager engine"] option',
+                name,
+              ),
+            name + ' is available in Pager',
+          )
+          await option.click()
+        }
+        await choosePager('Far box')
+        await until(
+          () => session.findText('p', 'No rooms'),
+          'the empty remote history',
+        )
+        assert.equal(await session.find(localRoomDetails), undefined)
+        await choosePager('Local engine')
+        await session.wait(localRoomDetails)
+        assert.ok(await session.findText(farVersion, 'Far box'))
+        t.diagnostic(
+          'Pager switched between engines inside the remote workspace.',
+        )
         await (await session.wait(workspaceTab)).click()
         const recent = async (selector: string, name: string) =>
           until(
@@ -2175,6 +2844,7 @@ test(
         // The window opens the last workspace of the remote engine again.
         await showRemoteFile(session)
         await runInNewTerminal(session, printLine('-far'), '42-far')
+        await openOutsideFiles(session, join(far, 'outside'), gate.drop)
       } finally {
         await session.close()
       }

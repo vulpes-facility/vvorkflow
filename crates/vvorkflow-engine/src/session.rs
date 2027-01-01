@@ -786,6 +786,40 @@ pub fn check_size(columns: u16, rows: u16) -> Result<(), EngineError> {
     }
 }
 
+/// The current folder of a process of this user, as the kernel knows it, with
+/// no access to the folder.
+#[cfg(target_os = "macos")]
+fn folder_of(process: rustix::process::Pid) -> Option<std::path::PathBuf> {
+    use std::ffi::{CStr, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: the structure has only numbers, for which zero is a value.
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of_val(&info);
+    // SAFETY: the buffer has `size` bytes, and the call writes no more.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            process.as_raw_nonzero().get(),
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            (&raw mut info).cast(),
+            size as libc::c_int,
+        )
+    };
+    if usize::try_from(written).ok()? != size {
+        return None;
+    }
+    let path = &info.pvi_cdir.vip_path;
+    // SAFETY: the text has these bytes, and a byte has no other meaning here.
+    let path = unsafe { std::slice::from_raw_parts(path.as_ptr().cast::<u8>(), size_of_val(path)) };
+    let path = CStr::from_bytes_until_nul(path).ok()?.to_bytes();
+    (!path.is_empty()).then(|| OsStr::from_bytes(path).into())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn folder_of(process: rustix::process::Pid) -> Option<std::path::PathBuf> {
+    std::fs::read_link(format!("/proc/{}/cwd", process.as_raw_nonzero())).ok()
+}
+
 impl Session {
     /// Prove that a mailbox registration came from this shell.
     pub fn admits_mailbox(&self, key: uuid::Uuid) -> bool {
@@ -1089,6 +1123,17 @@ impl Session {
     fn foreground(&self) -> Option<rustix::process::Pid> {
         let group = locks::lock(&self.master).as_ref()?.process_group_leader()?;
         rustix::process::Pid::from_raw(group)
+    }
+
+    /// The current folder of the foreground process, which a relative path
+    /// of its output starts from. None when the process is gone or of
+    /// another user, and on Windows, which has no documented way to read it.
+    /// The engine reads nothing else of the process.
+    pub(crate) fn foreground_folder(&self) -> Option<std::path::PathBuf> {
+        #[cfg(unix)]
+        return folder_of(self.foreground()?);
+        #[cfg(windows)]
+        None
     }
 
     #[cfg(unix)]

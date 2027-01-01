@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   wheelStep,
-  wheelZoom,
   windowZoomFactor,
   windowZoomLabel,
   zoomWindow,
@@ -11,7 +10,11 @@ import {
   textSize,
   zoomText,
 } from '../src/shared/text-size/text-size.ts'
-import { formatShortcut, shortcutKeys } from '../src/shared/lib/shortcut.ts'
+import { wheelZoom } from '../src/shared/lib/input/wheel-zoom.ts'
+import {
+  formatShortcut,
+  shortcutKeys,
+} from '../src/shared/lib/input/shortcut.ts'
 
 // The zoom of a terminal (docs/architecture/terminals.md, "Zoom").
 

@@ -1289,7 +1289,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 .await
                 .admits(&session)
             {
-                shared.usage.report(report);
+                shared.usage.report(report).await;
                 Ok(Answer::Once(Value::Null))
             } else {
                 Err("Start in an active workspace terminal.")

@@ -63,8 +63,11 @@ The notices of the desktop app and of Android end with the text of `LICENSE`, so
 The packages of the Linux engine put `LICENSE` before the notices ([Linux engine packages](#linux-engine-packages)), so their notices do not repeat it.
 
 1. Each build of the web UI writes the notices of its packages, through `apps/desktop/scripts/notices.ts` in the Vite configuration.\
-   These are the packages in the bundle, the packages that the CSS entry imports, and each file of `src/` that has a `*.LICENSE` file next to it, such as the shapes of the file icons.\
-   A package without a license file gets the standard text of its license from the pinned `spdx-license-list`.
+   These are the packages in the bundle of the page and in the bundle of each worker, the packages of the files that ship as they are, such as the worker of PDF.js, and the packages that the CSS entry imports.\
+   They are also the parts of `src/` that have a `*.LICENSE` file next to them, such as the shapes of the file icons.\
+   The entry of a package has its license files and its notice files, and also a file about third-party code in the package, such as `THIRD_PARTY_NOTICES`.\
+   A package without a license file gets the standard text of its license from the pinned `spdx-license-list`.\
+   When a package includes the code of another project and has no notice of it, add the license of that project as a `*.LICENSE` file next to the module that loads the package, such as `core-js.LICENSE` for PDF.js.
 2. `third-party/notices.mjs` adds the notices of the Rust crates of the product for its target, from the pinned cargo-about.\
    These are the normal dependencies for that target.\
    Build scripts, test crates and the crates of this repository (`publish = false`) are not in the notices.\
@@ -79,6 +82,8 @@ The packages of the Linux engine put `LICENSE` before the notices ([Linux engine
    The script checks the report against the list again, stops on a library without a report, and adds the text of each license and each license or notice file inside the libraries.
 4. `third-party/about.toml` lists the licenses that MAY ship, for the crates, the web packages and the Android libraries.\
    A crate or a package with a different license, or with no license, stops the build, which gives its name.\
+   A web package also stops the build when a shipped file has an `SPDX-License-Identifier` outside the list, or when its notice files name a license of the GPL, EPL, CDDL or SSPL family, or a Creative Commons license with the NC, ND or SA condition.\
+   The build cannot find code of another project in a package when no file of the package tells its license, so a person MUST look for such code before a new package goes in.\
    Only the owner adds a license to the list, with a reason of one line.
 5. Each product has one plain-text file, `third-party-notices.txt`, in the places of this table.\
    The desktop app shows it from **Help > About vvorkflow** ([Menus](../architecture/workbench.md#menus), rule 6), and Android from the [Settings](../architecture/android.md#settings).
@@ -98,7 +103,7 @@ The packages of the Linux engine put `LICENSE` before the notices ([Linux engine
 8. The `notices` job of CI writes the notices of each product for each target, and checks known entries, such as React, Tauri, tokio, the Geist fonts and the GStreamer plugin on Linux.\
    It also checks that the gate refuses the GPL crate of `third-party/fixtures/gpl-gate` and the GPL and unknown libraries of the Licensee report in `third-party/fixtures/gradle-gate`.\
    The Android job builds the APK with cargo-about, and checks that its notices have known entries and an entry for each library of the runtime classpath.\
-   A Vitest test checks the gate of the web packages with licenses that it MUST accept and refuse.
+   Vitest tests check the gate of the web packages with licenses that it MUST accept and refuse, and build a small app with a package that only its page, only its worker, or only a file that ships as it is uses.
 
 ## Version labels
 
@@ -144,7 +149,7 @@ The archive contains `vvorkflow-server`, `vvorkflow-engine@.service` and `LICENS
 The versioned package puts the same files in `/usr/lib/vvorkflow/<version>`.
 Each directory and the executable have the mode 0755, and each other file 0644, whatever the umask of the build, and the check of the packages checks these modes.
 Neither package installs a system unit or runs service commands.
-See the [installation instructions](../../README.md#manage-a-headless-engine-on-linux).
+See the [installation instructions](../guides/linux-engine.md#get-the-server).
 
 After both builds pass, one release job checks all six packages again.
 It writes `SHA256SUMS` for the packages and `engine.json` with schema 1, product `vvorkflow-server`, version, protocol and first compatible session protocol.\

@@ -68,14 +68,19 @@ impl Default for Limits {
 /// link, so that the requests of the workers never take all of them.
 const ENGINE_THREADS: usize = 8;
 
+/// The lookups of the paths that terminals name that run at the same time,
+/// for all clients: a hover asks for them, so they never take the place of
+/// another request.
+const LOOKUPS: usize = 2;
+
 impl Limits {
     /// The runtime of an engine process: two threads for the connections,
-    /// the blocking threads for the requests of the workers, and
-    /// [`ENGINE_THREADS`] more for the work of the engine.
+    /// the blocking threads for the requests of the workers and for the
+    /// [`LOOKUPS`], and [`ENGINE_THREADS`] more for the work of the engine.
     pub fn runtime(&self) -> std::io::Result<tokio::runtime::Runtime> {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .max_blocking_threads(self.workers + ENGINE_THREADS)
+            .max_blocking_threads(self.workers + LOOKUPS + ENGINE_THREADS)
             .enable_all()
             .build()
     }
@@ -165,6 +170,26 @@ pub fn endpoint_busy(message: &str) -> bool {
     message.starts_with(crate::endpoint::BUSY)
 }
 
+/// A standalone command, including a local forward, has no app settings.
+/// Give only its usage reports a persistent folder. The Unix runtime
+/// directory goes away at logout. Isolated endpoints must never fall back
+/// to the user's data.
+fn usage_folder(endpoint: &Endpoint, root: &Path, settings: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = settings {
+        return path.parent().map(Path::to_path_buf);
+    }
+    if !endpoint.is_of_user() {
+        return None;
+    }
+    #[cfg(unix)]
+    let data = dirs::data_local_dir()?.join(PROFILE_DIR);
+    #[cfg(windows)]
+    let data = endpoint.folder().to_owned();
+    let base = data.join("standalone");
+    let key = access::profile_key(root, &base);
+    Some(base.join(key))
+}
+
 async fn run_host(
     endpoint: &Endpoint,
     engine: Arc<Engine>,
@@ -221,7 +246,14 @@ async fn run_host(
         {
             eprintln!("Could not remove stale workspace mail credentials: {error}");
         }
-        match mailbox::discovery::publish(endpoint, key) {
+        let ep = endpoint.clone();
+        let profile = key.map(str::to_owned);
+        let publication = tokio::task::spawn_blocking(move || {
+            mailbox::discovery::publish(&ep, profile.as_deref())
+        })
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)));
+        match publication {
             Ok(profile) => engine.sessions().set_mail_profile(profile),
             Err(error) => eprintln!("Could not publish the mail profile: {error}"),
         }
@@ -284,12 +316,24 @@ async fn run_host(
     // A hide on the primary engine reaches the connections that this
     // engine keeps after a handover.
     let _hidden = crate::hidden::watch(&engine);
-    // The private files of the agent tools are beside `listener.json`, so an
-    // isolated endpoint keeps its own copy.
+    // Managed engines keep private agent files beside `listener.json`.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
     let owner_commands = Arc::new(crate::agent_tools::owner_commands::OwnerCommands::load(
         beside(crate::agent_tools::owner_commands::FILE),
     ));
+    let usage = {
+        let endpoint = endpoint.clone();
+        let root = engine.canonical_projects_root().clone();
+        let settings = settings.clone();
+        let profile = manager.profile.clone();
+        tokio::task::spawn_blocking(move || {
+            usage_folder(&endpoint, root.as_path(), settings.as_deref())
+                .map(|folder| crate::agent_tools::usage::Usage::load(&folder, profile))
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
+    };
     let shared = Arc::new(connection::Shared {
         retired: watch::channel(false).0,
         endpoint: endpoint.clone(),
@@ -297,7 +341,7 @@ async fn run_host(
         display: Arc::default(),
         access,
         greeted: Default::default(),
-        usage: Arc::default(),
+        usage: Arc::new(usage),
         launch: Arc::new(crate::agent_tools::launch::LaunchPolicy::load(beside(
             crate::agent_tools::launch::FILE,
         ))),
@@ -318,6 +362,7 @@ async fn run_host(
         contracted,
         remotes: Arc::default(),
         workers: Arc::new(Semaphore::new(limits.workers)),
+        lookups: Arc::new(Semaphore::new(LOOKUPS)),
         places: connection::Places::new(&limits),
         silent: limits.silent,
         stop: Arc::clone(&stop),

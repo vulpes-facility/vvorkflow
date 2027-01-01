@@ -42,11 +42,19 @@ pub struct Workbench {
     pub(crate) startup: Option<Vec<String>>,
     layout: Option<Layout>,
     dropped: DroppedPaths,
+    transfers: super::transfers::Owner,
     media: Option<media_listener::MediaListener>,
 }
 
 impl Workbench {
-    pub fn new(engine: EngineState, current: Option<String>) -> Result<Self, EngineError> {
+    pub fn new(
+        app: &AppHandle,
+        engine: EngineState,
+        current: Option<String>,
+    ) -> Result<Self, EngineError> {
+        if current.is_some() {
+            super::pager::observe(app, current.clone(), &engine);
+        }
         let media = if cfg!(target_os = "linux") {
             let router = engine.clone();
             Some(
@@ -62,6 +70,7 @@ impl Workbench {
             media,
             layout: None,
             dropped: DroppedPaths::default(),
+            transfers: super::transfers::Owner::default(),
             workspaces: Vec::new(),
             startup: None,
         })
@@ -101,6 +110,33 @@ impl Workbenches {
 
     pub fn router(&self, label: &str) -> EngineState {
         self.route(label).map(|(router, _)| router)
+    }
+
+    /// A window without a credential or with an offline router must not
+    /// hide another window that has an open connection to the same engine.
+    pub fn pager_remotes(
+        &self,
+    ) -> std::collections::BTreeMap<String, std::sync::Arc<vvorkflow_server::EngineRouter>> {
+        self.views
+            .lock()
+            .unwrap()
+            .values()
+            .filter_map(|view| {
+                let id = view.current.as_ref()?;
+                let router = view.engine.as_ref().ok()?;
+                (!router.is_local() && *router.pager().borrow())
+                    .then(|| (id.clone(), router.clone()))
+            })
+            .collect()
+    }
+    pub(crate) fn transfers(&self, label: &str) -> Result<super::transfers::Route, EngineError> {
+        let views = self.views.lock().unwrap();
+        let view = views.get(label).ok_or_else(closed)?;
+        let router = view.engine.clone()?;
+        if router.is_local() {
+            return Err(EngineError::invalid("Transfers need a remote window."));
+        }
+        Ok((router, view.transfers.0.clone()))
     }
     pub fn route(&self, label: &str) -> Result<Route, EngineError> {
         let views = self.views.lock().unwrap();
@@ -529,15 +565,19 @@ fn build(
         config.label = format!("workbench-{}", views.next.fetch_add(1, Ordering::Relaxed));
     }
     let label = config.label.clone();
-    let mut view = Workbench::new(engine, current)?;
+    let mut view = Workbench::new(app, engine, current)?;
     view.startup = startup;
     {
         let mut open = views.views.lock().unwrap();
-        views.base.start(&views.settings);
+        views.base.start(app, &views.settings);
         open.insert(label.clone(), view);
     }
-    let result = tauri::WebviewWindowBuilder::from_config(app, &config)
-        .and_then(|b| b.enable_clipboard_access().build());
+    let result = tauri::WebviewWindowBuilder::from_config(app, &config).and_then(|builder| {
+        builder
+            .on_web_resource_request(crate::worker_policy::add)
+            .enable_clipboard_access()
+            .build()
+    });
     match result {
         // The page takes the zoom of the settings before it loads, so it
         // does not show at another zoom first.
@@ -695,6 +735,7 @@ mod tests {
                     engine: Err(closed()),
                     layout: None,
                     dropped: DroppedPaths::default(),
+                    transfers: Default::default(),
                     workspaces: Vec::new(),
                     startup: None,
                     media: None,

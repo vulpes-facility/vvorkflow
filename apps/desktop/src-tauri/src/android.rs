@@ -192,6 +192,12 @@ pub fn run() {
                 remote_copies::provenance::system(),
             ));
             app.manage(Computers::load(root).map_err(std::io::Error::other)?);
+            // The configuration does not create the window, because only a
+            // builder can add the policy of the block worker.
+            let window = &app.config().app.windows[0];
+            tauri::WebviewWindowBuilder::from_config(app.handle(), window)?
+                .on_web_resource_request(crate::worker_policy::add)
+                .build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

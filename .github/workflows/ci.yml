@@ -230,7 +230,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-            webkit2gtk-driver xvfb gstreamer1.0-plugins-good gnome-keyring
+            webkit2gtk-driver xvfb xdotool gstreamer1.0-plugins-good gnome-keyring
 
       - name: Install the Rust toolchain of rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
@@ -260,6 +260,7 @@ jobs:
       - name: Run the tests of the real app
         env:
           VVORKFLOW_APP: ${{ github.workspace }}/target/release/vvorkflow-desktop
+          VVORKFLOW_X11_INPUT: "1"
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}/long.webm
           # docs/conventions/tooling.md, rule 15: a machine with no display.
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
@@ -434,6 +435,20 @@ jobs:
 
       - id: passed
         run: echo "shard${{ matrix.shard }}=success" >> "$GITHUB_OUTPUT"
+      - name: Keep the Explorer worktree screens for review
+        if: "!cancelled() && github.event_name == 'pull_request' && hashFiles('apps/desktop/screens/*/screens-workbench--worktree*.png') != ''"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: explorer-worktrees-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: apps/desktop/screens/*/screens-workbench--worktree*.png
+          retention-days: 14
+      - name: Keep the Explorer transfer screens for review
+        if: "!cancelled() && github.event_name == 'pull_request' && hashFiles('apps/desktop/screens/*/remote-transfer-*.png') != ''"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: explorer-transfers-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: apps/desktop/screens/*/remote-transfer-*.png
+          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -559,8 +574,11 @@ jobs:
             --name check --package "$AVD"
           # The install of the debug APK did not fit the default data partition.
           echo "disk.dataPartition.size=8G" >> "$ANDROID_AVD_HOME/check.avd/config.ini"
+          # The x86 emulator exposes a PS/2 keyboard even with hw.keyboard=no.
+          # Boot the phone without it so a touch can open the real IME.
           nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
             -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
+            -qemu -append i8042.nokbd \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!
           booted() {
@@ -579,6 +597,7 @@ jobs:
             exit 1
           fi
           adb -s "$SERIAL" shell getprop ro.build.version.release_or_codename
+          adb -s "$SERIAL" shell am get-config
 
       - name: Install the debug APK
         run: |

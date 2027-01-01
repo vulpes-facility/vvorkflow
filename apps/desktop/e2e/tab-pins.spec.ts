@@ -123,11 +123,21 @@ test('the menu of a file tab copies its paths and shows it in the Explorer', asy
       '~/code/vvorkflow.terminal-tabs/apps/desktop/src/pages/workbench/editor-area.tsx',
       'apps/desktop/src/pages/workbench/editor-area.tsx',
     ])
-  await menu(page, 'editor-area.tsx', 'Reveal in Explorer')
   const row = page.getByRole('treeitem', { name: /^editor-area\.tsx/ })
-  await expect(row).toBeFocused()
-  await expect(row).toHaveAttribute('aria-selected', 'true')
-  await expect(
-    page.getByRole('treeitem', { name: /^workbench/ }),
-  ).toHaveAttribute('aria-expanded', 'true')
+  const folder = page.getByRole('treeitem', { name: /^workbench/ })
+  const reveal = async () => {
+    await menu(page, 'editor-area.tsx', 'Reveal in Explorer')
+    // The row can take focus before the closing menu returns it to the tab.
+    await expect(
+      page.locator('[data-slot="context-menu-content"]'),
+    ).toHaveCount(0)
+    await expect(row).toBeFocused()
+    await expect(row).toHaveAttribute('aria-selected', 'true')
+    await expect(folder).toHaveAttribute('aria-expanded', 'true')
+  }
+  await reveal()
+  await page.keyboard.press('ArrowLeft')
+  await expect(folder).toBeFocused()
+  // With the folders open the row is ready as soon as the command runs.
+  await reveal()
 })

@@ -1,18 +1,19 @@
-import { useRef } from 'react'
-import { MarkdownPreview, pathInWorktree, useMarkdown } from '@/shared/markdown'
+import { useRef, useState } from 'react'
+import { DrawingDialog, type Drawing } from '@/shared/image-viewer'
+import { MarkdownPreview, pathOfUrl, useMarkdown } from '@/shared/markdown'
+import { useBackLayer } from '../model/back'
 import { usePinchZoom } from './pinch-zoom'
 
 export function MarkdownFile({
-  path,
   text,
-  openFile,
+  openPath,
   confirmLink,
   scale,
   zoom,
 }: {
-  path: string
   text: string
-  openFile: (path: string) => void
+  /** Follows the path of a link with no host. */
+  openPath: (path: string) => void
   confirmLink: (url: string) => void
   /** The scale of the type (docs/architecture/android.md, "Text size"). */
   scale: number
@@ -22,6 +23,9 @@ export function MarkdownFile({
   const markdown = useMarkdown(text)
   const area = useRef<HTMLDivElement>(null)
   usePinchZoom(area, zoom)
+  const [drawing, setDrawing] = useState<Drawing>()
+  const close = () => setDrawing(undefined)
+  useBackLayer(drawing && close)
   return (
     // A pinch zooms the text, and one finger scrolls it.
     <div
@@ -36,11 +40,13 @@ export function MarkdownFile({
           remoteImages={false}
           onOpenLink={(url) => {
             if (/^https?:\/\//i.test(url)) return confirmLink(url)
-            const target = pathInWorktree(path, url)
-            if (target) openFile(target)
+            const target = pathOfUrl(url)
+            if (target) openPath(target)
           }}
+          onOpenDrawing={setDrawing}
         />
       )}
+      <DrawingDialog drawing={drawing} onClose={close} sheet />
     </div>
   )
 }

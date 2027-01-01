@@ -374,7 +374,15 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 The Explorer follows value 4 of the [core values](../core-values.md).
 
 1. The tree shows each repository, then its worktrees, then the folders and the files of each worktree.\
-   A worktree shows its branch and its path, and the current worktree has a heavier font.
+   A worktree shows its branch and its path, and the current worktree has a heavier font.\
+   The desktop reserves 24 by 24 CSS pixels for its eye on hover or focus.\
+   The eye hides the row, as does **Hide from Explorer** in its menu.\
+   After a hide by keyboard, focus moves to the next visible worktree or to the project when no worktree follows.\
+   A project with hidden worktrees shows their number and a crossed-out eye.\
+   It toggles their display, as do **Show hidden worktrees** and **Hide hidden worktrees**.\
+   A displayed hidden row uses muted text and a crossed-out eye to restore it, as does **Show in Explorer**.\
+   Each eye has a tooltip and its action describes the tree item for screen readers.\
+   The pointer targets MUST NOT change the selection or start a drag.
 2. The tree follows the [tree pattern of WAI-ARIA](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/).\
    Its items are one flat list with `aria-level`, `aria-setsize`, and `aria-posinset`, so that the name of an item is only the text of its own row.
 3. A git status has a color, a shape (`GitStatusMark`), and a name for screen readers, and no letter.\
@@ -415,7 +423,9 @@ The Explorer follows value 4 of the [core values](../core-values.md).
    Else, when no row or only the row of the focus is selected, they select that row, and open its file or open or close its folder; with one other selected folder, they do nothing.\
    **Open to the side** follows rule 21 of [Tabs](../architecture/workbench.md#tabs).\
    **Cut**, **Copy** and **Move to trash** take each selected file and folder once, with a selected folder for its whole subtree, and no worktree or repository ([Entries](../architecture/files.md#entries), rules 6 and 7).\
-   A drag that starts on a selected file or folder takes the same entries; a worktree drags alone, and a repository does not drag ([Explorer drags](../architecture/workbench.md#explorer-drags), rule 1).\
+   A drag that starts on a selected file or folder takes the same entries.\
+   A worktree or project drags alone ([Explorer drags](../architecture/workbench.md#explorer-drags), rule 1).\
+   Its menu offers **Move up** and **Move down** when there is a sibling in that direction and the user can change the order.\
    **Paste** puts the cut or copied entries in the folder of the row of the menu, or of the row of the focus for its key: the folder itself, the folder of a file, or the root of a worktree.\
    **Copy path** and **Copy relative path** copy the paths of the selected rows that they take ([Entries](../architecture/files.md#entries), rule 8).\
    With more than one selected row, the menu MUST NOT show an action on one entry: **New file…**, **New folder…**, **Find in folder…**, **Rename…**, **Open in default app**, **Open in external terminal**, **Open with**, the action that shows the entry in the file manager ([External apps and file managers](../architecture/files.md#external-apps-and-file-managers)), and **Remove from workspace**.\
@@ -629,9 +639,11 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 1. The preview reads GitHub Flavored Markdown with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
    `parseMarkdown` parses each change of the text once into one HTML tree.
    The preview renders that tree with `hast-util-to-jsx-runtime`, and the images of the document, the count of the remote images and the paths of the local images, come from the same tree.\
-   The parse removes raw HTML, and MUST NOT keep it (`allowDangerousHtml` or `rehype-raw`).\
+   The parse MUST drop each raw HTML node, and MUST NOT keep it (`allowDangerousHtml` or `rehype-raw`).\
+   It first makes a Markdown image from each `img` of raw HTML (rule 13).\
    The preview of a file reads the draft of its editor after the draft has stayed the same for 300 ms, as the preview of VS Code does.\
    One worker for each window parses each text (`MarkdownParser`), and the preview keeps its last tree until the next one comes, which renders in a React transition, so a key never waits for a parse or a render.\
+   After a document of 524288 UTF-16 code units or more, the parser ends the worker when the queue is empty.\
    When the worker cannot start or fails, each text parses on the main thread.\
    The worker has no DOM, so the build takes the decoder of character references that needs none (`decode-named-character-reference`, an alias in `vite.config.ts`).
 2. A source or a target that has a scheme other than `http`, `https`, and (for a link) `mailto` is blocked, also when the scheme has a tab, capitals, a space, or percent escapes.\
@@ -640,7 +652,7 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    A blocked link is plain text, and a blocked image is a placeholder.\
    One rule for links and images, `classifyAddress` under `classifyImageSource` and `classifyLinkTarget`, decides this, and Vitest and `e2e/markdown-preview.spec.ts` test it.
 3. A remote image makes no request until the user allows it.\
-   Its place is a placeholder of one line with an icon and the host name.\
+   Until then its place shows the host name and that the image is not allowed yet (rule 12).\
    One icon button at the top allows the images of the document, and only when the document has a remote image.
 4. A link never navigates by itself: it calls `onOpenLink`.\
    It has the role `link` and is in the tab order, but it has no `href`, so the browser has no destination to follow: a click with a modifier key, a middle click, and a drag and drop of the link or of an image cannot navigate or open a window.\
@@ -652,8 +664,9 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 6. The preview is a focusable scroll region with the width of the panel and 1 rem of padding on each side and selectable text.\
    A table and a code block scroll inside themselves.\
    An image keeps its element only near the visible part of the preview (`Nearness`): it becomes near within one height of the scroll region above or below, and gives its element back beyond three heights, so that the browser can release its decoded pixels.\
-   The place of a far image keeps the size of the image when it loaded, so the text does not move.
-7. The image viewer fits the view and never enlarges.\
+   The place of a far image keeps the box of the image (`imageBox`), so the text does not move.
+7. The image viewer (`src/shared/image-viewer/`) fits the view and never enlarges.\
+   The media viewer has it in a tab, and a [diagram](#diagrams) opens it in a dialog.\
    Its buttons and the keys `+`, `-`, and `0` zoom, and its pixel size shows as data.\
    The wheel with Ctrl, or with Option on macOS, zooms one step for each wheel event around the point under the pointer, with the keys of the image preview of VS Code.\
    A touchpad pinch zooms the image around the pointer by the scale of the pinch, in the range of the steps (the pinch rule of the [terminal zoom](../architecture/terminals.md#zoom), rule 8).\
@@ -663,7 +676,8 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    Only the scroll area of the image takes these events.\
    It cancels the gesture so that a wheel event for the same pinch cannot zoom the image again.\
    The wheel without a zoom key scrolls.\
-   A transparent image sits on a checkerboard of two surface colors (`checkerboard`).
+   A transparent image sits on a checkerboard of two surface colors (`checkerboard`).\
+   A diagram has no checkerboard, because its colors are for the theme of the app.
 8. A video and an audio file use the native controls, with no autoplay and `preload="metadata"`.\
    A tab that is not active pauses, remembers the position, and removes the source (`load()` frees the decoder).\
    The tab that is active again restores the source and the position, paused.
@@ -673,11 +687,164 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 10. Only a link in a run of text that has prose has `data-inline-link`, so that the target size check leaves it out (SC 2.5.8, inline).\
     The text of other links and the space between links is not prose.\
     A link that stands alone, a row of links, and a linked image have a target of 24 by 24 CSS pixels or more, and a linked image shrinks to the width of the preview.
+11. The name after the fence of a code block gives its language: a name or an alias of the language, such as `python` or `cs`, or else the extension of its files, such as `py` or `rs`.\
+    The name `text` means no language, although CodeMirror has it as an extension of LaTeX.
+12. The place of an image that does not show tells the reason as text, with the path, the host or the scheme as data.\
+    A long path wraps inside its place, and nothing needs a pointer or hover.\
+    The path is the path in the worktree where the app looked for the file, or the path as the document wrote it when the app looked nowhere.
+
+    | Reason                                   | Cause                                                                                                         |
+    | :--------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+    | Not found                                | No file is at the path.                                                                                       |
+    | Read not permitted                       | The system refuses the read, or a symbolic link at the path leads out of the worktree.                        |
+    | Cannot be read                           | Each other failure of the read, such as a folder at the path or an engine that does not answer.               |
+    | Outside the worktree                     | The path that the document wrote leaves its worktree.                                                         |
+    | The document is outside the worktrees    | A file from [outside the worktrees](../architecture/files.md#files-outside-the-worktrees) has no local image. |
+    | Unsupported image type                   | The media viewer has no image type for the name of the file.                                                  |
+    | Cannot be decoded, or larger than 64 MiB | The element did not load the file. The page cannot tell the two causes apart.                                 |
+    | Remote image not allowed yet             | The user did not allow the remote images of the document (rule 3).                                            |
+    | Remote image did not load                | The host did not give an image.                                                                               |
+    | Blocked address                          | The scheme or the form of the address is blocked (rule 2).                                                    |
+    | Blocked address, only https images load  | The content security policy of the app stops an image from `http:`.                                           |
+
+    An image shows by itself when its file appears or changes, and its place shows the reason when the file goes away ([Changes](../architecture/files.md#changes), rule 6).\
+    After a failed load, the preview asks once for the state of the file, and then waits for a change or for the focus of the window.\
+    On Android, a local image keeps its alternative text or its path ([Android](../architecture/android.md#markdown-preview)).
+
+13. An `img` of raw HTML shows as a Markdown image (`rawImages`).\
+    The parse reads only `src`, `alt`, `width` and `height` of an `img`, and `srcset` and `media` of a `source` in a `picture`.\
+    No element, other attribute or text of the HTML goes on, so a link around the image makes no link, and `align` moves nothing.\
+    The address goes through rules 2 and 3 as the address of a Markdown image, so an error in the reading can give a wrong image and never an element.
+    - The reader (`HtmlTagReader`) finds the tags as a browser does.\
+      It skips comments and the content of an element that a browser does not show as elements, such as `script`, `style`, `textarea` and `template`.\
+      A tag, a comment or a quote that does not end drops the rest of its block.\
+      Its work grows in step with the text.
+    - A size is a whole number of 1 to 10,000 CSS pixels, with or without `px`, and for the width also 1 to 100 percent of the line.\
+      Each other value does not count.\
+      With one side, the other side follows the file.\
+      With both sides, the image fits inside them and keeps its proportions.\
+      An image never becomes wider than its line.
+    - A `picture` gives one image for each color scheme of the page: the first `source` with `media` of `(prefers-color-scheme: dark)` or `(prefers-color-scheme: light)`, or else its `img`.\
+      Of a `srcset`, only the first address counts, also when it has a density or a width.\
+      The preview loads only the image of the color scheme that shows.\
+      The addresses of both schemes count for the permission of the remote images.\
+      It does not read a `source` with another `media` or with none, or the `srcset` of an `img`.
 
 Known gaps:
 
 - A fenced block without a known language or with more than 100,000 characters uses plain text.
 - The WebKit build of Playwright on Linux does not always report VP9 support, so the video tests skip there when `canPlayType` says no.
+
+### Formulas
+
+The preview draws the TeX formulas of a document with KaTeX and shows them as MathML.
+
+1. These forms are a formula, as on GitHub:
+
+   | Form                                               | Shows                |
+   | :------------------------------------------------- | :------------------- |
+   | `$x$` in a line                                    | In the line          |
+   | ``$`x`$`` in a line                                | In the line          |
+   | `$$x$$` in a line with other text                  | On a line of its own |
+   | `$$x$$` alone in a paragraph, on one or more lines | As a block           |
+   | A fenced block with the language `math`            | As a block           |
+   - A formula with one `$` starts and ends in the same line.\
+     There is no space after the first `$` and none before the last one.\
+     A letter, a digit or `_` before the first `$` or after the last one makes the text no formula.
+   - A price, a shell variable, `\$` and code stay as the document wrote them.
+
+2. A block worker draws the formulas, one at a time (`src/shared/markdown/blocks/`).\
+   The library MUST NOT run in the window; oxlint refuses the import of `katex` in each other module.\
+   The worker has no network ([Block worker](../architecture/limits.md#block-worker)).
+3. The MathML text of the worker MUST NOT go into the page as markup.\
+   `mathElements` parses it into a document that is not in the page, and makes React elements from its lists of elements, attributes and values.\
+   One element outside the list refuses the whole formula, and an attribute or a value outside the list goes away.\
+   A length has a limit of 20 em.\
+   So a formula has no link, no image, no style and no id.
+4. The browsers draw MathML Core only.\
+   `mathElements` gives the rest itself: the letters of a style as characters of Unicode, the lines of `\cancel` and `\boxed`, the alignment of a table and the number of `\tag`.
+5. The font is STIX Two Math, which loads with the first formula.\
+   A formula has the color of the text and follows the theme.
+6. A formula starts one height of the preview before it shows.\
+   Until its answer comes, its place shows the source.\
+   A document without a formula MUST load no worker, library or font.
+7. The TeX source is the text alternative of a formula (`alttext`).\
+   A formula as a block is a group with the name Formula and one focus stop, which also scrolls a wide formula with the keyboard.\
+   **Show source** and **Copy source** show with the pointer over the block, with the focus in it and after a touch.\
+   A source is at most 720 pixels high and scrolls inside itself, so that the page moves little when the picture takes its place.\
+   The source has all that the drawn formula hides, such as a comment.
+8. A formula that does not draw shows its source and the reason as text.\
+   In a line, the reason is in the tooltip of an error icon, and on Android it is text after the source.\
+   While the user types, a block keeps its last formula and the reason lies over its bottom edge, so that nothing moves.
+9. After a formula that took too long, that failed, or that a window ended in, **Draw again** starts it again.
+
+Known gaps:
+
+- A number of `\tag` is next to its formula and not at the end of the line.
+- Chromium draws the brace of `\overbrace` a little shorter than its formula.
+- A macro counts only in its own formula.
+- A formula that defines a macro expands fewer macros in all ([Block worker](../architecture/limits.md#block-worker)).\
+  `\Set`, `\set` and `\Braket` define `|`, so their formulas have this lower limit too.
+- A formula has no larger view.
+
+### Diagrams
+
+The preview draws a fenced block with the language `mermaid` or `dot` as a diagram.\
+The name of the language can have upper-case letters.\
+An empty block and a block with another diagram language stay as code.
+
+1. These types show as a picture, with the names of the Mermaid documentation: flowchart, sequence, class, state, entity relationship, Gantt, pie, Git graph, mindmap, timeline, quadrant, XY chart, architecture, Sankey, user journey, C4, packet, kanban, requirement, radar, treemap, tree view, Ishikawa, JSON, ZenUML, Wardley and Cynefin.\
+   Each other type, and a diagram inside a diagram, shows its source and the reason.\
+   The list is a list of the types that draw (`src/shared/markdown/blocks/mermaid-diagram.ts`), so a type of a later version stays off until its memory and time are known ([Block worker](../architecture/limits.md#block-worker)).
+2. The block worker of the [formulas](#formulas) draws the diagrams with the same guard, times and buttons.\
+   The libraries MUST NOT run in the window.\
+   The import rules of oxlint keep Mermaid, the DOT parser and Dagre in the worker.\
+   Only the code of the type of a diagram loads.
+3. The SVG text of the worker MUST NOT go into the page as markup.\
+   `diagramPicture` writes a new SVG text from its lists of elements and attributes, and the page shows it only as an image, which runs no script and loads nothing.\
+   One element outside the list refuses the whole picture, and an attribute outside the list goes away.\
+   So a diagram has no link, no movement and no style sheet.
+4. Settings in Mermaid front matter and style attributes in DOT MUST NOT change the theme, the look, the layout, the font or a limit.\
+   The colors come from the theme of the page and the design tokens, and a change of the theme draws the diagrams again.
+5. A diagram shrinks to the width of the document and to a height of 720 pixels, and is never larger than its own size.\
+   **Open larger** shows it in the size of the window with the zoom of the [image viewer](#markdown-preview-and-media-viewer), and on Android with a pinch.
+6. The text alternative for Mermaid is its `accTitle`, or else "Diagram".\
+   For DOT it is the label of the graph, then its name, then "DOT graph".\
+   **Show source** and **Copy source** give the source, with all that the picture hides, such as a comment.
+7. While the user types, a diagram keeps its last picture, and the reason of a mistake lies over its bottom edge.
+8. The diagrams of a document share a budget ([Block worker](../architecture/limits.md#block-worker)), as the formulas do.\
+   When a diagram has no room, it and each diagram that did not draw yet show their source and the reason.\
+   A drawn diagram MUST keep its picture, also far from the visible part of the preview.\
+   A browser gives the memory of a picture back late, so a picture that goes and comes again with each scroll would add up.
+9. A source with at least 100 line breaks keeps the height of its frame while it is far from the visible part.\
+   The browser can defer the layout of the frame as a whole.\
+   The source MUST keep its text, keyboard access and scroll position when the user returns.\
+   Focusing the source MUST NOT change either scroll range.
+
+Known gaps:
+
+- A picture is an image, so its text cannot be selected or found.
+- The labels of a Sankey diagram have a low contrast in the dark theme.
+- A node cannot show an icon or an image.\
+  A diagram with an image shows its source.
+
+#### DOT graphs
+
+The block worker reads one [DOT graph](https://graphviz.org/doc/info/lang.html) with `@ts-graphviz/ast`.\
+It gives generated node IDs and sizes to `@dagrejs/dagre` and draws the shapes and lines itself.\
+The app does not start Graphviz.
+
+- Use `graph` or `digraph` with optional `strict`.\
+  The graph can have isolated nodes, chains, groups of edge targets, repeated edges, cycles and loops.\
+  In a strict graph a later edge for the same pair updates the earlier edge.
+- `rankdir` selects `TB`, `BT`, `LR` or `RL`.\
+  An edge can have `dir` set to `forward`, `back`, `both` or `none`.\
+  Each node has an ellipse by default, or a box, a circle or a diamond.
+- The graph, nodes and edges can have text labels.\
+  A loop goes from the node to the place of its label and back to the same outline.\
+  The layout includes this place even when the loop has no label.
+- A subgraph, port, image, HTML label or unsupported shape shows the source and a reason.\
+  The worker ignores links, colors, fonts and explicit coordinates.
 
 ## Android
 

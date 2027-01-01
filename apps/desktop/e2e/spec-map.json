@@ -62,11 +62,13 @@
     "stories/foundations/**",
     "stories/screens/workbench.stories.tsx",
     "fixtures/mac-traffic-lights.tsx",
+    "fixtures/locate.ts",
     "fixtures/repositories.ts",
     "fixtures/sample-workbench.tsx",
     "fixtures/workbench-ports.ts",
     "fixtures/workbench.ts",
     "e2e/editor-helpers.ts",
+    "e2e/explorer-drag.ts",
     "e2e/keyboard.ts",
     "e2e/screen-checks.ts",
     "e2e/spec-map.json",
@@ -118,7 +120,12 @@
     {
       "sources": [
         "src/pages/workbench/ui/terminal/**",
+        "src/pages/workbench/model/file-links.ts",
+        "src/pages/workbench/model/remote-loose-files.ts",
+        "src/pages/workbench/ui/file/markdown-file.tsx",
+        "src/pages/workbench/ui/file/outside-file-bar.tsx",
         "src/pages/workbench/ui/file/outside-file-dialog.tsx",
+        "src/pages/workbench/ui/file/use-file-links.ts",
         "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/terminal-*.ts",
         "src/pages/workbench/api/engine-terminals.ts",
@@ -225,7 +232,9 @@
     {
       "sources": [
         "src/pages/workbench/ui/file/**",
+        "src/pages/workbench/model/file-links.ts",
         "src/pages/workbench/model/files.ts",
+        "src/pages/workbench/model/preview-images.ts",
         "src/pages/workbench/api/engine-files.ts",
         "fixtures/files.ts"
       ],
@@ -243,6 +252,10 @@
         "src/pages/workbench/ui/explorer/**",
         "src/pages/workbench/ui/editor-area/tab-opener.ts",
         "src/pages/workbench/model/explorer.ts",
+        "src/pages/workbench/model/explorer-order.ts",
+        "src/pages/workbench/model/explorer-layout.ts",
+        "src/pages/workbench/model/use-explorer-layout.ts",
+        "fixtures/explorer-layout.ts",
         "src/pages/workbench/model/explorer-selection.ts",
         "src/pages/workbench/model/explorer-transfer.ts",
         "src/pages/workbench/model/explorer-drag.ts",
@@ -255,9 +268,13 @@
         "e2e/explorer-drag.spec.ts",
         "e2e/explorer-menu.spec.ts",
         "e2e/explorer-selection.spec.ts",
+        "e2e/command-palette.spec.ts",
+        "e2e/search.spec.ts",
+        "e2e/source-control.spec.ts",
         "e2e/files.spec.ts",
         "e2e/linked-worktree.spec.ts",
         "e2e/os-drop.spec.ts",
+        "e2e/remote-transfers.spec.ts",
         "e2e/workbench.spec.ts"
       ]
     },
@@ -275,6 +292,9 @@
       "sources": [
         "src/pages/workbench/ui/file-drop/**",
         "src/pages/workbench/model/os-drop.ts",
+        "src/pages/workbench/model/remote-transfers.ts",
+        "src/pages/workbench/api/remote-transfers.ts",
+        "fixtures/transfers.ts",
         "src/pages/workbench/model/paste-paths.ts",
         "src/pages/workbench/api/file-drops.ts",
         "fixtures/file-drops.ts"
@@ -282,16 +302,21 @@
       "specs": [
         "e2e/explorer-drag.spec.ts",
         "e2e/os-drop.spec.ts",
+        "e2e/remote-transfers.spec.ts",
         "e2e/terminal-paste-rules.spec.ts"
       ]
     },
     {
       "sources": [
         "src/shared/markdown/**",
+        "fixtures/diagrams.ts",
+        "fixtures/formulas.ts",
         "fixtures/markdown.ts",
         "stories/screens/markdown-preview.stories.tsx"
       ],
       "specs": [
+        "e2e/markdown-diagrams.spec.ts",
+        "e2e/markdown-formulas.spec.ts",
         "e2e/markdown-preview.spec.ts",
         "e2e/files.spec.ts",
         "e2e/android.spec.ts"
@@ -300,12 +325,12 @@
     {
       "sources": [
         "src/pages/workbench/ui/media-viewer/**",
-        "src/pages/workbench/model/image-zoom.ts",
+        "src/shared/image-viewer/**",
         "src/pages/workbench/model/media.ts",
         "fixtures/media/**",
         "stories/screens/media-viewer.stories.tsx"
       ],
-      "specs": ["e2e/media-viewer.spec.ts"]
+      "specs": ["e2e/markdown-diagrams.spec.ts", "e2e/media-viewer.spec.ts"]
     },
     {
       "sources": [

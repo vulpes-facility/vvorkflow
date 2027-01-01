@@ -8,7 +8,19 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 
 ## Index
 
-- `README.md` - The requirements, the start steps, the tasks, the folder layout, the generator commands, and the branch strategy.
+- `README.md` - What vvorkflow is, its features, where to download it, the links to the documentation, and the license notice.
+- `docs/images/` - The desktop workbench screenshot that `README.md` shows.
+- `docs/development.md` - The requirements, the start from source, the tasks, the macOS preview app, the Android build and its check, and the generator commands.
+- `docs/guides/install.md` - The user guide of the packages, installation steps, updates, and the first start.
+- `docs/guides/workspaces.md` - The user guide of the workspace windows, the projects folder, the backups, and what continues after a close or an update of the app.
+- `docs/guides/files-and-search.md` - The user guide of the Explorer, linked worktrees, search, Source Control, the line history, external apps, and the PDF and Office previews.
+- `docs/guides/terminals.md` - The user guide of the file links and the inline images in a terminal.
+- `docs/guides/agents.md` - The user guide of the start command, the instruction files and the allowance of the agents, the Claude Code status line, and `vv ide launch`.
+- `docs/guides/pager.md` - The user guide of the Pager plugin, the registration and resume of runs, the Pager view, and Pager between engines.
+- `docs/guides/pager-messages.md` - The user guide of the `vv` commands for the inbox, direct messages, rooms, history and notifications.
+- `docs/guides/remote-engines.md` - The user guide of network access, pairing, permissions, shared workspaces, device certificates, and the local forward.
+- `docs/guides/linux-engine.md` - The user guide of the headless Linux engine: the packages, the user service, the server commands, and the updates.
+- `docs/guides/android.md` - The user guide of the Android app: the installation, pairing with a PC, files and terminals.
 - `docs/core-values.md` - The quality bar, the purpose, the core values in priority order, and the decisions that the owner confirmed.
 - `docs/architecture.md` - The parts of the app and the index of the architecture documents.
 - `docs/architecture/android.md` - The Android connection, workspace, draft and terminal lifetimes.
@@ -41,7 +53,10 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src-tauri/src/blocking.rs` - The one way of the app core to run work that can wait, such as files and the credential store, off the main thread and the workers of the async runtime.
 - `apps/desktop/src/shared/ui/xterm-internals.ts` - The only module that uses the private parts of xterm.js, with a check of each part.
 - `apps/desktop/src/shared/editor/` - The common CodeMirror theme, indentation, line endings, and the diff of the diff views.
+- `apps/desktop/src/shared/image-viewer/` - The image viewer with its zoom, for the media viewer, and the dialog that shows a diagram larger.
+- `apps/desktop/src/shared/markdown/blocks/` - The worker that draws the formulas and the diagrams of a Markdown document with no way out, its limits, and the port that the preview uses.
 - `apps/desktop/src/shared/file-icon/` - The icon and the color of each file type, with the generated icons of the Material Icon Theme and their MIT license.
+- `apps/desktop/src-tauri/src/worker_policy.rs` - The content security policy that the app core gives to the script of the block worker.
 - `apps/desktop/src-tauri/src/android.rs` - The native commands available to the Android WebView.
 - `apps/desktop/src-tauri/src/android/copies.rs` - Checks a PC file and shares a read-only copy with an Android viewer.
 - `apps/desktop/src-tauri/src/pc_transfers.rs` - Cancels a pending copy when its Android confirmation sheet closes.
@@ -63,7 +78,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/e2e-app/` - The tests of the real app on Linux and Windows with a small WebDriver client on `fetch`, the check of the Windows update, the checks with real input of the system on a Windows runner of CI, and the check of the app core with WKWebView on macOS.
 - `apps/desktop/src/shared/api/engine.ts` - The client of the engine: each request through the Tauri IPC, with its answer parsed by the generated protocol, and the stream of the events and the frames of the terminal sessions.
 - `apps/desktop/src/shared/api/sessions.ts` - The client side of the terminal sessions: the routing of the stream to the terminals, the acknowledgments, the order of the requests, and the contract between a session and a terminal tab.
-- `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again when the engine answers after the connection ends.
+- `apps/desktop/src/shared/api/worktrees.ts` - The worktree watches of the app core, their lifetime for each reader and their recovery after the connection ends.
 - `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions, to the watches of the worktrees, to the IDE watch, or to the recovery.
 - `apps/desktop/src/shared/api/ide.ts` - The IDE watch of a workbench window, which watches its workspace on each connection and gives the actions of agents to the page.
 - `apps/desktop/src/shared/api/recovery.ts` - The restore of the watches, the terminals, the session list, the mail and the workspace when a probe reaches the engine after the connection ends.
@@ -78,7 +93,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `crates/vvorkflow-engine/src/names.rs` - The one rule of the names `.git` and `.vvorkflow`, which the engine, the engine process and the app core use.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.
 - `third-party/` - The accepted licenses, the template and the scripts that write the third-party notices of each product, the manifest of the GStreamer plugin of the Linux packages, and the fixtures of the license gates.
-- `apps/desktop/scripts/notices.ts` - The Vite plugin that writes the notices of the web packages of a build and refuses a license outside the list.
+- `apps/desktop/scripts/notices.ts` - The Vite plugins that write the notices of the web packages of a build, with its workers, and refuse a license outside the list.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.
 - `package.json` - The root scripts that run each task with Turborepo and check the format of the documents, and the pinned versions of pnpm and Node.js.
 - `pnpm-workspace.yaml` - The workspace packages, and the packages that may run install scripts.

@@ -64,22 +64,35 @@ export interface FileSource {
 }
 
 /**
- * The files outside the open worktrees of the local engine, each by the
- * token of its terminal link (`docs/architecture/files.md`, "Files outside
- * the worktrees"). A token reaches its one file, never its folder.
+ * The files outside the open worktrees, each by the token of its terminal
+ * link (`docs/architecture/files.md`, "Files outside the worktrees"). A token
+ * reaches its one file, never its folder.
  */
 export interface LooseFileSource {
-  /** The full path of the file of a token, for the question before the open. */
-  resolve: (token: string) => Promise<string>
-  /** Keeps a token for a tab, until {@link LooseFileSource.close}. */
-  open: (token: string) => Promise<void>
+  /**
+   * Keeps a token for a tab, until {@link LooseFileSource.close}.
+   *
+   * @returns The full path of its file.
+   */
+  open: (token: string) => Promise<string>
   close: (token: string) => Promise<void>
   /** Reads the file of a token that a tab keeps. */
   read: (token: string) => Promise<FileText>
-  /** Writes the file of a token that a tab keeps, as {@link FileSource.write}. */
-  write: (token: string, text: string, expected: string) => Promise<WriteAnswer>
   /** Makes the URL of an image, a video, or a sound, for its state now. */
   mediaUrl: (token: string, name: string) => Promise<string>
+  /**
+   * What only a window of the local engine does with such a file. Without
+   * it, a tab only reads the file, and opens with no question.
+   */
+  local?: LocalLooseFiles
+}
+
+/** The question before an open, and the changes of a file, with its token. */
+export interface LocalLooseFiles {
+  /** The full path of the file of a token, for the question before the open. */
+  resolve: (token: string) => Promise<string>
+  /** Writes the file of a token that a tab keeps, as {@link FileSource.write}. */
+  write: (token: string, text: string, expected: string) => Promise<WriteAnswer>
   /**
    * Makes a new file with the text at a full path outside `worktrees`, which
    * the user chose in the save dialog of the system, never over a file that
@@ -103,7 +116,8 @@ export interface TabFile {
   /** The key of its document: the panes of one key show one text. */
   document: string
   read: () => Promise<FileText>
-  write: (text: string, expected: string) => Promise<WriteAnswer>
+  /** Writes the file; none for a file that the tab only reads. */
+  write?: (text: string, expected: string) => Promise<WriteAnswer>
   /**
    * Watches the changes of the file before each read; none for a file that
    * no watch reaches, which reads again when its tab shows.
@@ -222,11 +236,12 @@ export function looseFile(
   token: string,
   name: string,
 ): TabFile {
+  const { local } = source
   return {
     key: fileIds.loose(token),
     document: `loose\0${token}`,
     read: () => source.read(token),
-    write: (text, expected) => source.write(token, text, expected),
+    write: local && ((text, expected) => local.write(token, text, expected)),
     mediaUrl: () => source.mediaUrl(token, name),
   }
 }
@@ -267,6 +282,7 @@ export function useOpenFile(
   const last = useRef<Promise<Saved> | undefined>(undefined)
 
   async function write(text: string, expected: string): Promise<Saved> {
+    if (!file.write) return { ok: false }
     setProblem(undefined)
     try {
       const answer = await file.write(text, expected)

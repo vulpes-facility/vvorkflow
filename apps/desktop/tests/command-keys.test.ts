@@ -25,6 +25,11 @@ describe('the keys of the commands', () => {
     expect(keyRuns('go-back', focusIn('input'))).toBe(false)
     expect(keyRuns('go-forward', focusIn('input'))).toBe(false)
     expect(keyRuns('go-forward', editor)).toBe(true)
+    expect(keyRuns('markdown-preview', editor)).toBe(true)
+    expect(keyRuns('markdown-preview', focusIn('.cm-editor', 'input'))).toBe(
+      false,
+    )
+    expect(keyRuns('markdown-preview', focusIn('textarea'))).toBe(false)
   })
 
   it('runs Replace and Toggle word wrap by their keys only in a code editor', () => {

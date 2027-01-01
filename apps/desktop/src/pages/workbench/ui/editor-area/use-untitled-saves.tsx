@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import type { DockviewApi, IDockviewPanel } from 'dockview-react'
 import { useState, type RefObject } from 'react'
-import type { Location } from '@/shared/api'
+import type { LocateLinks } from '@/shared/api'
 import {
   absoluteName,
   childPath,
@@ -32,7 +32,7 @@ export interface UntitledSaveHost {
   files?: FileSource
   /** The files outside the worktrees; only a window of the local engine. */
   loose?: LooseFileSource
-  locate?: (path: string, worktrees: readonly string[]) => Promise<Location>
+  locate?: LocateLinks
   worktrees: readonly string[]
   /**
    * The save dialog of the system, which asks before it replaces a file;

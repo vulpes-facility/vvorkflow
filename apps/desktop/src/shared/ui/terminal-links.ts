@@ -1,14 +1,15 @@
 import type { ILink, IMarker, Terminal } from '@xterm/xterm'
 import { webUrl } from '../lib/paths/web-address'
+import { primaryModifier } from '../lib/platform'
 import { focusForTyping } from './terminal-input'
 
 /**
  * The links in the output of a terminal program
- * (docs/architecture/terminals.md, "Links"): web addresses, and file
- * references: absolute Windows and Unix paths, paths in the home folder
- * (`~/` and `~\`), paths relative to the current folder of the terminal,
- * and file URLs, each with an optional line and column. One rule set serves every program; the engine decides later if a
- * reference names a file.
+ * (docs/architecture/terminals.md, "Links"): web addresses, and the names of
+ * files: absolute Windows and Unix paths, paths in the home folder (`~/` and
+ * `~\`), relative paths, names with an extension, and file URLs, each with an
+ * optional line and column. One rule set serves every program; the engine
+ * decides later if a text names a file.
  */
 
 /** A file, and a place in it: the line and the column count from 1. */
@@ -26,7 +27,7 @@ export interface TextSpan {
   end: number
 }
 
-/** A reference in a line of text, and its file. */
+/** A text that can name a file in a line, and that file. */
 export interface FileLink extends TextSpan {
   target: FileTarget
 }
@@ -97,14 +98,17 @@ export function findWebLinks(text: string): WebLink[] {
   return links
 }
 
-// A name in a path: no space, no separator, and none of the characters that
-// end a path in text, such as quotes, brackets, and the colon of a line.
-const name = String.raw`[^\s\\/:*?"'<>|()[\]{},;]+`
-// A reference starts at the start of the text or after a character that
-// cannot be part of a path, so a part of a URL, such as `ftp://host/path`,
-// is never a reference.
-const boundary = String.raw`(?<=^|[\s(\[{'"<>,;=])`
-const place = String.raw`(?::(?<line>\d+)(?::(?<column>\d+))?|\((?<pline>\d+)(?:,\s?(?<pcolumn>\d+))?\))?`
+// The quotes and the brackets that have an opening and a closing character.
+const curly = '“”‘’'
+const wide = '「」『』《》〈〉【】（）［］｛｝，、。；！？'
+// The characters that end a path in text: a space, a quote, a bracket, and
+// the punctuation of a sentence.
+const ends = String.raw`\s"'\x60<>|()[\]{},;*?${curly}${wide}`
+const name = String.raw`[^${ends}\\/:：]+`
+// A path starts at the start of the text or after a character that cannot be
+// part of it, so a part of a URL, such as `ftp://host/path`, is never a path.
+const boundary = String.raw`(?<=^|[\s(\[{'"\x60<>,;=:：${curly}${wide}])`
+const place = String.raw`(?::\d+(?::\d+)?|\(\d+(?:,\s?\d+)?\))?`
 const paths = [
   // C:\dir\file and C:/dir/file
   String.raw`[A-Za-z]:[\\/](?:${name}[\\/])*${name}`,
@@ -116,53 +120,138 @@ const paths = [
   String.raw`~[\\/](?:${name}[\\/])*${name}`,
   // dir/file, ./file, ../dir/file, and dir\file
   String.raw`(?:\.{1,2}[\\/])?(?:${name}[\\/])+${name}`,
-  // file.ext, only with a line
-  String.raw`${name}\.[A-Za-z0-9]+(?=:\d|\(\d)`,
+  // file.ext
+  name,
 ]
-const reference = new RegExp(
-  String.raw`${boundary}(?:(?<url>file://[^\s'"<>()]+)|(?<path>${paths.join('|')})${place})`,
+const plainPath = new RegExp(
+  String.raw`${boundary}(?:file://[^\s'"\x60<>()${curly}${wide}]+|(?:${paths.join('|')})${place})`,
   'gu',
 )
+// The text in a pair of quotes, which can have spaces. An apostrophe in a
+// word is no quote.
+const quotedTexts = ['""', "''", '``', '“”', '‘’', '「」', '『』', '《》'].map(
+  ([open, close]) =>
+    new RegExp(
+      `(?<=(?<![A-Za-z0-9])${open})[^${open}${close}\\p{Cc}]+(?=${close}(?![A-Za-z0-9]))`,
+      'gu',
+    ),
+)
+// The rules for the end of a text read a long run of characters only once, so
+// a run in the middle of a text takes linear time.
+const lastDots = /(?<!\.)\.+$/
+// An extension has a letter, so `1.2.3` is no name.
+const extension = /\.(?![\d_-]*$)[\w-]+$/
+// The word that Korean, Japanese and Chinese write right after a path, as in
+// `src/app.ts에서`: it starts after an ASCII character.
+const attachedWord =
+  /(?<=[A-Za-z0-9_])[\p{sc=Hangul}\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}ー]+$/u
+const placed =
+  /^(?<path>.+?)(?::(?<line>\d+)(?::(?<column>\d+))?|\((?<pline>\d+)(?:,\s?(?<pcolumn>\d+))?\))?$/u
+/** The longest path that the terminal asks for, as `PATH_BYTES` of the engine. */
+const PATH_LENGTH = 4096
+/** The most candidates of a row, which are the paths of one request. */
+const ROW_CANDIDATES = 128
 
 /**
- * Finds each file reference in a line of terminal output, in order. A part of
- * a web address, such as a path in its query, is not a reference.
+ * The file that `text` names, with its line and its column: a file URL, an
+ * absolute path, a path in the home folder, a relative path with a letter, so
+ * that `3/4` is none, or a name with an extension.
  */
-export function findFileLinks(text: string): FileLink[] {
-  const web = webSpans(text)
-  let next = 0
-  const links: FileLink[] = []
-  for (const match of text.matchAll(reference)) {
-    const groups = match.groups ?? {}
-    const start = match.index
-    // Both lists are in order. Skip each web span at most once.
-    while (next < web.length && web[next].end <= start) next++
-    let link = match[0]
-    let target: FileTarget | undefined
-    if (groups.url) {
-      target = fileUrlTarget(groups.url)
-    } else if (groups.path) {
-      const line = groups.line ?? groups.pline
-      const column = groups.column ?? groups.pcolumn
-      let path = groups.path
-      // A sentence can end right after a path.
-      if (!line) {
-        path = path.replace(/\.+$/, '')
-        link = path
-      }
-      const relative = !/^(?:[A-Za-z]:|[\\/]|~[\\/])/.test(path)
-      // A word with a slash, such as 3/4, is not a path.
-      if (!relative || /\p{L}/u.test(path))
-        target = {
-          path,
-          ...(line && { line: Number(line) }),
-          ...(column && { column: Number(column) }),
-        }
-    }
-    const end = start + link.length
-    if (target && (next === web.length || end <= web[next].start))
-      links.push({ text: link, start, end, target })
+function targetOf(text: string): FileTarget | undefined {
+  if (text.length > PATH_LENGTH || text !== text.trim()) return undefined
+  if (/^[a-z][a-z0-9+.-]+:\/\//i.test(text)) return fileUrlTarget(text)
+  const groups = placed.exec(text)?.groups
+  if (!groups) return undefined
+  const { path } = groups
+  const isPath = /^(?:[A-Za-z]:|~)?[\\/]/.test(path)
+    ? /^(?:[A-Za-z]:|~)?[\\/]+[^\\/]/
+    : /[\\/]/.test(path)
+      ? /\p{L}/u
+      : extension
+  if (!isPath.test(path)) return undefined
+  const line = groups.line ?? groups.pline
+  const column = groups.column ?? groups.pcolumn
+  return {
+    path,
+    ...(line && { line: Number(line) }),
+    ...(column && { column: Number(column) }),
   }
+}
+
+/**
+ * The path as the program wrote it, and then in the composed and the
+ * decomposed form of Unicode: a file that came from macOS can have the other
+ * form of its name, which looks the same.
+ */
+const unicodeForms = (path: string) => [
+  ...new Set([path, path.normalize('NFC'), path.normalize('NFD')]),
+]
+
+/**
+ * Finds each text of a line of terminal output that can name a file, in the
+ * order of their places. Two of them can overlap: the engine tells which
+ * ones name a file, and {@link longestLinks} takes the longest one. A part
+ * of a web address, such as a path in its query, is none.
+ */
+export function fileCandidates(text: string): FileLink[] {
+  const web = webSpans(text)
+  // Quotes and the rules of a plain path can give the same candidate.
+  const found = new Map<string, FileLink>()
+  /** Adds the candidates of texts that come in their order. */
+  function add(spans: Iterable<TextSpan>) {
+    let next = 0
+    for (const { text: link, start, end } of spans) {
+      // Both lists are in order. Skip each web span at most once.
+      while (next < web.length && web[next].end <= start) next++
+      if (next < web.length && web[next].start < end) continue
+      const target = targetOf(link)
+      if (!target) continue
+      for (const path of unicodeForms(target.path))
+        found.set(JSON.stringify([start, end, path]), {
+          text: link,
+          start,
+          end,
+          target: { ...target, path },
+        })
+    }
+  }
+  add(plainSpans(text))
+  for (const quoted of quotedTexts)
+    add(
+      Array.from(text.matchAll(quoted), ({ 0: link, index }) => ({
+        text: link,
+        start: index,
+        end: index + link.length,
+      })),
+    )
+  return [...found.values()].sort((a, b) => a.start - b.start)
+}
+
+/**
+ * The texts of a line with no space that can be a path, and each one also
+ * without the word attached to its end.
+ */
+function* plainSpans(text: string): Generator<TextSpan> {
+  for (const { 0: match, index: start } of text.matchAll(plainPath)) {
+    // A sentence can end right after a path.
+    const whole = match.replace(lastDots, '')
+    for (const link of new Set([whole, whole.replace(attachedWord, '')]))
+      yield { text: link, start, end: start + link.length }
+  }
+}
+
+/**
+ * The links of a line, of the candidates that name a file: the longest one at
+ * each place, and the first one of the same length.
+ */
+export function longestLinks<Link extends TextSpan>(
+  named: readonly Link[],
+): Link[] {
+  const links: Link[] = []
+  const length = ({ start, end }: TextSpan) => end - start
+  for (const link of [...named].sort((a, b) => length(b) - length(a)))
+    if (links.every(({ start, end }) => link.end <= start || end <= link.start))
+      links.push(link)
   return links
 }
 
@@ -239,17 +328,28 @@ export interface CheckedFileLink {
   menu: readonly FileLinkItem[]
 }
 
+/** The folders where a relative path of the output can start. */
+export interface LinkFolders {
+  /** The one that the shell reported last. */
+  reported?: string
+  /** The one where the session started. */
+  started?: string
+}
+
 /** What a terminal does with the files that its program names. */
 export interface FileLinkActions {
   /** A change here invalidates the menus cached for the current line. */
   menuKey?: readonly string[]
-  /** The link of a path in the output, or none when it names nothing. */
+  /**
+   * The links of the paths of a line, in their order: none for a path that
+   * names nothing, and null for one with no answer in time.
+   */
   check: (
-    target: FileTarget,
-    folder: string,
-  ) => Promise<CheckedFileLink | undefined>
+    targets: readonly FileTarget[],
+    folders: LinkFolders,
+  ) => Promise<(CheckedFileLink | null | undefined)[]>
   /** Opens a file or a folder, or tells why it cannot. */
-  open: (target: FileTarget, folder: string) => void
+  open: (target: FileTarget, folders: LinkFolders) => void
 }
 
 /** The menu items of the file link under the pointer of each terminal. */
@@ -275,6 +375,64 @@ export function pointAt(
 ) {
   if (menu) pointed.set(terminal, menu)
   else pointed.delete(terminal)
+}
+
+/**
+ * Decides for each click on a link if it belongs to the app or to the
+ * program (docs/architecture/terminals.md, "Links", rule 12). The press
+ * decides: with Command on macOS or Ctrl elsewhere, on a link that shows its
+ * pointer, the app takes the whole click, and a program that asks for mouse
+ * reports gets no part of it. The program could open the link too, on the
+ * computer of the engine.
+ */
+export function linkClicks(terminal: Terminal, mac: boolean) {
+  let taken = false
+  /** Keeps a press from the program, and gives the terminal the focus. */
+  function keep(event: MouseEvent) {
+    // xterm.js selects text with Shift, except on macOS, and reports nothing.
+    if (terminal.modes.mouseTrackingMode === 'none' || (event.shiftKey && !mac))
+      return
+    // xterm.js finds the link on the screen element, and reports from its
+    // parent, which adds the listeners of the drag and the release only
+    // after a press that it reports.
+    event.stopPropagation()
+    event.preventDefault()
+    terminal.focus()
+  }
+  return {
+    /** Whether the release of a click opens its link. */
+    opens: (event: MouseEvent) => taken && event.button === 0,
+    /** Watches the presses, after the terminal opens. */
+    watch(signal: AbortSignal) {
+      const screen = terminal.screenElement!
+      screen.addEventListener(
+        'mousedown',
+        (event) => {
+          // Another button during the click is a part of the click.
+          if (event.button !== 0) {
+            if (taken && event.buttons & 1) keep(event)
+            return
+          }
+          // The program knows a button that was down before this press, and
+          // gets the release of each button then.
+          taken =
+            !(event.buttons & ~1) &&
+            primaryModifier(event, mac) &&
+            screen.classList.contains('xterm-cursor-pointer')
+          if (taken) keep(event)
+        },
+        { signal },
+      )
+      // After the link of the release opens, or for a release elsewhere.
+      screen.ownerDocument.addEventListener(
+        'mouseup',
+        (event) => {
+          if (event.button === 0) taken = false
+        },
+        { signal },
+      )
+    },
+  }
 }
 
 interface Cell {
@@ -344,12 +502,12 @@ const onRow =
 
 /**
  * The link of a part of the text of `lineAt`, with the pointer cursor and an
- * underline: a click with the modifier of `activates` calls `open`.
+ * underline: a click that `opens` accepts calls `open`.
  */
 function outputLink(
   cells: Cell[],
   { text, start, end }: TextSpan,
-  activates: (event: MouseEvent) => boolean,
+  opens: (event: MouseEvent) => boolean,
   open: () => void,
   point?: (on: boolean) => void,
 ): ILink {
@@ -362,7 +520,7 @@ function outputLink(
     text,
     decorations: { pointerCursor: true, underline: true },
     activate(event) {
-      if (activates(event)) open()
+      if (opens(event)) open()
     },
     ...(point && {
       hover: () => point(true),
@@ -373,14 +531,14 @@ function outputLink(
 
 /**
  * Makes the web addresses in the output links of the terminal
- * (docs/architecture/terminals.md, "Links"): a click with the modifier of
- * `activates` gives the URL to the function of `opener`, which opens it
- * outside the app. Without that function, a web address is no link.
+ * (docs/architecture/terminals.md, "Links"): a click that `opens` accepts
+ * gives the URL to the function of `opener`, which opens it outside the app.
+ * Without that function, a web address is no link.
  */
 export function linkWebAddresses(
   terminal: Terminal,
   opener: () => ((url: string) => void) | undefined,
-  activates: (event: MouseEvent) => boolean,
+  opens: (event: MouseEvent) => boolean,
 ) {
   return terminal.registerLinkProvider({
     provideLinks(y, callback) {
@@ -389,7 +547,7 @@ export function linkWebAddresses(
       const links = findWebLinks(text)
         .filter(onRow(cells, y))
         .map((link) =>
-          outputLink(cells, link, activates, () => opener()?.(link.url)),
+          outputLink(cells, link, opens, () => opener()?.(link.url)),
         )
       callback(links.length > 0 ? links : undefined)
     },
@@ -415,7 +573,11 @@ export function webLinkAt(
 }
 
 /** The position in cells from the top left of the visible screen. */
-function screenPoint(terminal: Terminal, clientX: number, clientY: number) {
+export function screenPoint(
+  terminal: Terminal,
+  clientX: number,
+  clientY: number,
+) {
   const screen = terminal.element?.querySelector('.xterm-screen')
   if (!screen) return
   const box = screen.getBoundingClientRect()
@@ -558,45 +720,52 @@ export function tapWebLinks(
   })
 }
 
+/** The links of the paths by their keys: none for one that names nothing. */
+type FileAnswers = ReadonlyMap<string, CheckedFileLink | undefined>
+
 /**
  * Makes the files that the program names links of the terminal
- * (docs/architecture/terminals.md, "Links"): each reference in the
- * output that `actions` accepts, relative to the current folder, which
- * starts at `folder`. A click with the modifier of `activates` opens it.
- * Answers the current folder, for the hyperlinks of the program.
+ * (docs/architecture/terminals.md, "Links"): each candidate in the
+ * output that `actions` accepts, for a session that started in the folder
+ * `started`. A click that `opens` accepts opens it.
+ * Answers the current folders, for the hyperlinks of the program.
  *
  * xterm.js asks the providers again each time the rows of the link under
  * the pointer render, also when a program such as Claude Code draws the same
  * text again, and it has no link until the providers answer. A check waits
  * for the engine, so the links of each terminal, and thus of its engine,
  * keep the answers of the paths of the last line that xterm.js asked for, by
- * the current folder and the path: the next question for the same paths
+ * the current folders and the path: the next question for the same paths
  * answers at once, and the link stays with its underline and its pointer.
  * Another line, another folder or a failed check asks the engine again, and
- * a click always looks for the file again.
+ * a click always looks for the file again. xterm.js itself keeps the answer
+ * of a provider while the pointer stays on the row, so after a failed check
+ * the next question comes when the pointer is back from another row.
  */
 export function linkFiles(
   terminal: Terminal,
-  folder: string,
+  started: string | undefined,
   actions: () => FileLinkActions | undefined,
-  activates: (event: MouseEvent) => boolean,
+  opens: (event: MouseEvent) => boolean,
 ) {
-  let current = folder
+  let current: LinkFolders = { started }
   const reports = ([7, 9] as const).map((code) =>
     terminal.parser.registerOscHandler(code, (data) => {
       const reported = reportedFolder(code, data)
-      if (reported) current = reported
+      if (reported) current = { reported, started }
       return reported !== undefined
     }),
   )
-  let answers = new Map<string, CheckedFileLink | undefined>()
+  let answers: FileAnswers = new Map()
   let asked = 0
   const provider = terminal.registerLinkProvider({
     provideLinks(y, callback) {
       const act = actions()
       if (!act) return callback(undefined)
       const { text, cells } = lineAt(terminal, y)
-      const found = findFileLinks(text).filter(onRow(cells, y))
+      const found = fileCandidates(text)
+        .filter(onRow(cells, y))
+        .slice(0, ROW_CANDIDATES)
       if (found.length === 0) {
         // The pointer is on another line: drop the answers, also of a
         // question that has not ended.
@@ -608,48 +777,60 @@ export function linkFiles(
       const keys = found.map(({ target }) =>
         JSON.stringify([place, target, act.menuKey]),
       )
-      const answer = (checked: readonly (CheckedFileLink | undefined)[]) => {
-        const links = found.flatMap((link, index) => {
-          const accepted = checked[index]
-          if (!accepted) return []
-          return [
-            outputLink(
-              cells,
-              link,
-              activates,
-              () => actions()?.open(link.target, place),
-              (on) => pointAt(terminal, on ? accepted.menu : undefined),
-            ),
-          ]
+      const answer = (checked: FileAnswers) => {
+        const named = found.flatMap((link, index) => {
+          const key = keys[index]!
+          const accepted = checked.get(key)
+          return accepted || !checked.has(key) ? [{ ...link, accepted }] : []
         })
+        // A name with no answer yet is no link, and neither is a shorter name
+        // in it, which can be another file.
+        const links = longestLinks(named).flatMap(({ accepted, ...link }) =>
+          accepted
+            ? outputLink(
+                cells,
+                link,
+                opens,
+                () => actions()?.open(link.target, place),
+                (on) => pointAt(terminal, on ? accepted.menu : undefined),
+              )
+            : [],
+        )
         callback(links.length > 0 ? links : undefined)
       }
-      if (keys.every((key) => answers.has(key)))
-        return answer(keys.map((key) => answers.get(key)))
+      if (keys.every((key) => answers.has(key))) return answer(answers)
       // Only the answers of the last question stay, also when an earlier
-      // one comes later, and a check that failed is asked again.
+      // one comes later. A path with no answer, because its check was late or
+      // failed, is asked again.
       const question = ++asked
-      void Promise.all(
-        found.map(({ target }, index) =>
-          answers.has(keys[index]!)
-            ? answers.get(keys[index]!)
-            : // null is a check that failed, which the links do not keep.
-              act.check(target, place).catch(() => null),
-        ),
-      ).then((results) => {
-        if (question === asked)
-          answers = new Map(
-            keys.flatMap((key, index) => {
-              const result = results[index]
-              return result === null ? [] : [[key, result] as const]
+      const kept = new Map(answers)
+      const open = found.filter((_, index) => !kept.has(keys[index]!))
+      const openKeys = keys.filter((key) => !kept.has(key))
+      void act
+        .check(
+          open.map(({ target }) => target),
+          place,
+        )
+        .then(
+          (results) =>
+            results.forEach((result, index) => {
+              if (result !== null) kept.set(openKeys[index]!, result)
             }),
-          )
-        answer(results.map((result) => result ?? undefined))
-      })
+          () => {},
+        )
+        .then(() => {
+          if (question === asked)
+            answers = new Map(
+              keys
+                .filter((key) => kept.has(key))
+                .map((key) => [key, kept.get(key)]),
+            )
+          answer(kept)
+        })
     },
   })
   return {
-    folder: () => current,
+    folders: () => current,
     dispose() {
       for (const report of reports) report.dispose()
       provider.dispose()

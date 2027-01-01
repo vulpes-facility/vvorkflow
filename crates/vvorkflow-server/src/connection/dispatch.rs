@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex};
 use futures_util::StreamExt;
 use futures_util::stream::SplitStream;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Notify, Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use vvorkflow_engine::transfer::{Download, Upload};
 use vvorkflow_protocol::{
     AgentCatalogChanged, AgentUsageChanged, Done, EngineError, Event, Hello, LaunchPolicyChanged,
     MAX_OPEN_REQUESTS, MailChanged, Request, Response, Shutdown, WatchIde,
@@ -26,6 +27,7 @@ use super::files::{FileWork, LooseTab};
 use super::mail::MailWork;
 use super::search::SearchWork;
 use super::sessions::SessionWork;
+use super::transfer;
 use super::workspace::WorkspaceWork;
 use super::{Attached, Read, Shared, answer, close, event, request_of, stopped};
 use super::{agents, display, engine, files, ide, mail, search, sessions, workspace};
@@ -61,6 +63,7 @@ pub(super) enum Work {
     Ide(WatchIde),
     Search(SearchWork),
     Files(FileWork),
+    Transfer(transfer::Work),
     Workspace(WorkspaceWork),
     Display(DisplayRequest),
     /// A request that the engine answers by itself.
@@ -77,7 +80,11 @@ impl Work {
             Work::Mail(work) => work.takes_place(),
             Work::Agents(work) => work.takes_place(),
             Work::Workspace(work) => work.takes_place(),
-            Work::Search(_) | Work::Files(_) | Work::Display(_) | Work::Engine(_) => true,
+            Work::Search(_)
+            | Work::Files(_)
+            | Work::Transfer(_)
+            | Work::Display(_)
+            | Work::Engine(_) => true,
         }
     }
 
@@ -122,6 +129,16 @@ pub(super) fn route(request: Request) -> Routed {
         R::WriteLoose(write) => Work::Files(FileWork::Tab(LooseTab::Write(write))),
         R::CreateLoose(create) => Work::Files(FileWork::Tab(LooseTab::Create(create))),
         R::ReadCopyRange(read) => Work::Files(FileWork::CopyRange(read)),
+        R::TransferList(list) => Work::Transfer(transfer::Work::Read(Download::List(list))),
+        R::TransferRead(read) => Work::Transfer(transfer::Work::Read(Download::Read(read))),
+        R::TransferReadSmall(read) => Work::Transfer(transfer::Work::Read(Download::Small(read))),
+        R::TransferAbortRead(abort) => Work::Transfer(transfer::Work::Read(Download::Abort(abort))),
+        R::TransferMkdir(arg) => Work::Transfer(transfer::Work::Write(Upload::Mkdir(arg))),
+        R::TransferBegin(arg) => Work::Transfer(transfer::Work::Write(Upload::Begin(arg))),
+        R::TransferWrite(arg) => Work::Transfer(transfer::Work::Write(Upload::Write(arg))),
+        R::TransferCommit(arg) => Work::Transfer(transfer::Work::Write(Upload::Commit(arg))),
+        R::TransferAbort(arg) => Work::Transfer(transfer::Work::Write(Upload::Abort(arg))),
+        R::TransferPutSmall(arg) => Work::Transfer(transfer::Work::Write(Upload::PutSmall(arg))),
         R::WatchWorktree(target) => Work::Workspace(WorkspaceWork::Watch(target)),
         R::UnwatchWorktree(target) => Work::Workspace(WorkspaceWork::Unwatch(target)),
         R::OpenWorkspace(open) => Work::Workspace(WorkspaceWork::Open(open)),
@@ -393,6 +410,7 @@ impl<'c> Reader<'c> {
             Work::Agents(work) => agents::handle(self, id, work).await,
             Work::Ide(watch) => ide::handle(self, id, watch).await,
             Work::Search(work) => search::handle(self, id, work).await,
+            Work::Transfer(request) => super::transfer::handle(self, id, request).await,
             Work::Files(work) => files::handle(self, id, work).await,
             Work::Workspace(work) => workspace::handle(self, id, work).await,
             Work::Display(request) => display::handle(self, id, request, display).await,
@@ -426,16 +444,9 @@ impl<'c> Reader<'c> {
         let workers = Arc::clone(&self.shared.workers);
         let send = self.send.clone();
         self.requests.spawn(async move {
-            let Ok(worker) = workers.acquire_owned().await else {
-                return;
-            };
-            let value = tokio::task::spawn_blocking(move || {
-                let _worker = worker;
-                work()
-            })
-            .await
-            .unwrap_or_else(|error| Err(stopped(error)));
-            answer(&send, id, value).await;
+            if let Some(value) = blocking(workers, work).await {
+                answer(&send, id, value).await;
+            }
         });
         Handled::Spawned
     }
@@ -445,6 +456,21 @@ impl<'c> Reader<'c> {
         answer(self.send, id, value).await;
         Handled::Answered
     }
+}
+
+/// Runs `work` on a blocking thread with a place in `pool`, which it keeps
+/// until it ends, also when the caller no longer waits. None when the pool
+/// is closed, because the engine stops.
+async fn blocking(
+    pool: Arc<Semaphore>,
+    work: impl FnOnce() -> Result<Response, EngineError> + Send + 'static,
+) -> Option<Result<Response, EngineError>> {
+    let place = pool.acquire_owned().await.ok()?;
+    let value = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        work()
+    });
+    Some(value.await.unwrap_or_else(|error| Err(stopped(error))))
 }
 
 #[cfg(test)]
@@ -492,7 +518,10 @@ mod tests {
             Request::ReadMailHistory(ReadMailHistory::default()),
             Request::ReadAgentCatalog(ReadAgentCatalog::default()),
             Request::CancelSearch(SearchRef { search: 1 }),
-            Request::WatchWorktree(worktree()),
+            Request::WatchWorktree(vvorkflow_protocol::WatchWorktree {
+                worktree: "w".into(),
+                ..Default::default()
+            }),
         ] {
             assert!(work(request).takes_place());
         }

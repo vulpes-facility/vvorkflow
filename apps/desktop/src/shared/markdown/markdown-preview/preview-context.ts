@@ -1,18 +1,28 @@
 import { createContext, useContext } from 'react'
+import type { Drawing } from '@/shared/image-viewer'
+import type { ColorScheme } from '@/shared/lib'
+import type { ImageHost } from '../image-view'
+import type { BlockRenderer } from '../blocks/block-renderer'
 import type { Nearness } from './nearness'
+import type { Budgets } from './weight-budget'
 
 /** What the elements of a document read from the preview that holds them. */
-export interface PreviewState {
+export interface PreviewState extends ImageHost {
+  /** The color scheme that the page shows. */
+  scheme: ColorScheme
   /** The scroll region of the preview. */
   region: React.RefObject<HTMLDivElement | null>
   /** A prefix for the ids of the footnotes, so that two previews do not share an id. */
   prefix: string
-  touch: boolean
-  remoteImages: boolean
-  resolveImage?: (path: string) => string | undefined
+  onImageError?: (path: string) => void
   onOpenLink?: (url: string) => void
-  /** Which images are near the visible part of the preview. */
+  onOpenDrawing?: (drawing: Drawing) => void
+  /** Which images, formulas and diagrams are near the visible part of the preview. */
   nearness?: Nearness
+  /** Renders the formulas and the diagrams. */
+  blocks: BlockRenderer
+  /** How much the blocks of the document can still weigh. */
+  budgets: Budgets
 }
 
 export const PreviewContext = createContext<PreviewState | null>(null)

@@ -98,6 +98,7 @@ export type Engine = Pick<
   | 'readFile'
   | 'writeFile'
   | 'searchFiles'
+  | 'locateLinks'
   | 'searchText'
   | 'readProjectSettings'
   | 'terminalProfileFromSettings'

@@ -19,6 +19,7 @@ const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
 
 /** Keys of WebDriver, for `Session.keys` and `Element.type`. */
 export const Key = {
+  backspace: '\uE003',
   /** The Enter key of the main block (`Return` of WebDriver). */
   return: '\uE006',
   /** The Enter key of the keypad (`Enter` of WebDriver, code `NumpadEnter`). */
@@ -542,6 +543,56 @@ export class Session {
             ...chord.map((value) => ({ type: 'keyDown', value })),
             ...chord.toReversed().map((value) => ({ type: 'keyUp', value })),
           ],
+        },
+      ],
+    })
+  }
+
+  /** Moves the mouse to a point of the page. */
+  pointAt(x: number, y: number): Promise<void> {
+    return this.mouse([
+      { type: 'pointerMove', x: Math.round(x), y: Math.round(y) },
+    ])
+  }
+
+  /** Clicks where the mouse is, with the `held` keys down. */
+  async clickThere(held: string[] = []): Promise<void> {
+    const press = (type: string) =>
+      command(`${this.url}/actions`, 'POST', {
+        actions: [
+          {
+            type: 'key',
+            id: 'keyboard',
+            actions: held.map((value) => ({ type, value })),
+          },
+        ],
+      })
+    if (held.length) await press('keyDown')
+    await this.mouse([
+      { type: 'pointerDown', button: 0 },
+      { type: 'pointerUp', button: 0 },
+    ])
+    if (held.length) await press('keyUp')
+  }
+
+  /** Presses the right button while holding the left one, then releases each. */
+  pressBoth(): Promise<void> {
+    return this.mouse([
+      { type: 'pointerDown', button: 0 },
+      { type: 'pointerDown', button: 2 },
+      { type: 'pointerUp', button: 2 },
+      { type: 'pointerUp', button: 0 },
+    ])
+  }
+
+  private mouse(actions: object[]): Promise<void> {
+    return command(`${this.url}/actions`, 'POST', {
+      actions: [
+        {
+          type: 'pointer',
+          id: 'mouse',
+          parameters: { pointerType: 'mouse' },
+          actions,
         },
       ],
     })

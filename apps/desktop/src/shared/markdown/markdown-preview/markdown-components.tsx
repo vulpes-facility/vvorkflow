@@ -1,11 +1,21 @@
 import { Fence } from './fence'
 import type { Components } from 'hast-util-to-jsx-runtime'
+import { Diagram } from './diagram/diagram'
+import { Formula, FormulaBlock } from './formula'
 import { cn } from '@/shared/lib'
 import { Checkbox, Heading, Link } from './markdown-elements'
 import { MarkdownImage } from './markdown-image'
 
-/** The elements of a document, in the design tokens. */
+/**
+ * The elements of a document, in the design tokens. `formula`,
+ * `formula-block`, `diagram` and `dot-diagram` are the elements of `mathSyntax` and
+ * `blockElements`.
+ */
 export const markdownComponents: Partial<Components> = {
+  formula: Formula,
+  'formula-block': FormulaBlock,
+  diagram: Diagram,
+  'dot-diagram': ({ children }) => <Diagram kind="dot">{children}</Diagram>,
   h1: (props) => <Heading level={1} {...props} />,
   h2: (props) => <Heading level={2} {...props} />,
   h3: (props) => <Heading level={3} {...props} />,
@@ -14,9 +24,7 @@ export const markdownComponents: Partial<Components> = {
   h6: (props) => <Heading level={6} {...props} />,
   p: ({ node: _node, ...props }) => <p {...props} className="my-3" />,
   a: Link,
-  img: ({ node: _node, src, alt }) => (
-    <MarkdownImage src={typeof src === 'string' ? src : undefined} alt={alt} />
-  ),
+  img: MarkdownImage,
   input: Checkbox,
   ul: ({ node: _node, className, ...props }) => (
     <ul

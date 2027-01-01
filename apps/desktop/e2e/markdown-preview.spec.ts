@@ -63,8 +63,8 @@ test.describe('security', () => {
     await region(page).waitFor()
     await page.waitForLoadState('networkidle')
     // The inline, the reference-style, and the protocol-relative image, and
-    // the raw <img> of the document: none of them makes a request. The raw
-    // <img> is removed. Capitals are a remote image too. The forms that only a
+    // the raw <img> of the document: none of them makes a request. Capitals
+    // are a remote image too. The forms that only a
     // decode makes remote (a leading space and backslashes), and the form with
     // two readings (`https:name.png`), are blocked.
     await page.waitForTimeout(500)
@@ -72,7 +72,7 @@ test.describe('security', () => {
     // Each blocked image is a placeholder with its host.
     await expect(
       region(page).getByRole('img', { name: /remote-images\.test/ }),
-    ).toHaveCount(5)
+    ).toHaveCount(6)
   })
 
   test('the same images load when remoteImages is true (the counter works)', async ({
@@ -89,12 +89,13 @@ test.describe('security', () => {
       .toEqual([
         '/dragged.png',
         '/inline.png',
+        '/raw.png',
         '/reference.png',
         '/relative.png',
         '/upper.png',
       ])
-    // The raw <img> of the document never loads, also when images are allowed.
-    expect(requests).not.toContain('/raw.png')
+    // The raw <img> is one Markdown image, with one request.
+    expect(requests.filter((path) => path === '/raw.png')).toHaveLength(1)
     expect(requests).not.toContain('/same-scheme.png')
     // Forms that only a decode makes remote are blocked, and make no request.
     expect(requests).not.toContain('/space.png')
@@ -169,18 +170,21 @@ test.describe('security', () => {
           .filter((url) => /^\s*(javascript|vbscript|data):/i.test(url)),
       ),
     ).toEqual([])
-    await expect(region(page).getByRole('img', { name: 'data:' })).toBeVisible()
-    await expect(
-      region(page)
-        .getByRole('img', { name: /javascript:/ })
-        .first(),
-    ).toBeVisible()
-    for (const name of ['space (https:)', 'backslash (https:)'])
-      await expect(region(page).getByRole('img', { name })).toBeVisible()
-    // `https:name.png` has two readings: it is blocked, and makes no request.
-    await expect(
-      region(page).getByRole('img', { name: 'same scheme (https:)' }),
-    ).toBeVisible()
+    // Of these, `https:name.png` has two readings.
+    for (const [alt, scheme] of [
+      ['data', 'data:'],
+      ['script', 'javascript:'],
+      ['tab', 'javascript:'],
+      ['space', 'https:'],
+      ['backslash', 'https:'],
+      ['same scheme', 'https:'],
+    ])
+      await expect(
+        region(page).getByRole('img', {
+          name: `${alt} (Blocked address: ${scheme})`,
+          exact: true,
+        }),
+      ).toBeVisible()
     // A link with two readings is plain text, as such an image is blocked.
     await update(page, 'hostile', {
       text: [
@@ -414,7 +418,9 @@ test.describe('security', () => {
     await page.goto(story('image-url-change'))
     await region(page).waitFor()
     await expect(
-      region(page).getByRole('img', { name: './photo.jpg' }),
+      region(page).getByRole('img', {
+        name: 'A photo (Cannot be decoded, or larger than 64 MiB: ./photo.jpg)',
+      }),
     ).toBeVisible()
     await page.getByRole('button', { name: 'Fix the image' }).click()
     const image = region(page).locator('img')
@@ -425,6 +431,170 @@ test.describe('security', () => {
       )
       .toBe(640)
   })
+})
+
+test.describe('an image that does not show', () => {
+  const place = (page: Page, name: string) =>
+    region(page).getByRole('img', { name, exact: true })
+
+  test('tells the reason and the path in its place', async ({ page }) => {
+    await page.goto(story('missing-images'))
+    for (const name of [
+      'Release chart (Not found: docs/charts/release.png)',
+      'Read not permitted: docs/charts/private.png',
+      'Folder (Cannot be read: docs/charts/folder.png)',
+      'Logo (Outside the worktree: ../../../shared/logo.png)',
+      'Report (Unsupported image type: docs/report.pdf)',
+      'Broken (Cannot be decoded, or larger than 64 MiB: docs/broken.png)',
+      'Badge (Remote image not allowed yet: images.example.com)',
+      'Inline data (Blocked address: data:)',
+    ])
+      await expect(place(page, name)).toBeVisible()
+    // The reason and the path are text, so nothing needs a pointer.
+    await expect(region(page)).toContainText(
+      'Not found: docs/charts/release.png',
+    )
+  })
+
+  test('tells that the document is outside the worktrees', async ({ page }) => {
+    await page.goto(story('missing-images'))
+    await region(page).waitFor()
+    await update(page, 'missing-images', { resolveImage: undefined })
+    await expect(
+      place(
+        page,
+        'Report (The document is outside the worktrees: ./report.pdf)',
+      ),
+    ).toBeVisible()
+  })
+
+  test('keeps a long path inside 320 CSS pixels', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.goto(story('missing-images-320'))
+    await region(page).waitFor()
+    expect(
+      await region(page).evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0)
+  })
+
+  test('tells that a remote image did not load', async ({ page }) => {
+    await page.route(/images\.example\.com/, (route) => route.abort())
+    await page.goto(story('missing-images'))
+    await region(page).waitFor()
+    await update(page, 'missing-images', { remoteImages: true })
+    await expect(
+      place(page, 'Badge (Remote image did not load: images.example.com)'),
+    ).toBeVisible()
+  })
+})
+
+test.describe('an image of raw HTML', () => {
+  const image = (page: Page, name: string) =>
+    region(page).getByRole('img', { name, exact: true })
+  /** Waits until each image on the screen has its pixels. */
+  const loaded = (page: Page) =>
+    page.waitForFunction(() =>
+      [...document.images].every((image) => image.naturalWidth > 0),
+    )
+  const boxOf = async (page: Page, name: string) => {
+    const { width, height } = (await image(page, name).boundingBox())!
+    return { width: Math.round(width), height: Math.round(height) }
+  }
+
+  test('has the size of the document, and keeps its proportions', async ({
+    page,
+  }) => {
+    await page.goto(story('raw-images'))
+    await region(page).waitFor()
+    await region(page).evaluate((element) => element.scrollTo(0, 1e6))
+    await loaded(page)
+    // The photo has 640 by 400 pixels.
+    expect(await boxOf(page, 'Logo')).toEqual({ width: 160, height: 100 })
+    expect(await boxOf(page, 'Height')).toEqual({ width: 144, height: 90 })
+    expect(await boxOf(page, 'Box')).toEqual({ width: 120, height: 120 })
+    const percent = await boxOf(page, 'Percent')
+    const line = await region(page)
+      .locator('p')
+      .first()
+      .evaluate((element) => element.clientWidth)
+    expect(percent.width).toBe(Math.round(line / 2))
+    expect(percent.width / percent.height).toBeCloseTo(1.6, 1)
+    await expect(image(page, 'Box')).toHaveCSS('object-fit', 'contain')
+
+    // The link of raw HTML, the comment and the fence give no element.
+    await expect(region(page).getByRole('link')).toHaveCount(0)
+    await expect(image(page, 'Comment')).toHaveCount(0)
+    await expect(image(page, 'Code')).toHaveCount(0)
+    await expect(region(page).locator('pre')).toContainText('alt="Code"')
+  })
+
+  test('shrinks to a narrow preview, and hides no text', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.goto(story('raw-images-320'))
+    await region(page).waitFor()
+    await region(page).evaluate((element) => element.scrollTo(0, 1e6))
+    await loaded(page)
+    expect(
+      await region(page).evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0)
+    const wide = (await image(page, 'Wide').boundingBox())!
+    expect(wide.width / wide.height).toBeCloseTo(4, 1)
+    const text = (await region(page)
+      .getByText('The line after the wide image.')
+      .boundingBox())!
+    expect(text.y).toBeGreaterThanOrEqual(wide.y + wide.height)
+    // The place of a missing image has the size of its reason.
+    const missing = await boxOf(
+      page,
+      'Missing (Not found: ./media/missing.png)',
+    )
+    expect(missing.height).toBeLessThan(100)
+  })
+
+  test('loads only the image of the color scheme of the page', async ({
+    page,
+  }) => {
+    const requests = await countRemoteRequests(page)
+    await page.goto(story('raw-images'))
+    await region(page).waitFor()
+    await update(page, 'raw-images', {
+      remoteImages: true,
+      text: '<picture><source media="(prefers-color-scheme: dark)" srcset="https://remote-images.test/dark.png 1x, https://remote-images.test/large.png 2x"><img src="https://remote-images.test/light.png" alt="Logo"></picture>',
+    })
+    const logo = image(page, 'Logo')
+    await expect(logo).toHaveAttribute('src', /dark\.png$/)
+    await expect.poll(() => requests).toEqual(['/dark.png'])
+    // A new theme of the app shows the other image at once.
+    await page.evaluate(() => document.documentElement.classList.remove('dark'))
+    await expect(logo).toHaveAttribute('src', /light\.png$/)
+    await expect.poll(() => requests).toEqual(['/dark.png', '/light.png'])
+  })
+})
+
+test('a fence has colors by the file extension of its language', async ({
+  page,
+}) => {
+  await page.goto(story('document'))
+  await region(page).waitFor()
+  await update(page, 'document', {
+    text: [
+      '```py\ndef first(): pass\n```',
+      '```rs\nfn second() {}\n```',
+      '```cs\nclass Third {}\n```',
+      '```text\n\\section{fourth}\n```',
+    ].join('\n\n'),
+  })
+  const keyword = region(page).locator('pre .text-syntax-keyword')
+  await expect(keyword.filter({ hasText: 'def' })).toBeVisible()
+  await expect(keyword.filter({ hasText: 'fn' })).toBeVisible()
+  await expect(keyword.filter({ hasText: 'class' })).toBeVisible()
+  await expect(region(page).locator('pre').last().locator('span')).toHaveCount(
+    0,
+  )
 })
 
 test.describe('the document', () => {

@@ -26,6 +26,7 @@ interface ExplorerSectionProps {
   /** The key of the workspace, and the state of the view that it keeps. */
   kept: { key?: string; read: () => KeptSide | undefined }
   platform: ViewProps['platform']
+  remoteTransfers?: ViewProps['remoteTransfers']
   externalEntryApps?: ViewProps['externalEntryApps']
   onOpenExternalEntry?: ViewProps['onOpenExternalEntry']
   /** The folders that the stories expand, in place of the kept state. */
@@ -34,6 +35,8 @@ interface ExplorerSectionProps {
   onRevealed: () => void
   onFindInFolder?: ViewProps['onFindInFolder']
   onMove: NonNullable<ViewProps['onMove']>
+  onWorktree?: ViewProps['onWorktree']
+  onMoveProject?: ViewProps['onMoveProject']
   onRemoveRepository?: ViewProps['onRemoveRepository']
   onOpenInTerminal?: ViewProps['onOpenInTerminal']
   /** The user chose a row: its worktree, and the folder for a save. */

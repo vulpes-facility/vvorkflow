@@ -21,7 +21,7 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 #[cfg(feature = "host")]
 use tokio::net::TcpStream;
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -37,9 +37,13 @@ use vvorkflow_protocol::{
 #[cfg(feature = "host")]
 mod local;
 #[cfg(feature = "host")]
+mod transfer;
+#[cfg(feature = "host")]
 use crate::{Endpoint, Token};
 #[cfg(feature = "host")]
 use std::process::Command;
+#[cfg(feature = "host")]
+pub use transfer::{TransferClient, TransferLifetime, TransferTarget};
 #[cfg(feature = "host")]
 use vvorkflow_protocol::{FIRST_SESSION_PROTOCOL, Shutdown};
 
@@ -214,6 +218,8 @@ pub(crate) struct Flow {
     sink: Mutex<Option<Sink>>,
     unread: AtomicUsize,
     room: Notify,
+    #[cfg(feature = "host")]
+    last_input: Mutex<Option<tokio::time::Instant>>,
 }
 
 impl Flow {
@@ -278,6 +284,7 @@ struct Relay {
     flow: Arc<Flow>,
     closed: Mutex<bool>,
     on_end: Option<OnEnd>,
+    pager: Option<watch::Sender<bool>>,
 }
 
 impl Relay {
@@ -288,12 +295,22 @@ impl Relay {
         }
     }
 
+    fn mail_changed(&self) {
+        let closed = locks::lock(&self.closed);
+        if !*closed && let Some(pager) = &self.pager {
+            pager.send_replace(true);
+        }
+    }
+
     fn close(&self) {
         let mut closed = locks::lock(&self.closed);
         if *closed {
             return;
         }
         *closed = true;
+        if let Some(pager) = &self.pager {
+            pager.send_replace(false);
+        }
         match &self.on_end {
             // No frame of the connection passes after this.
             Some(notify) => {
@@ -307,7 +324,11 @@ impl Relay {
     /// Ends the relay with no `connection.closed`: the connection closes on
     /// purpose, with no session of the web UI on it.
     fn silence(&self) {
-        *locks::lock(&self.closed) = true;
+        let mut closed = locks::lock(&self.closed);
+        if !*closed && let Some(pager) = &self.pager {
+            pager.send_replace(false);
+        }
+        *closed = true;
     }
 }
 
@@ -317,7 +338,17 @@ impl Relay {
 #[derive(Default)]
 struct Waiting {
     gone: bool,
+    #[cfg(feature = "host")]
+    until_end: Option<tokio::sync::watch::Sender<()>>,
     answers: HashMap<u64, Open>,
+}
+
+impl Waiting {
+    fn stop(&mut self) {
+        self.gone = true;
+        #[cfg(feature = "host")]
+        self.until_end.take();
+    }
 }
 
 /// One open request: where its answer goes, and its place in the open
@@ -335,6 +366,8 @@ struct Open {
 /// one, and opens again after the engine stops.
 pub struct EngineClient {
     target: Target,
+    // Per client. Earlier engines can share the flow of terminal events.
+    pager: watch::Sender<bool>,
     connection: tokio::sync::Mutex<Slot>,
     /// The places of the open requests: the engine closes a connection with
     /// more than `MAX_OPEN_REQUESTS`, so a request waits here for a place.
@@ -510,6 +543,7 @@ impl EngineClient {
     fn to(target: Target, flow: Arc<Flow>) -> EngineClient {
         EngineClient {
             target,
+            pager: watch::channel(false).0,
             connection: Default::default(),
             open: Arc::new(Semaphore::new(MAX_OPEN_REQUESTS)),
             ordered: Arc::new(Semaphore::new(MAX_OPEN_REQUESTS)),
@@ -679,7 +713,7 @@ impl EngineClient {
             return None;
         }
         client.connection.lock().await.current =
-            Some(Connection::run(socket, client.flow.clone(), None));
+            Some(Connection::run(socket, client.flow.clone(), None, None));
         Some(client)
     }
 
@@ -693,12 +727,55 @@ impl EngineClient {
         self.request_before_frames(request, None).await
     }
 
+    /// True while a connection with access to the Pager is open. A mail
+    /// event signals the readers again without replacing the terminal stream.
+    #[cfg(feature = "host")]
+    pub fn pager(&self) -> watch::Receiver<bool> {
+        self.pager.subscribe()
+    }
+
+    /// Only the base engine can start for a Pager request. A remote view
+    /// must use an existing connection. The server checks each permission.
+    #[cfg(feature = "host")]
+    pub async fn request_mail(&self, request: Request) -> Result<Value, EngineError> {
+        if !matches!(
+            request,
+            Request::ReadMail(_) | Request::ReadMailHistory(_) | Request::ClearMailHistory(_)
+        ) {
+            return Err(EngineError::denied("Use a Pager request."));
+        }
+        let local = matches!(self.target, Target::Local { .. });
+        if !local && !*self.pager.borrow() {
+            return Err(EngineError::unavailable(
+                "The Pager connection is unavailable.",
+            ));
+        }
+        self.issue(request, None, local).await
+    }
+
     pub(crate) async fn request_before_frames(
         &self,
         request: Request,
         queued: Option<oneshot::Receiver<()>>,
     ) -> Result<Value, EngineError> {
-        let result = self.issue(request, queued);
+        // No generic WebView request can run a transfer on a terminal
+        // connection. Only a native transfer client sends these requests.
+        if matches!(
+            request,
+            Request::TransferList(_)
+                | Request::TransferRead(_)
+                | Request::TransferReadSmall(_)
+                | Request::TransferAbortRead(_)
+                | Request::TransferMkdir(_)
+                | Request::TransferBegin(_)
+                | Request::TransferWrite(_)
+                | Request::TransferCommit(_)
+                | Request::TransferAbort(_)
+                | Request::TransferPutSmall(_)
+        ) {
+            return Err(EngineError::denied("Use a transfer connection."));
+        }
+        let result = self.issue(request, queued, true);
         #[cfg(feature = "host")]
         if matches!(self.target, Target::Other { .. }) {
             return match tokio::time::timeout(ANSWER, result).await {
@@ -718,7 +795,12 @@ impl EngineClient {
         &self,
         request: Request,
         queued: Option<oneshot::Receiver<()>>,
+        can_open: bool,
     ) -> Result<Value, EngineError> {
+        #[cfg(feature = "host")]
+        if let Request::WriteSession(input) = &request {
+            self.flow.terminal_input(&input.data);
+        }
         let places = if keeps_order(&request) {
             &self.ordered
         } else {
@@ -735,6 +817,10 @@ impl EngineClient {
                 return Err(EngineError::unavailable("Remote connections are off."));
             }
             if slot.current.as_ref().is_none_or(Connection::is_gone) {
+                if !can_open {
+                    return Err(stopped());
+                }
+                drop(slot.current.take());
                 slot.current = Some(self.establish().await?);
             }
             let open = slot.current.as_ref().expect("the slot holds a connection");
@@ -770,7 +856,7 @@ impl EngineClient {
                 // The engine closes this connection now: the next request
                 // opens a new one at once.
                 if stops {
-                    locks::lock(&pending).gone = true;
+                    locks::lock(&pending).stop();
                 }
                 Ok(result)
             }
@@ -839,13 +925,28 @@ impl EngineClient {
     }
 
     async fn greet(&self) -> Result<Connection, Refused> {
-        let (socket, _) = self.say_hello().await?;
+        let (socket, welcome) = self.say_hello().await?;
         let on_end = match &self.target {
             #[cfg(feature = "host")]
             Target::Other { on_end, .. } => Some(Arc::clone(on_end)),
             _ => None,
         };
-        Ok(Connection::run(socket, Arc::clone(&self.flow), on_end))
+        let admin = match &self.target {
+            Target::Direct { .. } => welcome["permissions"]
+                .as_array()
+                .is_some_and(|grants| grants.iter().any(|grant| grant == "admin")),
+            #[cfg(feature = "host")]
+            Target::Other { .. } => false,
+            #[cfg(feature = "host")]
+            Target::Local { .. } | Target::Remote { .. } => true,
+        };
+        let pager = admin.then(|| self.pager.clone());
+        Ok(Connection::run(
+            socket,
+            Arc::clone(&self.flow),
+            on_end,
+            pager,
+        ))
     }
 
     /// Connects, and says `hello`: the socket of an engine that takes a
@@ -1022,7 +1123,15 @@ impl Connection {
     }
 
     /// Starts the writer and the reader of an open socket.
-    fn run(socket: Socket, flow: Arc<Flow>, on_end: Option<OnEnd>) -> Connection {
+    fn run(
+        socket: Socket,
+        flow: Arc<Flow>,
+        on_end: Option<OnEnd>,
+        pager: Option<watch::Sender<bool>>,
+    ) -> Connection {
+        if let Some(pager) = &pager {
+            pager.send_replace(true);
+        }
         let heard = Arc::clone(&socket.get_ref().heard);
         let (mut sink, mut source) = socket.split();
         let (outbox, mut queue) = mpsc::channel::<Message>(64);
@@ -1031,6 +1140,7 @@ impl Connection {
             flow: Arc::clone(&flow),
             closed: Mutex::new(false),
             on_end: on_end.clone(),
+            pager,
         });
         let answers = Arc::clone(&pending);
         let ending = Arc::clone(&relay);
@@ -1107,6 +1217,9 @@ impl Connection {
                 // that no request waits for an answer that cannot come.
                 let Ok(answer) = serde_json::from_str::<ServerMessage<Value>>(&text) else {
                     if let Ok(event) = serde_json::from_str::<Event>(&text) {
+                        if matches!(event, Event::MailChanged(_)) {
+                            ending.mail_changed();
+                        }
                         ending.pass(text.as_bytes().to_vec());
                         if let (Some(notify), Event::SessionEnded(ended)) = (&on_end, event) {
                             notify(Ended::Session(ended.session));
@@ -1154,7 +1267,7 @@ impl Drop for Connection {
 /// opens a new connection.
 fn end(pending: &Pending) {
     let mut waiting = locks::lock(pending);
-    waiting.gone = true;
+    waiting.stop();
     waiting.answers.clear();
 }
 
@@ -1497,7 +1610,7 @@ mod tests {
         let mut engine = engine.await.unwrap().unwrap();
         let (flow, mut stream) = web_ui();
         let start = tokio::time::Instant::now();
-        let connection = Connection::run(socket, flow, None);
+        let connection = Connection::run(socket, flow, None, None);
         // An event of 100 KiB takes 100 seconds on this link.
         let text = serde_json::json!({
             "event": "mail.changed",
@@ -1537,7 +1650,7 @@ mod tests {
         let mut engine = engine.await.unwrap().unwrap();
         let (flow, _stream) = web_ui();
         let start = tokio::time::Instant::now();
-        let connection = Connection::run(socket, flow, None);
+        let connection = Connection::run(socket, flow, None, None);
         let text = "x".repeat(100 * 1024);
         connection
             .outbox
@@ -1567,7 +1680,7 @@ mod tests {
         let (socket, engine) = pipe().await;
         let (flow, mut stream) = web_ui();
         let start = tokio::time::Instant::now();
-        let connection = Connection::run(socket, flow, None);
+        let connection = Connection::run(socket, flow, None, None);
 
         let notice = tokio::time::timeout(LONG, stream.recv())
             .await
@@ -1584,7 +1697,7 @@ mod tests {
     async fn a_connection_that_answers_pings_stays_open() {
         let (socket, mut engine) = pipe().await;
         let (flow, mut stream) = web_ui();
-        let connection = Connection::run(socket, flow, None);
+        let connection = Connection::run(socket, flow, None, None);
         // An engine that reads answers each ping with a pong, as the engine
         // does, and sends nothing else.
         let pings = tokio::spawn(async move {
@@ -1612,7 +1725,7 @@ mod tests {
     async fn a_connection_counts_the_silence_only_while_it_reads() {
         let (socket, mut engine) = pipe().await;
         let (flow, mut stream) = web_ui();
-        let connection = Connection::run(socket, Arc::clone(&flow), None);
+        let connection = Connection::run(socket, Arc::clone(&flow), None, None);
         let output = [0; 64 * 1024];
         let frame = Frame::Output {
             passive: false,

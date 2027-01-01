@@ -7,20 +7,21 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { fn } from 'storybook/test'
-import { WorkbenchPage, type WorkspaceTabs } from '../../src/pages/workbench'
+import type { WorkspaceTabs } from '../../src/pages/workbench'
 import { CloseDialog } from '../../src/pages/workbench/ui/editor-area/close-dialog'
 import {
   SwitchProgress,
   type Switching,
 } from '../../src/pages/workbench/model/switch-progress'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
-import { workbenchPorts } from '../../fixtures/workbench-ports'
+import { sampleTransfers } from '../../fixtures/transfers'
+import { explorerSettings } from '../../fixtures/explorer-layout'
+import { moveBeside } from '../../src/pages/workbench/model/explorer-layout'
 import {
   expandedPaths,
   largeExpandedPaths,
   largeRepositories,
   repositories,
-  sampleSource,
 } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import {
@@ -39,7 +40,7 @@ import { sampleUsage } from '../../fixtures/agent-usage'
 import { launchesOn, sampleLaunches } from '../../fixtures/agent-launches'
 import { sampleAbout } from '../../fixtures/about'
 import { noNotices, sampleNotices } from '../../fixtures/third-party-notices'
-import { sampleMail } from '../../fixtures/mail'
+import { sampleMail, samplePager } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
 import { pagerSettings, sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
@@ -99,6 +100,8 @@ declare global {
   interface Window {
     externalEntries?: string[][]
     handlerRequests?: number
+    /** The worktrees retained by the Search and Quick Open views in the test. */
+    searchWatchPaths?: string[]
     /** The time that the open of a recent workspace takes, in ms. */
     openDelay?: number
   }
@@ -500,57 +503,133 @@ export const LargeFolder: Story = {
   args: { repositories: largeRepositories, expandedPaths: largeExpandedPaths },
 }
 
-/** A linked checkout waits for the user's approval before the Explorer opens it. */
+/** A linked checkout appears beside the selected tree on first open. */
 export const LinkedWorktree: Story = {
-  args: { onOpenSettings: undefined },
-  render: function Render(args) {
-    const [allowed, allow] = useState(false)
-    const [settings] = useState(() => ({
-      ...sampleSettings(),
-      chooseWorktreeRoot: async () => '/code/linked',
-    }))
-    const project = '/code/app'
-    const path = '/outside/review'
-    const [source] = useState(() => ({
-      ...sampleSource([]),
-      approveWorktree: async (folder: string, chosen: string) => {
-        if (folder === project && chosen === path) allow(true)
+  args: {
+    settings: sampleSettings(),
+    onOpenSettings: undefined,
+    repositories: [
+      {
+        name: 'app',
+        id: 'app',
+        worktrees: [
+          {
+            id: 'app-main',
+            path: '/code/app',
+            branch: 'main',
+            current: true,
+            children: [{ id: 'readme', name: 'README.md', kind: 'file' }],
+          },
+          {
+            id: 'app-review',
+            path: '/outside/review',
+            branch: 'review',
+            current: false,
+            children: [{ id: 'other', name: 'notes.txt', kind: 'file' }],
+          },
+        ],
       },
-    }))
-    const trees = [
-      { path: project, branch: 'main', current: true },
-      ...(allowed ? [{ path, branch: 'review', current: false }] : []),
-    ]
-    return (
-      <WorkbenchPage
-        {...workbenchPorts({
-          ...args,
-          settings,
-          explorer: source,
-          repositories: [
-            {
-              name: 'app',
-              project,
-              git: true,
-              worktrees: trees,
-              pending: allowed ? [] : [path],
-            },
-          ],
-        })}
-      />
-    )
+    ],
+  },
+  render: function Render(args) {
+    // Even a watch that never answers cannot block a folder or search.
+    const [files] = useState(() => {
+      const sample = sampleFiles()
+      sample.changes.watch = () => new Promise<void>(() => {})
+      return sample
+    })
+    return <SampleWorkbench {...args} files={files} changes={files.changes} />
   },
 }
 
-/** The same tree on another computer, with no local actions. */
+/** The local presentation of two real project groups, including a hidden main checkout. */
+function worktreeStory(hidden: boolean, writable = true): Story {
+  const workspace = { key: '/code/team.vvorkflow-workspace', save: fn() }
+  return {
+    args: { workspace, onOpenSettings: undefined },
+    render: function Render(args) {
+      const [projects, setProjects] = useState(() =>
+        fileRepositories.map((repo) => ({
+          ...repo,
+          project: repo.worktrees[0]!.path,
+        })),
+      )
+      const [settings] = useState(() =>
+        explorerSettings(workspace.key, projects, hidden),
+      )
+      const [files] = useState(() => {
+        const sample = sampleFiles()
+        sample.changes.retain = (paths, use) => {
+          if (use === 'search') window.searchWatchPaths?.push(...paths)
+          return () => {}
+        }
+        return sample
+      })
+      const [git] = useState(sampleGit)
+      return (
+        <SampleWorkbench
+          {...args}
+          repositories={projects}
+          settings={settings}
+          files={files}
+          changes={files.changes}
+          git={git}
+          onMoveProject={
+            writable
+              ? async (move) => {
+                  setProjects((current) =>
+                    moveBeside(
+                      current.map((repo) => repo.project),
+                      move,
+                    ).map((path) =>
+                      current.find((repo) => repo.project === path)!,
+                    ),
+                  )
+                }
+              : undefined
+          }
+        />
+      )
+    },
+  }
+}
+
+export const WorktreeOrder = worktreeStory(false)
+export const WorktreeOrderLight: Story = { ...WorktreeOrder, ...MacosLight }
+export const WorktreeReadOnly = worktreeStory(false, false)
+export const WorktreesHidden = worktreeStory(true)
+export const WorktreesHiddenLight: Story = { ...WorktreesHidden, ...MacosLight }
+export const WorktreesRevealed: Story = {
+  ...WorktreesHidden,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByTitle(/^Show hidden worktrees/))
+  },
+}
+export const WorktreesRevealedLight: Story = {
+  ...WorktreesRevealed,
+  ...MacosLight,
+}
+
+/** The same tree on another computer, with its native transfer controls. */
 export const RemoteExplorer: Story = {
   args: {
     repositories,
     expandedPaths,
+    engineProtocol: 22,
+    enginePermissions: ['files.read', 'files.write'],
     engines: sampleEngines({ ...sampleEngineList, current: '1' }),
     settings: sampleSettings(),
     onOpenSettings: undefined,
   },
+  render: function Render(args) {
+    const [transfers] = useState(sampleTransfers)
+    return <SampleWorkbench {...args} transfers={transfers} />
+  },
+}
+
+export const ReadOnlyExplorer: Story = {
+  ...RemoteExplorer,
+  args: { ...RemoteExplorer.args, enginePermissions: ['files.read'] },
 }
 
 /**
@@ -1036,6 +1115,14 @@ export const Pager: Story = {
     settings: pagerSettings(),
   },
 }
+export const PagerEngines: Story = {
+  ...Pager,
+  args: {
+    ...Pager.args,
+    engines: sampleEngines({ ...sampleEngineList, current: '1' }),
+    pager: samplePager(),
+  },
+}
 export const PagerLight: Story = {
   ...Pager,
   globals: { colorScheme: 'light' },
@@ -1294,6 +1381,8 @@ export const TerminalLinks: Story = {
         terminals={[terminal]}
         files={files}
         looseFiles={loose}
+        // A window of a remote engine changes no file outside the worktrees.
+        remoteLooseFiles={{ ...loose, local: undefined }}
         changes={files.changes}
       />
     )
@@ -1808,6 +1897,9 @@ export const NotificationsLight: Story = {
   globals: { colorScheme: 'light' },
 }
 export const NotificationsReflow320: Story = { ...Notifications }
+
+/** Clear all leaves the live connection notice on the status bar. */
+export const NotificationsCleared: Story = { ...Notifications }
 
 /**
  * The notice while the window restores its connection to the engine, after

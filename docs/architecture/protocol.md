@@ -105,7 +105,7 @@ The receiver checks each message against the schema, at run time.
     A probe whose connection is refused (`connectionRefused`, rule 6), such as by an engine of another protocol (rule 3) or by a remote engine that refuses the token, ends the probes, because each next probe gets the same answer until one side changes.\
     A refusal of the probe by an engine that serves the connection, also `failedPrecondition`, is its answer.\
     Then no part asks again, and the web UI shows the refusal with **Retry**, which probes again: the desktop window as a notice of the status bar, so the layout does not move, and the Android app over the page and on the screen of the PCs ([Android](android.md#terminals-and-recovery)).\
-    When a probe reaches the engine, each part asks again for what the connection held: the web UI watches each worktree again ([Changes](files.md#changes)), attaches each terminal that shows, and reads the mail and the workspace again.\
+    When a probe reaches the engine, each part asks again for what the connection held: the web UI restores its active worktree watches ([Changes](files.md#changes)), attaches each terminal that shows, and reads the mail and the workspace again.\
     A new `connection.closed` starts again from the first probe.\
     So no part sends its requests while the network is down, and each part comes back without an action of the user.
 
@@ -151,14 +151,14 @@ The request MUST include one `target`.
 - `{"kind":"path","path":"/code/app"}` takes the same optional `approve` and `pickedFolderVersion` as `workspace.open`.
   The request cannot replace the workspace watch.
 
-The app core supplies the optional `worktreeRoot` and `approvals` from its settings for this engine.
-Each approval has a `project` and a list of exact `paths`.
+The engine discovers worktrees as it does for [an open project](workspaces.md#projects-root).
 Only a project that the workspace returned can supply a path to `folder.open`.
 
 The result has `opened` and `sessions`.
 With no permitted recent entry, `opened` is null.
 Otherwise it contains the `workspace` and `projects`.
-Failure to open the workspace fails the request.
+Failure to open the workspace fails the request, except for the [local recovery of a missing folder](workspaces.md#first-visit).\
+That reply uses the existing workspace key and state with no workspace file, no projects and no project entries.
 The workspace keeps the version and the order of projects from the open.
 The entries of `projects.entries` have that order.
 Each entry has a repository in `value`, an engine `error`, or `deferred: true` if the read did not finish in time.
@@ -192,9 +192,10 @@ Protocol 18 has two changes, and a client MUST greet an engine of protocol 18 wi
 2. `search.replace` takes an optional `index`, which replaces only one match of the file, and answers a `SearchResult` with the matches of the written file, in the place of a `FileVersion` ([Search](tools.md#search), rules 6 and 7).\
    The primary engine does not send `search.replace` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 
-### Terminal paths
+### Paths of links
 
-Protocol 19 adds `entry.locate`, which finds where a path that a terminal names is, also a path in the home folder of the engine computer, among the worktrees that the client knows ([Links](terminals.md#links), rule 15).\
+Protocol 19 adds `entry.locate`, which finds where the path of a link is, also a path in the home folder of the engine computer, among the worktrees that the client knows ([Paths of links](files.md#paths-of-links)).\
+Since protocol 22, one request has a list of paths and what they are relative to: a terminal, with the folders where a path can start, or a Markdown document.\
 `entry.resolveLoose`, of the same protocol, gives a client on the computer of the engine the path of the loose file of a token of `entry.locate`, for an open in another app ([External apps and file managers](files.md#external-apps-and-file-managers)).\
 `file.readCopyRange`, of the same protocol, reads a part of a file for a copy on the computer of the client ([Copies of remote files](files.md#copies-of-remote-files)).\
 Its `source` is an entry of an open worktree (`kind: "entry"`), in the reach of the client as for `file.readRange`, or the loose file of a token (`kind: "loose"`), only on the connection that got the token.\
@@ -208,7 +209,9 @@ The primary engine does not send `entry.locate` to an earlier engine, because an
 
 Protocol 20 adds `entry.openLoose`, `entry.closeLoose`, `file.readLoose` and `file.writeLoose`, with which a tab of the local app opens, reads, writes and closes the loose file of a token of `entry.locate` ([Files outside the worktrees](files.md#files-outside-the-worktrees)).\
 It also adds `file.createLoose`, which makes a new file outside the worktrees for the save of an [untitled tab](workbench.md#untitled-files), and answers the token that its tab keeps.\
-The engine answers them only for a client on its computer, on the connection that got the token.\
+The engine answers them only on the connection that got the token.\
+Since protocol 22, a client on another computer can use `entry.openLoose`, `file.readLoose` and `entry.closeLoose`, and `entry.openLoose` answers the real path of the file, which the tab shows.\
+`file.writeLoose` and `file.createLoose` stay only for a client on the computer of the engine.\
 `file.readCopyRange` of the loose file of an opened token reads the file as it is now, for the media viewer of the tab.\
 A client MUST greet an engine of protocol 20 with protocol 20.\
 The primary engine does not send these methods to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
@@ -227,6 +230,71 @@ The phone sends no `folder.browse` and no `pickedFolderVersion` ([Android](andro
 A client MUST greet an engine of protocol 21 with protocol 21.\
 The primary engine does not send `folder.browse` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 
+### Explorer transfers
+
+Protocol 22 adds the transfer requests.\
+The client and engine MUST both use protocol 22.\
+The client MUST NOT fall back to `directory.list` or `file.readCopyRange` on protocol 21.\
+Those requests can follow links and omit protected entries.\
+Rule 3 tells the user which side to update.
+
+1. `transfer.list` takes an open `worktree` and a relative `path` with `/` between names.\
+   With `children` false, it inspects one entry.\
+   With `children` true, it reads one page of a folder, or of the worktree when `path` is empty.\
+   Each item gives one name and the kind `file` with its size, `folder`, or `skipped` with its reason.\
+   The next request for that folder MUST use the returned `cursor` once.\
+   A null cursor ends the list.
+2. `transfer.read` starts at offset `"0"` with no revision.\
+   It gives `data` in Base64, the full `size`, and an opaque `revision`.\
+   The client MUST give that revision, the same path and the exact next offset until the count of bytes equals the size.\
+   Each size and offset of a file that can exceed 16 KiB is an unsigned 64-bit integer in decimal text.\
+   The length of a part is a number from 1 to 1,048,576.
+3. `transfer.readSmall` takes an ordered list of paths and their listed sizes in bytes.\
+   Each result in `reads` gives the data of one file or the reason that it failed.\
+   The engine MUST fail a file whose size changed.
+4. `transfer.abortRead` releases a cursor or an unfinished read by its token and worktree.\
+   A new list or read replaces the old one of its kind.\
+   A token from another connection, a changed folder, an expired read or an unexpected offset cannot continue a transfer.
+5. `transfer.mkdir` creates one folder at a new relative path in the given worktree.\
+   A folder that exists already is a conflict.
+6. `transfer.begin` takes the worktree, the relative path, the full size in decimal text and the Unix execute bits.\
+   Before it accepts data, the receiver checks write access to the open parent and tests a rename without replacement on the volume.\
+   A later change can still prevent the final rename.\
+   It gives an opaque `upload` ID for the [incomplete file](files.md#transfer-destinations).\
+   The optional `part` field gives the actual file name for a report if the connection ends.\
+   The name gives no access to the file.\
+   Each later request MUST give the same worktree and ID on the same connection.
+7. `transfer.write` takes the exact next offset in decimal text and `data` in Base64.\
+   The first offset is `"0"`.\
+   The decoded part MUST have 1 to 1,048,576 bytes and MUST fit in the declared size.\
+   A failed write ends the upload.\
+   An empty file needs no write.
+8. `transfer.commit` checks the byte count, closes the file to more writes and publishes it without replacement.\
+   Only a name conflict keeps the completed file for another commit.\
+   In that case `name` can give one new name in the original folder.\
+   A new conflict does not extend the [decision time](limits.md#transfer-limits).
+9. `transfer.abort` tries to remove the incomplete file and reports a failure with its name.\
+   It is safe to repeat.
+10. `transfer.putSmall` takes an ordered list of paths, Base64 data and execute bits.\
+    The desktop first checks the destination of a batch with a zero-length `transfer.begin` and `transfer.abort`.\
+    This check also works with only a write grant.\
+    Each result in `writes` is `stored` or `failed` with an engine error.\
+    The client counts all completed files in the answer before it asks about a name or sends the next group.\
+    Each file uses its own `.part` name.\
+    A failed batch item has no upload ID for another commit.\
+    The client keeps the bytes of the batch for a new name until it resolves the conflicts.
+
+See [Transfer sources](files.md#transfer-sources), [Transfer connections](peers.md#transfer-connections) and [Transfer limits](limits.md#transfer-limits).
+
+In a desktop workbench, `start_transfer` accepts a remote selection or destination and the type of system dialog.\
+For a drop, the native event `explorer-transfer-drop` gives the page a position and a single-use token instead of a local path.\
+The command returns the result of that job.\
+The event `explorer-transfer-changed` tells that window to read `transfer_state`.\
+The answer describes the first job and the number of jobs that wait behind it.\
+`cancel_transfer` takes the job ID.\
+`answer_transfer` takes that ID and the current question key.\
+The app core MUST reject an old key, a repeated answer and a token from a different window.
+
 ### Desktop display values
 
 The base engine is the local engine of the version of the desktop app.\
@@ -243,6 +311,8 @@ Protocol 21 lets the app core keep the last display values in the base engine.
    `version` returns no entries.\
    `window` selects workspace lists and the current engine’s facts, availability and terminal profiles.
    It includes sharing for the Workspaces view and local inventory for the local Agents view when requested.\
+   Only a window on the local engine also gets the optional `usage` list, with the last report for each of up to three agents.\
+   The engine adds these reports to the answer from memory and MUST NOT accept them in a published inventory.\
    `engines` selects facts, availability and local access for Engine settings.
    `workspaces` selects recent lists and sharing.\
    A read with a view fits in 1 MiB.

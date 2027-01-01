@@ -72,8 +72,10 @@ export {
 } from './terminal-find'
 export {
   pointedFileLink,
+  screenPoint,
   type CheckedFileLink,
   type FileLinkActions,
   type FileLinkItem,
   type FileTarget,
+  type LinkFolders,
 } from './terminal-links'

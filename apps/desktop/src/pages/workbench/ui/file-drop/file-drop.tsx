@@ -18,6 +18,7 @@ import {
 } from '@/shared/ui'
 import { folderOf, placeOf, type TreeNode } from '../../model/explorer'
 import type { Notice } from '../../model/notices'
+import type { RemoteTransfers } from '../../model/remote-transfers'
 import { hasModal } from '../../model/command-input'
 import { shellOf } from '../../model/paste-paths'
 import {
@@ -38,6 +39,7 @@ type CopyPlan = Extract<DropPlan, { kind: 'copy' }>
 
 interface FileDropProps {
   source: FileDropSource
+  transfers?: RemoteTransfers
   context: DropContext
   /**
    * Opens files of the open worktrees, in the group of the editor area that
@@ -79,6 +81,7 @@ function zoneAt(
     row &&
     placeOf({
       id: row.dataset.nodeId ?? '',
+      hidden: row.dataset.hiddenWorktree === 'true',
       kind: row.dataset.nodeKind as TreeNode['kind'],
     })
   return row && place
@@ -104,6 +107,7 @@ const nameOf = (path: string) => absoluteName(displayPath(path))
  */
 export function FileDrop({
   source,
+  transfers,
   context,
   onOpenFiles,
   onOpenFolder,
@@ -178,7 +182,7 @@ export function FileDrop({
     // A modal dialog, such as the question before a copy, takes no drop.
     if (drag.type === 'leave' || hasModal()) return setHover(undefined)
     const found = zoneAt(drag.x, drag.y)
-    if (drag.type !== 'drop') {
+    if (drag.type !== 'drop' && drag.type !== 'transfer') {
       const label = found && dropHint(found.zone, context)
       return setHover(
         found && label
@@ -191,6 +195,17 @@ export function FileDrop({
       )
     }
     setHover(undefined)
+    if (drag.type === 'transfer') {
+      if (!transfers || context.local) return
+      if (found?.zone.kind !== 'explorer' || !found.zone.folder)
+        return notify(remoteDropMessage)
+      if (transfers.uploadReason) return notify(transfers.uploadReason)
+      return transfers.run({
+        kind: 'drop',
+        token: drag.token,
+        destination: found.zone.folder,
+      })
+    }
     if (!found || !drag.paths.length) return
     if (!context.local) return notify(remoteDropMessage)
     const forCopy = found.zone.kind === 'explorer' && !!found.zone.folder
@@ -199,7 +214,8 @@ export function FileDrop({
       (thrown: unknown) => notify(errorText(thrown)),
     )
   })
-  useEffect(() => source.watch(onDrag), [source])
+  const remote = transfers !== undefined
+  useEffect(() => source.watch(onDrag, remote), [source, remote])
 
   const close = () => {
     setError(undefined)

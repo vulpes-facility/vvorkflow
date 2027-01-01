@@ -15,7 +15,9 @@ use crate::links;
 mod media;
 mod media_listener;
 mod menu;
+mod pager;
 mod settings;
+mod transfers;
 mod tray;
 mod workbenches;
 mod workspace_list;
@@ -123,7 +125,6 @@ async fn request(
     app: AppHandle,
     window: Window,
     views: State<'_, Workbenches>,
-    settings: State<'_, SettingsFile>,
     mut request: Request,
 ) -> Result<serde_json::Value, EngineError> {
     // Only the native base client may publish or read desktop display values.
@@ -143,16 +144,15 @@ async fn request(
     views
         .check_workspace_write(window.label(), current.as_deref(), &request)
         .await?;
-    if let Request::OpenFolder(open) = &mut request {
-        settings.read().scope_folder(open, current.as_deref());
-    } else if let Request::ResumeWorkspace(resume) = &mut request {
-        settings.read().scope_resume(resume, current.as_deref());
-    }
     // The engine keeps the count of the drafts of the last backup, so that a
     // list of the workspaces reads no backup (`workspaces.md`, rule 10).
     if let Request::SaveWorkspaceState(save) = &mut request {
         save.drafts = Some(u32::try_from(drafts::unsaved(&save.state)).unwrap_or(u32::MAX));
     }
+    let forgotten = match &request {
+        Request::ForgetWorkspace(forget) => Some(forget.key.clone()),
+        _ => None,
+    };
     let resuming = matches!(request, Request::ResumeWorkspace(_));
     let refresh = matches!(request, Request::Hello(_) | Request::CreateSession(_));
     let observation = match base::Observation::of(&request) {
@@ -166,6 +166,9 @@ async fn request(
     } else {
         router.request(request).await?
     };
+    if let Some(key) = forgotten {
+        forget_view(app.clone(), current.clone(), key).await?;
+    }
     if resuming && !Arc::ptr_eq(&router, &views.router(window.label())?) {
         return Err(EngineError::unavailable("The window changed engines."));
     }
@@ -395,6 +398,18 @@ async fn engine_drafts(views: State<'_, Workbenches>, id: String) -> Result<usiz
     blocking::run(move || drafts.count()).await?
 }
 
+async fn forget_view(
+    app: AppHandle,
+    engine: Option<String>,
+    key: String,
+) -> Result<(), EngineError> {
+    blocking::run(move || {
+        app.state::<SettingsFile>()
+            .forget_workspace(engine.as_deref(), &key)
+    })
+    .await?
+}
+
 /// Forgets the settings that only the removed engine `id` uses, and makes
 /// the local engine the engine of the next start when it was `id`: both
 /// write files, off the async threads.
@@ -408,7 +423,7 @@ pub(crate) async fn forget_settings(app: &AppHandle, id: &str) -> Result<(), Eng
 }
 
 /// Removes a remote engine that the app does not use, with its local
-/// backups and approved worktrees. See [`Engines::remove`] and
+/// backups and agent commands. See [`Engines::remove`] and
 /// [`drafts::Drafts::forget`].
 #[tauri::command]
 async fn remove_engine(
@@ -781,7 +796,7 @@ async fn change_engine(
         .await
         .map_err(|_| EngineError::failed("The peer did not respond."))??;
     }
-    let mut next = Workbench::new(Ok(router), id.clone())?;
+    let mut next = Workbench::new(app, Ok(router), id.clone())?;
     next.startup = startup;
     // The first window of a later start opens on the engine that a window
     // moved to last.
@@ -1077,20 +1092,17 @@ pub fn run() {
         // webview. Only the workbench has the label of its window. A
         // browser tab in that window cannot give it any paths.
         .on_webview_event(|webview, event| {
-            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) =
+                event
                 && webview.label() == webview.window().label()
             {
-                webview
-                    .state::<Workbenches>()
-                    .receive_drop(webview.label(), paths);
+                transfers::received(&webview.window(), paths, position.x, position.y);
             }
         })
         .on_window_event(|window, event| match event {
             // Wry sends the drop here for a window with a single content webview.
-            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
-                window
-                    .state::<Workbenches>()
-                    .receive_drop(window.label(), paths);
+            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) => {
+                transfers::received(window, paths, position.x, position.y);
             }
             tauri::WindowEvent::Destroyed => workbenches::destroyed(window),
             tauri::WindowEvent::Focused(true) => tray::focused(window),
@@ -1100,6 +1112,8 @@ pub fn run() {
         .manage(access::Pairing::default())
         .invoke_handler(tauri::generate_handler![
             request,
+            pager::pager_engines,
+            pager::pager_request,
             stream,
             ack,
             startup_folders,
@@ -1116,6 +1130,10 @@ pub fn run() {
             external_entry::external_entry_apps,
             dropped::inspect_dropped_paths,
             dropped::import_dropped_entries,
+            transfers::start_transfer,
+            transfers::transfer_state,
+            transfers::answer_transfer,
+            transfers::cancel_transfer,
             external_terminals,
             open_external_terminal,
             list_engines,
@@ -1227,7 +1245,7 @@ pub fn run() {
                 .base
                 .set_commands(app.state::<SettingsFile>().read().local_agent_commands());
             // Start independently of the first window's credential lookup.
-            views.base.start(&views.settings);
+            views.base.start(app.handle(), &views.settings);
             app.manage(views);
             {
                 use crate::remote_copies::{Limits, RemoteCopies, SystemClock, provenance};

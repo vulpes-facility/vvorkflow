@@ -88,6 +88,17 @@
                 "name": "cn",
                 "message": "Use cn of @/shared/lib: it knows the names that the theme of the app adds, such as text-ui."
               }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "katex",
+                  "mermaid",
+                  "@ts-graphviz/ast",
+                  "@dagrejs/dagre"
+                ],
+                "message": "Only the Markdown block worker can load the rendering libraries."
+              }
             ]
           }
         ]
@@ -115,6 +126,7 @@
                 "allowImportNames": [
                   "EngineRequestError",
                   "legacyWorkspaceMessage",
+                  "locateLink",
                   "removalMessage",
                   "sameDefinition",
                   "workspaceFailure"
@@ -131,6 +143,15 @@
                   "../api/**"
                 ],
                 "message": "The Android UI reaches the PC, the app core and the system only through its ports: usePorts of model/ports.ts, which api/ports.ts builds."
+              },
+              {
+                "group": [
+                  "katex",
+                  "mermaid",
+                  "@ts-graphviz/ast",
+                  "@dagrejs/dagre"
+                ],
+                "message": "Only the Markdown block worker can load the rendering libraries."
               }
             ]
           }

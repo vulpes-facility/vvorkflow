@@ -43,6 +43,7 @@ function appCore() {
   const sent: Sent[] = []
   const state = {
     up: true,
+    watching: undefined as Promise<void> | undefined,
     greeting: Promise.resolve('0.19.0'),
     sessions: [shell('5f0c2a9e41b7d386')],
     /** The methods that the engine refuses, as a peer with no permission. */
@@ -74,6 +75,9 @@ function appCore() {
         root: '/code',
         engineVersion: await state.greeting,
       }
+    if (method === 'worktree.watch') await state.watching
+    if (method === 'search.files')
+      return { files: [{ worktree: '/code/a', path: 'file.md', score: 1 }] }
     if (method === 'session.list') return state.sessions
     if (method === 'session.attach')
       return state.sessions.find((each) => each.id === params.session)
@@ -135,6 +139,27 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   invoke.mockReset()
+})
+
+it('Quick Open answers while the engine is still starting the watch', async () => {
+  const core = appCore()
+  const pending = deferred()
+  core.state.watching = pending.promise
+  const { worktreeWatch } = await desktop()
+  const { engineSource } = await import('@/pages/workbench/api/engine-explorer')
+  const close = worktreeWatch.retain(['/code/a'], 'search')
+  await advance(0)
+  expect(core.of('worktree.watch')).toHaveLength(1)
+  const result = vi.fn()
+  void engineSource.searchFiles!(['/code/a'], 'file').then(result)
+  await advance(0)
+  expect(result).toHaveBeenCalledWith({
+    files: [{ worktree: '/code/a', path: 'file.md', score: 1 }],
+  })
+  pending.resolve()
+  close()
+  worktreeWatch.sync(new Set())
+  await advance(0)
 })
 
 describe('the restore after a loss of the connection', () => {

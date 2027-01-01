@@ -13,11 +13,14 @@ import {
   enginesKey,
   hello,
   isTauri,
+  listAgents,
   listProjects,
   rememberFacts,
   type EngineList,
+  type Permission,
   type Project,
 } from '@/shared/api'
+import { agentProgramsQuery } from '../model/harnesses'
 import { engineKeys } from '../model/query-keys'
 
 /** Keep the open project dialog and version label while a new connection
@@ -31,6 +34,11 @@ export function greetingQuery(engine: string, generation: number) {
       if (catalog && greeting.current() === generation) {
         const { protocol, engineVersion, buildLabel } = welcome
         rememberFacts(catalog.current, { protocol, engineVersion, buildLabel })
+        // A remote window has no local readings. Only the live grant can
+        // authorize its program list. This never starts a provider.
+        if (catalog.current && welcome.permissions?.includes('terminal')) {
+          void client.prefetchQuery(agentProgramsQuery(engine, listAgents))
+        }
       }
       return welcome
     },
@@ -62,6 +70,7 @@ export function useEngineProjects(engine: string): {
   engineVersion?: string
   engineRelease?: string
   engineProtocol?: number
+  enginePermissions?: Permission[] | null
   createProject?: (name: string) => Promise<Project>
 } {
   const queryClient = useQueryClient()
@@ -84,6 +93,7 @@ export function useEngineProjects(engine: string): {
     engineRelease: live ? (welcome.data.engineVersion ?? undefined) : undefined,
     engineVersion: facts?.buildLabel ?? facts?.engineVersion ?? undefined,
     engineProtocol: facts?.protocol,
+    enginePermissions: live ? (welcome.data.permissions ?? null) : undefined,
     createProject: live
       ? async (name) => {
           const project = await createProject(name)

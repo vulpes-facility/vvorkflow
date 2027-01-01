@@ -40,6 +40,8 @@ interface StatusBarProps {
   start?: StatusItem[]
   end?: StatusItem[]
   notice?: StatusNotice
+  /** Keep Cancel reachable while a notice about unsaved edits takes priority. */
+  transfer?: StatusNotice
 }
 
 /**
@@ -52,6 +54,7 @@ export function StatusBar({
   end = [],
   notice,
   history,
+  transfer,
 }: StatusBarProps) {
   const bar = useRef<HTMLElement>(null)
   const [open, setOpen] = useState(false)
@@ -97,7 +100,7 @@ export function StatusBar({
         {/* In a narrow window the items wrap to more rows, so that no label is cut (WCAG 2.2 SC 1.4.10). */}
         <div className="flex min-w-0 flex-1 flex-wrap items-stretch">
           {start.map(renderItem)}
-          <NoticeSlot notice={notice} />
+          <NoticeSlot notice={notice} transfer={transfer} />
         </div>
         <div className="flex min-w-0 flex-wrap items-stretch">
           {end.map(renderItem)}
@@ -185,7 +188,13 @@ function hideCovered(footer: HTMLElement) {
  * that its icon and actions stay whole, and those items hide. The live
  * regions stay in the page, so that a screen reader reads each new notice.
  */
-function NoticeSlot({ notice }: { notice?: StatusNotice }) {
+function NoticeSlot({
+  notice,
+  transfer,
+}: {
+  notice?: StatusNotice
+  transfer?: StatusNotice
+}) {
   const info = notice?.tone === 'info'
   const Icon = notice?.busy ? LoaderCircle : info ? Info : TriangleAlert
   return (
@@ -197,7 +206,9 @@ function NoticeSlot({ notice }: { notice?: StatusNotice }) {
         {notice && !info ? notice.message : ''}
       </p>
       <p role="status" className="sr-only">
-        {notice && info ? notice.message : ''}
+        {notice && info
+          ? (notice.announcement ?? notice.message)
+          : transfer?.announcement}
       </p>
       {notice && (
         // The text takes 24 px at least and its own width at most; the
@@ -237,6 +248,13 @@ function NoticeSlot({ notice }: { notice?: StatusNotice }) {
             </TooltipContent>
           </Tooltip>
           <div className="flex items-center">
+            {transfer?.action && (
+              <IconButton
+                icon={X}
+                label={`Cancel transfer · ${transfer.message}`}
+                onClick={(event) => transfer.action?.run(event.currentTarget)}
+              />
+            )}
             {notice.action && (
               <button
                 type="button"

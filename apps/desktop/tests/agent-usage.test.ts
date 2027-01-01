@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import {
   staleAt,
+  usageForDisplay,
   usageFreshFor,
   usageReader,
   type AgentUsage,
@@ -13,6 +14,25 @@ const report = {
   windows: [{ period: '5h', remainingBps: 0, resetsAt: 10300 }],
   stale: false,
 } satisfies AgentUsage
+
+it('keeps the matching display value through a slow or failed read until a live answer', () => {
+  const pending = { data: undefined, isStale: true, isError: false }
+  expect(usageForDisplay('codex', pending, report)).toEqual({
+    report,
+    stale: false,
+  })
+  expect(usageForDisplay('claude', pending, report).report).toBeUndefined()
+  expect(
+    usageForDisplay('codex', { ...pending, isError: true }, report),
+  ).toEqual({
+    report,
+    stale: true,
+  })
+  const live = { ...report, windows: [], updatedAt: null }
+  expect(
+    usageForDisplay('codex', { ...pending, data: live }, report).report,
+  ).toBe(live)
+})
 
 it('marks a snapshot stale at a reset or after fifteen minutes without a provider call', () => {
   expect(staleAt(report)).toBe(10300000)

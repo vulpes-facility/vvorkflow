@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use vvorkflow_protocol::locks;
@@ -53,10 +53,12 @@ mod display;
 mod engine;
 mod files;
 mod ide;
+mod lookup;
 mod mail;
 mod resume;
 mod search;
 mod sessions;
+mod transfer;
 mod workspace;
 
 use dispatch::{Handled, Next, Reader, Routed, route};
@@ -136,6 +138,9 @@ pub(crate) struct Shared {
     pub(crate) remotes: Arc<crate::sharing::Remotes>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
+    /// The blocking threads of the lookups of the paths that terminals name
+    /// (`LOOKUPS` of `host.rs`).
+    pub(crate) lookups: Arc<Semaphore>,
     pub(crate) places: Places,
     /// The time with no byte from a network client after which its
     /// connection ends ([`crate::Limits::silent`]).
@@ -172,6 +177,7 @@ struct Attached {
     wake: Arc<Notify>,
     /// The loose files that `entry.locate` found for this connection.
     loose: Arc<crate::loose::LooseFiles>,
+    transfers: Arc<transfer::Transfers>,
     /// The generation of the connection, which `file.readCopyRange` gives.
     generation: String,
 }
@@ -180,23 +186,30 @@ struct Attached {
 /// for it: work that would outlive the cleanup of the connection runs only
 /// while it is open, and the cleanup waits for work that runs.
 #[derive(Clone, Default)]
-struct Lifetime(Arc<Mutex<bool>>);
+struct Lifetime(Arc<RwLock<bool>>);
 
 impl Lifetime {
     fn open() -> Lifetime {
-        Lifetime(Arc::new(Mutex::new(true)))
+        Lifetime(Arc::new(RwLock::new(true)))
     }
 
-    /// Runs `run` when the connection is still open, and keeps the cleanup
-    /// waiting until it ends.
+    /// Independent watches can start together. Cleanup still waits
+    /// for every registration and no late watch can outlive the client.
+    fn watch_while_open<T>(&self, run: impl FnOnce() -> T) -> Option<T> {
+        let open = locks::read(&self.0);
+        open.then(run)
+    }
+
+    /// Keep the other operations of the connection exclusive as before.
+    /// The cleanup waits until they finish.
     fn while_open<T>(&self, run: impl FnOnce() -> T) -> Option<T> {
-        let open = locks::lock(&self.0);
+        let open = locks::write(&self.0);
         open.then(run)
     }
 
     /// Ends the connection for its workers, and then runs `cleanup`.
     fn close(&self, cleanup: impl FnOnce()) {
-        let mut open = locks::lock(&self.0);
+        let mut open = locks::write(&self.0);
         *open = false;
         cleanup();
     }
@@ -342,6 +355,7 @@ impl Attached {
             messages.push(event(Event::WorktreeChanged(WorktreeChanged {
                 worktree: change.worktree,
                 paths: change.paths,
+                listing_unchanged: change.listing_unchanged,
             })));
         }
         // The writer takes the rest at the next turn, after the answers that
@@ -692,6 +706,7 @@ where
         sessions: Mutex::default(),
         wake,
         loose: Arc::default(),
+        transfers: Arc::default(),
         generation: uuid::Uuid::new_v4().simple().to_string(),
     });
     let mut writer = tokio::spawn(write(sink, outbox, Arc::clone(&attached), progress));
@@ -720,6 +735,7 @@ where
         }
         () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared, &attached) => Writer::Running,
         () = hello_expires(&greeted, deadline) => Writer::Running,
+        () = attached.transfers.expire() => unreachable!(),
         // A network client that answers no ping is gone: nothing more goes
         // to it.
         () = silent(&heard, &send, shared.silent), if remote => { writer.abort(); Writer::Aborted },
@@ -1113,7 +1129,7 @@ mod tests {
             let (lifetime, inside, go) = (lifetime.clone(), inside.clone(), go.clone());
             let registered = Arc::clone(&registered);
             std::thread::spawn(move || {
-                lifetime.while_open(|| {
+                lifetime.watch_while_open(|| {
                     inside.wait();
                     go.wait();
                     registered.lock().unwrap().push("watch");
@@ -1121,6 +1137,9 @@ mod tests {
             })
         };
         inside.wait();
+        // A second watch can start while this one is waiting for Git.
+        // An exclusive registration here would queue the whole search.
+        assert!(lifetime.0.try_read().is_ok());
         let closing = {
             let (lifetime, registered) = (lifetime.clone(), Arc::clone(&registered));
             std::thread::spawn(move || {
@@ -1132,5 +1151,6 @@ mod tests {
         closing.join().unwrap();
         assert_eq!(*registered.lock().unwrap(), ["watch", "cleanup"]);
         assert!(lifetime.while_open(|| ()).is_none());
+        assert!(lifetime.watch_while_open(|| ()).is_none());
     }
 }

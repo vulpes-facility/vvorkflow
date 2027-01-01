@@ -28,6 +28,25 @@ pub fn is_private(name: &OsStr) -> bool {
     same(name, OsStr::new(PRIVATE))
 }
 
+/// The temporary name of an entry copy. Reserve only a complete ID.
+/// A user's ".vvorkflow-copy-notes" stays an ordinary name.
+const COPY: &str = ".vvorkflow-copy-";
+
+pub(crate) fn copy_name() -> String {
+    format!("{COPY}{}", uuid::Uuid::new_v4().simple())
+}
+
+pub fn is_copy_stage(name: &OsStr) -> bool {
+    let name = trimmed(name);
+    name.len() == COPY.len() + 32
+        && name[..COPY.len()].eq_ignore_ascii_case(COPY.as_bytes())
+        && name[COPY.len()..].iter().all(u8::is_ascii_hexdigit)
+}
+
+pub(crate) fn in_stage(path: &std::path::Path) -> bool {
+    path.iter().any(is_copy_stage)
+}
+
 /// The bytes of `name` without the dots and the spaces at its end.
 fn trimmed(name: &OsStr) -> &[u8] {
     let bytes = name.as_encoded_bytes();
@@ -41,6 +60,23 @@ fn trimmed(name: &OsStr) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_temporary_name_needs_a_whole_id() {
+        let name = copy_name();
+        assert!(is_copy_stage(name.as_ref()));
+        assert!(is_copy_stage(format!("{}. ", name.to_uppercase()).as_ref()));
+        assert!(in_stage(
+            &std::path::Path::new("a").join(name).join("part-1-2")
+        ));
+        for name in [
+            ".vvorkflow-copy-",
+            ".vvorkflow-copy-notes",
+            ".vvorkflow-copy-0123456789abcdef0123456789abcdeg",
+        ] {
+            assert!(!is_copy_stage(name.as_ref()));
+        }
+    }
 
     #[test]
     fn a_reserved_name_matches_in_each_letter_case_and_with_a_dot_or_a_space_at_its_end() {

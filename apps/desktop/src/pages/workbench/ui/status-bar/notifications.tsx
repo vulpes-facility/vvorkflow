@@ -1,5 +1,5 @@
 import { Bell, Info, TriangleAlert, X } from 'lucide-react'
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { cn, counted, useClipboardCopy } from '@/shared/lib'
 import {
   Button,
@@ -20,6 +20,18 @@ interface Props {
 
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' })
 
+// Scroll only the list. Scrolling its ancestors can move the window.
+function reveal(list: HTMLOListElement | null, index: number) {
+  const row = list?.children[index]
+  if (!list || !(row instanceof HTMLLIElement)) return
+  if (
+    row.offsetTop < list.scrollTop ||
+    row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight
+  )
+    list.scrollTop = row.offsetTop
+  return row
+}
+
 /** The bell and the list that it shares with the current notice. */
 export function Notifications({ history, selected, seen, open, close }: Props) {
   const entries = useSyncExternalStore(history.subscribe, history.read)
@@ -29,7 +41,19 @@ export function Notifications({ history, selected, seen, open, close }: Props) {
   const label = count
     ? `Notifications, ${counted(count, 'unseen error')}`
     : 'Notifications'
-  const target = useRef<HTMLLIElement>(null)
+  const list = useRef<HTMLOListElement>(null)
+  const empty = useRef<HTMLParagraphElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const removed = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const index = removed.current
+    removed.current = null
+    if (!open || index === null) return
+    // The next entry takes this place, or the previous one is now last.
+    const target =
+      reveal(list.current, Math.min(index, entries.length - 1)) ?? empty.current
+    target?.focus({ preventScroll: true })
+  }, [entries, open])
   return (
     <>
       {/* Reserve room for all three digits even with no unseen errors. */}
@@ -46,22 +70,54 @@ export function Notifications({ history, selected, seen, open, close }: Props) {
       <PopoverContent
         side="top"
         align="end"
-        initialFocus={() => {
-          // Scroll only the list. Scrolling its ancestors can move the window.
-          const row = target.current
-          if (row?.parentElement) row.parentElement.scrollTop = row.offsetTop
-          return row ?? true
-        }}
+        initialFocus={() =>
+          reveal(
+            list.current,
+            entries.findIndex((entry) => entry.id === selected),
+          ) ??
+          closeButton.current ??
+          true
+        }
         className="w-md max-w-[min(var(--container-md),var(--available-width))] gap-0 overflow-hidden p-0"
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-2">
-          <PopoverTitle>Notifications</PopoverTitle>
-          <IconButton icon={X} label="Close notifications" onClick={close} />
+        <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+          <PopoverTitle className="mr-auto">Notifications</PopoverTitle>
+          {entries.length > 0 && (
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                removed.current = 0
+                history.clear()
+              }}
+            >
+              Clear all
+            </Button>
+          )}
+          <IconButton
+            ref={closeButton}
+            icon={X}
+            label="Close notifications"
+            onClick={close}
+          />
         </div>
         {entries.length ? (
-          <Entries entries={entries} target={target} selected={selected} />
+          <Entries
+            entries={entries}
+            list={list}
+            remove={(index) => {
+              removed.current = index
+              history.remove(entries[index].id)
+            }}
+          />
         ) : (
-          <p className="p-3 text-muted-foreground">No notifications yet.</p>
+          <p
+            ref={empty}
+            tabIndex={-1}
+            className="p-3 text-muted-foreground outline-none focus:ring-1 focus:ring-ring focus:ring-inset"
+          >
+            No notifications yet.
+          </p>
         )}
       </PopoverContent>
     </>
@@ -70,27 +126,27 @@ export function Notifications({ history, selected, seen, open, close }: Props) {
 
 function Entries({
   entries,
-  target,
-  selected,
+  list,
+  remove,
 }: {
   entries: readonly NoticeEntry[]
-  target: React.RefObject<HTMLLIElement | null>
-  selected?: number
+  list: React.Ref<HTMLOListElement>
+  remove: (index: number) => void
 }) {
   const [attempt, setAttempt] = useState<number>()
   const { copied, failed, copy, reset } = useClipboardCopy()
   return (
     <ol
+      ref={list}
       aria-label="Recent notices"
       className="relative max-h-96 min-h-0 divide-y divide-border overflow-y-auto overscroll-contain"
     >
-      {entries.map(({ id, source, message, tone, time }) => {
+      {entries.map(({ id, source, message, tone, time, details }, index) => {
         const info = tone === 'info'
         const Icon = info ? Info : TriangleAlert
         return (
           <li
             key={id}
-            ref={id === selected ? target : undefined}
             tabIndex={-1}
             className="space-y-1 px-3 py-2 outline-none focus:ring-1 focus:ring-ring focus:ring-inset"
           >
@@ -111,24 +167,36 @@ function Entries({
               >
                 {clock.format(time)}
               </time>
-              <span role="status" className="ml-auto text-muted-foreground">
-                {id === attempt && copied && 'Copied'}
-              </span>
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => {
-                  reset()
-                  setAttempt(id)
-                  copy(message)
-                }}
-              >
-                Copy
-              </Button>
+              <div className="ml-auto flex items-center gap-1">
+                <span role="status" className="text-muted-foreground">
+                  {id === attempt && copied && 'Copied'}
+                </span>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    reset()
+                    setAttempt(id)
+                    copy(
+                      details?.length
+                        ? [message, ...details].join('\n')
+                        : message,
+                    )
+                  }}
+                >
+                  Copy
+                </Button>
+                <IconButton
+                  icon={X}
+                  label={`Remove ${source} notification (${index + 1} of ${entries.length})`}
+                  onClick={() => remove(index)}
+                />
+              </div>
             </div>
             <p className="wrap-anywhere whitespace-pre-wrap select-text">
               {message}
             </p>
+            {details?.length ? <NoticeDetails lines={details} /> : null}
             {id === attempt && failed && (
               <p role="alert" className="text-xs text-destructive">
                 {failed}
@@ -138,5 +206,50 @@ function Entries({
         )
       })}
     </ol>
+  )
+}
+
+// Keep a large folder report out of both the status line and the DOM.
+// Copy still gives every path and reason, across all pages.
+function NoticeDetails({ lines }: { lines: readonly string[] }) {
+  const size = 20
+  const [start, show] = useState(0)
+  const end = Math.min(start + size, lines.length)
+  return (
+    <div className="space-y-1">
+      {lines.length > size && (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!start}
+            onClick={() => show(start - size)}
+          >
+            Previous
+          </Button>
+          <span role="status">
+            {start + 1}–{end} of {lines.length}
+          </span>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={end === lines.length}
+            onClick={() => show(end)}
+          >
+            Next
+          </Button>
+        </div>
+      )}
+      <ul aria-label="Skipped and failed items" className="space-y-1 text-xs">
+        {lines.slice(start, end).map((line, index) => (
+          <li
+            key={start + index}
+            className="wrap-anywhere whitespace-pre-wrap select-text"
+          >
+            {line}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }

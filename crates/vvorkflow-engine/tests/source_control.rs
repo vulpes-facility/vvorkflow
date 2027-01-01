@@ -54,7 +54,6 @@ fn a_commit_that_waits_for_a_hook_holds_no_other_read_or_write() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         })
         .unwrap();
     let update = |action, value: &str| {
@@ -139,7 +138,6 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
-            ..Default::default()
         })
         .unwrap();
     let state = || engine.git_state(&worktree).unwrap();

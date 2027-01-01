@@ -3,6 +3,28 @@
 See the [architecture](architecture.md) for the design and [core values](core-values.md) for owner decisions.\
 A feature stays in testing until the checks for its target platforms finish.
 
+## In testing
+
+The engine and the native client can [list, read and write remote Explorer entries](architecture/protocol.md#explorer-transfers) over a second authenticated connection.\
+Uploads and downloads use visible [`.part` files](architecture/files.md#transfer-destinations) and ordered batches.\
+The [desktop Explorer](architecture/workbench.md#remote-explorer-transfers) downloads selected entries, uploads files and folders and accepts system drops on remote rows.\
+The status bar shows progress and **Cancel**.\
+The final notice lists skipped and failed entries with their reasons.
+
+Check [local workspace recovery](guides/workspaces.md#recover-work-after-a-folder-moves) with a missing folder, unsaved edits, running terminals and both together.\
+Keep the backup until the user confirms a discard. Check the original files after the folder returns.
+
+## Version 0.22
+
+Version 0.22 adds these changes to [version 0.21](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.21.0):
+
+- In the Markdown preview, the place of an image that does not show tells the reason and the path where the app looked, and the image shows by itself when its file appears or changes ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 12).\
+  An image that is open in a tab also takes the new file, after a pause in the writes ([Files](architecture/files.md#changes), rule 6).
+- The Markdown preview shows the images of `<img>` and `<picture>` with their sizes, and `<picture>` follows the color scheme of the app ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 13).
+- The Markdown preview draws TeX formulas: `$x$`, `$$x$$` and a fenced block with the language `math` ([Design](conventions/design.md#formulas)).
+- The Markdown preview draws Mermaid diagrams and DOT graphs, and **Open larger** shows one in the size of the window with zoom ([Design](conventions/design.md#diagrams)).
+- A fenced code block of the Markdown preview has colors for the file extension of a language, such as `py` and `rs`, and not only for its name ([Design](conventions/design.md#markdown-preview-and-media-viewer), rule 11).
+
 ## Version 0.21
 
 Version 0.21 adds these changes to [version 0.20](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.20.0):
@@ -11,7 +33,7 @@ Version 0.21 adds these changes to [version 0.20](https://github.com/vulpes-faci
 - The [Linux user service](architecture/engine.md#automatic-linux-engine-updates) can install signed updates daily when the user turns them on for an archive installation.\
   The desktop shows the update commands for an older remote engine.
 - [Pager](architecture/workbench.md#pager-view) groups and filters agents and opens each room log or agent ledger in one editor tab.
-- A window sends only the app settings that it changes, and the other windows read them again after each change, so a window with an older copy no longer brings back the approved worktrees and the agent commands of a removed engine ([Settings](architecture/workbench.md#settings), rule 2).
+- A window sends only the app settings that it changes, and the other windows read them again after each change, so a window with an older copy no longer brings back the agent commands of a removed engine ([Settings](architecture/workbench.md#settings), rule 2).
 - When the Workspaces view opens, each engine shows its last list at once, marked as refreshing, until its new list comes, and an action on a row of the last list waits for the new one ([Workspaces view](architecture/workbench.md#workspaces-view), rules 1 and 4).
 
 ## Version 0.20
@@ -69,7 +91,7 @@ Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-faci
 - `vv ack` takes several IDs and prints one result for each ID in order, and `vv inbox --ack` prints one batch and then acknowledges only its items ([Workspace messages](architecture/mail.md#workspace-messages), rule 5).\
   The Pager instructions use `--ack` only when no item needs a reply.
 - The repository no longer has the source of the legacy `vvorkflow-mail` plugin, and the public catalog no longer distributes it.\
-  The IDE still recognizes an installed `vvorkflow-mail` registration and switches it to Pager when the user confirms ([Install the Pager plugin](../README.md#install-the-pager-plugin)).
+  The IDE still recognizes an installed `vvorkflow-mail` registration and switches it to Pager when the user confirms ([Install the Pager plugin](guides/pager.md#install-the-pager-plugin)).
 - Only a window on the local engine takes the files that the user drops from the system, and only the files of that drop ([Drops from the system](architecture/files.md#drops-from-the-system)).
 - Copies of remote files refuse more types of programs, such as installers, disk images, shortcuts, Office add-ins and Remote Desktop connections ([Copies of remote files](architecture/files.md#copies-of-remote-files)).\
   Access databases open with the mark of their origin, as office documents with macros do.
@@ -166,7 +188,7 @@ These checks are still open:
 - Each IDE package MUST include its own mail plugin.\
   Each agent MUST load a single copy of the skill.\
   Limit the shared skill to commands, arguments, results and the steps to use them.\
-  Keep [installation and updates](../README.md#install-the-pager-plugin) in the app and README.\
+  Keep [installation and updates](guides/pager.md#install-the-pager-plugin) in the app and the Pager guide.\
   See [workspace messages](architecture/mail.md#workspace-messages) for registration and delivery.
 - **Agents** MUST show the installed version and the actions to install, switch or remove the plugin.\
   Each action MUST run the bundled CLI in a new local terminal.\
@@ -219,7 +241,7 @@ They covered pairing from either side, separate permissions, one mail route, rev
 Engines on a Mac and a Windows PC exchanged workspace mail in an earlier check with protocol 12.\
 The end-to-end check with the protocol of the release on both computers is still open for M31 and M35.
 
-For this check, [pair the Mac and Windows PC](../README.md#pair-two-computers) with only **Pager** on both sides.\
+For this check, [pair the Mac and Windows PC](guides/remote-engines.md#pair-two-computers) with only **Pager** on both sides.\
 Send one message in each direction from different workspaces.\
 Confirm that each message arrives once and that neither peer can use the other computer's files or terminals.\
 Turn **Remote connections** off and on again on one computer.\
@@ -239,12 +261,14 @@ Check that both local terminals still work and that the saved pair delivers new 
 
 The Android job of CI builds the debug APK and runs it on an Android 17 emulator with a disposable PC engine for each change that reaches the Android app ([Checks](architecture/android.md#checks)).\
 The check covers pairing and a tap that opens the keyboard on a terminal.\
+It changes between a narrow window and [two panes](architecture/android.md#window-width-and-input) during an edit and a terminal session.\
 It covers the end of a PC shell, and recovery after the PC comes back and after a process restart.\
 It covers a draft that stays when the PC withdraws write access.\
 It also checks the button of a copy of a PC file: **Open copy** is off for a program and on for a text file ([Workspaces and files](architecture/android.md#workspaces-and-files)).\
 A separate check, not in CI, opened a copy in a disposable viewer app.\
 Version 0.17 added the [release APK](architecture/android.md#release-apk) and its update notice.\
-Before a mobile release, repeat the connection, keyboard and recovery checks on a physical Android phone with a Windows PC on a private network.
+Before a mobile release, repeat the connection, keyboard and recovery checks on a physical Android phone with a Windows PC on a private network.\
+On a tablet, check rotation, split screen, keyboard connection and removal, Korean composition, handwriting, pen selection and a palm on the screen.
 
 ### M37 Linux headless engine
 
@@ -262,7 +286,7 @@ Version 0.18 is the first release with a signed engine manifest, so an update be
 
 - Another device MUST see only the projects root and the workspaces that the owner opened or shared on the computer of the engine ([Shared workspaces](architecture/peers.md#shared-workspaces)).\
   The start of the app MUST NOT share a workspace.
-- The owner MUST be able to hide, show and share each recent workspace in Settings, in the Workspaces view and in the [server CLI](../README.md#manage-workspace-visibility-from-the-terminal).\
+- The owner MUST be able to hide, show and share each recent workspace in Settings, in the Workspaces view and in the [server CLI](guides/linux-engine.md#manage-workspace-visibility).\
   A hide MUST end the connections of the other devices to that workspace.
 - The engine MUST refuse remote access to a shared workspace on a network volume.
 
@@ -337,7 +361,7 @@ The live check between two computers is still open ([M35](#m35-peer-connections)
 | M21 Line history                                                    | Navigate from inline blame to commit details, line history and file revisions.                                                                                 | Done                  |
 | M22 Commit graph                                                    | Explore branches, merges, commit details and comparisons across revisions.                                                                                     | Done                  |
 | M23 Git operations                                                  | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                          | External              |
-| M24 Linked worktrees                                                | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                       | Done                  |
+| M24 Linked worktrees                                                | Discover verified checkouts, hide and order rows in Explorer, and keep nested checkouts separate in Search and file watches.                                   | Done                  |
 | M25 Workspace mail                                                  | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine.                                                        | Done                  |
 | M26 Settings layout                                                 | Group settings by category, search across categories and show which terminal profile each layer inherits.                                                      | Done                  |
 | M27 Agents tab                                                      | Find Claude Code, Codex and Antigravity on the active engine and configure them in Settings > Agents.                                                          | Done                  |
@@ -365,13 +389,13 @@ The live check between two computers is still open ([M35](#m35-peer-connections)
 - Prefer supported sources on the active engine.\
   Check Codex `account/rateLimits/read` and `account/rateLimits/updated`, [Claude Code status line data](https://code.claude.com/docs/en/statusline) and [Antigravity quota output](https://antigravity.google/docs/cli/commands/usage/).\
   Preserve the user's status line and settings.
-- Keep reports in memory when the view closes and refresh them on provider events.\
+- Keep the last report for each agent across window, engine and computer restarts and refresh it on provider events.\
   Refresh expired reports when the view opens and allow a manual refresh for one agent or all agents.\
   Do not poll in the background, start a paid turn or infer a limit from a token count.\
   Show the last update time and distinguish unavailable or stale data from a zero balance.
 
 The [usage view](architecture/workbench.md#agents) reads active Codex and Antigravity accounts on the engine.\
-Claude Code can report status through the [optional adapter](../README.md#account-usage).\
+Claude Code can report status through the [optional adapter](guides/agents.md#show-the-usage-of-claude-code).\
 The macOS check used the installed Codex and Antigravity commands.\
 A Claude Code session with a local test model sent a status line update through the engine.\
 The engine received the session totals without a quota.\
@@ -402,7 +426,7 @@ Before plugin 1.5.0, Codex on the tested Mac registered with `--no-daemon` and f
 A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
 The 1.6.0 integration tests cover missing and stale terminal variables, three runs in two terminals in the same folder, ID prefixes, generated retry keys and the shared inbox.\
 Check the new registration flow on macOS and Windows with the default daemon and Remote Control.\
-See [the launch instructions](../README.md#install-the-pager-plugin) for this case.
+See [the launch instructions](guides/pager.md#codex-conversations) for this case.
 
 - **M26** The [Settings tab](architecture/workbench.md#settings) MUST support category selection and search in both wide and narrow layouts.\
   Filtering MUST preserve unfinished input.\
@@ -424,7 +448,9 @@ See [the launch instructions](../README.md#install-the-pager-plugin) for this ca
   Removing a saved engine MUST prevent further deliveries through that connection.\
   Delivery MUST preserve run IDs, retry keys, acknowledgments and event notifications.\
   A retry MUST NOT redirect a message to a replacement run.\
-  The [Pager view](architecture/workbench.md#pager-view) MUST let the owner inspect current registrations and the history of each agent and room without consuming an agent's messages.
+  The [Pager view](architecture/workbench.md#pager-view) MUST let the owner inspect current registrations and the history of each agent and room without consuming an agent's messages.\
+  Check local history in a read-only remote workspace and the selection of another engine with admin access.\
+  Disconnect the selected engine with a clear dialog open and check that both histories stay intact.
 
 The Agents tab does not include enable switches, session management or task coordination.\
 The [terminal session](architecture/terminals.md#terminal-sessions) determines how long an agent can run.
@@ -432,7 +458,7 @@ The [terminal session](architecture/terminals.md#terminal-sessions) determines h
 ## Editor and viewer requirements
 
 - **M12** The Markdown preview MUST use the available width with small side margins.\
-  Ctrl+Shift+V MUST switch between the source and its preview without saving the file or losing edits.\
+  Cmd+Shift+V on macOS and Ctrl+Shift+V on Windows and Linux MUST switch between the source and its preview without saving the file or losing edits.\
   The user MAY open the preview beside the source.\
   The preview MUST follow unsaved edits, highlight recognized fenced code and preserve the existing link and image policy.\
   Settings MUST support changing and resetting keyboard shortcuts and report conflicts.
@@ -445,7 +471,8 @@ The [terminal session](architecture/terminals.md#terminal-sessions) determines h
   It MUST explain any missing local dependency or unsupported file.
 - The workspace MUST restore language overrides and the page, scroll position and zoom of an open viewer where applicable.
 
-In a Markdown tab, Ctrl+Shift+V opens the preview and returns to the source from the preview.\
+In a Markdown tab, press Cmd+Shift+V on macOS or Ctrl+Shift+V on Windows and Linux to open the preview.\
+Press the same keys again to return to the source.\
 The file tab menu also has **Open Markdown preview to the side**.\
 In **Settings**, select **Hotkeys** and search for a command or key combination.\
 Focus the hotkey field in the command's row and press the keys.\

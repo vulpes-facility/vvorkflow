@@ -1,6 +1,6 @@
 # Android client
 
-[Architecture](../architecture.md) / [M36](../roadmap.md#m36-android) / [Build and connect](../../README.md#android-preview)
+[Architecture](../architecture.md) / [M36](../roadmap.md#m36-android) / [Install and connect](../guides/android.md) / [Build](../development.md#android-app)
 
 The Android app is a client of a PC engine.\
 Use it to check a workspace, change a text file or use a running terminal on the PC.\
@@ -91,7 +91,7 @@ The screen of the PCs shows one update notice or none.
 
 ## PC preview
 
-The macOS [preview build](../../README.md#android-preview) uses a separate Tauri identifier.\
+The macOS [preview build](../development.md#macos-preview-app) uses a separate Tauri identifier.\
 The build command sets `VVORKFLOW_PC_PREVIEW` while compiling the app and the engine.\
 The two programs use `vvorkflow-preview` for the engine runtime folder, pairing data, credential store service and default projects root.\
 A release build ignores this flag.\
@@ -115,7 +115,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 3. Compare all eight digits and approve on both screens.\
    The PC MUST grant **Read files**.\
    The owner MAY also grant **Change files** and **Run terminals**.\
-   Terminal access lets the peer run commands as the PC user, including commands that change files.
+   Terminal access lets the peer run commands as the PC user, so it can also read and change files outside the shared projects.
 4. Read the [permissions](protocol.md) again on each connection.\
    Without `files.write`, keep the editor read-only and preserve local drafts.\
    Without `terminal`, disable the terminal view and detach from the session.\
@@ -127,6 +127,25 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
    Its question shows the number of unsaved drafts that go with the PC.\
    Remove the device on the PC to revoke its access.
 
+## Window width and input
+
+- The width of the WebView selects the layout.\
+  From `--vv-tablet-min-w` (840 CSS pixels), put the list beside the detail view.\
+  In a narrower window, show the detail view in place of the list.\
+  Keep the same editor, preview, diff or terminal across a resize.\
+  A change of width MUST NOT attach the terminal again or replace a draft.\
+  While both panes show, watch the worktrees of both panes.
+- The activity reports a physical keyboard from the keyboard type and the position of the keyboard in the Android configuration.\
+  Tell the page at document start and when the configuration changes.\
+  Hide the soft keyboard and the terminal key bar while the physical keyboard is available.\
+  Keep the input connection for composition and handwriting.\
+  The [workspace shortcuts](../guides/android.md#use-a-wide-window) leave the keys of the IME, the terminal and open dialogs to them.
+- A pen drag selects text by character position in the editor and by cell and scroll position in the terminal.\
+  Ignore extra finger contacts during the drag.\
+  A pen button or a secondary click opens the actions of the selection.\
+  Leave an ordinary right click to a terminal program that requests mouse reports.\
+  A single finger keeps its normal tap and scroll, and two fingers can change the [text size](#text-size).
+
 ## Workspaces and files
 
 - Show recent workspace files and folders on the PC and the projects under its projects root.\
@@ -134,7 +153,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   Use paths from the PC and the protocol's relative paths for entries.\
   Each row, top bar and option shows a path of a PC on Windows in its plain form, without `\\?\` ([Engineering](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 6).
 - On selection, the workspace port sends one [workspace resume](protocol.md#workspace-resume) request with the selected path.\
-  The app core MUST reject a last-workspace target, approval, picker identity, worktree root or linked-worktree approvals from the phone.\
+  The app core MUST reject a last-workspace target, workspace approval or picker identity from the phone.\
   It restores the local backup by PC and returned workspace key.\
   Keep project order, list unavailable projects and open only deferred projects separately.\
   A new connection invalidates an unfinished open.
@@ -208,14 +227,14 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 **Preview** and **Edit** switch views of the same open Markdown file.\
 The preview reads the draft when one exists and the text from the PC otherwise.\
 It MUST NOT request the file again, save the draft or change its base version.\
-The two clients share the Markdown worker and the renderer in `src/shared/markdown/`.\
-Tables and code blocks scroll horizontally inside the preview.
+The two clients share the Markdown worker, the renderer and the block worker of the [formulas](../conventions/design.md#formulas) and the [diagrams](../conventions/design.md#diagrams) in `src/shared/markdown/`.\
+Tables, code blocks and wide formulas scroll horizontally inside the preview.
 
-- A local image shows its alternative text or its path.\
+- A local image shows its alternative text or its path, also when raw HTML gives it.\
   The phone MUST NOT request local or remote images.
 - A heading or footnote link moves within the preview.\
-  A relative file link opens the editor in the same worktree.\
-  A path above its root does not open.
+  The engine finds the path of a file link ([Paths of links](files.md#paths-of-links)): a file of an open worktree opens in the editor, and a folder shows in the Explorer.\
+  A path outside the open worktrees does not open, and a line above the preview tells the reason.
 - A web link opens a confirmation sheet over the preview.\
   Show the host and the full URL before the user selects **Open link**.\
   The app core MUST accept only HTTP and HTTPS URLs with a host and without credentials.\
@@ -291,7 +310,7 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   A PC session that ends MUST disappear from the list without polling.\
   Reuse the desktop terminal renderer, ordered input, screen snapshots and acknowledgments.\
   The top bar of a terminal shows the title that its program sets, as a terminal tab of the desktop does ([Terminals](terminals.md)).
-- The phone and the PC share [one session size](terminals.md#sessions).\
+- The phone and the PC share [one session size](terminals.md#attach-output-and-input).\
   Typing on the phone fits the session to the phone.\
   When the user returns to the PC window or uses its terminal again, the session fits the PC.
 - The soft keyboard of a phone sends text and IME compositions with the key code 229, not the keys of a hardware keyboard.\
@@ -343,6 +362,8 @@ CI runs the Android job in the full suite and for each change that reaches the A
 The job runs clippy on the app core for ARM64 Android and builds the debug APK for ARM64 devices.\
 It then builds a debug APK for x86_64, starts an emulator of Android 17 (API 37.2) with KVM on the Linux runner, and runs `apps/desktop/e2e-app/android.test.ts` there with a disposable loopback PC engine.\
 The check opens the licenses in [Settings](#settings) from both screens and checks the focus after each Back.\
+It changes the size of the display with a draft and with a live terminal.\
+It sends stylus and mouse input and saves a file with Ctrl+S.\
 It restarts the app and resets its preferences with a draft and a terminal on that connection.\
 The emulator uses the image for automated tests (`aosp_atd`), because SurfaceFlinger of the images with the Google APIs restarts again and again in emulator 37.3 on the runner.\
 With `VVORKFLOW_ANDROID_RELEASE_CHECK=1`, the check also calls `check_release` and requires a tag or none, which tests the HTTPS path of the app core on Android.\

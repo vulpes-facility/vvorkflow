@@ -1,6 +1,11 @@
 import { useRef, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
-import { agentUsageQuery, type UsageSource } from '../../model/agent-usage'
+import {
+  agentUsageQuery,
+  usageForDisplay,
+  type AgentUsage,
+  type UsageSource,
+} from '../../model/agent-usage'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, DialogDescription, ErrorMark } from '@/shared/ui'
 import { errorText, useActiveEngine, useClipboardCopy } from '@/shared/lib'
@@ -11,11 +16,14 @@ import { EngineDialog } from '../engines/engine-dialog'
 export function StatusLine({
   home,
   usage,
+  last,
 }: {
   home: Home
   usage?: UsageSource
+  last?: AgentUsage | null
 }) {
-  const report = useQuery(agentUsageQuery(useActiveEngine(), 'claude', usage))
+  const live = useQuery(agentUsageQuery(useActiveEngine(), 'claude', usage))
+  const { report, stale } = usageForDisplay('claude', live, last)
   const [open, setOpen] = useState(false)
   // Keep the question of the open dialog while it saves and closes.
   const [removing, setRemoving] = useState(false)
@@ -30,13 +38,13 @@ export function StatusLine({
     <section className="grid min-w-0 gap-2 text-ui">
       <h3 className="font-medium">Claude Code status line</h3>
       <span role="status" className="text-xs text-muted-foreground">
-        {!usage || report.isError
+        {!usage || (live.isError && !report?.updatedAt)
           ? 'Report unavailable'
-          : report.isPending
-            ? 'Checking reports…'
-            : report.data.updatedAt
-              ? (report.isStale ? 'Stale. Last report ' : 'Last report ') +
-                new Date(report.data.updatedAt * 1000).toLocaleString()
+          : report?.updatedAt
+            ? (stale ? 'Stale. Last report ' : 'Last report ') +
+              new Date(report.updatedAt * 1000).toLocaleString()
+            : live.isPending
+              ? 'Checking reports…'
               : 'No report received'}
       </span>
       {query.isError ? (

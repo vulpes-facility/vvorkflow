@@ -19,7 +19,7 @@ import {
   type TerminalSession,
   type TerminalSink,
 } from '@/shared/api'
-import { primaryModifier, readColorToken, readToken } from '@/shared/lib'
+import { readColorToken, readToken } from '@/shared/lib'
 import { defaultTerminalFontSize } from '@/shared/text-size'
 import { webUrl } from '../lib/paths/web-address'
 import { Button } from './button'
@@ -38,13 +38,14 @@ import {
   fileUrlTarget,
   hyperlinkPreview,
   pointAt,
+  linkClicks,
   linkFiles,
   linkWebAddresses,
   tapWebLinks,
   type FileLinkActions,
 } from './terminal-links'
 import { limitRepeat } from './terminal-repeat'
-import { onUserInput } from './xterm-internals'
+import { keepMouseReports, onUserInput } from './xterm-internals'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
 function terminalTheme(): ITheme {
@@ -299,7 +300,6 @@ export function TerminalSurface({
   useEffect(() => {
     const element = host.current
     if (!element) return
-    const activates = (event: MouseEvent) => primaryModifier(event, mac)
     // Read the font from the token: a hidden panel is detached, and a
     // detached element has no computed font.
     function options() {
@@ -336,10 +336,10 @@ export function TerminalSurface({
       linkHandler: {
         allowNonHttpProtocols: true,
         activate(event, uri) {
-          if (!activates(event)) return
+          if (!clicks.opens(event)) return
           const file = fileUrlTarget(uri)
           if (file) {
-            files.current?.open(file, links.folder())
+            files.current?.open(file, links.folders())
             return
           }
           const url = webUrl(uri)
@@ -357,9 +357,9 @@ export function TerminalSurface({
           // The menu of a `file:` hyperlink, as of a file link in plain text.
           if (!act) return
           void act
-            .check(file, links.folder())
-            .catch(() => undefined)
-            .then((checked) => {
+            .check([file], links.folders())
+            .catch(() => [])
+            .then(([checked]) => {
               if (ask === pointing.current) pointAt(terminal, checked?.menu)
             })
         },
@@ -370,16 +370,17 @@ export function TerminalSurface({
         },
       },
     })
+    const clicks = linkClicks(terminal, mac)
     const hyperlinks = terminal.parser.registerOscHandler(8, blockHyperlink)
     // xterm.js takes the link of a provider only after each provider before
     // it answers, and the file links wait for the engine, so the web
     // addresses come first.
-    const web = linkWebAddresses(terminal, () => openLink.current, activates)
+    const web = linkWebAddresses(terminal, () => openLink.current, clicks.opens)
     const links = linkFiles(
       terminal,
-      session.folder ?? '',
+      session.folder,
       () => files.current,
-      activates,
+      clicks.opens,
     )
     // ConPTY asks for win32 input records (DECSET 9001), and its programs can
     // ask for the Kitty keyboard protocol, as in Windows Terminal 1.25.
@@ -648,6 +649,8 @@ export function TerminalSurface({
       opened = true
       attached.disconnect()
       terminal.open(element)
+      keepMouseReports(terminal, bindings.signal)
+      clicks.watch(bindings.signal)
       if (tapSlop !== undefined)
         tapWebLinks(
           terminal,

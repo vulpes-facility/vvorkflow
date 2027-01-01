@@ -1,13 +1,15 @@
 //! The mark of origin on each copy of a remote file, which the system keeps
 //! with the file and which apps check before they run its content: the
 //! Internet zone on Windows, and the quarantine on macOS. Linux and Android
-//! have no such mark. A copy that does not get its mark does not open.
+//! have no such mark. Missing required marks block publication and launch.
 
 use std::path::Path;
 use std::sync::Arc;
 
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
+#[cfg(any(windows, test))]
+pub(crate) mod zone;
 
 /// Marks a copy of a remote file as a file from another computer.
 pub(crate) trait Provenance: Send + Sync {
@@ -46,7 +48,7 @@ impl Provenance for AttachmentServices {
         /// The client of the attachment services, which keeps the choices of
         /// the user for vvorkflow apart from those of other apps.
         const CLIENT: GUID = GUID::from_u128(0xd693e6bf_de51_4c66_b354_c3749b369519);
-        let file = HSTRING::from(file.as_os_str());
+        let local_path = HSTRING::from(file.as_os_str());
         // The attachment services run on a thread of their own with COM in a
         // single thread apartment, as the chooser of an app does.
         std::thread::spawn(move || {
@@ -59,7 +61,7 @@ impl Provenance for AttachmentServices {
                     let services: IAttachmentExecute =
                         CoCreateInstance(&AttachmentServices, None, CLSCTX_INPROC_SERVER)?;
                     services.SetClientGuid(&CLIENT)?;
-                    services.SetLocalPath(&file)?;
+                    services.SetLocalPath(&local_path)?;
                     services.SetSource(w!("about:internet"))?;
                     services.Save()
                 })();
@@ -70,7 +72,9 @@ impl Provenance for AttachmentServices {
             }
         })
         .join()
-        .map_err(|_| "The mark of the copy stopped.".to_owned())?
+        .map_err(|_| "The mark of the copy stopped.".to_owned())??;
+        // Save and its system checks run even when a policy omits the stream.
+        zone::verify(file)
     }
 }
 
@@ -107,7 +111,6 @@ mod tests {
         let file = temp.path().join("notes.txt");
         std::fs::write(&file, b"notes").unwrap();
         system().mark(&file).unwrap();
-        let zone = std::fs::read_to_string(temp.path().join("notes.txt:Zone.Identifier")).unwrap();
-        assert!(zone.contains("ZoneId=3"), "{zone}");
+        zone::verify(&file).unwrap();
     }
 }

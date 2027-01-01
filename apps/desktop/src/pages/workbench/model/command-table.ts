@@ -10,6 +10,7 @@ import {
   type Bindings,
   type CommandId,
 } from './shortcuts'
+import { macTerminalShortcut } from './terminal-keys'
 import { views, type ViewId } from './views'
 
 /** A palette that a command opens. */
@@ -105,6 +106,8 @@ export interface ActiveTab {
   kind?: string
   /** The tab shows a text file (`file`) or a diff in a code editor. */
   code?: 'file' | 'diff'
+  /** The code editor of the tab only shows its file. */
+  readOnly?: boolean
   /** The tab shows an instruction file of an agent, which no worktree has. */
   instruction: boolean
   /** The tab shows a review of a file. */
@@ -358,7 +361,7 @@ export function commandTable(context: CommandContext): CommandEntry[] {
           : undefined,
     ),
     ...command('terminal-clear', tab?.clearTerminal),
-    ...command('replace', code ? edit('replace') : undefined),
+    ...command('replace', code && !tab.readOnly ? edit('replace') : undefined),
     ...command(
       'toggle-word-wrap',
       code || tab?.instruction || tab?.review
@@ -378,15 +381,15 @@ export function commandTable(context: CommandContext): CommandEntry[] {
 export interface MenuFocus {
   /** The user records a key in the Keyboard Shortcuts editor. */
   recording: boolean
+  textField: boolean
   terminal: boolean
   editor: boolean
 }
 
 /**
- * The entries of the commands as the menus of the system show them. macOS
- * processes menu accelerators before the web view gets the key, so a key of
- * the editor is an accelerator only while a code editor has the focus:
- * elsewhere Option+Z makes text. A menu of the system shows no chord.
+ * A macOS menu accelerator can take a key that the focused control needs.
+ * Leave the terminal its clipboard keys, a text field its text input and
+ * Option+Z to text outside a code editor. A native menu shows no chord.
  */
 export function menuEntries(
   platform: Platform,
@@ -397,7 +400,8 @@ export function menuEntries(
   return table.map((entry) =>
     focus.recording ||
     entry.shortcut?.includes(' ') ||
-    (focus.terminal && entry.shortcut?.startsWith('ctrl+')) ||
+    (focus.textField && entry.id === 'markdown-preview') ||
+    (focus.terminal && macTerminalShortcut(entry.shortcut) !== 'workbench') ||
     (!focus.terminal && bindings[entry.id]?.terminal) ||
     (!focus.editor && bindings[entry.id]?.editor)
       ? { ...entry, shortcut: undefined }

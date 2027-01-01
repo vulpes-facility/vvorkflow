@@ -395,7 +395,7 @@ pub async fn forget_workspace(
             Via::Window(router) => router?,
             Via::Saved(id) => {
                 let saved = saved(&app, &id).await?;
-                saved_router(app, saved).await?
+                saved_router(app.clone(), saved).await?
             }
             Via::Local => views.base.router()?,
         };
@@ -421,12 +421,12 @@ pub async fn forget_workspace(
         .invalidate(
             &views.base,
             DisplayScope::Workspace {
-                engine: forgotten.0,
-                key: forgotten.1,
+                engine: forgotten.0.clone(),
+                key: forgotten.1.clone(),
             },
         )
         .await;
-    Ok(())
+    super::forget_view(app, forgotten.0, forgotten.1).await
 }
 
 /// How Remove from recent reaches the engine of a workspace.

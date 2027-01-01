@@ -42,6 +42,7 @@ import {
   WelcomePanel,
 } from './editor-area/panels'
 import { useUntitledSaves } from './editor-area/use-untitled-saves'
+import { useDraftRecovery } from './workspaces/draft-recovery'
 import { useEditorDock } from './editor-area/use-editor-dock'
 import { tabOpener } from './editor-area/tab-opener'
 import { ExplorerSection } from './explorer/explorer-section'
@@ -58,7 +59,7 @@ import { withStatusIcon } from './status-bar/status-icons'
 import { WorkbenchLayout } from './workbench-layout'
 import { WorkbenchProviders } from './workbench-providers'
 import { usePageActions } from './page-actions'
-import { useTerminalFiles } from './terminal/use-terminal-files'
+import { useFileLinks } from './file/use-file-links'
 import { activeTabCommands } from './editor-area/active-tab-commands'
 import { tabContent } from '../model/tab-content'
 import { useCommandTable } from '../model/use-command-table'
@@ -110,7 +111,12 @@ import {
 } from '../model/workspace-list'
 import { FolderPicker } from './workspaces/folder-picker'
 import { CloseDialog } from './editor-area/close-dialog'
-import { StatusBar } from './status-bar/status-bar'
+import { TransferStatus } from './status-bar/transfer-status'
+import {
+  transferAccess,
+  transferResult,
+  type RemoteTransfers,
+} from '../model/remote-transfers'
 import {
   firstNotice,
   PanelNotices,
@@ -121,14 +127,15 @@ import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
 import { useLayout, pendingFocusRequest } from '../model/layout'
 import { CloseGuard, type CloseRequest } from '../model/close-guard'
-import { localKey, hasModal } from '../model/command-input'
+import { localKey, hasModal, isTextField } from '../model/command-input'
 import { LiveDocuments } from '../model/tab-actions'
 import type { ExplorerRepository } from '../model/explorer'
 import { terminalWorktree, worktreeOf } from '../model/terminal-owner'
 import { agentActionMessage } from '../model/ide-actions'
-import { useReadAfterChanges } from '../model/changes'
+import { useReadAfterChanges, useWorktreeWatches } from '../model/changes'
 import { useWorkbenchNotices } from '../model/use-workbench-notices'
 import { useWindowSettings } from '../model/use-window-settings'
+import { useExplorerLayout } from '../model/use-explorer-layout'
 import { useFontTokens } from '../model/use-font-tokens'
 import { useEngineStatus } from '../model/use-engine-status'
 import { useAppUpdate } from '../model/use-app-update'
@@ -288,17 +295,48 @@ function Page(ports: WorkbenchPorts) {
       about,
       reconnecting: ports.connection.reconnecting,
     })
-  // Only a window of the local engine opens a file outside the worktrees in
-  // a tab (docs/architecture/files.md, "Files outside the worktrees").
-  const looseFiles = local ? ports.files.loose : undefined
+  // A window of a remote engine only reads a file outside the worktrees
+  // (docs/architecture/files.md, "Files outside the worktrees").
+  const looseFiles = local
+    ? ports.files.loose
+    : remote
+      ? ports.files.remoteLoose
+      : undefined
   const engine = useActiveEngine()
+  const refreshExplorer = (worktree: string) =>
+    void queryCache.invalidateQueries({
+      predicate: ({ queryKey }) => inExplorer(engine, worktree, queryKey),
+    })
+  const transferSource = remote ? ports.files.transfers : undefined
+  const transferFailure = (reason: unknown) => reportError('Files', reason)
+  const transfers: RemoteTransfers | undefined = transferSource && {
+    ...transferAccess(ports.engines.protocol, ports.engines.permissions),
+    run(request) {
+      void transferSource.start(request).then((report) => {
+        if (!report) return
+        if (request.kind !== 'download')
+          refreshExplorer(request.destination.worktree)
+        reportDrop({
+          ...transferResult(request, report),
+          dismiss: () => reportDrop(),
+        })
+      }, transferFailure)
+    },
+  }
   const pluginStatus = usePluginNotices(
     engine,
     local ? ports.agents.home : undefined,
     ports.agents.mail,
     workspace?.key,
   )
-  const agentUsage = ports.agents.usage
+  // A new greeting can revoke a remote terminal grant while a previous
+  // program list and its reports are still in the query cache.
+  const agentUsage =
+    !local &&
+    ports.engines.permissions &&
+    !ports.engines.permissions.includes('terminal')
+      ? undefined
+      : ports.agents.usage
   // Closed views become stale without IPC. The next open reads the engine cache.
   useEffect(
     () =>
@@ -426,9 +464,40 @@ function Page(ports: WorkbenchPorts) {
     ? undefined
     : workspaceList?.groups.find((group) => group.current)
   const remoteFolders = !!remoteGroup && !!workspaceList?.folderSource
+  // Keep original roots for tabs, backups, transfers, terminal links and saves.
   const worktrees = worktreePaths(repositories)
+  const recovery = useDraftRecovery({
+    journal,
+    workspace,
+    worktrees,
+    loose: looseFiles,
+    chooseSavePath: local ? ports.files.chooseSavePath : undefined,
+  })
+  const layout = useExplorerLayout(
+    // Wait for this window's preferences before the first Explorer read.
+    settingsSource?.editExplorer && settings.isPending
+      ? []
+      : (repositories ?? []),
+    settingsSource,
+    settings.data,
+    engine,
+    workspace?.key,
+    (error) => reportError('Files', error),
+  )
+  const visibleTrees = worktreePaths(layout.visible)
+  // The visible scope releases its old search readers on a change.
+  // Remove the five-minute hold for checkouts that just became hidden.
+  const hiddenTrees = layout.ordered
+    .flatMap((repo) =>
+      repo.worktrees.filter((tree) => tree.hidden).map((tree) => tree.path),
+    )
+    .join('\0')
+  const changes = ports.files.changes
+  useEffect(() => {
+    if (hiddenTrees) changes?.dropSearch?.(hiddenTrees.split('\0'))
+  }, [changes, hiddenTrees])
   const listFiles =
-    ports.files.source && worktrees.length
+    ports.files.source && visibleTrees.length
       ? ports.files.explorer?.searchFiles
       : undefined
   // The place of the last tab or Explorer row that the user chose: New
@@ -443,6 +512,7 @@ function Page(ports: WorkbenchPorts) {
     active,
     split,
     tabIds,
+    tabTrees,
     onReady: onEditorReady,
     requests,
     settingsRequest,
@@ -589,6 +659,7 @@ function Page(ports: WorkbenchPorts) {
     backupError,
     switchNotice,
     ...activeNotices,
+    recovery.notice,
     actionError,
     dropNotice,
     agentNotice,
@@ -703,7 +774,7 @@ function Page(ports: WorkbenchPorts) {
     journal: workspace ? journal : undefined,
     files: ports.files.source,
     loose: looseFiles,
-    locate: explorer?.locateEntry,
+    locate: explorer?.locateLinks,
     worktrees,
     chooseSavePath: local ? ports.files.chooseSavePath : undefined,
     folder:
@@ -714,7 +785,7 @@ function Page(ports: WorkbenchPorts) {
           : { worktree: saveRoot, path: '' },
     failed: (error) => reportError('Files', error),
   })
-  const searchText = hasTree ? explorer?.searchText : undefined
+  const searchText = visibleTrees.length ? explorer?.searchText : undefined
   // A command shows Search with the selection of the editor as the query
   // (docs/architecture/tools.md, "Search"), unless the focus is in Search.
   const [searchRequest, setSearchRequest] = useState<SearchRequest>()
@@ -741,6 +812,7 @@ function Page(ports: WorkbenchPorts) {
     navigation,
     worktrees,
     clearTerminal: activeTerminal?.clear,
+    readOnly: !!content.loose && !looseFiles?.local,
   })
   const commandContext: CommandContext = {
     platform,
@@ -840,6 +912,7 @@ function Page(ports: WorkbenchPorts) {
   const removing = removal.removing
   const [editorFocused, setEditorFocused] = useState(false)
   const [recording, setRecording] = useState(false)
+  const [textField, setTextField] = useState(false)
   const { table, commands, runCommand, action, menus, chordNotice } =
     useCommandTable({
       context: commandContext,
@@ -847,7 +920,12 @@ function Page(ports: WorkbenchPorts) {
       panel: activePanel,
       workspace: workspace?.key,
       recent: recent.items,
-      focus: { recording, terminal: terminalFocused, editor: editorFocused },
+      focus: {
+        recording,
+        textField,
+        terminal: terminalFocused,
+        editor: editorFocused,
+      },
       menuBar: ports.app.menuBar,
     })
 
@@ -942,6 +1020,14 @@ function Page(ports: WorkbenchPorts) {
     },
     status,
   )
+  // Keep inactive tabs, their drafts and the file links of live terminals
+  // current even when the Explorer is closed.
+  useWorktreeWatches(ports.files.changes, [
+    ...tabTrees.filter((tree) => worktrees.includes(tree)),
+    ...(terminals ?? []).flatMap(
+      ({ folder }) => worktreeOf(folder, worktrees) ?? [],
+    ),
+  ])
   useReadAfterChanges(ports.files.changes, engine)
   const onKillTerminal = ports.terminals.kill
   useEffect(
@@ -956,20 +1042,14 @@ function Page(ports: WorkbenchPorts) {
   useTabMenuKeys()
   useRegionShortcuts(root, getEditor, platform)
   const pager = usePager(
-    ports.agents.mail,
-    engine,
-    currentEngineName(engineList.data),
+    ports.agents,
+    nameOfEngine,
     workspace?.key,
     sideBarOpen && view === 'mail',
     tabIds.has('pager'),
   )
 
-  const scope = JSON.stringify([
-    workspace?.key,
-    ...(repositories ?? []).flatMap((repo) =>
-      repo.worktrees.map((tree) => tree.path),
-    ),
-  ])
+  const scope = JSON.stringify([workspace?.key, ...visibleTrees])
   const initialState = useMemo(
     () => parseTabs(workspace?.state),
     [workspace?.state],
@@ -977,7 +1057,7 @@ function Page(ports: WorkbenchPorts) {
   const readKeptState = () => journal.side(workspace?.key) ?? initialState
   const activeView =
     views.find((candidate) => candidate.id === view) ?? views[0]
-  const gitTrees = (repositories ?? []).flatMap((repo) =>
+  const gitTrees = layout.visible.flatMap((repo) =>
     repo.git ? repo.worktrees : [],
   )
   // A tree and the search take the focus themselves, so their scroll area is
@@ -1021,8 +1101,7 @@ function Page(ports: WorkbenchPorts) {
     folder: string
     at: number
   }>()
-  const terminalLinks = useTerminalFiles({
-    engine,
+  const fileLinks = useFileLinks({
     files: ports.files,
     worktrees,
     local,
@@ -1048,8 +1127,17 @@ function Page(ports: WorkbenchPorts) {
       {view === 'explorer' && (
         <ExplorerSection
           errors={projectErrors}
+          remoteTransfers={transfers}
           explorer={explorer}
-          repositories={repositories ?? []}
+          repositories={layout.ordered}
+          onWorktree={layout.change}
+          onMoveProject={
+            ports.workspaces.moveProject &&
+            ((move) =>
+              void ports.workspaces
+                .moveProject?.(move)
+                .catch((error: unknown) => reportError('Workspace', error)))
+          }
           kept={{ key: workspace?.key, read: readKeptState }}
           platform={platform}
           externalEntryApps={local ? ports.files.externalApps : undefined}
@@ -1109,7 +1197,7 @@ function Page(ports: WorkbenchPorts) {
       {view === 'mail' && (
         <PagerSection
           workspace={!!workspace}
-          available={!!ports.agents.mail}
+          available={!!(ports.agents.pager || ports.agents.mail)}
           pager={pager}
           grouping={
             settings.data?.pagerAgentGrouping ??
@@ -1134,7 +1222,7 @@ function Page(ports: WorkbenchPorts) {
           engine={engine}
           name={currentEngineName(engineList.data)}
           list={ports.agents.list}
-          usage={ports.agents.usage}
+          usage={agentUsage}
           home={local ? ports.agents.home : undefined}
           openInstruction={(path) => opener.file(undefined, path)}
           settings={settings.data}
@@ -1171,7 +1259,7 @@ function Page(ports: WorkbenchPorts) {
         <SearchSection
           search={searchText}
           replace={explorer?.replaceMatches}
-          repositories={repositories ?? []}
+          repositories={layout.visible}
           kept={{ key: scope, read: readKeptState }}
           findInFolder={findInFolder}
           onScopeApplied={() => setFindInFolder(undefined)}
@@ -1190,7 +1278,7 @@ function Page(ports: WorkbenchPorts) {
     files: explorer &&
       listFiles && {
         source: explorer.id,
-        worktrees,
+        worktrees: visibleTrees,
         list: listFiles,
         open: (worktree, path) => opener.file(worktree, path, 'preview'),
       },
@@ -1278,12 +1366,12 @@ function Page(ports: WorkbenchPorts) {
     </SideBar>
   )
 
-  // The panels open the files outside the worktrees and the home of the
-  // agents only on the local engine. The React Compiler keeps each value while
-  // its inputs stay.
+  // The panels open the home of the agents only on the local engine. The
+  // React Compiler keeps each value while its inputs stay.
   const panelFiles = { ...ports.files, loose: looseFiles }
   const panelAgents = {
     ...ports.agents,
+    usage: agentUsage,
     home: local ? ports.agents.home : undefined,
   }
   const panelState: ContextType<typeof PanelState> = {
@@ -1292,7 +1380,7 @@ function Page(ports: WorkbenchPorts) {
     associations,
     hotkeys,
     terminalScreenReader: settings.data?.terminalScreenReader ?? false,
-    terminalFiles: terminalLinks.host,
+    fileLinks: fileLinks.host,
     onTerminalZoom,
     onSaveUntitled: untitled.save,
   }
@@ -1335,6 +1423,7 @@ function Page(ports: WorkbenchPorts) {
           inert={removing || update.installing}
           onFocus={(event) => {
             setRecording(!!event.target.closest('[data-record-key]'))
+            setTextField(isTextField(event.target))
             setTerminalFocused(event.target.closest('[data-terminal]') !== null)
             setEditorFocused(event.target.closest('.cm-editor') !== null)
           }}
@@ -1343,6 +1432,7 @@ function Page(ports: WorkbenchPorts) {
             if (!event.currentTarget.contains(event.relatedTarget)) {
               setTerminalFocused(false)
               setEditorFocused(false)
+              setTextField(false)
             }
           }}
           activityBar={
@@ -1401,9 +1491,12 @@ function Page(ports: WorkbenchPorts) {
             </PagerContext>
           }
           statusBar={
-            <StatusBar
+            <TransferStatus
+              source={transferSource}
+              onFailure={transferFailure}
               history={history}
-              notice={chordNotice ?? notice}
+              notice={notice}
+              chord={chordNotice}
               start={statusBar.start.map(withStatusIcon)}
               end={statusBar.end.map(withStatusIcon)}
             />
@@ -1451,6 +1544,7 @@ function Page(ports: WorkbenchPorts) {
           />
         )}
         {untitled.dialog}
+        {recovery.dialog}
         {onCreateProject && (
           <NameDialog
             open={newProjectOpen}
@@ -1513,15 +1607,17 @@ function Page(ports: WorkbenchPorts) {
         onDone={() => setCloseRequest(undefined)}
       />
       <OutsideFileDialog
-        path={terminalLinks.outside.path}
-        onOpen={terminalLinks.outside.open}
-        onCancel={terminalLinks.outside.cancel}
+        path={fileLinks.outside.path}
+        onOpen={fileLinks.outside.open}
+        onCancel={fileLinks.outside.cancel}
       />
       {ports.files.drops && (
         <FileDrop
           source={ports.files.drops}
+          transfers={transfers}
           context={{
             local,
+            upload: !!transfers && !transfers.uploadReason,
             worktrees,
             workspace: workspace !== undefined,
             platform,
@@ -1538,12 +1634,7 @@ function Page(ports: WorkbenchPorts) {
           }
           onOpenFolder={onOpenPath}
           onAddFolder={onAddFolder}
-          onCopied={(worktree) =>
-            void queryCache.invalidateQueries({
-              predicate: ({ queryKey }) =>
-                inExplorer(engine, worktree, queryKey),
-            })
-          }
+          onCopied={refreshExplorer}
           onNotice={reportDrop}
         />
       )}

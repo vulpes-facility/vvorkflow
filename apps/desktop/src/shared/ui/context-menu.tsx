@@ -52,6 +52,7 @@ const FocusOwner = createContext<string | undefined>(undefined)
 
 function ContextMenuContent({
   children,
+  anchor,
   className,
   align = 'start',
   alignOffset = 4,
@@ -62,13 +63,14 @@ function ContextMenuContent({
 }: ContextMenuPrimitive.Popup.Props &
   Pick<
     ContextMenuPrimitive.Positioner.Props,
-    'align' | 'alignOffset' | 'side' | 'sideOffset'
+    'align' | 'alignOffset' | 'side' | 'sideOffset' | 'anchor'
   >) {
   const id = useId()
   const owner = useContext(FocusOwner) ?? id
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Positioner
+        anchor={anchor}
         className="isolate z-50 outline-none"
         align={align}
         alignOffset={alignOffset}

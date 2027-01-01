@@ -25,7 +25,35 @@ fn valid(key: &str) -> bool {
 }
 
 fn write(folder: &Path, name: &str, pointer: &Pointer) -> io::Result<()> {
-    crate::atomic_file::write(&folder.join(name), &serde_json::to_vec(pointer)?)
+    let path = folder.join(name);
+    let staged = crate::atomic_file::Staged::new(&path, &serde_json::to_vec(pointer)?)?;
+    #[cfg(windows)]
+    return replace_after_readers(&path, staged);
+    #[cfg(not(windows))]
+    staged.replace(&path)
+}
+
+/// A hook can still have the old pointer open when the primary changes.
+/// Only retry the rename. Never remove the pointer or rewrite its bytes.
+#[cfg(windows)]
+fn replace_after_readers(path: &Path, mut staged: crate::atomic_file::Staged) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+    for delay in [2, 4, 8, 16, 32, 64, 128] {
+        match staged.try_replace(path) {
+            Ok(()) => return Ok(()),
+            Err((error, file)) => {
+                if !matches!(
+                    error.raw_os_error().map(|code| code as u32),
+                    Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+                ) {
+                    return Err(error);
+                }
+                staged = file;
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+        }
+    }
+    staged.replace(path)
 }
 
 fn alias(ep: &Endpoint) -> String {
@@ -107,6 +135,77 @@ pub(super) fn endpoint() -> Result<Endpoint, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    fn reader(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Hold a read handle without delete sharing, even on a volume
+        // where the default sharing mode permits a rename.
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(path)
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn both_mail_pointers_wait_for_a_reader_on_windows() {
+        fn reading(path: &Path, publish: impl FnOnce()) {
+            let open = reader(path);
+            std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                    drop(open);
+                });
+                publish();
+            });
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let old = Endpoint::in_folder(dir.path().join("run")).of_version("0.16.0");
+        old.prepare().unwrap();
+        let new = old.of_version("0.17.0");
+        let key = "a".repeat(64);
+        publish(&old, Some(&key)).unwrap();
+        reading(&old.folder().join(format!("primary-{key}.json")), || {
+            publish(&new, Some(&key)).unwrap();
+        });
+        assert_eq!(
+            resolve(old.clone(), None).unwrap().endpoint.name(),
+            new.name()
+        );
+        let other = "b".repeat(64);
+        reading(&new.folder().join(alias(&new)), || {
+            publish(&new, Some(&other)).unwrap();
+        });
+        assert_eq!(resolve(new.clone(), None).unwrap().profile, Some(other));
+        assert_eq!(resolve(old, None).unwrap().profile, Some(key));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_persistent_refusal_keeps_the_old_mail_pointer_and_returns_the_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Endpoint::in_folder(dir.path().join("run")).of_version("0.16.0");
+        old.prepare().unwrap();
+        let new = old.of_version("0.17.0");
+        let key = "a".repeat(64);
+        publish(&old, Some(&key)).unwrap();
+        let path = old.folder().join(format!("primary-{key}.json"));
+        let before = fs::read(&path).unwrap();
+        let open = reader(&path);
+        let failed = publish(&new, Some(&key)).unwrap_err();
+        assert!(matches!(failed.raw_os_error(), Some(5 | 32)), "{failed}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(
+            resolve(old.clone(), None).unwrap().endpoint.name(),
+            old.name()
+        );
+        assert!(!new.folder().join(alias(&new)).exists());
+        drop(open);
+        publish(&new, Some(&key)).unwrap();
+        assert_eq!(resolve(old, None).unwrap().endpoint.name(), new.name());
+    }
 
     #[test]
     fn workspace_and_detached_hooks_follow_the_profile_across_versions() {

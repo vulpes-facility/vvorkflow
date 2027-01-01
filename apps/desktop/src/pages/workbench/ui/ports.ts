@@ -1,7 +1,9 @@
+import type { RowMove } from '../model/explorer-layout'
 import { createContext } from 'react'
 import type {
   agentHome,
   ExternalTarget,
+  Permission,
   listAgents,
   RemoteFileClass,
   TerminalSession,
@@ -21,10 +23,11 @@ import type {
   OpenExternalEntry,
 } from '../model/explorer'
 import type { HarnessSource, TerminalStart } from '../model/harnesses'
-import type { MailSource } from '../model/mail'
-import type { TerminalFileHost } from '../model/terminal-files'
+import type { MailSource, PagerSources } from '../model/mail'
+import type { FileLinkHost } from '../model/file-links'
 import type { FileSource, LooseFileSource } from '../model/files'
 import type { FileDropSource } from '../model/os-drop'
+import type { TransferSource } from '../model/remote-transfers'
 import type { MenuBarSource } from '../model/menus'
 import type { ConnectionState } from '../model/notices'
 import type { PluginNotices } from '../model/plugin-notices'
@@ -116,11 +119,15 @@ export interface EnginePort {
   release?: string
   /** The protocol of the active engine, once it answered hello. */
   protocol?: number
+  /** Current hello grants. A token connection has no grant list. */
+  permissions?: Permission[] | null
 }
 
 /** The projects and the workspaces of the active engine. */
 export interface WorkspacePort {
   journal?: WorkspaceJournal
+  /** Only for a complete, writable workspace file. */
+  moveProject?: (move: RowMove) => Promise<void>
   /** The projects of the projects root, on the Welcome tab. */
   projects: WelcomeProject[]
   /**
@@ -186,6 +193,11 @@ export interface FilePort {
    */
   loose?: LooseFileSource
   /**
+   * The files outside the open worktrees of a remote engine, which a window
+   * of that engine only reads.
+   */
+  remoteLoose?: LooseFileSource
+  /**
    * The save dialog of the system, for the save of an untitled tab in a
    * window of the local engine; the dialog asks before it replaces a file.
    *
@@ -206,7 +218,8 @@ export interface FilePort {
   expandedPaths?: string[]
   /** The files and folders that the user drops from the system. */
   drops?: FileDropSource
-  externalApps?: TerminalFileHost['apps']
+  transfers?: TransferSource
+  externalApps?: FileLinkHost['apps']
   /**
    * Opens a file or a folder in another app. The Explorer offers it only
    * while the app uses the local engine; a terminal link of another
@@ -277,6 +290,7 @@ export interface AgentPort {
    */
   actions?: AgentActionSource
   mail?: MailSource
+  pager?: PagerSources
   /** Detect programs on the connected engine without launching them. */
   list?: typeof listAgents
   home?: typeof agentHome
@@ -320,8 +334,8 @@ export const PanelState = createContext<{
   /** The keys of the commands, from the settings. */
   hotkeys?: Record<string, string>
   terminalScreenReader: boolean
-  /** What the file links of the terminals do in the workspace. */
-  terminalFiles?: TerminalFileHost
+  /** What the file links of the terminals and the documents do. */
+  fileLinks?: FileLinkHost
   /**
    * Saves the text of an untitled tab in a file that the user chooses,
    * and shows the file in its place, or closes the tab after the answer

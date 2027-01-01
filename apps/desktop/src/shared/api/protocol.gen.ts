@@ -253,6 +253,70 @@ export const protocol = z.object({
   agent_program: z.object({
     command: z.string(),
     path: z.union([z.string(), z.null()]).optional(),
+    usage: z
+      .union([
+        z
+          .object({
+            agent: z.enum(['claude', 'codex', 'agy']),
+            details: z
+              .union([
+                z.object({
+                  lifetimeTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionCostMicrosUsd: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionInputTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionOutputTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                }),
+                z.null(),
+              ])
+              .optional(),
+            stale: z.boolean(),
+            updatedAt: z
+              .union([z.number().int().gte(1).lte(253402300799), z.null()])
+              .optional(),
+            windows: z
+              .array(
+                z.object({
+                  group: z.union([z.string(), z.null()]).optional(),
+                  period: z.string(),
+                  remainingBps: z
+                    .number()
+                    .int()
+                    .gte(0)
+                    .lte(10000)
+                    .describe(
+                      'A value of 10000 means the full allowance remains.',
+                    ),
+                  resetsAt: z
+                    .union([
+                      z.number().int().gte(1).lte(253402300799),
+                      z.null(),
+                    ])
+                    .optional(),
+                }),
+              )
+              .max(128),
+          })
+          .describe(
+            'The last report for display until the first live usage answer.',
+          ),
+        z
+          .null()
+          .describe(
+            'The last report for display until the first live usage answer.',
+          ),
+      ])
+      .describe(
+        'The last report for display until the first live usage answer.',
+      )
+      .optional(),
   }),
   agent_usage: z
     .object({
@@ -698,6 +762,91 @@ export const protocol = z.object({
                       z.object({
                         command: z.string(),
                         path: z.union([z.string(), z.null()]).optional(),
+                        usage: z
+                          .union([
+                            z
+                              .object({
+                                agent: z.enum(['claude', 'codex', 'agy']),
+                                details: z
+                                  .union([
+                                    z.object({
+                                      lifetimeTokens: z
+                                        .union([
+                                          z.number().int().gte(0),
+                                          z.null(),
+                                        ])
+                                        .optional(),
+                                      sessionCostMicrosUsd: z
+                                        .union([
+                                          z.number().int().gte(0),
+                                          z.null(),
+                                        ])
+                                        .optional(),
+                                      sessionInputTokens: z
+                                        .union([
+                                          z.number().int().gte(0),
+                                          z.null(),
+                                        ])
+                                        .optional(),
+                                      sessionOutputTokens: z
+                                        .union([
+                                          z.number().int().gte(0),
+                                          z.null(),
+                                        ])
+                                        .optional(),
+                                    }),
+                                    z.null(),
+                                  ])
+                                  .optional(),
+                                stale: z.boolean(),
+                                updatedAt: z
+                                  .union([
+                                    z.number().int().gte(1).lte(253402300799),
+                                    z.null(),
+                                  ])
+                                  .optional(),
+                                windows: z
+                                  .array(
+                                    z.object({
+                                      group: z
+                                        .union([z.string(), z.null()])
+                                        .optional(),
+                                      period: z.string(),
+                                      remainingBps: z
+                                        .number()
+                                        .int()
+                                        .gte(0)
+                                        .lte(10000)
+                                        .describe(
+                                          'A value of 10000 means the full allowance remains.',
+                                        ),
+                                      resetsAt: z
+                                        .union([
+                                          z
+                                            .number()
+                                            .int()
+                                            .gte(1)
+                                            .lte(253402300799),
+                                          z.null(),
+                                        ])
+                                        .optional(),
+                                    }),
+                                  )
+                                  .max(128),
+                              })
+                              .describe(
+                                'The last report for display until the first live usage answer.',
+                              ),
+                            z
+                              .null()
+                              .describe(
+                                'The last report for display until the first live usage answer.',
+                              ),
+                          ])
+                          .describe(
+                            'The last report for display until the first live usage answer.',
+                          )
+                          .optional(),
                       }),
                     ),
                   })
@@ -745,6 +894,66 @@ export const protocol = z.object({
         }),
       }),
     ),
+    usage: z
+      .array(
+        z
+          .object({
+            agent: z.enum(['claude', 'codex', 'agy']),
+            details: z
+              .union([
+                z.object({
+                  lifetimeTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionCostMicrosUsd: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionInputTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionOutputTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                }),
+                z.null(),
+              ])
+              .optional(),
+            stale: z.boolean(),
+            updatedAt: z
+              .union([z.number().int().gte(1).lte(253402300799), z.null()])
+              .optional(),
+            windows: z
+              .array(
+                z.object({
+                  group: z.union([z.string(), z.null()]).optional(),
+                  period: z.string(),
+                  remainingBps: z
+                    .number()
+                    .int()
+                    .gte(0)
+                    .lte(10000)
+                    .describe(
+                      'A value of 10000 means the full allowance remains.',
+                    ),
+                  resetsAt: z
+                    .union([
+                      z.number().int().gte(1).lte(253402300799),
+                      z.null(),
+                    ])
+                    .optional(),
+                }),
+              )
+              .max(128),
+          })
+          .describe(
+            'Times are UTC seconds. Only the client converts them to local time.',
+          ),
+      )
+      .max(3)
+      .describe(
+        'Local readings for the first frame of a local window. Never published.',
+      )
+      .optional(),
     version: z
       .object({ epoch: z.string(), revision: z.number().int().gte(0) })
       .strict(),
@@ -851,6 +1060,12 @@ export const protocol = z.object({
             event: z.literal('worktree.changed'),
             params: z
               .object({
+                listingUnchanged: z
+                  .boolean()
+                  .describe(
+                    'The changes leave the names and kinds in folder listings unchanged.',
+                  )
+                  .optional(),
                 paths: z
                   .union([
                     z
@@ -1670,49 +1885,28 @@ export const protocol = z.object({
     .describe('Lists the terminal sessions.'),
   locate_entry: z
     .object({
-      path: z
-        .string()
-        .describe(
-          'An absolute path, or a path that starts with `~/` or `~\\`.',
-        ),
-      worktrees: z
-        .array(z.string())
-        .describe(
-          'The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.',
-        ),
-    })
-    .describe(
-      'Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, "Links"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.',
-    ),
-  located: z
-    .object({
-      located: z
+      base: z
         .any()
         .superRefine((x, ctx) => {
           const schemas = [
             z
               .object({
-                entry: z.enum(['file', 'folder']),
-                kind: z.literal('worktree'),
+                kind: z.literal('terminal'),
+                reported: z.union([z.string(), z.null()]).optional(),
+                session: z.union([z.string(), z.null()]).optional(),
+                started: z.union([z.string(), z.null()]).optional(),
+              })
+              .describe(
+                'The output of a terminal. A path is absolute, starts with `~/` or\n`~\\` for the home folder of the user of the engine, or is relative.\nThe engine tries a relative path in each of these folders that it\nknows, in this order: the one that the shell reported last, the one\nof the foreground process of the session, and the one where the\nsession started.',
+              ),
+            z
+              .object({
+                kind: z.literal('document'),
                 path: z.string(),
                 worktree: z.string(),
               })
               .describe(
-                'An entry of an open worktree: the worktree, as the client opened it,\nand the path in it, with `/` between the names.',
-              ),
-            z
-              .object({
-                kind: z.literal('loose'),
-                name: z.string(),
-                token: z.string(),
-              })
-              .describe(
-                'A file outside the open worktrees, which an opaque token names for\nthis connection only. The token reaches that one file, never its\nfolder, and ends after 10 minutes, when the connection ends, and when\nthe file changes. `name` is the name of the file, for the menus.',
-              ),
-            z
-              .object({ kind: z.literal('none') })
-              .describe(
-                'No link: a path that does not exist, that the client does not reach,\nor that is not a file or a folder. Each case gives this one answer.',
+                'A document of an open worktree, by its path in it. A path is relative\nto the folder of the document, or to the worktree when it starts with\n`/`, as on GitHub.',
               ),
           ]
           const { errors, failed } = schemas.reduce<{
@@ -1752,10 +1946,114 @@ export const protocol = z.object({
             )
           }
         })
-        .describe('The place of a located path.'),
+        .describe('What the paths of [`LocateEntry`] are relative to.'),
+      outside: z
+        .boolean()
+        .describe(
+          'Whether a file outside the worktrees gives [`Location::Loose`]. The\nclient MUST ask for one only for a link that the user can click.',
+        ),
+      paths: z
+        .array(z.string())
+        .describe(
+          'The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`]. A path of more than\n[`LocateEntry::PATH_BYTES`] is no link.',
+        ),
+      worktrees: z
+        .array(z.string())
+        .describe(
+          'The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.',
+        ),
     })
     .describe(
-      'Where a path of [`LocateEntry`] is. The answer never holds the absolute\npath that the engine found, so it never tells the home folder or a folder\nout of the reach of the client.',
+      'Finds where the paths of links are, on the computer of the engine\n(`docs/architecture/files.md`, "Paths of links"): of the output of a\nterminal and of a Markdown document. It answers only an authenticated\nworkbench client with `files.read`.',
+    ),
+  located: z
+    .object({
+      located: z.array(
+        z
+          .any()
+          .superRefine((x, ctx) => {
+            const schemas = [
+              z
+                .object({
+                  entry: z.enum(['file', 'folder']),
+                  kind: z.literal('worktree'),
+                  path: z.string(),
+                  worktree: z.string(),
+                })
+                .describe(
+                  'An entry of an open worktree: the worktree, as the client opened it,\nand the path in it, with `/` between the names.',
+                ),
+              z
+                .object({
+                  kind: z.literal('loose'),
+                  name: z.string(),
+                  token: z.string(),
+                })
+                .describe(
+                  'A file outside the open worktrees, which an opaque token names for\nthis connection only. The token reaches that one file, never its\nfolder, and ends after 10 minutes, when the connection ends, and when\nthe file changes. `name` is the name of the file, for the menus.',
+                ),
+              z
+                .object({
+                  kind: z.literal('missing'),
+                  path: z.string(),
+                  worktree: z.string(),
+                })
+                .describe(
+                  'A path in an open worktree of the client where no entry is.',
+                ),
+              z
+                .object({ kind: z.literal('none') })
+                .describe(
+                  'No link: a path outside the open worktrees that does not exist, and a\npath that the client does not reach or that is not a file or a folder.\nEach case gives this one answer.',
+                ),
+              z
+                .object({ kind: z.literal('late') })
+                .describe(
+                  'The engine did not find the place in time, such as on a drive that\ndoes not answer. The client MUST NOT keep it as an answer: another\nrequest can find the place.',
+                ),
+            ]
+            const { errors, failed } = schemas.reduce<{
+              errors: z.core.$ZodIssue[]
+              failed: number
+            }>(
+              ({ errors, failed }, schema) =>
+                ((result) =>
+                  result.error
+                    ? {
+                        errors: [...errors, ...result.error.issues],
+                        failed: failed + 1,
+                      }
+                    : { errors, failed })(schema.safeParse(x)),
+              { errors: [], failed: 0 },
+            )
+            const passed = schemas.length - failed
+            if (passed !== 1) {
+              ctx.addIssue(
+                errors.length
+                  ? {
+                      path: [],
+                      code: 'invalid_union',
+                      errors: [errors],
+                      message:
+                        'Invalid input: Should pass single schema. Passed ' +
+                        passed,
+                    }
+                  : {
+                      path: [],
+                      code: 'custom',
+                      errors: [errors],
+                      message:
+                        'Invalid input: Should pass single schema. Passed ' +
+                        passed,
+                    },
+              )
+            }
+          })
+          .describe('The place of a located path.'),
+      ),
+    })
+    .describe(
+      'Where each path of [`LocateEntry`] is, in their order. The answer never\nholds the absolute path that the engine found, so it never tells the home\nfolder or a folder out of the reach of the client.',
     ),
   loose_created: z
     .object({ name: z.string(), token: z.string(), version: z.string() })
@@ -1765,7 +2063,7 @@ export const protocol = z.object({
   loose_ref: z
     .object({ token: z.string() })
     .describe(
-      'The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.',
+      'The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.',
     ),
   mail_history: z
     .object({
@@ -2097,30 +2395,9 @@ export const protocol = z.object({
   }),
   open_folder: z
     .object({
-      approved: z
-        .array(z.string())
-        .describe('Exact linked worktree paths approved for this project.')
-        .optional(),
       path: z
         .string()
         .describe('An absolute path on the machine of the engine.'),
-      worktreeRoot: z
-        .union([
-          z
-            .string()
-            .describe(
-              'The user-selected base for linked worktrees on this machine.',
-            ),
-          z
-            .null()
-            .describe(
-              'The user-selected base for linked worktrees on this machine.',
-            ),
-        ])
-        .describe(
-          'The user-selected base for linked worktrees on this machine.',
-        )
-        .optional(),
     })
     .describe(
       'Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.',
@@ -2317,6 +2594,91 @@ export const protocol = z.object({
                     z.object({
                       command: z.string(),
                       path: z.union([z.string(), z.null()]).optional(),
+                      usage: z
+                        .union([
+                          z
+                            .object({
+                              agent: z.enum(['claude', 'codex', 'agy']),
+                              details: z
+                                .union([
+                                  z.object({
+                                    lifetimeTokens: z
+                                      .union([
+                                        z.number().int().gte(0),
+                                        z.null(),
+                                      ])
+                                      .optional(),
+                                    sessionCostMicrosUsd: z
+                                      .union([
+                                        z.number().int().gte(0),
+                                        z.null(),
+                                      ])
+                                      .optional(),
+                                    sessionInputTokens: z
+                                      .union([
+                                        z.number().int().gte(0),
+                                        z.null(),
+                                      ])
+                                      .optional(),
+                                    sessionOutputTokens: z
+                                      .union([
+                                        z.number().int().gte(0),
+                                        z.null(),
+                                      ])
+                                      .optional(),
+                                  }),
+                                  z.null(),
+                                ])
+                                .optional(),
+                              stale: z.boolean(),
+                              updatedAt: z
+                                .union([
+                                  z.number().int().gte(1).lte(253402300799),
+                                  z.null(),
+                                ])
+                                .optional(),
+                              windows: z
+                                .array(
+                                  z.object({
+                                    group: z
+                                      .union([z.string(), z.null()])
+                                      .optional(),
+                                    period: z.string(),
+                                    remainingBps: z
+                                      .number()
+                                      .int()
+                                      .gte(0)
+                                      .lte(10000)
+                                      .describe(
+                                        'A value of 10000 means the full allowance remains.',
+                                      ),
+                                    resetsAt: z
+                                      .union([
+                                        z
+                                          .number()
+                                          .int()
+                                          .gte(1)
+                                          .lte(253402300799),
+                                        z.null(),
+                                      ])
+                                      .optional(),
+                                  }),
+                                )
+                                .max(128),
+                            })
+                            .describe(
+                              'The last report for display until the first live usage answer.',
+                            ),
+                          z
+                            .null()
+                            .describe(
+                              'The last report for display until the first live usage answer.',
+                            ),
+                        ])
+                        .describe(
+                          'The last report for display until the first live usage answer.',
+                        )
+                        .optional(),
                     }),
                   ),
                 })
@@ -2786,11 +3148,11 @@ export const protocol = z.object({
       git: z
         .boolean()
         .describe('False for a plain folder, which has no git status.'),
-      name: z.string().describe('The name of the folder of the main worktree.'),
-      pending: z
-        .array(z.string())
-        .describe('Git lists these paths, but the engine has not opened them.')
-        .optional(),
+      name: z
+        .string()
+        .describe(
+          'The name of the main worktree, or the selected one if the main is absent.',
+        ),
       repositoryId: z
         .union([
           z
@@ -3070,6 +3432,99 @@ export const protocol = z.object({
                                 path: z
                                   .union([z.string(), z.null()])
                                   .optional(),
+                                usage: z
+                                  .union([
+                                    z
+                                      .object({
+                                        agent: z.enum([
+                                          'claude',
+                                          'codex',
+                                          'agy',
+                                        ]),
+                                        details: z
+                                          .union([
+                                            z.object({
+                                              lifetimeTokens: z
+                                                .union([
+                                                  z.number().int().gte(0),
+                                                  z.null(),
+                                                ])
+                                                .optional(),
+                                              sessionCostMicrosUsd: z
+                                                .union([
+                                                  z.number().int().gte(0),
+                                                  z.null(),
+                                                ])
+                                                .optional(),
+                                              sessionInputTokens: z
+                                                .union([
+                                                  z.number().int().gte(0),
+                                                  z.null(),
+                                                ])
+                                                .optional(),
+                                              sessionOutputTokens: z
+                                                .union([
+                                                  z.number().int().gte(0),
+                                                  z.null(),
+                                                ])
+                                                .optional(),
+                                            }),
+                                            z.null(),
+                                          ])
+                                          .optional(),
+                                        stale: z.boolean(),
+                                        updatedAt: z
+                                          .union([
+                                            z
+                                              .number()
+                                              .int()
+                                              .gte(1)
+                                              .lte(253402300799),
+                                            z.null(),
+                                          ])
+                                          .optional(),
+                                        windows: z
+                                          .array(
+                                            z.object({
+                                              group: z
+                                                .union([z.string(), z.null()])
+                                                .optional(),
+                                              period: z.string(),
+                                              remainingBps: z
+                                                .number()
+                                                .int()
+                                                .gte(0)
+                                                .lte(10000)
+                                                .describe(
+                                                  'A value of 10000 means the full allowance remains.',
+                                                ),
+                                              resetsAt: z
+                                                .union([
+                                                  z
+                                                    .number()
+                                                    .int()
+                                                    .gte(1)
+                                                    .lte(253402300799),
+                                                  z.null(),
+                                                ])
+                                                .optional(),
+                                            }),
+                                          )
+                                          .max(128),
+                                      })
+                                      .describe(
+                                        'The last report for display until the first live usage answer.',
+                                      ),
+                                    z
+                                      .null()
+                                      .describe(
+                                        'The last report for display until the first live usage answer.',
+                                      ),
+                                  ])
+                                  .describe(
+                                    'The last report for display until the first live usage answer.',
+                                  )
+                                  .optional(),
                               }),
                             ),
                           })
@@ -3227,32 +3682,9 @@ export const protocol = z.object({
             method: z.literal('folder.open'),
             params: z
               .object({
-                approved: z
-                  .array(z.string())
-                  .describe(
-                    'Exact linked worktree paths approved for this project.',
-                  )
-                  .optional(),
                 path: z
                   .string()
                   .describe('An absolute path on the machine of the engine.'),
-                worktreeRoot: z
-                  .union([
-                    z
-                      .string()
-                      .describe(
-                        'The user-selected base for linked worktrees on this machine.',
-                      ),
-                    z
-                      .null()
-                      .describe(
-                        'The user-selected base for linked worktrees on this machine.',
-                      ),
-                  ])
-                  .describe(
-                    'The user-selected base for linked worktrees on this machine.',
-                  )
-                  .optional(),
               })
               .describe(
                 'Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.',
@@ -3342,10 +3774,79 @@ export const protocol = z.object({
             method: z.literal('entry.locate'),
             params: z
               .object({
-                path: z
-                  .string()
+                base: z
+                  .any()
+                  .superRefine((x, ctx) => {
+                    const schemas = [
+                      z
+                        .object({
+                          kind: z.literal('terminal'),
+                          reported: z.union([z.string(), z.null()]).optional(),
+                          session: z.union([z.string(), z.null()]).optional(),
+                          started: z.union([z.string(), z.null()]).optional(),
+                        })
+                        .describe(
+                          'The output of a terminal. A path is absolute, starts with `~/` or\n`~\\` for the home folder of the user of the engine, or is relative.\nThe engine tries a relative path in each of these folders that it\nknows, in this order: the one that the shell reported last, the one\nof the foreground process of the session, and the one where the\nsession started.',
+                        ),
+                      z
+                        .object({
+                          kind: z.literal('document'),
+                          path: z.string(),
+                          worktree: z.string(),
+                        })
+                        .describe(
+                          'A document of an open worktree, by its path in it. A path is relative\nto the folder of the document, or to the worktree when it starts with\n`/`, as on GitHub.',
+                        ),
+                    ]
+                    const { errors, failed } = schemas.reduce<{
+                      errors: z.core.$ZodIssue[]
+                      failed: number
+                    }>(
+                      ({ errors, failed }, schema) =>
+                        ((result) =>
+                          result.error
+                            ? {
+                                errors: [...errors, ...result.error.issues],
+                                failed: failed + 1,
+                              }
+                            : { errors, failed })(schema.safeParse(x)),
+                      { errors: [], failed: 0 },
+                    )
+                    const passed = schemas.length - failed
+                    if (passed !== 1) {
+                      ctx.addIssue(
+                        errors.length
+                          ? {
+                              path: [],
+                              code: 'invalid_union',
+                              errors: [errors],
+                              message:
+                                'Invalid input: Should pass single schema. Passed ' +
+                                passed,
+                            }
+                          : {
+                              path: [],
+                              code: 'custom',
+                              errors: [errors],
+                              message:
+                                'Invalid input: Should pass single schema. Passed ' +
+                                passed,
+                            },
+                      )
+                    }
+                  })
                   .describe(
-                    'An absolute path, or a path that starts with `~/` or `~\\`.',
+                    'What the paths of [`LocateEntry`] are relative to.',
+                  ),
+                outside: z
+                  .boolean()
+                  .describe(
+                    'Whether a file outside the worktrees gives [`Location::Loose`]. The\nclient MUST ask for one only for a link that the user can click.',
+                  ),
+                paths: z
+                  .array(z.string())
+                  .describe(
+                    'The paths as the program or the document wrote them, at most\n[`LocateEntry::PATHS`]. A path of more than\n[`LocateEntry::PATH_BYTES`] is no link.',
                   ),
                 worktrees: z
                   .array(z.string())
@@ -3354,11 +3855,11 @@ export const protocol = z.object({
                   ),
               })
               .describe(
-                'Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, "Links"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.',
+                'Finds where the paths of links are, on the computer of the engine\n(`docs/architecture/files.md`, "Paths of links"): of the output of a\nterminal and of a Markdown document. It answers only an authenticated\nworkbench client with `files.read`.',
               ),
           })
           .describe(
-            'Finds where a path that a terminal names is. Answers a [`Located`].\nSince protocol 19.',
+            'Finds where the paths of links are. Answers a [`Located`]. Since\nprotocol 19, with a base and more than one path since protocol 22.',
           ),
         z
           .object({
@@ -3378,11 +3879,11 @@ export const protocol = z.object({
             params: z
               .object({ token: z.string() })
               .describe(
-                'The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.',
+                'The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.',
               ),
           })
           .describe(
-            'Keeps the loose file of a token of [`Location::Loose`] for a tab of a\nlocal desktop, until [`Request::CloseLoose`]. Answers [`Done`]. Since\nprotocol 20.',
+            'Keeps the loose file of a token of [`Location::Loose`] for a tab,\nuntil [`Request::CloseLoose`]. Answers the [`ResolvedEntry`] of the\nfile. Since protocol 20; for a client on another computer, and with\nthe entry in the answer, since protocol 22.',
           ),
         z
           .object({
@@ -3390,7 +3891,7 @@ export const protocol = z.object({
             params: z
               .object({ token: z.string() })
               .describe(
-                'The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.',
+                'The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.',
               ),
           })
           .describe(
@@ -3969,7 +4470,7 @@ export const protocol = z.object({
             params: z
               .object({ token: z.string() })
               .describe(
-                'The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.',
+                'The loose file of a token that `entry.locate` gave this connection, for\na tab: `entry.openLoose` answers its path, which the tab shows, and the\ntoken reaches that one file. A client on another computer only reads it.',
               ),
           })
           .describe(
@@ -4195,6 +4696,164 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('transfer.list'),
+            params: z
+              .object({
+                children: z.boolean(),
+                cursor: z.union([z.string(), z.null()]).optional(),
+                path: z.string(),
+                worktree: z.string(),
+              })
+              .describe(
+                'Inspect the entry itself, or a page of its children. The cursor belongs\nto this connection and this folder, and each page consumes its cursor.',
+              ),
+          })
+          .describe(
+            'Inspects a transfer source without following links. Since protocol 22.',
+          ),
+        z
+          .object({
+            method: z.literal('transfer.read'),
+            params: z
+              .object({
+                length: z.number().int().gte(0),
+                offset: z.string(),
+                path: z.string(),
+                revision: z.union([z.string(), z.null()]).optional(),
+                worktree: z.string(),
+              })
+              .describe(
+                'The first read starts at zero with no revision. Further reads must use\nthe returned revision and the next byte, on the same connection.',
+              ),
+          })
+          .describe('Reads one part of a transfer source. Since protocol 22.'),
+        z
+          .object({
+            method: z.literal('transfer.readSmall'),
+            params: z
+              .object({
+                sources: z.array(
+                  z
+                    .object({ path: z.string(), size: z.number().int().gte(0) })
+                    .describe(
+                      'A listing supplies the length. A file that grew cannot expand the batch.',
+                    ),
+                ),
+                worktree: z.string(),
+              })
+              .describe(
+                'Results are in request order. A change or an error fails only its file.',
+              ),
+          })
+          .describe('Reads a bounded batch of small files. Since protocol 22.'),
+        z
+          .object({
+            method: z.literal('transfer.abortRead'),
+            params: z
+              .object({ token: z.string(), worktree: z.string() })
+              .describe(
+                'Stop a directory cursor or a file read before its end.',
+              ),
+          })
+          .describe(
+            'Releases a cursor or an unfinished read. Since protocol 22.',
+          ),
+        z
+          .object({
+            method: z.literal('transfer.mkdir'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe(
+                    'The new folder, relative to the worktree, with `/` between the names.',
+                  ),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Makes a folder in a worktree.'),
+          })
+          .describe(
+            'Creates one new folder without following links. Since protocol 22.',
+          ),
+        z
+          .object({
+            method: z.literal('transfer.begin'),
+            params: z
+              .object({
+                execute: z.number().int().gte(0).lte(65535),
+                path: z.string(),
+                size: z.string(),
+                worktree: z.string(),
+              })
+              .describe(
+                'Create an incomplete file. Only the three Unix execute bits can cross.',
+              ),
+          })
+          .describe(
+            'Creates one incomplete file for an upload. Since protocol 22.',
+          ),
+        z
+          .object({
+            method: z.literal('transfer.write'),
+            params: z
+              .object({
+                data: z.string(),
+                offset: z.string(),
+                upload: z.string(),
+                worktree: z.string(),
+              })
+              .describe(
+                'Data is Base64. The offset is the next byte in decimal text.',
+              ),
+          })
+          .describe(
+            'Appends one acknowledged part to an upload. Since protocol 22.',
+          ),
+        z
+          .object({
+            method: z.literal('transfer.commit'),
+            params: z
+              .object({
+                name: z.union([z.string(), z.null()]).optional(),
+                upload: z.string(),
+                worktree: z.string(),
+              })
+              .describe(
+                'Only a name conflict permits another commit with a new leaf.',
+              ),
+          })
+          .describe(
+            'Publishes one complete file without replacement. Since protocol 22.',
+          ),
+        z
+          .object({
+            method: z.literal('transfer.abort'),
+            params: z.object({ upload: z.string(), worktree: z.string() }),
+          })
+          .describe('Discards an unfinished file. Since protocol 22.'),
+        z
+          .object({
+            method: z.literal('transfer.putSmall'),
+            params: z.object({
+              files: z.array(
+                z.object({
+                  data: z.string(),
+                  execute: z.number().int().gte(0).lte(65535),
+                  path: z.string(),
+                }),
+              ),
+              worktree: z.string(),
+            }),
+          })
+          .describe(
+            'Publishes a small batch with one result per file. Since protocol 22.',
+          ),
+        z
+          .object({
             method: z.literal('directory.create'),
             params: z
               .object({
@@ -4282,13 +4941,21 @@ export const protocol = z.object({
             method: z.literal('worktree.watch'),
             params: z
               .object({
+                registrationsOnly: z
+                  .boolean()
+                  .describe(
+                    'Watch only the Git registrations while no file view needs the tree.',
+                  )
+                  .default(false),
                 worktree: z
                   .string()
                   .describe(
                     'The absolute path of the worktree, as `folder.open` answered it.',
                   ),
               })
-              .describe('Names an open worktree.'),
+              .describe(
+                'Replaces the watch of this worktree on this connection.',
+              ),
           })
           .describe(
             'The connection watches an open worktree: each change of it comes as\nthe event `worktree.changed`. Answers [`Done`] when the engine\nwatches it, so a read after the answer loses no change.',
@@ -4526,18 +5193,6 @@ export const protocol = z.object({
             method: z.literal('workspace.resume'),
             params: z
               .object({
-                approvals: z
-                  .array(
-                    z
-                      .object({
-                        paths: z.array(z.string()),
-                        project: z.string(),
-                      })
-                      .describe(
-                        'Exact linked worktree approvals for one project of this engine.',
-                      ),
-                  )
-                  .optional(),
                 target: z
                   .any()
                   .superRefine((x, ctx) => {
@@ -4594,7 +5249,6 @@ export const protocol = z.object({
                   .describe(
                     'The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].',
                   ),
-                worktreeRoot: z.union([z.string(), z.null()]).optional(),
               })
               .strict()
               .describe(
@@ -5080,15 +5734,6 @@ export const protocol = z.object({
     ),
   resume_workspace: z
     .object({
-      approvals: z
-        .array(
-          z
-            .object({ paths: z.array(z.string()), project: z.string() })
-            .describe(
-              'Exact linked worktree approvals for one project of this engine.',
-            ),
-        )
-        .optional(),
       target: z
         .any()
         .superRefine((x, ctx) => {
@@ -5143,7 +5788,6 @@ export const protocol = z.object({
         .describe(
           'The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].',
         ),
-      worktreeRoot: z.union([z.string(), z.null()]).optional(),
     })
     .strict()
     .describe(
@@ -5170,14 +5814,8 @@ export const protocol = z.object({
                             name: z
                               .string()
                               .describe(
-                                'The name of the folder of the main worktree.',
+                                'The name of the main worktree, or the selected one if the main is absent.',
                               ),
-                            pending: z
-                              .array(z.string())
-                              .describe(
-                                'Git lists these paths, but the engine has not opened them.',
-                              )
-                              .optional(),
                             repositoryId: z
                               .union([
                                 z
@@ -5905,11 +6543,300 @@ export const protocol = z.object({
       program: z.string().describe('The absolute path of the program.'),
     })
     .describe('A shell that the engine can start in a terminal session.'),
+  transfer_abort: z.object({ upload: z.string(), worktree: z.string() }),
+  transfer_abort_read: z
+    .object({ token: z.string(), worktree: z.string() })
+    .describe('Stop a directory cursor or a file read before its end.'),
+  transfer_begin: z
+    .object({
+      execute: z.number().int().gte(0).lte(65535),
+      path: z.string(),
+      size: z.string(),
+      worktree: z.string(),
+    })
+    .describe(
+      'Create an incomplete file. Only the three Unix execute bits can cross.',
+    ),
+  transfer_commit: z
+    .object({
+      name: z.union([z.string(), z.null()]).optional(),
+      upload: z.string(),
+      worktree: z.string(),
+    })
+    .describe('Only a name conflict permits another commit with a new leaf.'),
+  transfer_files: z.object({
+    reads: z.array(
+      z.any().superRefine((x, ctx) => {
+        const schemas = [
+          z.object({ data: z.string(), kind: z.literal('file') }),
+          z.object({ kind: z.literal('failed'), reason: z.string() }),
+        ]
+        const { errors, failed } = schemas.reduce<{
+          errors: z.core.$ZodIssue[]
+          failed: number
+        }>(
+          ({ errors, failed }, schema) =>
+            ((result) =>
+              result.error
+                ? {
+                    errors: [...errors, ...result.error.issues],
+                    failed: failed + 1,
+                  }
+                : { errors, failed })(schema.safeParse(x)),
+          { errors: [], failed: 0 },
+        )
+        const passed = schemas.length - failed
+        if (passed !== 1) {
+          ctx.addIssue(
+            errors.length
+              ? {
+                  path: [],
+                  code: 'invalid_union',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                }
+              : {
+                  path: [],
+                  code: 'custom',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                },
+          )
+        }
+      }),
+    ),
+  }),
+  transfer_list: z
+    .object({
+      children: z.boolean(),
+      cursor: z.union([z.string(), z.null()]).optional(),
+      path: z.string(),
+      worktree: z.string(),
+    })
+    .describe(
+      'Inspect the entry itself, or a page of its children. The cursor belongs\nto this connection and this folder, and each page consumes its cursor.',
+    ),
+  transfer_page: z.object({
+    cursor: z.union([z.string(), z.null()]).optional(),
+    items: z.array(
+      z
+        .any()
+        .superRefine((x, ctx) => {
+          const schemas = [
+            z.object({
+              kind: z.literal('file'),
+              name: z.string(),
+              size: z.string(),
+            }),
+            z.object({ kind: z.literal('folder'), name: z.string() }),
+            z.object({
+              kind: z.literal('skipped'),
+              name: z.string(),
+              reason: z.string(),
+            }),
+          ]
+          const { errors, failed } = schemas.reduce<{
+            errors: z.core.$ZodIssue[]
+            failed: number
+          }>(
+            ({ errors, failed }, schema) =>
+              ((result) =>
+                result.error
+                  ? {
+                      errors: [...errors, ...result.error.issues],
+                      failed: failed + 1,
+                    }
+                  : { errors, failed })(schema.safeParse(x)),
+            { errors: [], failed: 0 },
+          )
+          const passed = schemas.length - failed
+          if (passed !== 1) {
+            ctx.addIssue(
+              errors.length
+                ? {
+                    path: [],
+                    code: 'invalid_union',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  }
+                : {
+                    path: [],
+                    code: 'custom',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  },
+            )
+          }
+        })
+        .describe(
+          'A name is one component. The client never uses a skipped name as a path.',
+        ),
+    ),
+  }),
+  transfer_part: z.object({
+    data: z.string(),
+    revision: z.string(),
+    size: z.string(),
+  }),
+  transfer_put_small: z.object({
+    files: z.array(
+      z.object({
+        data: z.string(),
+        execute: z.number().int().gte(0).lte(65535),
+        path: z.string(),
+      }),
+    ),
+    worktree: z.string(),
+  }),
+  transfer_read: z
+    .object({
+      length: z.number().int().gte(0),
+      offset: z.string(),
+      path: z.string(),
+      revision: z.union([z.string(), z.null()]).optional(),
+      worktree: z.string(),
+    })
+    .describe(
+      'The first read starts at zero with no revision. Further reads must use\nthe returned revision and the next byte, on the same connection.',
+    ),
+  transfer_read_small: z
+    .object({
+      sources: z.array(
+        z
+          .object({ path: z.string(), size: z.number().int().gte(0) })
+          .describe(
+            'A listing supplies the length. A file that grew cannot expand the batch.',
+          ),
+      ),
+      worktree: z.string(),
+    })
+    .describe(
+      'Results are in request order. A change or an error fails only its file.',
+    ),
+  transfer_started: z.object({
+    part: z
+      .union([
+        z
+          .string()
+          .describe(
+            'The actual temporary leaf for a report after a lost connection.',
+          ),
+        z
+          .null()
+          .describe(
+            'The actual temporary leaf for a report after a lost connection.',
+          ),
+      ])
+      .describe(
+        'The actual temporary leaf for a report after a lost connection.',
+      )
+      .optional(),
+    upload: z.string(),
+  }),
+  transfer_write: z
+    .object({
+      data: z.string(),
+      offset: z.string(),
+      upload: z.string(),
+      worktree: z.string(),
+    })
+    .describe('Data is Base64. The offset is the next byte in decimal text.'),
+  transfer_written: z.object({
+    writes: z.array(
+      z.any().superRefine((x, ctx) => {
+        const schemas = [
+          z.object({ kind: z.literal('stored') }),
+          z.object({
+            error: z
+              .object({
+                code: z
+                  .enum([
+                    'notFound',
+                    'permissionDenied',
+                    'invalidArgument',
+                    'failedPrecondition',
+                    'conflict',
+                    'notText',
+                    'tooLarge',
+                    'unavailable',
+                    'connectionRefused',
+                  ])
+                  .describe(
+                    'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `unavailable`, the client cannot reach the engine, for example\nwhen the network is down or no engine listens, and the same request can\nsucceed later. An engine that answers, also with a refusal such as the\nrefusal of another protocol version, never gives `unavailable`;\n`connectionRefused`, the client of the engine could not open the\nconnection because one side refuses it, for example an engine of another\nprotocol version, a refused token or certificate, or an engine that does\nnot start, and the same request fails again until one side changes. Only\nthe client of the engine gives `unavailable` and `connectionRefused`, and\nan engine passes them on only to a client after `hello`, which has the\nprotocol of the engine (from 21). The variants have no doc comments of\ntheir own, so that the schema keeps them as one plain enum.',
+                  ),
+                message: z.string().describe('A sentence for the user.'),
+              })
+              .describe('A refused or failed request.'),
+            kind: z.literal('failed'),
+          }),
+        ]
+        const { errors, failed } = schemas.reduce<{
+          errors: z.core.$ZodIssue[]
+          failed: number
+        }>(
+          ({ errors, failed }, schema) =>
+            ((result) =>
+              result.error
+                ? {
+                    errors: [...errors, ...result.error.issues],
+                    failed: failed + 1,
+                  }
+                : { errors, failed })(schema.safeParse(x)),
+          { errors: [], failed: 0 },
+        )
+        const passed = schemas.length - failed
+        if (passed !== 1) {
+          ctx.addIssue(
+            errors.length
+              ? {
+                  path: [],
+                  code: 'invalid_union',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                }
+              : {
+                  path: [],
+                  code: 'custom',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                },
+          )
+        }
+      }),
+    ),
+  }),
   watch_ide: z
     .object({ workspace: z.union([z.string(), z.null()]).optional() })
     .describe(
       'Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.',
     ),
+  watch_worktree: z
+    .object({
+      registrationsOnly: z
+        .boolean()
+        .describe(
+          'Watch only the Git registrations while no file view needs the tree.',
+        )
+        .default(false),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe('Replaces the watch of this worktree on this connection.'),
   welcome: z
     .object({
       buildLabel: z

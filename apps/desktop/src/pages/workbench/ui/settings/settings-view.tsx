@@ -10,7 +10,6 @@ import type { UsageSource } from '../../model/agent-usage'
 import type { TerminalStart } from '../../model/harnesses'
 import { PluginSettings } from './plugin-settings'
 import { StatusLine } from './status-line'
-import { displayPath } from '../../model/display-path'
 import { appearanceSettings } from './appearance-settings'
 import { Check } from 'lucide-react'
 import { SettingsBrowser } from './settings-browser'
@@ -18,7 +17,7 @@ import { SettingInput } from './setting-input'
 import { EngineSettings } from '../engines/engine-settings'
 import { SharingSettings } from '../engines/sharing-settings'
 import type { EngineSource } from '../../model/engines'
-import { Button, SettingsSwitch } from '@/shared/ui'
+import { SettingsSwitch } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
 import { useActiveEngine, type Platform } from '@/shared/lib'
 import { LanguageSettings } from './languages'
@@ -274,14 +273,6 @@ export function SettingsView({
         await source.write(settingsPatch(settings, next)),
       )
       setChanged(undefined)
-      if (
-        next.worktreeRoot !== settings.worktreeRoot ||
-        next.approvedWorktrees !== settings.approvedWorktrees
-      ) {
-        await queryClient.invalidateQueries({
-          queryKey: engineKeys.opened(engine),
-        })
-      }
       return true
     }
     return save().catch(async (thrown: unknown) => {
@@ -423,7 +414,13 @@ export function SettingsView({
               hint: 'Report usage from workspace terminals.',
               terms: 'limits tokens statusLine',
               section: true,
-              control: <StatusLine home={home} usage={usage} />,
+              control: (
+                <StatusLine
+                  home={home}
+                  usage={usage}
+                  last={detected?.find((p) => p.command === 'claude')?.usage}
+                />
+              ),
             }
           : undefined,
         claude: harness('claude'),
@@ -614,86 +611,6 @@ export function SettingsView({
           inputId: idleId,
           control: toggle(idleId, 'stopEngineWhenIdle'),
         },
-        worktrees: source.chooseWorktreeRoot
-          ? {
-              label: 'Git worktrees',
-              wide: true,
-              showHint: true,
-              hint: 'Automatically open linked worktrees inside the project or this local folder.',
-              terms: 'path checkout approvals',
-              control: (
-                <>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <code className="min-w-0 basis-full text-ui wrap-anywhere @lg/content:flex-1">
-                      {settings.worktreeRoot
-                        ? displayPath(settings.worktreeRoot)
-                        : '.worktrees in the projects root'}
-                    </code>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={async () => {
-                        const choose = async () => {
-                          const path = await source.chooseWorktreeRoot?.()
-                          if (path)
-                            await change({ ...settings, worktreeRoot: path })
-                        }
-                        await choose().catch((error: unknown) =>
-                          setProblem(errorText(error)),
-                        )
-                      }}
-                    >
-                      Choose folder…
-                    </Button>
-                    {settings.worktreeRoot && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          void change({ ...settings, worktreeRoot: null })
-                        }
-                      >
-                        Reset
-                      </Button>
-                    )}
-                  </div>
-                  {settings.approvedWorktrees?.map((entry) => (
-                    <div
-                      key={JSON.stringify(entry)}
-                      className="flex items-center gap-3 text-ui"
-                    >
-                      <div className="grid min-w-0 flex-1 wrap-anywhere">
-                        <span>{displayPath(entry.path)}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {displayPath(entry.project)} (
-                          {entry.engine ?? 'Local'})
-                        </span>
-                      </div>
-                      <Button
-                        size="sm"
-                        type="button"
-                        variant="outline"
-                        aria-label={`Forget approval for ${displayPath(entry.path)}`}
-                        onClick={() =>
-                          void change({
-                            ...settings,
-                            approvedWorktrees:
-                              settings.approvedWorktrees?.filter(
-                                (item) => item !== entry,
-                              ),
-                          })
-                        }
-                      >
-                        Forget
-                      </Button>
-                    </div>
-                  ))}
-                </>
-              ),
-            }
-          : undefined,
       }}
     />
   )

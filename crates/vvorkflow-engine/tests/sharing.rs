@@ -91,14 +91,7 @@ fn remote_open(place: &Place, path: &Path) -> Result<Workspace, EngineError> {
 }
 
 fn remote_folder(place: &Place, path: &Path) -> Result<Response, EngineError> {
-    remote(
-        place,
-        Request::OpenFolder(OpenFolder {
-            path: text(path),
-            worktree_root: None,
-            approved: Vec::new(),
-        }),
-    )
+    remote(place, Request::OpenFolder(OpenFolder { path: text(path) }))
 }
 
 fn remote_recent(place: &Place) -> Vec<String> {
@@ -670,8 +663,6 @@ fn a_handover_makes_the_policy_again_and_fails_a_request_past_its_admission() {
         .handle_remote(
             Request::OpenFolder(OpenFolder {
                 path: text(&place.one),
-                worktree_root: None,
-                approved: Vec::new(),
             }),
             &PEER,
         )

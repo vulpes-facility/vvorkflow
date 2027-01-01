@@ -58,6 +58,23 @@ async function hover(page: Page, text: string) {
 const pointer = (page: Page) =>
   page.locator('.xterm-screen.xterm-cursor-pointer')
 
+/** Asks for the presses, the releases and the drags, in SGR reports. */
+const askForMouse = (page: Page) =>
+  page.evaluate(() => window.terminalOutput!('\x1b[?1002h\x1b[?1006h'))
+
+/**
+ * Takes the mouse reports that the program got: the button with its
+ * modifiers, then `M` for a press or a drag and `m` for a release.
+ */
+const mouseReports = (page: Page) =>
+  page.evaluate(() => {
+    const input = (window.terminalInput ?? []).join('')
+    window.terminalInput = []
+    return [...input.matchAll(/\[<(\d+);\d+;\d+([Mm])/g)].map(
+      ([, button, end]) => button + end,
+    )
+  })
+
 for (const remote of [false, true]) {
   test(`a terminal link opens a page in the default app and its menu keeps the editor (remote ${remote})`, async ({
     page,
@@ -74,6 +91,7 @@ for (const remote of [false, true]) {
     )
     const point = { force: true, position: { x: 12, y: 6 } }
     const opened = () => page.evaluate(() => window.externalEntries)
+    await askForMouse(page)
     await hover(page, 'Report link')
     await expect(pointer(page)).toHaveCount(1)
     await line(page, 'Report link').click({ ...point, modifiers: ['Control'] })
@@ -86,6 +104,9 @@ for (const remote of [false, true]) {
       ['', 'report', 'open'],
       ['/code/vvorkflow.terminal-tabs', 'page.HTML', 'open'],
     ])
+    // The program could open them too, on the computer of the engine.
+    expect(await mouseReports(page)).toEqual([])
+    await page.evaluate(() => window.terminalOutput!('\x1b[?1002l'))
     const tab = page.getByRole('tab', { name: /^page\.HTML/ })
     await expect(tab).toHaveCount(0)
     await line(page, 'page.HTML').click({ ...point, button: 'right' })
@@ -98,6 +119,161 @@ for (const remote of [false, true]) {
     ).toHaveText('3')
   })
 }
+
+test('a window of a remote engine opens a file outside the open folders to read, with no question', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux', true)
+  await expect(
+    page.locator('footer').getByRole('button', { name: /^Build box/ }),
+  ).toBeVisible()
+  await page.evaluate(() =>
+    window.terminalOutput!(
+      '\x1b[2J\x1b[3;1H/etc/hosts:1\r\n~/notes/plan.md\r\n/tmp/shot.png',
+    ),
+  )
+  const calls = () => page.evaluate(() => window.looseCalls)
+  const terminal = page.getByRole('tab', { name: /^zsh/ })
+  /** Opens the file of a link, whose tab tells its path and that it only reads. */
+  async function open(text: string, path: string, name: RegExp) {
+    await terminal.click()
+    await hover(page, text)
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, text).click({
+      force: true,
+      position: { x: 12, y: 6 },
+      modifiers: ['Control'],
+    })
+    await expect(page.getByRole('tab', { name })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    const bar = page.locator('p:visible', { hasText: path })
+    await expect(bar).toHaveText(`Read-only: outside the open folders${path}`)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+
+  await open('/etc/hosts', '/etc/hosts', /^hosts/)
+  const editor = page.locator('.cm-content:visible')
+  await expect(editor).toHaveText('127.0.0.1 localhost')
+  await expect(editor).toHaveAttribute('aria-readonly', 'true')
+  await editor.click()
+  await page.keyboard.type('edited')
+  await page.keyboard.press('Control+s')
+  await expect(editor).toHaveText('127.0.0.1 localhost')
+  await expect(
+    page.getByRole('tab', { name: /^hosts/ }),
+  ).toHaveAccessibleDescription('')
+  await audit(page)
+  expect(await calls()).toEqual(['open hosts'])
+
+  // Markdown shows as text and as its preview, and an image in its viewer.
+  await open('plan.md', '/home/dev/notes/plan.md', /^plan\.md/)
+  await expect(editor).toHaveText('# Plan')
+  await page.keyboard.press('Control+Shift+V')
+  await expect(page.getByRole('heading', { name: 'Plan' })).toBeVisible()
+  await expect(
+    page.locator('p:visible', { hasText: 'Read-only' }),
+  ).toBeVisible()
+  await open('shot.png', '/tmp/shot.png', /^shot\.png/)
+  await expect(page.getByRole('img', { name: 'shot.png' })).toBeVisible()
+
+  // A second click shows the open tab, and ends its own token.
+  await open('/etc/hosts', '/etc/hosts', /^hosts/)
+  await expect(page.getByRole('tab', { name: /^hosts/ })).toHaveCount(1)
+  await expect
+    .poll(calls)
+    .toEqual([
+      'open hosts',
+      'open plan',
+      'open shot',
+      'open hosts',
+      'close hosts',
+    ])
+})
+
+// The engine decides which texts name a file, and the link is the longest one
+// (docs/architecture/terminals.md, "Links", rule 5).
+test('a name of a file is a link with a Korean word after it, in quotes and after a colon, and a word is none', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux')
+  const print = (text: string) =>
+    page.evaluate(
+      (text) => window.terminalOutput!('\x1b[2;1H\x1b[2K' + text),
+      text,
+    )
+  const tab = page.getByRole('tab', { name: /^scratch\.md/ })
+  for (const text of [
+    'scratch.md를 고친다.',
+    '“scratch.md”에 적는다',
+    '`scratch.md`',
+    '파일:scratch.md',
+    '"./apps/../scratch.md"',
+  ]) {
+    await print(text)
+    // xterm.js looks for a link again when the pointer reaches another line.
+    await hover(page, 'gone.tsx')
+    // The seventh character of the line is in the name in each of these.
+    const at = { force: true, position: { x: 60, y: 6 } }
+    await line(page, text).hover(at)
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, text).click({ ...at, modifiers: ['Control'] })
+    await expect(tab).toBeVisible()
+    await page.keyboard.press('Control+w')
+    await expect(tab).toHaveCount(0)
+  }
+  await print('apps gone.md 1.2.3')
+  await hover(page, 'apps gone.md')
+  await page.waitForTimeout(300)
+  await expect(pointer(page)).toHaveCount(0)
+})
+
+// A link of a document can show another text than its path has
+// (docs/architecture/files.md, "Paths of links").
+test('a link of a Markdown document opens a file, shows a folder, asks before a file outside the open folders, and opens no other app', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux')
+  const editor = page.locator('.cm-content:visible')
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).click()
+  await expect(editor).toContainText('# Job queue')
+  await editor.focus()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText(
+    '[Page](./page.HTML?raw=1#top) [Sources](/apps/desktop/src) [Notes](../../etc/hosts) [Gone](gone%20now.md)\n',
+  )
+  await expect(editor).toContainText('[Page]')
+  const tab = (name: RegExp) => page.getByRole('tab', { name })
+  await tab(/^scratch\.md/).focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Open preview' }).click()
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  const link = (name: string) => preview.getByRole('link', { name })
+
+  await link('Gone').click()
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'gone now.md does not exist.' }),
+  ).toBeVisible()
+
+  await link('Notes').click()
+  const question = page.getByRole('dialog', {
+    name: 'Open a file outside the workspace?',
+  })
+  await expect(question).toContainText('/etc/hosts')
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(question).toBeHidden()
+
+  await link('Sources').click()
+  await expect(page.getByRole('treeitem', { name: /^src/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+
+  await link('Page').click()
+  await expect(tab(/^page\.HTML/)).toHaveAttribute('aria-selected', 'true')
+  expect(await page.evaluate(() => window.externalEntries)).toBeUndefined()
+})
 
 test('the app setting changes terminal links in a running session and can be cleared or reset', async ({
   page,
@@ -323,6 +499,7 @@ for (const [platform, modifier] of [
     await expect(tab).toBeVisible()
     const editor = page.locator('.cm-content:visible')
     await expect(editor).toContainText(windows ? '16-bit' : 'localhost')
+    await expect(page.locator('p', { hasText: file })).toHaveText(file)
     expect(await calls()).toEqual([`open ${token}`])
 
     // The tab of an open file shows with no question.
@@ -471,7 +648,197 @@ for (const [platform, modifier] of [
       .poll(opened)
       .toEqual([wiki, `https://example.com/${'a'.repeat(300)}/end`])
   })
+
+  test(`on ${platform}, a program that asks for the mouse gets each click except a ${modifier}+click on a link`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    await askForMouse(page)
+    const opened = () => page.evaluate(() => window.openedLinks ?? [])
+    const terminal = page.getByRole('tab', {
+      name: windows ? /^pwsh/ : /^zsh/,
+    })
+    const point = { force: true, position: { x: 12, y: 6 } }
+    const click = async (text: string) => {
+      await hover(page, 'pnpm test')
+      await hover(page, text)
+      await expect(pointer(page)).toHaveCount(1)
+      await line(page, text).click({ ...point, modifiers: [modifier] })
+    }
+    const wiki = 'https://en.wikipedia.org/wiki/Rust_(programming_language)'
+    await click(wiki)
+    await expect.poll(opened).toEqual([wiki])
+    expect(await mouseReports(page), 'web address').toEqual([])
+    await expect(page.locator('.xterm-helper-textarea:visible')).toBeFocused()
+    await click('Public report')
+    await expect.poll(opened).toEqual([wiki, 'https://example.com/a%20b'])
+    expect(await mouseReports(page), 'web hyperlink').toEqual([])
+    await click('scratch.md')
+    await expect(page.getByRole('tab', { name: /^scratch\.md/ })).toBeVisible()
+    expect(await mouseReports(page), 'file hyperlink').toEqual([])
+    await terminal.click()
+    await click(path('apps/desktop/src/pages/workbench/editor-area.tsx:3:5'))
+    await expect(
+      page.getByRole('tab', { name: /^editor-area\.tsx/ }),
+    ).toBeVisible()
+    expect(await mouseReports(page), 'path').toEqual([])
+    await terminal.click()
+
+    // Ctrl is 16 in a report, and a report cannot tell Command.
+    const held = modifier === 'Control' ? 16 : 0
+    await hover(page, wiki)
+    await line(page, wiki).click(point)
+    expect(await mouseReports(page), 'no modifier').toEqual(['0M', '0m'])
+    await line(page, 'pnpm test').click({ ...point, modifiers: [modifier] })
+    expect(await mouseReports(page), 'no link').toEqual([
+      `${held}M`,
+      `${held}m`,
+    ])
+    expect(await opened()).toHaveLength(2)
+  })
+
+  test(`on ${platform}, a program gets a whole ${modifier}+click or no part of it when the link changes during the click`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      // The check of a path answers after the press.
+      window.locateDelay = 1500
+      // On Linux the browser pastes the selection of the system with the
+      // middle button, which another test can fill at the same time.
+      window.addEventListener(
+        'paste',
+        (event) => {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+        },
+        true,
+      )
+    })
+    await openTerminal(page, platform)
+    await askForMouse(page)
+    const opened = () => page.evaluate(() => window.openedLinks ?? [])
+    const wiki = 'https://en.wikipedia.org/wiki/Rust_(programming_language)'
+    const held = modifier === 'Control' ? 16 : 0
+    const whole = [`${held}M`, `${held + 32}M`, `${held}m`]
+    await page.keyboard.down(modifier)
+
+    // The release is not on the link.
+    await hover(page, wiki)
+    await expect(pointer(page)).toHaveCount(1)
+    await page.mouse.down()
+    await hover(page, 'pnpm test')
+    // Another button during the click is a part of the click.
+    await page.mouse.down({ button: 'middle' })
+    await page.mouse.up()
+    await page.mouse.up({ button: 'middle' })
+    expect(await mouseReports(page), 'release elsewhere').toEqual([])
+
+    // The press is not on the link.
+    await page.mouse.down()
+    await hover(page, wiki)
+    await page.mouse.up()
+    expect(await mouseReports(page), 'press elsewhere').toEqual(
+      expect.arrayContaining(whole),
+    )
+
+    // The program takes the link away during the press.
+    await hover(page, 'pnpm test')
+    await hover(page, wiki)
+    await expect(pointer(page)).toHaveCount(1)
+    await page.mouse.down()
+    await page.evaluate(() => window.terminalOutput!('\x1b[2J\x1b[H$ '))
+    await expect(pointer(page)).toHaveCount(0)
+    await page.mouse.up()
+    expect(await mouseReports(page), 'link gone').toEqual([])
+    expect(await opened()).toEqual([])
+
+    // The check of the path answers between the press and the release.
+    const file = '~/notes/plan.md is the plan'
+    await page.evaluate(
+      (file) => window.terminalOutput!(`\x1b[3;1H${file}`),
+      file,
+    )
+    await hover(page, file)
+    await page.mouse.down()
+    await expect(pointer(page)).toHaveCount(1)
+    await page.mouse.up()
+    await page.keyboard.up(modifier)
+    expect(await mouseReports(page), 'late check').toEqual([
+      `${held}M`,
+      `${held}m`,
+    ])
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
 }
+
+test('the program gets both releases, drags and the next click after two buttons go down', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux')
+  await askForMouse(page)
+  await hover(page, 'pnpm test')
+  const buttons = ['left', 'middle', 'right'] as const
+  for (const [first, second, release, last] of [
+    [0, 2, 2, 0],
+    [0, 2, 0, 2],
+    [2, 0, 0, 2],
+    [2, 0, 2, 0],
+    [0, 1, 1, 0],
+    [1, 2, 1, 2],
+  ] as const) {
+    await page.mouse.down({ button: buttons[first] })
+    await page.mouse.down({ button: buttons[second] })
+    await page.mouse.up({ button: buttons[release] })
+    await page.mouse.up({ button: buttons[last] })
+    await page.mouse.down()
+    await page.mouse.up()
+    expect(await mouseReports(page)).toEqual([
+      first + 'M',
+      second + 'M',
+      release + 'm',
+      last + 'm',
+      '0M',
+      '0m',
+    ])
+  }
+  const row = await line(page, 'pnpm test').boundingBox()
+  await page.mouse.down()
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(row!.x + 55, row!.y + 6)
+  await page.mouse.up({ button: 'right' })
+  await page.mouse.move(row!.x + 80, row!.y + 6)
+  await page.mouse.up()
+  expect(await mouseReports(page)).toEqual([
+    '0M',
+    '2M',
+    '32M',
+    '2m',
+    '32M',
+    '0m',
+  ])
+  // A mode change during a press must still remove the document listeners.
+  await page.mouse.down()
+  await page.mouse.down({ button: 'right' })
+  await page.evaluate(() => window.terminalOutput!('\x1b[?1002l'))
+  await page.mouse.up()
+  await page.mouse.up({ button: 'right' })
+  expect(await mouseReports(page)).toEqual(['0M', '2M'])
+  // Chromium asks for the menu on release, after reporting stopped.
+  // WebKit can ask on press, while the program still owns the mouse.
+  const menu = page.getByRole('menu')
+  if (await menu.isVisible()) {
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+  }
+  await hover(page, 'pnpm test')
+  await page.evaluate(() => window.terminalOutput!('\x1b[?1000h'))
+  await page.mouse.down()
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(row!.x + 120, row!.y + 6)
+  await page.mouse.up()
+  await page.mouse.up({ button: 'right' })
+  expect(await mouseReports(page)).toEqual(['0M', '2M', '0m', '2m'])
+})
 
 test('the first Escape closes the command palette with the pointer still on a hyperlink', async ({
   page,

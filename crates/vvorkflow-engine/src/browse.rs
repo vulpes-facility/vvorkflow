@@ -1,4 +1,5 @@
-//! The folder picker of a window on another computer
+//! The reach of a device that may run terminals, and the folder picker of a
+//! window on another computer
 //! (`docs/architecture/peers.md`, "Remote engine", rule 5, and "Shared
 //! workspaces"): the read of one folder, with the folders that the device of
 //! the request reaches and never a file, and the open of the folder that the
@@ -21,7 +22,8 @@ pub const MAX_FOLDERS: usize = 2_000;
 /// connection (`docs/architecture/peers.md`, "Remote engine", rule 5).
 pub trait Grant: Send + Sync {
     /// Whether the device may run terminals, and so reach each folder of
-    /// this computer from the folder picker.
+    /// this computer from the folder picker, and each file of it that a link
+    /// names (`locate.rs`).
     fn terminal(&self) -> bool;
     /// Whether the grant that the connection started with still holds. Any
     /// change of the grant ends the connection, so a change that a request
@@ -44,12 +46,13 @@ impl Grant for NoTerminal {
     }
 }
 
-/// Who reads the folder, which decides what it reaches.
+/// Who reads a folder of the folder picker or the file of a link, which
+/// decides what it reaches.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Reader {
+pub(crate) enum Reader {
     /// A client on this computer.
     Owner,
-    /// A remote device that may run terminals: each folder of a volume of
+    /// A remote device that may run terminals: each entry of a volume of
     /// this computer, except the private folder of the projects root.
     Terminal,
     /// A remote device with no terminal: the reach of each remote request.
@@ -57,6 +60,16 @@ enum Reader {
 }
 
 impl Reader {
+    /// The reader of the request that this thread runs: a remote one with no
+    /// grant has the reach of a device with no terminal, which refuses more.
+    pub(crate) fn of_thread(grant: Option<&dyn Grant>, shown: &str) -> Result<Reader, EngineError> {
+        Ok(match (sharing::remote_request(shown)?, grant) {
+            (false, _) => Reader::Owner,
+            (true, Some(grant)) if grant.terminal() => Reader::Terminal,
+            (true, _) => Reader::Files,
+        })
+    }
+
     /// The reader of a browse: a client on this computer has no grant.
     fn of(grant: Option<&dyn Grant>) -> Reader {
         match grant {
@@ -270,6 +283,9 @@ impl Engine {
     /// the private folder for a device that may run terminals, and the reach
     /// of each remote request for another device.
     fn browses(&self, reader: Reader, folder: &RealPath) -> bool {
+        if crate::names::in_stage(folder.as_path()) {
+            return false;
+        }
         let private = folder
             .relative_to(&self.projects.canonical)
             .is_some_and(crate::is_private_folder);
@@ -298,6 +314,9 @@ impl Engine {
             .filter_map(|entry| {
                 let kind = entry.file_type().ok()?;
                 let name = entry.file_name().into_string().ok()?;
+                if crate::names::is_copy_stage(name.as_ref()) {
+                    return None;
+                }
                 let link = kind.is_symlink();
                 (kind.is_dir() || link).then_some((name, link))
             })
@@ -394,7 +413,7 @@ fn child_name(name: &str) -> Result<PathBuf, EngineError> {
 /// `\\?\C:\`: a remote browse looks up no share, device or volume with no
 /// letter, so it never opens a connection to another computer. Each
 /// absolute path of Unix passes.
-fn names_a_drive(path: &Path) -> bool {
+pub(crate) fn names_a_drive(path: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::path::Prefix;

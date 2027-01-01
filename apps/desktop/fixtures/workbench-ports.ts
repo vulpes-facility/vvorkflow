@@ -36,6 +36,7 @@ export interface WorkbenchArgs {
   engineVersion?: EnginePort['version']
   engineRelease?: EnginePort['release']
   engineProtocol?: EnginePort['protocol']
+  enginePermissions?: EnginePort['permissions']
   journal?: WorkspacePort['journal']
   projects: WorkspacePort['projects']
   workspace?: WorkspacePort['current']
@@ -47,6 +48,7 @@ export interface WorkbenchArgs {
   onAddProject?: WorkspacePort['addProject']
   onAddFolder?: WorkspacePort['addFolder']
   onOpenPath?: WorkspacePort['openPath']
+  onMoveProject?: WorkspacePort['moveProject']
   onRemoveProject?: WorkspacePort['removeProject']
   onOpenProject?: WorkspacePort['openProject']
   onCreateProject?: WorkspacePort['createProject']
@@ -54,6 +56,7 @@ export interface WorkbenchArgs {
   onAddWorktree?: WorkspacePort['addWorktree']
   files?: FilePort['source']
   looseFiles?: FilePort['loose']
+  remoteLooseFiles?: FilePort['remoteLoose']
   chooseSavePath?: FilePort['chooseSavePath']
   git?: FilePort['git']
   changes?: FilePort['changes']
@@ -61,6 +64,7 @@ export interface WorkbenchArgs {
   repositories?: FilePort['repositories']
   expandedPaths?: FilePort['expandedPaths']
   fileDrops?: FilePort['drops']
+  transfers?: FilePort['transfers']
   externalEntryApps?: FilePort['externalApps']
   onOpenExternalEntry?: FilePort['openExternal']
   onRemoteFileClass?: FilePort['remoteClass']
@@ -78,6 +82,7 @@ export interface WorkbenchArgs {
   onKillTerminal?: TerminalPort['kill']
   agentActions?: AgentPort['actions']
   mail?: AgentPort['mail']
+  pager?: AgentPort['pager']
   listAgents?: AgentPort['list']
   agentHome?: AgentPort['home']
   agentUsage?: AgentPort['usage']
@@ -116,6 +121,7 @@ export function workbenchPorts(args: WorkbenchArgs): WorkbenchPorts {
       version: args.engineVersion,
       release: args.engineRelease,
       protocol: args.engineProtocol,
+      permissions: args.enginePermissions,
     },
     workspaces: {
       journal: args.journal,
@@ -129,6 +135,7 @@ export function workbenchPorts(args: WorkbenchArgs): WorkbenchPorts {
       addProject: args.onAddProject,
       addFolder: args.onAddFolder,
       openPath: args.onOpenPath,
+      moveProject: args.onMoveProject,
       removeProject: args.onRemoveProject,
       openProject: args.onOpenProject,
       createProject: args.onCreateProject,
@@ -138,6 +145,7 @@ export function workbenchPorts(args: WorkbenchArgs): WorkbenchPorts {
     files: {
       source: args.files,
       loose: args.looseFiles,
+      remoteLoose: args.remoteLooseFiles,
       chooseSavePath: args.chooseSavePath,
       git: args.git,
       changes: args.changes,
@@ -145,6 +153,7 @@ export function workbenchPorts(args: WorkbenchArgs): WorkbenchPorts {
       repositories: args.repositories,
       expandedPaths: args.expandedPaths,
       drops: args.fileDrops,
+      transfers: args.transfers,
       externalApps: args.externalEntryApps,
       openExternal: args.onOpenExternalEntry,
       remoteClass: args.onRemoteFileClass,
@@ -166,6 +175,7 @@ export function workbenchPorts(args: WorkbenchArgs): WorkbenchPorts {
     agents: {
       actions: args.agentActions,
       mail: args.mail,
+      pager: args.pager,
       list: args.listAgents,
       home: args.agentHome,
       usage: args.agentUsage,

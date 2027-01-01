@@ -106,7 +106,10 @@ export function useEditorDock({
   const getEditor = useCallback(() => editor.current, [])
   const [active, setActive] = useState<ActivePanel>()
   const [split, setSplit] = useState(false)
-  const [tabIds, setTabIds] = useState<ReadonlySet<string>>(new Set())
+  const [{ tabIds, tabTrees }, setTabs] = useState<{
+    tabIds: ReadonlySet<string>
+    tabTrees: string[]
+  }>({ tabIds: new Set(), tabTrees: [] })
   // The listeners of dockview stay from its start, so they read the latest
   // inputs of the page.
   const events = useRef({ onActivate, onPanelRemoved, onWorkspaceShown })
@@ -251,7 +254,13 @@ export function useEditorDock({
       openWelcome(event)
       showWorkspace(api)
       openNewTerminals(api)
-      const panels = () => setTabIds(new Set(api.panels.map(({ id }) => id)))
+      const panels = () =>
+        setTabs({
+          tabIds: new Set(api.panels.map(({ id }) => id)),
+          tabTrees: api.panels.flatMap(({ params }) =>
+            typeof params?.worktree === 'string' ? [params.worktree] : [],
+          ),
+        })
       panels()
       // The same dock can gain or lose a group without changing its active tab.
       const groups = () => setSplit(api.groups.length > 1)
@@ -308,6 +317,7 @@ export function useEditorDock({
     active,
     split,
     tabIds,
+    tabTrees,
     onReady,
     requests,
     /** The Settings request that the Settings tab reads, such as its category. */

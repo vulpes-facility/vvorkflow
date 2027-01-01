@@ -20,7 +20,7 @@
 #                                   first press moves by dx, dy before its
 #                                   release, as a hand can
 #   { "move": [x, y] }            moves with no button, in small steps
-param([int]$App, [double]$Scale = 1)
+param([int]$App, [double]$Scale = 1, [switch]$LoadOnly)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -122,6 +122,7 @@ public static class SystemInput {
   public static void Pause(int ms) { Thread.Sleep(ms); }
 }
 '@
+if ($LoadOnly) { return }
 
 $codes = @{ Control = 0x11; Shift = 0x10; Alt = 0x12; Tab = 0x09; PageUp = 0x21; PageDown = 0x22; F5 = 0x74; Q = 0x51; R = 0x52; V = 0x56 }
 [SystemInput]::DpiAware()

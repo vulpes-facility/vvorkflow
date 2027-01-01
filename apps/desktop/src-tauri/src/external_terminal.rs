@@ -152,7 +152,6 @@ mod tests {
         let repository = engine
             .open_folder(OpenFolder {
                 path: opened.path().to_str().unwrap().into(),
-                ..Default::default()
             })
             .unwrap();
         let tree = &repository.worktrees[0].path;

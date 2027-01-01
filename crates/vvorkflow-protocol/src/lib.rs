@@ -19,6 +19,8 @@ mod display;
 pub use display::*;
 pub mod journal;
 pub mod locks;
+mod transfer;
+pub use transfer::*;
 pub mod windows_names;
 
 /// The permission presets that the desktop and the pairing CLI share.
@@ -26,7 +28,7 @@ pub const PAIRING_PRESETS: &str = include_str!("../pairing-presets.json");
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 21;
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -74,17 +76,18 @@ pub enum Request {
     /// Checks an entry for a local desktop action. Answers a [`ResolvedEntry`].
     #[serde(rename = "entry.resolve")]
     ResolveEntry(ResolveEntry),
-    /// Finds where a path that a terminal names is. Answers a [`Located`].
-    /// Since protocol 19.
+    /// Finds where the paths of links are. Answers a [`Located`]. Since
+    /// protocol 19, with a base and more than one path since protocol 22.
     #[serde(rename = "entry.locate")]
     LocateEntry(LocateEntry),
     /// Checks the loose file of a token of [`Location::Loose`] for a local
     /// desktop action. Answers a [`ResolvedEntry`]. Since protocol 19.
     #[serde(rename = "entry.resolveLoose")]
     ResolveLoose(ResolveLoose),
-    /// Keeps the loose file of a token of [`Location::Loose`] for a tab of a
-    /// local desktop, until [`Request::CloseLoose`]. Answers [`Done`]. Since
-    /// protocol 20.
+    /// Keeps the loose file of a token of [`Location::Loose`] for a tab,
+    /// until [`Request::CloseLoose`]. Answers the [`ResolvedEntry`] of the
+    /// file. Since protocol 20; for a client on another computer, and with
+    /// the entry in the answer, since protocol 22.
     #[serde(rename = "entry.openLoose")]
     OpenLoose(LooseRef),
     /// Ends a token of a loose file. Answers [`Done`]. Since protocol 20.
@@ -192,6 +195,36 @@ pub enum Request {
     /// of the client. Since protocol 19.
     #[serde(rename = "file.readCopyRange")]
     ReadCopyRange(ReadCopyRange),
+    /// Inspects a transfer source without following links. Since protocol 22.
+    #[serde(rename = "transfer.list")]
+    TransferList(TransferList),
+    /// Reads one part of a transfer source. Since protocol 22.
+    #[serde(rename = "transfer.read")]
+    TransferRead(TransferRead),
+    /// Reads a bounded batch of small files. Since protocol 22.
+    #[serde(rename = "transfer.readSmall")]
+    TransferReadSmall(TransferReadSmall),
+    /// Releases a cursor or an unfinished read. Since protocol 22.
+    #[serde(rename = "transfer.abortRead")]
+    TransferAbortRead(TransferAbortRead),
+    /// Creates one new folder without following links. Since protocol 22.
+    #[serde(rename = "transfer.mkdir")]
+    TransferMkdir(CreateDirectory),
+    /// Creates one incomplete file for an upload. Since protocol 22.
+    #[serde(rename = "transfer.begin")]
+    TransferBegin(TransferBegin),
+    /// Appends one acknowledged part to an upload. Since protocol 22.
+    #[serde(rename = "transfer.write")]
+    TransferWrite(TransferWrite),
+    /// Publishes one complete file without replacement. Since protocol 22.
+    #[serde(rename = "transfer.commit")]
+    TransferCommit(TransferCommit),
+    /// Discards an unfinished file. Since protocol 22.
+    #[serde(rename = "transfer.abort")]
+    TransferAbort(TransferAbort),
+    /// Publishes a small batch with one result per file. Since protocol 22.
+    #[serde(rename = "transfer.putSmall")]
+    TransferPutSmall(TransferPutSmall),
     /// Makes a folder. Answers [`Done`].
     #[serde(rename = "directory.create")]
     CreateDirectory(CreateDirectory),
@@ -208,7 +241,7 @@ pub enum Request {
     /// the event `worktree.changed`. Answers [`Done`] when the engine
     /// watches it, so a read after the answer loses no change.
     #[serde(rename = "worktree.watch")]
-    WatchWorktree(WorktreeRef),
+    WatchWorktree(WatchWorktree),
     /// The connection no longer watches a worktree. Answers [`Done`].
     #[serde(rename = "worktree.unwatch")]
     UnwatchWorktree(WorktreeRef),
@@ -321,6 +354,11 @@ pub enum Response {
     Repository(Repository),
     // Each of its fields but two is required, and no other answer has them.
     FolderListing(FolderListing),
+    TransferPage(TransferPage),
+    TransferPart(TransferPart),
+    TransferFiles(TransferFiles),
+    TransferStarted(TransferStarted),
+    TransferWritten(TransferWritten),
     Entries(Vec<DirectoryEntry>),
     Entry(ResolvedEntry),
     Located(Located),
@@ -444,12 +482,6 @@ pub struct CreateProject {
 pub struct OpenFolder {
     /// An absolute path on the machine of the engine.
     pub path: String,
-    /// The user-selected base for linked worktrees on this machine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worktree_root: Option<String>,
-    /// Exact linked worktree paths approved for this project.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub approved: Vec<String>,
 }
 
 /// Reads one folder of the computer of the engine for the folder picker of
@@ -521,14 +553,11 @@ pub struct Repository {
     /// Stable group key even if the main checkout is not open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_id: Option<String>,
-    /// The name of the folder of the main worktree.
+    /// The name of the main worktree, or the selected one if the main is absent.
     pub name: String,
     /// False for a plain folder, which has no git status.
     pub git: bool,
     pub worktrees: Vec<Worktree>,
-    /// Git lists these paths, but the engine has not opened them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending: Vec<String>,
 }
 
 /// One worktree of a repository.
@@ -585,20 +614,56 @@ pub struct ResolvedEntry {
     pub kind: EntryKind,
 }
 
-/// Finds where a path that a terminal names is, on the computer of the
-/// engine (`docs/architecture/terminals.md`, "Links"). The engine expands a
-/// path that starts with `~/`, or `~\` on Windows, to the home folder of its
-/// user by its own rules. It answers only an authenticated workbench client
-/// with `files.read`.
+/// Finds where the paths of links are, on the computer of the engine
+/// (`docs/architecture/files.md`, "Paths of links"): of the output of a
+/// terminal and of a Markdown document. It answers only an authenticated
+/// workbench client with `files.read`.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocateEntry {
-    /// An absolute path, or a path that starts with `~/` or `~\`.
-    pub path: String,
+    pub base: LocateBase,
+    /// The paths as the program or the document wrote them, at most
+    /// [`LocateEntry::PATHS`]. A path of more than
+    /// [`LocateEntry::PATH_BYTES`] is no link.
+    pub paths: Vec<String>,
     /// The worktrees that the client knows, as `folder.open` answered them:
     /// the engine finds an entry only in an open one of these, and each
     /// other path is outside the worktrees of the client.
     pub worktrees: Vec<String>,
+    /// Whether a file outside the worktrees gives [`Location::Loose`]. The
+    /// client MUST ask for one only for a link that the user can click.
+    pub outside: bool,
+}
+
+impl LocateEntry {
+    pub const PATHS: usize = 128;
+    pub const PATH_BYTES: usize = 4096;
+}
+
+/// What the paths of [`LocateEntry`] are relative to.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LocateBase {
+    /// The output of a terminal. A path is absolute, starts with `~/` or
+    /// `~\` for the home folder of the user of the engine, or is relative.
+    /// The engine tries a relative path in each of these folders that it
+    /// knows, in this order: the one that the shell reported last, the one
+    /// of the foreground process of the session, and the one where the
+    /// session started.
+    #[serde(rename_all = "camelCase")]
+    Terminal {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reported: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started: Option<String>,
+    },
+    /// A document of an open worktree, by its path in it. A path is relative
+    /// to the folder of the document, or to the worktree when it starts with
+    /// `/`, as on GitHub.
+    #[serde(rename_all = "camelCase")]
+    Document { worktree: String, path: String },
 }
 
 /// The loose file of a token that `entry.locate` gave this connection, for
@@ -611,8 +676,8 @@ pub struct ResolveLoose {
 }
 
 /// The loose file of a token that `entry.locate` gave this connection, for
-/// a tab of a local desktop: only a client on the computer of the engine
-/// opens, reads, writes or closes it, and the token reaches that one file.
+/// a tab: `entry.openLoose` answers its path, which the tab shows, and the
+/// token reaches that one file. A client on another computer only reads it.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LooseRef {
@@ -657,13 +722,13 @@ pub struct LooseCreated {
     pub version: String,
 }
 
-/// Where a path of [`LocateEntry`] is. The answer never holds the absolute
-/// path that the engine found, so it never tells the home folder or a folder
-/// out of the reach of the client.
+/// Where each path of [`LocateEntry`] is, in their order. The answer never
+/// holds the absolute path that the engine found, so it never tells the home
+/// folder or a folder out of the reach of the client.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Located {
-    pub located: Location,
+    pub located: Vec<Location>,
 }
 
 /// The place of a located path.
@@ -684,9 +749,17 @@ pub enum Location {
     /// the file changes. `name` is the name of the file, for the menus.
     #[serde(rename_all = "camelCase")]
     Loose { token: String, name: String },
-    /// No link: a path that does not exist, that the client does not reach,
-    /// or that is not a file or a folder. Each case gives this one answer.
+    /// A path in an open worktree of the client where no entry is.
+    #[serde(rename_all = "camelCase")]
+    Missing { worktree: String, path: String },
+    /// No link: a path outside the open worktrees that does not exist, and a
+    /// path that the client does not reach or that is not a file or a folder.
+    /// Each case gives this one answer.
     None,
+    /// The engine did not find the place in time, such as on a drive that
+    /// does not answer. The client MUST NOT keep it as an answer: another
+    /// request can find the place.
+    Late,
 }
 
 /// Reads the git status of a worktree.
@@ -1041,6 +1114,9 @@ pub struct MailRecord {
 pub struct AgentProgram {
     pub command: String,
     pub path: Option<String>,
+    /// The last report for display until the first live usage answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<AgentUsage>,
 }
 
 /// Lists the terminal profiles of the engine.
@@ -1216,14 +1292,29 @@ pub struct SessionLaunch {
 }
 
 /// Resumes one workspace on the current connection, without changing its watch.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResumeWorkspace {
     pub target: ResumeTarget,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worktree_root: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub approvals: Vec<ProjectApprovals>,
+}
+
+// Accept the two obsolete hints during a handover from 0.21 without
+// relaxing the check of any other member or sending the hints again.
+impl<'de> Deserialize<'de> for ResumeWorkspace {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Params {
+            target: ResumeTarget,
+            #[serde(default, rename = "worktreeRoot", alias = "worktree_root")]
+            _base: Option<serde::de::IgnoredAny>,
+            #[serde(default, rename = "approvals")]
+            _approvals: Option<serde::de::IgnoredAny>,
+        }
+        Ok(Self {
+            target: Params::deserialize(input)?.target,
+        })
+    }
 }
 
 /// The last permitted recent workspace, or a path with the rules of [`OpenWorkspace`].
@@ -1243,13 +1334,6 @@ pub enum ResumeTarget {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         picked_folder_version: Option<String>,
     },
-}
-
-/// Exact linked worktree approvals for one project of this engine.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ProjectApprovals {
-    pub project: String,
-    pub paths: Vec<String>,
 }
 
 /// The workspace is absent only when there was no accessible recent workspace.
@@ -1515,6 +1599,9 @@ pub struct WorktreeChanged {
     /// At most 256 changed paths, relative to the worktree, with `/` between
     /// the names; or none, when each path of the worktree can be new.
     pub paths: Option<Vec<String>>,
+    /// The changes leave the names and kinds in folder listings unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listing_unchanged: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -2287,6 +2374,17 @@ pub struct SearchMatch {
     pub length: u32,
 }
 
+/// Replaces the watch of this worktree on this connection.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchWorktree {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// Watch only the Git registrations while no file view needs the tree.
+    #[serde(default)]
+    pub registrations_only: bool,
+}
+
 /// Names an open worktree.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -2490,11 +2588,26 @@ pub fn schema() -> schemars::Schema {
         read_range: ReadRange,
         read_copy_range: ReadCopyRange,
         copy_range: CopyRange,
+        transfer_list: TransferList,
+        transfer_page: TransferPage,
+        transfer_read: TransferRead,
+        transfer_part: TransferPart,
+        transfer_read_small: TransferReadSmall,
+        transfer_files: TransferFiles,
+        transfer_abort_read: TransferAbortRead,
+        transfer_begin: TransferBegin,
+        transfer_write: TransferWrite,
+        transfer_commit: TransferCommit,
+        transfer_abort: TransferAbort,
+        transfer_put_small: TransferPutSmall,
+        transfer_started: TransferStarted,
+        transfer_written: TransferWritten,
         file_range: FileRange,
         create_directory: CreateDirectory,
         rename_entry: RenameEntry,
         delete_entry: DeleteEntry,
         worktree_ref: WorktreeRef,
+        watch_worktree: WatchWorktree,
         file_list: FileList,
         search_text: SearchText,
         replace_matches: ReplaceMatches,
@@ -2619,18 +2732,28 @@ mod tests {
                     path: "src/a.rs".into(),
                     entry: EntryKind::File,
                 },
-                json!({"located": {"kind": "worktree", "worktree": "/r/api", "path": "src/a.rs", "entry": "file"}}),
+                json!({"kind": "worktree", "worktree": "/r/api", "path": "src/a.rs", "entry": "file"}),
             ),
             (
                 Location::Loose {
                     token: "t".into(),
                     name: "notes.md".into(),
                 },
-                json!({"located": {"kind": "loose", "token": "t", "name": "notes.md"}}),
+                json!({"kind": "loose", "token": "t", "name": "notes.md"}),
             ),
-            (Location::None, json!({"located": {"kind": "none"}})),
+            (
+                Location::Missing {
+                    worktree: "/r/api".into(),
+                    path: "src/b.rs".into(),
+                },
+                json!({"kind": "missing", "worktree": "/r/api", "path": "src/b.rs"}),
+            ),
+            (Location::None, json!({"kind": "none"})),
         ] {
-            let response = Response::Located(Located { located });
+            let value = json!({"located": [value]});
+            let response = Response::Located(Located {
+                located: vec![located],
+            });
             assert_eq!(serde_json::to_value(&response).unwrap(), value);
             assert_eq!(serde_json::from_value::<Response>(value).unwrap(), response);
         }
@@ -2710,6 +2833,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_resume_from_021_drops_only_the_old_worktree_hints() {
+        let target = json!({"kind":"path","path":"/code/app"});
+        for name in ["worktreeRoot", "worktree_root"] {
+            let resume:ResumeWorkspace=serde_json::from_value(json!({
+                "target":target, (name):"/code/base", "approvals":[{"project":"/code/app","paths":["/other"]}]
+            })).unwrap();
+            assert_eq!(
+                serde_json::to_value(resume).unwrap(),
+                json!({"target":target})
+            );
+        }
+        assert!(
+            serde_json::from_value::<ResumeWorkspace>(json!({"target":target,"other":true}))
+                .is_err()
+        );
+        let folder: OpenFolder = serde_json::from_value(json!({
+            "path":"/code/app","worktreeRoot":"/base","approved":["/other"]
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(folder).unwrap(),
+            json!({"path":"/code/app"})
+        );
+    }
+
     /// The envelope keeps `method` and `params` next to `id`, as
     /// `docs/architecture.md` shows.
     #[test]
@@ -2718,7 +2867,6 @@ mod tests {
             id: 7,
             request: Request::OpenFolder(OpenFolder {
                 path: "/code/app".to_owned(),
-                ..Default::default()
             }),
         };
         let text = json!({"id": 7, "method": "folder.open", "params": {"path": "/code/app"}});

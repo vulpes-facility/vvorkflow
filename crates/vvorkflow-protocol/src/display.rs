@@ -1,6 +1,6 @@
 //! Display values for a local desktop. None of these values authorize an action.
 
-use crate::AgentProgram;
+use crate::{AgentProgram, AgentUsage};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,10 @@ pub struct DisplayVersion {
 pub struct DisplaySnapshot {
     pub version: DisplayVersion,
     pub entries: Vec<DisplayEntry>,
+    /// Local readings for the first frame of a local window. Never published.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 3))]
+    pub usage: Vec<AgentUsage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

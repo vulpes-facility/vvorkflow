@@ -52,8 +52,7 @@ impl RealPath {
     }
 
     /// The value of a text that this code wrote from [`RealPath::as_str`],
-    /// such as the base of the linked worktrees or a worktree that the user
-    /// approved, with no call to the file system. A link at the path after
+    /// such as a workspace key or a shared project, with no call to the file system. A link at the path after
     /// it was written is not followed, so it cannot widen any access.
     ///
     /// Refuses a text that is not in that form: a relative path, on Windows
@@ -242,7 +241,7 @@ fn plain_windows_path(text: &str) -> Option<Option<String>> {
 /// Whether a name means the same in a plain path of Windows as in a `\\?\`
 /// path, where Windows takes each name as it is.
 #[cfg(any(windows, test))]
-fn plain_name(name: &str) -> bool {
+pub(crate) fn plain_name(name: &str) -> bool {
     let refused = |c: char| (c as u32) < 32 || r#"<>:"/|?*"#.contains(c);
     if name.is_empty() || name.ends_with(['.', ' ']) || name.chars().any(refused) {
         return false;

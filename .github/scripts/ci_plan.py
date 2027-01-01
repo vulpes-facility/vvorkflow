@@ -39,7 +39,8 @@ ANDROID = [
         *(f"src-tauri/src/{name}.rs"
           for name in ("lib", "android", "pc", "pc_pins", "pc_requests", "drafts", "stream",
                        "remote_copies", "release_page", "release_check", "notices",
-                       "blocking")),
+                       "blocking", "worker_policy")),
+        "src-tauri/block-worker.csp", "scripts/worker-policy.ts",
         "src-tauri/gen/android/**", "e2e-app/android.test.ts", "e2e-app/webdriver.ts",
     )),
     "crates/vvorkflow-engine/**", "crates/vvorkflow-protocol/**", "crates/vvorkflow-server/**",
@@ -236,7 +237,7 @@ def select(paths, base, is_pr):
     if paths == VERSION_FILES and version_only(base):
         return "version"
     if all(p in ("README.md", "AGENTS.md", "CLAUDE.md") or
-           (p.startswith("docs/") and p.endswith(".md")) for p in paths):
+           p.startswith("docs/") for p in paths):
         return "docs"
     if is_pr and all(p.startswith(("crates/vvorkflow-engine/", "crates/vvorkflow-server/",
                                    "apps/desktop/src-tauri/src/", "apps/desktop/e2e-app/"))

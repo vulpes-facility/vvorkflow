@@ -72,6 +72,13 @@ fn other_system(shown: &str) -> EngineError {
     ))
 }
 
+/// Atomically publish one new name through two open folders. Transfers
+/// never take the case-only fallback of a user rename.
+#[cfg(unix)]
+pub(crate) fn rename_new(from: &Dir, old: &OsStr, to: &Dir, new: &OsStr) -> rustix::io::Result<()> {
+    rustix::fs::renameat_with(from, old, to, new, rustix::fs::RenameFlags::NOREPLACE)
+}
+
 /// Gives an entry a new path, with an operation that cannot write over an
 /// entry: the link itself for a symbolic link. A change of only the letter
 /// case of a name works. Another name of the same file, a hard link, is
@@ -86,18 +93,12 @@ pub(crate) fn rename(
     from: (&Path, &str),
     to: (&Path, &str),
 ) -> Result<(), EngineError> {
-    use rustix::fs::{AtFlags, RenameFlags, Stat, fstat, renameat, renameat_with, statat};
+    use rustix::fs::{AtFlags, Stat, fstat, renameat, statat};
     use rustix::io::Errno;
 
     let (from_folder, from_name) = folder_of(dir, from.0, from.1)?;
     let (to_folder, to_name) = folder_of(dir, to.0, to.1)?;
-    let renamed = renameat_with(
-        &from_folder,
-        from_name,
-        &to_folder,
-        to_name,
-        RenameFlags::NOREPLACE,
-    );
+    let renamed = rename_new(&from_folder, from_name, &to_folder, to_name);
     let result = match renamed {
         // On a file system that ignores the letter case, the new name of a
         // change of case is the entry itself.
@@ -301,11 +302,7 @@ pub(crate) fn copy(dir: &Dir, root: &Path, from: &Path, to: &Path) -> Result<(),
             }
         }
     }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let tmp = parent.join(format!(".vvorkflow-copy-{stamp}"));
+    let tmp = parent.join(crate::names::copy_name());
     dir.create_dir(&tmp).map_err(fail)?;
     let item = tmp.join("entry");
     let result = copy_tree(dir, from, &item, 0)
@@ -317,7 +314,7 @@ pub(crate) fn copy(dir: &Dir, root: &Path, from: &Path, to: &Path) -> Result<(),
 fn copy_tree(dir: &Dir, from: &Path, to: &Path, depth: usize) -> Result<(), EngineError> {
     let shown = from.to_string_lossy();
     let fail = |e| io_error(e, &shown);
-    crate::files::refuse_git_name(from, &shown)?;
+    crate::files::refuse_reserved_name(from, &shown)?;
     if depth > 128 {
         return Err(EngineError::too_large("The folder is too deep to copy."));
     }

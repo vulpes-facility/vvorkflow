@@ -9,6 +9,7 @@ import {
 } from '@/shared/ui'
 import {
   agentUsageQuery,
+  usageForDisplay,
   type AgentUsage,
   type UsageSource,
 } from '../../model/agent-usage'
@@ -43,6 +44,7 @@ interface Props {
   label: string
   /** Whether the engine found the program. */
   found: boolean
+  last?: AgentUsage | null
   /** The source of the reports, when the engine can read them for this program. */
   usage?: UsageSource
 }
@@ -58,20 +60,22 @@ export function AgentAllowance({
   agent,
   label,
   found,
+  last,
   usage,
 }: Props) {
   const usageQuery = agentUsageQuery(engine, agent, usage)
   const read = usageQuery.queryFn
   const query = useQuery(usageQuery)
-  const report = query.data
+  const { report: previous, stale } = usageForDisplay(agent, query, last)
+  const report = read === skipToken && !last ? undefined : previous
   const updated = report?.updatedAt ? report.updatedAt * 1000 : undefined
   const status = !found
     ? 'Not installed'
-    : read === skipToken
+    : read === skipToken && !report
       ? 'Usage unavailable'
-      : query.isPending
+      : query.isPending && !report
         ? 'Checking…'
-        : (query.isError || query.isStale) && updated
+        : stale && updated
           ? 'Stale as of ' + clock.format(updated)
           : !report?.windows.length
             ? agent === 'claude' && updated
@@ -83,7 +87,7 @@ export function AgentAllowance({
   return (
     <li
       className="relative grid min-w-0 gap-1 px-3 py-1.5 text-xs tabular-nums hover:bg-hover"
-      aria-busy={query.isLoading || undefined}
+      aria-busy={(!report && query.isLoading) || undefined}
     >
       <Popover>
         <PopoverTrigger className="flex min-h-6 min-w-0 items-center gap-2 text-left text-ui after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring">

@@ -29,7 +29,9 @@ import { isMarkdown } from '@/shared/markdown'
 import { MarkdownFile } from './markdown-file'
 import { Button } from '@/shared/ui'
 import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
+import { linkedEntry, type LinkedEntry } from '../model/document-link'
 import { useNarrowPhone } from '../model/narrow'
+import { workspaceKey } from '../model/keyboard'
 import { usePorts } from '../model/ports'
 import { textQuery } from '../model/queries'
 import { useFileTextZoom } from '../model/text-zoom'
@@ -43,6 +45,7 @@ import {
   ZoomBar,
 } from './controls'
 import { usePinchZoom } from './pinch-zoom'
+import { SelectionMenu } from './selection-menu'
 import { textPlace } from './text-place'
 import { relativeName, useActiveEngine } from '@/shared/lib'
 
@@ -199,12 +202,39 @@ function Source({
     if (!hidden && view.current) keep.refit(view.current, shownAgain)
   }, [font, hidden, keep, wrap])
   return (
-    <div
-      ref={host}
-      hidden={hidden}
-      style={font}
-      className="min-h-0 flex-1 touch-pan-x touch-pan-y overflow-hidden select-text"
-    />
+    <>
+      <div
+        ref={host}
+        hidden={hidden}
+        style={font}
+        className="min-h-0 flex-1 touch-pan-x touch-pan-y overflow-hidden select-text"
+      />
+      {!hidden && (
+        <SelectionMenu
+          host={host}
+          current={() => {
+            const editor = view.current
+            if (!editor || editor.composing) return
+            return {
+              input: editor.contentDOM,
+              at: (point) => editor.posAtCoords(point),
+              select: (anchor, head) => {
+                if (anchor <= editor.state.doc.length && !editor.composing)
+                  editor.dispatch({ selection: { anchor, head } })
+              },
+              selectAll: () =>
+                editor.dispatch({
+                  selection: { anchor: 0, head: editor.state.doc.length },
+                }),
+              selection: () => {
+                const { from, to } = editor.state.selection.main
+                return editor.state.sliceDoc(from, to)
+              },
+            }
+          }}
+        />
+      )}
+    </>
   )
 }
 
@@ -217,7 +247,8 @@ export interface Place {
 export function FileEditor({
   file,
   reveal,
-  openFile,
+  worktrees,
+  openEntry,
   confirmLink,
   book,
   readOnly,
@@ -230,7 +261,9 @@ export function FileEditor({
   file: FileRef
   /** The place that the editor opens at. */
   reveal?: Place
-  openFile: (path: string) => void
+  /** The open worktrees, which a link of a document can lead to. */
+  worktrees: readonly string[]
+  openEntry: (entry: LinkedEntry) => void
   confirmLink: (url: string) => void
   book: DraftBook
   readOnly: boolean
@@ -250,11 +283,36 @@ export function FileEditor({
   const draft = drafts.find((d) => sameFile(file, d))
   const [error, setError] = useState<unknown>()
   const [preview, setPreview] = useState(false)
+  const page = useRef<HTMLDivElement>(null)
+  const keyboardSwitch = useRef(false)
+  useEffect(() => {
+    if (!keyboardSwitch.current) return
+    keyboardSwitch.current = false
+    const selector = preview ? '[aria-label="Markdown preview"]' : '.cm-content'
+    const focus = () => {
+      const target = page.current?.querySelector<HTMLElement>(selector)
+      target?.focus({ preventScroll: true })
+      return !!target
+    }
+    if (!page.current || focus()) return
+    const observer = new MutationObserver(() => {
+      if (focus()) observer.disconnect()
+    })
+    observer.observe(page.current, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [preview])
   const [discard, setDiscard] = useState(false)
   // One text size for the editor, the preview and the diff of this device.
   const textZoom = useFileTextZoom()
   const [sizing, setSizing] = useState(false)
   const more = useRef<HTMLButtonElement>(null)
+  const shown = useRef(true)
+  useEffect(() => {
+    shown.current = true
+    return () => {
+      shown.current = false
+    }
+  }, [])
   const narrow = useNarrowPhone()
   const conflict = draft && disk.data && draft.version !== disk.data.version
   const text = draft?.text ?? disk.data?.text
@@ -308,8 +366,42 @@ export function FileEditor({
       })
       .finally(() => lock(false))
   }
+  function openPath(link: string) {
+    setError(undefined)
+    linkedEntry(ports.engine.locateLinks, file, link, worktrees).then(
+      (found) => {
+        // The user can leave the document before the answer.
+        if (!shown.current) return
+        if (sameFile(file, found)) setPreview(false)
+        else openEntry(found)
+      },
+      (e: unknown) => {
+        if (shown.current) setError(e)
+      },
+    )
+  }
   return (
-    <>
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- The editor and preview pass file shortcuts to their common parent.
+    <div
+      ref={page}
+      className="flex min-h-0 flex-1 flex-col"
+      onKeyDown={(event) => {
+        if (
+          event.defaultPrevented ||
+          (event.target as Element).closest(
+            'input,textarea,select,[role="dialog"]',
+          )
+        )
+          return
+        const command = workspaceKey(event.nativeEvent)
+        if (command === 'save') void save()
+        else if (command === 'preview' && switchView && !switchView.disabled) {
+          keyboardSwitch.current = true
+          switchView.action()
+        } else return
+        event.preventDefault()
+      }}
+    >
       <TopBar
         back={back}
         title={name}
@@ -423,12 +515,8 @@ export function FileEditor({
       )}
       {preview && text !== undefined && (
         <MarkdownFile
-          path={path}
           text={text}
-          openFile={(target) => {
-            if (target === path) setPreview(false)
-            else openFile(target)
-          }}
+          openPath={openPath}
           confirmLink={confirmLink}
           scale={textZoom.scale}
           zoom={textZoom.zoom}
@@ -441,6 +529,6 @@ export function FileEditor({
           opener={more}
         />
       )}
-    </>
+    </div>
   )
 }

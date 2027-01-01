@@ -10,9 +10,7 @@ import {
   deleteEntry,
   isTauri,
   listDirectory,
-  listEngines,
-  locateEntry,
-  writeSettings,
+  locateLinks,
   openFolder,
   readStatus,
   copyEntry,
@@ -31,18 +29,10 @@ import { engineKeys } from '../model/query-keys'
  * changes the entries through it. A new file is a write with no version,
  * which refuses a name that is there.
  */
-const engineSource: ExplorerSource = {
+export const engineSource: ExplorerSource = {
   id: 'engine',
-  // The app core adds the approval once, and keeps the approvals of the
-  // other engines as they are now.
-  async approveWorktree(project, path) {
-    const { current: engine } = await listEngines()
-    await writeSettings({
-      approvedWorktrees: { add: [{ engine, project, path }] },
-    })
-  },
   listDirectory,
-  locateEntry,
+  locateLinks,
   readStatus,
   createFile: async (worktree, path) => {
     await writeFile(worktree, path, '')
@@ -94,6 +84,7 @@ export function useEngineExplorer(engine: string, projects: string[]) {
     queries: projects.map((path) => ({
       ...projectQuery(engine, path),
       staleTime: Infinity,
+      refetchOnWindowFocus: 'always',
       retryOnMount: false,
       enabled: tauri,
     })),
@@ -106,11 +97,24 @@ export function useEngineExplorer(engine: string, projects: string[]) {
   // Keep the registry live when Explorer is hidden. A removed checkout
   // must not regain its old watch when the connection is restored.
   const scope = JSON.stringify(
-    repositories.flatMap((repo) => repo.worktrees.map((tree) => tree.path)),
+    repositories.map(({ git, worktrees }) => ({
+      anchor: git
+        ? (worktrees.find((tree) => tree.current) ?? worktrees[0])?.path
+        : undefined,
+      paths: worktrees.map((tree) => tree.path),
+    })),
   )
   useEffect(() => {
-    if (tauri) worktreeWatch.sync(new Set<string>(JSON.parse(scope)))
-  }, [tauri, scope])
+    if (!tauri) return
+    const groups = JSON.parse(scope) as { anchor?: string; paths: string[] }[]
+    worktreeWatch.sync(
+      new Set(groups.flatMap((group) => group.paths)),
+      new Set(groups.flatMap((group) => (group.anchor ? [group.anchor] : []))),
+    )
+  }, [tauri, engine, scope])
+  useEffect(() => {
+    if (tauri) return () => worktreeWatch.sync(new Set())
+  }, [tauri, engine])
   const errors = opened.flatMap(({ error }, index) =>
     error ? [{ project: projects[index] ?? '', message: error.message }] : [],
   )

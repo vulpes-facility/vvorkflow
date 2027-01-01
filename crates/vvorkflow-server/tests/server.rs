@@ -90,6 +90,17 @@ async fn receive(socket: &mut Socket) -> Option<Value> {
     }
 }
 
+/// The params of `entry.locate` for paths of a terminal, of a client with no
+/// open worktree.
+fn links(path: &std::path::Path) -> Value {
+    json!({
+        "base": {"kind": "terminal"},
+        "paths": [path],
+        "worktrees": [],
+        "outside": true,
+    })
+}
+
 /// The answer to one request on a local connection, which has no events
 /// before it.
 async fn local(socket: &mut Socket, id: u64, method: &str, params: Value) -> Value {
@@ -2453,15 +2464,8 @@ async fn a_copy_reads_an_entry_or_a_loose_file_in_parts() {
     };
     let mut socket = connect(&place.endpoint).await;
     hello(&mut socket, PROTOCOL_VERSION).await;
-    let path = notes.to_string_lossy();
-    let located = local(
-        &mut socket,
-        2,
-        "entry.locate",
-        json!({"path": path, "worktrees": []}),
-    )
-    .await;
-    let token = located["result"]["located"]["token"].clone();
+    let located = local(&mut socket, 2, "entry.locate", links(&notes)).await;
+    let token = located["result"]["located"][0]["token"].clone();
     let loose = json!({"kind": "loose", "token": token});
     let part = |source: &Value, offset: u64, length: u32, revision: Option<&str>| json!({"source": source, "offset": offset, "length": length, "revision": revision});
     let probe = local(
@@ -2600,15 +2604,17 @@ async fn only_a_local_client_gets_the_path_of_a_loose_file() {
     };
     let mut socket = connect(&place.endpoint).await;
     hello(&mut socket, PROTOCOL_VERSION).await;
-    let path = notes.to_string_lossy();
     send(
         &mut socket,
-        json!({"id": 2, "method": "entry.locate", "params": {"path": path, "worktrees": []}}),
+        json!({"id": 2, "method": "entry.locate", "params": links(&notes)}),
     )
     .await;
     let located = receive(&mut socket).await.unwrap();
-    assert_eq!(located["result"]["located"]["kind"], "loose", "{located}");
-    let token = located["result"]["located"]["token"].clone();
+    assert_eq!(
+        located["result"]["located"][0]["kind"], "loose",
+        "{located}"
+    );
+    let token = located["result"]["located"][0]["token"].clone();
     let resolve =
         |id: u64| json!({"id": id, "method": "entry.resolveLoose", "params": {"token": token}});
     send(&mut socket, resolve(3)).await;
@@ -2644,9 +2650,6 @@ async fn only_a_local_client_gets_the_path_of_a_loose_file() {
     server.await.unwrap().unwrap();
 }
 
-/// A tab of the local app opens a loose file by its token, reads and writes
-/// its text only after the open, and ends the token with its close; another
-/// connection and a remote client reach nothing through the token.
 /// A tab of the local app makes a new file outside the worktrees, never
 /// over a file that is there, and keeps it with its token; a remote client
 /// cannot make one.
@@ -2699,6 +2702,9 @@ async fn a_local_tab_creates_a_new_file_outside_the_worktrees() {
     server.await.unwrap().unwrap();
 }
 
+/// A tab of the local app opens a loose file by its token, reads and writes
+/// its text only after the open, and ends the token with its close; another
+/// connection and a remote client reach nothing through the token.
 #[tokio::test]
 async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     let place = place();
@@ -2713,22 +2719,16 @@ async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     };
     let mut socket = connect(&place.endpoint).await;
     hello(&mut socket, PROTOCOL_VERSION).await;
-    let path = notes.to_string_lossy();
-    let located = local(
-        &mut socket,
-        2,
-        "entry.locate",
-        json!({"path": path, "worktrees": []}),
-    )
-    .await;
-    let token = located["result"]["located"]["token"].clone();
+    let located = local(&mut socket, 2, "entry.locate", links(&notes)).await;
+    let token = located["result"]["located"][0]["token"].clone();
     assert!(token.is_string(), "{located}");
     let params = json!({"token": token});
 
     let early = local(&mut socket, 3, "file.readLoose", params.clone()).await;
     assert_eq!(early["error"]["code"], "notFound", "{early}");
     let opened = local(&mut socket, 4, "entry.openLoose", params.clone()).await;
-    assert_eq!(opened["result"], json!({}), "{opened}");
+    let real = notes.canonicalize().unwrap();
+    assert_eq!(opened["result"]["path"], json!(real), "{opened}");
     let read = local(&mut socket, 5, "file.readLoose", params.clone()).await;
     assert_eq!(read["result"]["text"], "one\n", "{read}");
     let version = read["result"]["version"].clone();
@@ -2759,18 +2759,15 @@ async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     )
     .await;
     let text = json!({"token": token, "text": "", "expected": ""});
-    for (id, method, params) in [
-        (2, "entry.openLoose", params.clone()),
-        (3, "file.readLoose", params.clone()),
-        (4, "file.writeLoose", text),
-        (5, "entry.closeLoose", params.clone()),
+    for (id, method, params, code) in [
+        (2, "entry.openLoose", params.clone(), "notFound"),
+        (3, "file.readLoose", params.clone(), "notFound"),
+        (4, "file.writeLoose", text, "permissionDenied"),
     ] {
         let refused = request(&mut other, id, method, params).await;
-        assert_eq!(
-            refused["error"]["code"], "permissionDenied",
-            "{method}: {refused}"
-        );
+        assert_eq!(refused["error"]["code"], code, "{method}: {refused}");
     }
+    request(&mut other, 5, "entry.closeLoose", params.clone()).await;
 
     let closed = local(&mut socket, 8, "entry.closeLoose", params.clone()).await;
     assert_eq!(closed["result"], json!({}), "{closed}");
@@ -2782,6 +2779,197 @@ async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     )
     .await;
     receive(&mut socket).await;
+    server.await.unwrap().unwrap();
+}
+
+/// A client with the token can already run each command on the engine
+/// computer, so its tab reads a file outside the shared projects, and
+/// follows a change of its bytes; no remote client changes such a file or
+/// gets it for another app.
+#[tokio::test]
+async fn a_remote_tab_only_reads_a_loose_file() {
+    let place = place();
+    let notes = place.root.parent().unwrap().join("remote-tab.md");
+    std::fs::write(&notes, "one\n").unwrap();
+    let (server, port) = start_remote(&place, limits()).await;
+    let header = format!("Bearer {TOKEN}");
+    let mut remote = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut remote,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    let locate = links(&notes);
+    let located = request(&mut remote, 2, "entry.locate", locate).await;
+    let token = located["result"]["located"][0]["token"].clone();
+    assert!(token.is_string(), "{located}");
+    let params = json!({"token": token});
+
+    let opened = request(&mut remote, 3, "entry.openLoose", params.clone()).await;
+    let real = notes.canonicalize().unwrap();
+    assert_eq!(opened["result"]["path"], json!(real), "{opened}");
+    let read = request(&mut remote, 4, "file.readLoose", params.clone()).await;
+    assert_eq!(read["result"]["text"], "one\n", "{read}");
+    std::fs::write(&notes, "two, longer\n").unwrap();
+    let read = request(&mut remote, 5, "file.readLoose", params.clone()).await;
+    assert_eq!(read["result"]["text"], "two, longer\n", "{read}");
+    let part = json!({"source": {"kind": "loose", "token": token}, "offset": 0, "length": 3});
+    let part = request(&mut remote, 6, "file.readCopyRange", part).await;
+    assert_eq!(part["result"]["data"], "dHdv", "{part}");
+
+    let elsewhere = notes.with_file_name("made-by-a-remote.md");
+    let version = read["result"]["version"].clone();
+    for (id, method, params) in [
+        (
+            7,
+            "file.writeLoose",
+            json!({"token": token, "text": "", "expected": version}),
+        ),
+        (
+            8,
+            "file.createLoose",
+            json!({"path": elsewhere.to_string_lossy(), "text": "", "worktrees": []}),
+        ),
+        (9, "entry.resolveLoose", params.clone()),
+    ] {
+        let refused = request(&mut remote, id, method, params).await;
+        assert_eq!(
+            refused["error"]["code"], "permissionDenied",
+            "{method}: {refused}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "two, longer\n");
+    assert!(!elsewhere.exists());
+
+    request(&mut remote, 10, "entry.closeLoose", params.clone()).await;
+    let after = request(&mut remote, 11, "file.readLoose", params).await;
+    assert_eq!(after["error"]["code"], "notFound", "{after}");
+    request(&mut remote, 12, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
+/// A file system that does not answer the next checks of an open file.
+#[derive(Default)]
+struct Stuck {
+    checks: std::sync::Mutex<Checks>,
+    freed: std::sync::Condvar,
+}
+
+/// The checks that still come to a stop, and whether the stopped ones wait.
+#[derive(Default)]
+struct Checks {
+    next: usize,
+    wait: bool,
+}
+
+impl Stuck {
+    /// Stops the next `next` checks until [`Stuck::free`].
+    fn stop(&self, next: usize) {
+        *self.checks.lock().unwrap() = Checks { next, wait: true };
+    }
+
+    fn free(&self) {
+        *self.checks.lock().unwrap() = Checks::default();
+        self.freed.notify_all();
+    }
+}
+
+impl vvorkflow_engine::Volumes for Stuck {
+    fn local(&self, _path: &vvorkflow_engine::RealPath) -> bool {
+        true
+    }
+
+    fn local_handle(&self, _handle: vvorkflow_engine::Handle<'_>) -> bool {
+        let mut checks = self.checks.lock().unwrap();
+        if checks.next > 0 {
+            checks.next -= 1;
+            while checks.wait {
+                checks = self.freed.wait(checks).unwrap();
+            }
+        }
+        true
+    }
+}
+
+/// The lookups of a hover that a file system does not answer end as late, and
+/// hold up no other path, no other request of the connection and no change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lookup_that_waits_holds_no_other_path_or_request() {
+    let place = place();
+    let app = place.root.join("app");
+    std::fs::create_dir(&app).unwrap();
+    let notes = place.root.parent().unwrap().join("slow.md");
+    std::fs::write(&notes, "slow\n").unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let stuck = Arc::new(Stuck::default());
+    engine.set_volumes(stuck.clone());
+    let endpoint = place.endpoint.clone();
+    let (remote, port) = remote_listener().await;
+    let server =
+        tokio::spawn(async move { serve(&endpoint, engine, limits(), Some(remote)).await });
+    let mut own = connect(&place.endpoint).await;
+    hello(&mut own, PROTOCOL_VERSION).await;
+    let opened = local(&mut own, 2, "folder.open", json!({"path": app})).await;
+    let worktree = opened["result"]["worktrees"][0]["path"].clone();
+    let header = format!("Bearer {TOKEN}");
+    let mut remote = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut remote,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+
+    // The first path of a request takes long.
+    stuck.stop(1);
+    let mut locate = links(&notes);
+    locate["paths"] = json!([notes, notes, "gone.md", notes]);
+    let located = request(&mut remote, 2, "entry.locate", locate).await;
+    let kinds: Vec<_> = located["result"]["located"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|place| place["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["late", "loose", "none", "loose"]);
+    stuck.free();
+
+    stuck.stop(usize::MAX);
+    let lookups = 10..14;
+    for id in lookups.clone() {
+        let locate = links(&notes);
+        let message = json!({"id": id, "method": "entry.locate", "params": locate});
+        remote
+            .send(Message::text(message.to_string()))
+            .await
+            .unwrap();
+    }
+    // The next answer is of the request after the lookups.
+    let next = request(&mut remote, 20, "project.list", json!({})).await;
+    assert_eq!(next["id"], 20, "{next}");
+    let write = json!({"worktree": worktree, "path": "new.md", "text": "new\n"});
+    let written = local(&mut own, 3, "file.write", write).await;
+    assert!(written["result"]["version"].is_string(), "{written}");
+    let mut late = std::collections::BTreeSet::new();
+    for _ in lookups.clone() {
+        let answer = remote.next().await.unwrap().unwrap().into_text().unwrap();
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["result"]["located"], json!([{"kind": "late"}]));
+        late.insert(answer["id"].as_u64().unwrap());
+    }
+    assert!(late.into_iter().eq(lookups));
+
+    stuck.free();
+    let locate = links(&notes);
+    let located = request(&mut remote, 30, "entry.locate", locate).await;
+    assert_eq!(
+        located["result"]["located"][0]["kind"], "loose",
+        "{located}"
+    );
+    request(&mut remote, 31, "shutdown", json!({})).await;
     server.await.unwrap().unwrap();
 }
 
@@ -2870,6 +3058,127 @@ async fn a_remote_token_never_gives_access_to_the_display_store() {
     }
     request(&mut remote, 3, "shutdown", json!({})).await;
     server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn resume_recovers_only_a_missing_recent_folder_with_work() {
+    let place = place();
+    let (server, port) = start_remote(&place, limits()).await;
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let path = place.root.join("moved");
+    std::fs::create_dir(&path).unwrap();
+    let original = local(&mut socket, 2, "workspace.open", json!({"path": path})).await;
+    let key = &original["result"]["key"];
+    assert!(key.is_string(), "{original}");
+    let away = place.root.join("away");
+    std::fs::rename(&path, &away).unwrap();
+    let target = json!({"target":{"kind":"path","path":key,"approve":true}});
+    let empty = local(&mut socket, 3, "workspace.resume", target.clone()).await;
+    assert_eq!(empty["error"]["code"], "notFound", "{empty}");
+    let state = json!({"groups":[{"tabs":[{"editor":{"draft":{"text":"mine"}}}]}]});
+    let saved = local(
+        &mut socket,
+        4,
+        "workspace.saveState",
+        json!({"key":key,"state":state,"drafts":1}),
+    )
+    .await;
+    assert_eq!(saved["result"], json!({}), "{saved}");
+    // A local forward has full workspace access, but no local backup.
+    let mut remote = connect_remote(port, Some(&format!("Bearer {TOKEN}")))
+        .await
+        .unwrap();
+    let welcome = request(
+        &mut remote,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+    let refused = request(&mut remote, 2, "workspace.resume", target.clone()).await;
+    assert!(
+        refused.get("error").is_some() && refused.get("result").is_none(),
+        "{refused}"
+    );
+    for (id, request) in [(5, target.clone()), (6, json!({"target":{"kind":"last"}}))] {
+        let answer = local(&mut socket, id, "workspace.resume", request).await;
+        let opened = &answer["result"]["opened"];
+        assert_eq!(opened["workspace"]["key"], *key, "{answer}");
+        assert_eq!(opened["workspace"]["state"], state);
+        assert_eq!(opened["workspace"]["projects"], json!([]));
+        assert_eq!(opened["projects"]["entries"], json!([]));
+        assert!(!path.exists());
+    }
+    let raw = local(
+        &mut socket,
+        7,
+        "workspace.open",
+        json!({"path": key,"approve":true}),
+    )
+    .await;
+    assert_eq!(raw["error"]["code"], "notFound");
+    let refused = local(&mut socket, 8, "workspace.forget", json!({"key":key})).await;
+    assert_eq!(refused["error"]["code"], "failedPrecondition", "{refused}");
+    let missing = json!({"target":{"kind":"path","path":place.root.join("unknown")}});
+    let unknown = local(&mut socket, 9, "workspace.resume", missing).await;
+    assert_eq!(unknown["error"]["code"], "notFound");
+    std::fs::rename(&away, &path).unwrap();
+    let restored = local(&mut socket, 10, "workspace.resume", target).await;
+    let opened = &restored["result"]["opened"]["workspace"];
+    assert_eq!(opened["projects"], json!([key]), "{restored}");
+    assert_eq!(opened["state"], state);
+    server.abort();
+}
+
+#[tokio::test]
+async fn resume_keeps_the_terminal_of_a_missing_workspace_until_the_owner_stops_it() {
+    let place = place();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let path = place.root.join("gone");
+    std::fs::create_dir(&path).unwrap();
+    let opened = local(&mut socket, 2, "workspace.open", json!({"path":path})).await;
+    let key = &opened["result"]["key"];
+    assert!(key.is_string(), "{opened}");
+    // The shell starts at the projects root, so the owner can move the
+    // workspace folder also on systems that lock the working directory.
+    let created = local(
+        &mut socket,
+        3,
+        "session.create",
+        json!({
+            "columns":80, "rows":24, "workspace":key
+        }),
+    )
+    .await;
+    let id = &created["result"]["id"];
+    assert!(id.is_string(), "{created}");
+    std::fs::remove_dir(&path).unwrap();
+    let target = json!({"target":{"kind":"path","path":key}});
+    let answer = local(&mut socket, 4, "workspace.resume", target.clone()).await;
+    let result = &answer["result"];
+    assert_eq!(
+        result["opened"]["workspace"]["projects"],
+        json!([]),
+        "{answer}"
+    );
+    assert_eq!(result["sessions"]["value"][0]["id"], *id);
+    let refused = local(&mut socket, 5, "workspace.forget", json!({"key":key})).await;
+    assert_eq!(refused["error"]["code"], "failedPrecondition", "{refused}");
+    let killed = local(&mut socket, 6, "session.kill", json!({"session":id})).await;
+    assert_eq!(killed["result"], json!({}), "{killed}");
+    status_with(&place.endpoint, 0).await;
+    let mut owner = connect(&place.endpoint).await;
+    hello(&mut owner, PROTOCOL_VERSION).await;
+    let empty = local(&mut owner, 2, "workspace.resume", target).await;
+    assert_eq!(empty["error"]["code"], "notFound", "{empty}");
+    let forgot = local(&mut owner, 3, "workspace.forget", json!({"key":key})).await;
+    assert_eq!(forgot["result"], json!({}), "{forgot}");
+    assert!(!path.exists());
+    server.abort();
 }
 
 #[tokio::test]

@@ -10,7 +10,7 @@ import type { Platform } from '@/shared/lib'
 import type { CommandEntry } from './menus'
 import { chordStep, type ChordStep } from './chords'
 import { dispatchCommand, type Command } from './commands'
-import { hasModal, windowKey } from './command-input'
+import { hasModal, isTextField, windowKey } from './command-input'
 import { mouseNavigationAction } from './mouse-navigation'
 import {
   bindings,
@@ -30,8 +30,7 @@ import {
  */
 export function keyRuns(id: string, target: Element | null): boolean {
   if (
-    target?.closest('input,textarea,select,[contenteditable=true]') &&
-    !target.closest('.cm-content,.xterm') &&
+    isTextField(target) &&
     (id.startsWith('markdown-') ||
       [
         'find',

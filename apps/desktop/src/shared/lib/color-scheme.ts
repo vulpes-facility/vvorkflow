@@ -38,3 +38,19 @@ export function useSystemColorScheme(): ColorScheme {
 export function applyColorScheme(root: HTMLElement, scheme: ColorScheme) {
   root.classList.toggle('dark', scheme === 'dark')
 }
+
+function subscribeToPage(onChange: () => void) {
+  const observer = new MutationObserver(onChange)
+  observer.observe(document.documentElement, { attributeFilter: ['class'] })
+  return () => observer.disconnect()
+}
+
+/**
+ * Follows the color scheme of the page ({@link applyColorScheme}), which can
+ * be another one than the scheme of the operating system.
+ */
+export function usePageColorScheme(): ColorScheme {
+  return useSyncExternalStore(subscribeToPage, () =>
+    document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+  )
+}

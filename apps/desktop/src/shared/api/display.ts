@@ -99,6 +99,17 @@ export function seedDisplay(initial: Bootstrap) {
       }
     }
   }
+  // A new window often opens Explorer first and has no saved inventory.
+  // Keep these display rows separate from live program paths and queries.
+  if (engines.current === null && values.usage?.length) {
+    const reports = values.usage
+    next.programs = next.programs
+      ? next.programs.map((program) => ({
+          ...program,
+          usage: reports.find(({ agent }) => agent === program.command),
+        }))
+      : reports.map((usage) => ({ command: usage.agent, usage }))
+  }
   display.set(next)
 }
 

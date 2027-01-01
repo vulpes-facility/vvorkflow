@@ -1,31 +1,57 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useEffect, useState, useMemo } from 'react'
-import { errorText } from '@/shared/lib'
+import { engineId, errorText } from '@/shared/lib'
 import {
   pagerQuery,
+  pagerEnginesQuery,
   pagerRooms,
   pagerAgents,
   type PagerState,
-  type MailSource,
   type MailHistoryTarget,
 } from '../../model/mail'
-import { engineKeys } from '../../model/query-keys'
+import { baseKeys, engineKeys } from '../../model/query-keys'
+import type { AgentPort } from '../ports'
 
 export const PagerContext = createContext<PagerState | undefined>(undefined)
 
 /** One subscription and target for the navigation and the panel of this window. */
 export function usePager(
-  source: MailSource | undefined,
-  engine: string,
-  engineName: string,
+  { mail, pager }: AgentPort,
+  nameOfEngine: (id: string | null) => string,
   workspace: string | undefined,
   navigation: boolean,
   open: boolean,
 ): PagerState {
-  const scope = JSON.stringify([engine, workspace])
-  const [previous, setPrevious] = useState(scope)
   const [visible, setVisible] = useState(false)
   const enabled = !!workspace && (navigation || visible)
+  const client = useQueryClient()
+  const [picked, pick] = useState<{ workspace?: string; id: string }>()
+  // A hidden panel can still have a selected remote and an open dialog.
+  const listening = enabled || !!picked
+  const eligible = useQuery({
+    ...pagerEnginesQuery(pager),
+    enabled: !!pager && listening,
+  })
+  useEffect(() => {
+    if (listening)
+      return pager?.subscribe(() => {
+        void client.invalidateQueries({ queryKey: baseKeys.pagerEngines })
+      })
+  }, [client, pager, listening])
+  const engines = eligible.isError ? [] : (eligible.data ?? [])
+  const id =
+    picked && picked.workspace === workspace && engines.includes(picked.id)
+      ? picked.id
+      : null
+  if (picked && id === null) pick(undefined)
+  const engine = engineId(id)
+  const engineName = nameOfEngine(id)
+  const source = useMemo(
+    () => (pager ? pager.source(id) : mail),
+    [pager, id, mail],
+  )
+  const scope = JSON.stringify([engine, workspace])
+  const [previous, setPrevious] = useState(scope)
   const [target, select] = useState<MailHistoryTarget>()
   const [filter, setFilter] = useState('')
 
@@ -34,7 +60,6 @@ export function usePager(
     select(undefined)
     setFilter('')
   }
-  const client = useQueryClient()
   const live = useQuery({ ...pagerQuery(engine, workspace, source), enabled })
   useEffect(() => {
     if (enabled)
@@ -45,7 +70,7 @@ export function usePager(
           }),
       )
   }, [client, source, engine, workspace, enabled])
-  const read = live.data
+  const read = live.isError ? undefined : live.data
   const problem = live.error ? errorText(live.error) : ''
   // Each read of the live state reads the shown records again.
   const revision = live.dataUpdatedAt
@@ -71,6 +96,9 @@ export function usePager(
   return {
     scope,
     source,
+    engine: id,
+    engines: engines.map((id) => ({ id, name: nameOfEngine(id) })),
+    choose: (id) => pick(id ? { workspace, id } : undefined),
     engineName,
     workspace,
     current: read?.snapshot.machine || engineName,

@@ -210,7 +210,9 @@ for (const [platform, label] of [
   })
 }
 
-test('a remote Explorer has no local actions', async ({ page }) => {
+test('a remote Explorer transfers files and omits local launch actions', async ({
+  page,
+}) => {
   await page.goto(story('remote-explorer'))
   await expect(page.getByText('Build box', { exact: true })).toBeVisible()
   const menu = await menuOf(page, /^scratch\.md/)
@@ -223,6 +225,9 @@ test('a remote Explorer has no local actions', async ({ page }) => {
     'Copy',
     'Copy path',
     'Copy relative path',
+    'Download…',
+    'Upload files…',
+    'Upload folder…',
     'Rename…',
     'Move to trash',
   ])

@@ -119,6 +119,39 @@ describe('workspace edits on two clients', () => {
       .mockRejectedValueOnce(new EngineRequestError('conflict', 'stale'))
       .mockResolvedValue(latest)
 
+  it('moves beside another project on the current settings, but never replaces a concurrent order', async () => {
+    const original = { ...base, projects: ['/one', '/two', '/three'] }
+    const updated = { ...latest, projects: original.projects }
+    const edit = {
+      move: { path: '/three', target: '/one', edge: 'before' as const },
+      group: ['/three'],
+    }
+    const write = save()
+    await editWorkspace(original, edit, async () => updated, write)
+    expect(write).toHaveBeenLastCalledWith(
+      '/a',
+      ['/three', '/one', '/two'],
+      updated.settings,
+      '2',
+    )
+    const raced = save()
+    const changed = vi
+      .fn()
+      .mockResolvedValue({ ...updated, projects: ['/two', '/one', '/three'] })
+    await expect(editWorkspace(original, edit, changed, raced)).rejects.toThrow(
+      'current project order',
+    )
+    expect(raced).toHaveBeenCalledTimes(1)
+    expect(changed).toHaveBeenCalledWith('/a')
+    for (const version of [null, undefined]) {
+      const blocked = vi.fn()
+      await expect(
+        editWorkspace({ ...original, version }, edit, read, blocked),
+      ).rejects.toThrow()
+      expect(blocked).not.toHaveBeenCalled()
+    }
+  })
+
   it('replays an addition and removal on the latest projects and settings', async () => {
     const add = save()
     await editWorkspace(base, { add: '/three' }, read, add)

@@ -18,6 +18,7 @@ import { useEngineProjects } from '../api/engine-projects'
 import { recovery } from '../api/engine-stream'
 import { nativePorts } from '../api/ports'
 import { terminalWorktree } from '../model/terminal-owner'
+import { canOrderProjects, projectsOf } from '../model/explorer-layout'
 import { WorkspaceJournal } from '../model/workspace-journal'
 import { useEngineTerminals, useSessionList } from '../api/engine-terminals'
 import { useEngineWorkspace } from '../api/engine-workspace'
@@ -112,6 +113,7 @@ export function Workbench({
     engineVersion,
     engineRelease,
     engineProtocol,
+    enginePermissions,
     createProject,
   } = useEngineProjects(engine)
   const { openPath, saveState, continues } = workspaces
@@ -119,6 +121,7 @@ export function Workbench({
     () =>
       current && {
         key: current.key,
+        missingFolder: !current.file && current.projects.length === 0,
         state: current.state,
         continues,
         save: saveState,
@@ -224,11 +227,29 @@ export function Workbench({
       version: engineVersion,
       release: engineRelease,
       protocol: engineProtocol,
+      permissions: enginePermissions,
     }),
-    [native, engineError, engineVersion, engineRelease, engineProtocol],
+    [
+      native,
+      engineError,
+      engineVersion,
+      engineRelease,
+      engineProtocol,
+      enginePermissions,
+    ],
   )
-  const { removeProject, openWorkspace, addProject, addFolder, openFolder } =
-    workspaces
+  const {
+    removeProject,
+    moveProject,
+    openWorkspace,
+    addProject,
+    addFolder,
+    openFolder,
+  } = workspaces
+  const orderProjects =
+    canOrderProjects(current, repositories, enginePermissions) && !errors.length
+      ? moveProject
+      : undefined
   const workspacePort = useMemo(
     (): WorkspacePort => ({
       journal,
@@ -241,6 +262,16 @@ export function Workbench({
       addProject,
       addFolder,
       openPath: native && openPath,
+      moveProject:
+        orderProjects &&
+        (async (move) => {
+          const source = repositories.find((repo) => repo.project === move.path)
+          if (
+            source &&
+            repositories.some((repo) => repo.project === move.target)
+          )
+            await orderProjects(move, projectsOf(source))
+        }),
       removeProject:
         removeProject &&
         ((repository, detached) =>
@@ -268,6 +299,8 @@ export function Workbench({
       addFolder,
       openFolder,
       removeProject,
+      orderProjects,
+      repositories,
       native,
       openPath,
       createProject,

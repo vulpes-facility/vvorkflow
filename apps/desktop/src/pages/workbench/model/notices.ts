@@ -8,6 +8,8 @@ export type NoticeSource =
 export interface NoticeText {
   source: NoticeSource
   message: string
+  /** A long result stays in the history as plain lines, never actions. */
+  details?: readonly string[]
   /** An error is an alert. Information is a status (WCAG 2.2 SC 4.1.3). */
   tone?: 'error' | 'info'
 }
@@ -18,6 +20,8 @@ export interface NoticeText {
  * it.
  */
 export interface Notice extends NoticeText {
+  /** Progress may change more often than a screen reader should announce. */
+  announcement?: string
   /**
    * The rule of the order: first a notice that can lose edits, then the
    * result of the last action, then the state of a file, the workspace or a
@@ -147,8 +151,15 @@ export class NoticeHistory {
   subscribe = this.changed.subscribe
 
   private record(notice: NoticeText) {
-    const { source, message, tone } = notice
-    const entry = { source, message, tone, id: ++this.id, time: Date.now() }
+    const { source, message, tone, details } = notice
+    const entry = {
+      source,
+      message,
+      tone,
+      ...(details?.length && { details }),
+      id: ++this.id,
+      time: Date.now(),
+    }
     this.ids.set(notice, entry.id)
     this.entries = [entry, ...this.entries.slice(0, 99)]
     this.changed.emit()
@@ -158,6 +169,21 @@ export class NoticeHistory {
   add<const T extends NoticeText>(notice: T): T {
     this.record(notice)
     return notice
+  }
+
+  // Keep the IDs of live notices across removals. A redraw still refers to
+  // the same occurrence, and only a new occurrence gets a new unseen ID.
+  remove(id: number) {
+    const kept = this.entries.filter((entry) => entry.id !== id)
+    if (kept.length === this.entries.length) return
+    this.entries = kept
+    this.changed.emit()
+  }
+
+  clear() {
+    if (!this.entries.length) return
+    this.entries = []
+    this.changed.emit()
   }
 
   /** A new action can repeat an error. A rerender of a persistent state cannot. */
@@ -170,7 +196,7 @@ export class NoticeHistory {
     }
   }
 
-  /** A persistent notice may still be on the bar after 100 newer entries. */
+  /** Open a live notice even after removal or 100 newer entries. */
   current(notice: NoticeText) {
     const id = this.ids.get(notice)
     return this.entries.find((item) => item.id === id) ?? this.record(notice)

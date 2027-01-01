@@ -343,6 +343,7 @@ export function Row({
   action,
   disabled,
   changed,
+  current,
   status,
   folder = false,
 }: {
@@ -353,6 +354,8 @@ export function Row({
   action: () => void
   disabled?: boolean
   changed?: boolean
+  /** The detail beside this list shows this entry. */
+  current?: boolean
   /** The git status, with the mark and the color of the desktop Explorer. */
   status?: GitStatus
   /** The row is a folder: its status is the status of the files in it. */
@@ -364,7 +367,10 @@ export function Row({
   return (
     <Button
       variant="ghost"
-      className="relative h-auto min-h-14 w-full min-w-0 flex-1 justify-start gap-3 rounded-none px-4 py-2 text-start whitespace-normal"
+      className="relative h-auto min-h-14 w-full min-w-0 flex-1 justify-start gap-3 rounded-none px-4 py-2 text-start whitespace-normal focus-visible:ring-inset aria-[current=true]:bg-selection"
+      data-entry=""
+      aria-current={current || undefined}
+      title={detail ? `${title} · ${detail}` : title}
       disabled={disabled}
       onClick={action}
     >

@@ -14,6 +14,7 @@ declare global {
       read: (worktree: string, path: string) => Promise<{ text: string }>
       write: (...args: string[]) => Promise<unknown>
       change: (path: string, text: string, watched?: boolean) => void
+      setImage: (worktree: string, path: string, present: boolean) => void
     }
     /** The links that the previews opened outside the app. */
     openedLinks?: string[]
@@ -573,6 +574,74 @@ test('a link with a scheme in the preview opens outside the app', async ({
   ])
 })
 
+test('an image of the preview tells why it is missing, and shows when its file appears', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', '![Chart](./missing/photo.jpg)\n'),
+  )
+  await expect(editor).toContainText('![Chart]')
+  await tab(page).focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Open preview' }).click()
+
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  const missing = preview.getByRole('img', {
+    name: 'Chart (Not found: missing/photo.jpg)',
+    exact: true,
+  })
+  const shown = preview.getByRole('img', { name: 'Chart', exact: true })
+  const setImage = (present: boolean) =>
+    page.evaluate(
+      ([worktree, present]) =>
+        window.sampleFiles!.setImage(worktree, 'missing/photo.jpg', present),
+      [worktree, present] as const,
+    )
+  await expect(missing).toBeVisible()
+  await setImage(true)
+  await expect(shown).toBeVisible()
+  await setImage(false)
+  await expect(missing).toBeVisible()
+  await setImage(true)
+  await expect(shown).toBeVisible()
+
+  // A program that writes the file in many steps gives one new image after
+  // the last step. Until then the last image stays in its place.
+  const seen = await preview.evaluate(async (region, worktree) => {
+    const states = new Set<string>()
+    const look = () => {
+      const image = region.querySelector('img')
+      const { width, height } = image?.getBoundingClientRect() ?? {}
+      states.add(`${image?.getAttribute('src')} ${width}x${height}`)
+    }
+    const observer = new MutationObserver(look)
+    observer.observe(region, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+    })
+    look()
+    for (let write = 0; write < 12; write += 1) {
+      window.sampleFiles!.setImage(worktree, 'missing/photo.jpg', true)
+      await new Promise((done) => setTimeout(done, 100))
+      look()
+    }
+    const during = states.size
+    await new Promise((done) => setTimeout(done, 1000))
+    look()
+    observer.disconnect()
+    return { during, states: [...states] }
+  }, worktree)
+  expect(seen).toEqual({
+    during: 1,
+    states: [
+      '/media/photo.jpg?revision=2 640x400',
+      '/media/photo.jpg?revision=14 640x400',
+    ],
+  })
+})
+
 test('a file that the Explorer opens in the drawer of a narrow window closes the drawer', async ({
   page,
 }) => {
@@ -644,7 +713,7 @@ test('renaming a Markdown file updates the title of its in-place preview', async
   page,
 }) => {
   const editor = await openScratch(page)
-  await editor.press('Control+Shift+v')
+  await editor.press('Meta+Shift+v')
   await expect(
     page.getByRole('region', { name: 'Markdown preview' }),
   ).toBeFocused()
@@ -665,7 +734,7 @@ test('Open preview focuses the in-place preview of the same file across groups',
   page,
 }) => {
   const editor = await openScratch(page)
-  await editor.press('Control+Shift+v')
+  await editor.press('Meta+Shift+v')
   const preview = page.getByRole('region', { name: 'Markdown preview' })
   await expect(preview).toBeFocused()
   await page.keyboard.press('Meta+Backslash')
@@ -674,7 +743,7 @@ test('Open preview focuses the in-place preview of the same file across groups',
   await expect(
     page.getByRole('tab', { name: 'scratch.md (preview)', exact: true }),
   ).toBeVisible()
-  await page.keyboard.press('Control+Shift+v')
+  await page.keyboard.press('Meta+Shift+v')
   await expect(editor).toBeFocused()
   await page
     .getByRole('tab', { name: 'scratch.md', exact: true })
@@ -697,7 +766,7 @@ for (const scheme of ['light', 'dark']) {
     const editor = page.getByRole('textbox', { name: 'scratch.md' })
     await expect(editor).toBeFocused()
     const preview = page.getByRole('region', { name: 'Markdown preview' })
-    const toggle = () => page.keyboard.press('Control+Shift+v')
+    const toggle = () => page.keyboard.press('Meta+Shift+v')
     const reads = await page.evaluateHandle(() => {
       const files = window.sampleFiles!
       const read = files.read
@@ -774,7 +843,7 @@ for (const scheme of ['light', 'dark']) {
   })
 }
 
-test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async ({
+test('Command+Shift+V toggles a full-width live preview and keeps the draft', async ({
   page,
 }) => {
   const editor = await openScratch(page)
@@ -783,7 +852,7 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
   await page.keyboard.insertText(
     '# Unsaved draft\n\n~~~js\nconst value = 4\n~~~',
   )
-  await editor.press('Control+Shift+v')
+  await editor.press('Meta+Shift+v')
   const preview = page.getByRole('region', { name: 'Markdown preview' })
   await expect(
     preview.getByRole('heading', { name: 'Unsaved draft' }),
@@ -799,7 +868,7 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
       node.getBoundingClientRect().left,
   )
   expect(inset).toBeLessThanOrEqual(17)
-  await preview.press('Control+Shift+v')
+  await preview.press('Meta+Shift+v')
   await expect(editor).toBeVisible()
   await expect(preview).toHaveCount(0)
   expect(await groups(page)).toEqual([['Welcome', 'scratch.md']])
@@ -817,6 +886,31 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
     preview.getByRole('heading', { name: 'New heading' }),
   ).toBeVisible()
   expect(await disk(page)).toBe(before)
+})
+
+test('a DOT picture stays during an incomplete edit and follows the next valid source', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await tab(page).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  await expect(preview).toBeFocused()
+  const type = async (graph: string) => {
+    await editor.press('Meta+a')
+    await page.keyboard.insertText(`~~~dot\n${graph}\n~~~`)
+  }
+  await type('digraph First { a -> b }')
+  const image = preview.getByRole('img', { name: 'First' })
+  await expect(image).toBeVisible()
+  const first = await image.getAttribute('src')
+  await type('digraph Second { a -> }')
+  await expect(preview.getByRole('alert')).toBeVisible()
+  expect(await image.getAttribute('src')).toBe(first)
+  await type('digraph Second { a -> b -> c }')
+  await expect(preview.getByRole('img', { name: 'Second' })).toBeVisible()
+  await expect(preview.getByRole('alert')).toHaveCount(0)
+  await expect(editor).toBeFocused()
 })
 
 // The preview parses the draft only after a pause in typing, so that a key
@@ -894,6 +988,7 @@ test('a shortcut can be changed and reset without stealing Save', async ({
     name: 'Hotkey for Toggle Markdown preview',
   })
   await page.getByRole('textbox', { name: 'Search hotkeys' }).fill('markdown')
+  await expect(shortcut).toHaveValue('⇧⌘V')
   await shortcut.press('Meta+s')
   await expect(shortcut).toHaveAccessibleDescription(/reserved for/)
   await shortcut.press('Control+Shift+k')
@@ -903,7 +998,7 @@ test('a shortcut can be changed and reset without stealing Save', async ({
   ).toHaveCount(0)
   await expect(shortcut).toHaveValue(/K$/)
   await tab(page).click()
-  await editor.press('Control+Shift+v')
+  await editor.press('Meta+Shift+v')
   await expect(
     page.getByRole('region', { name: 'Markdown preview' }),
   ).toHaveCount(0)
@@ -915,12 +1010,12 @@ test('a shortcut can be changed and reset without stealing Save', async ({
     .getByRole('button', { name: 'Reset hotkey for Toggle Markdown preview' })
     .click()
   await expect(shortcut).toBeFocused()
-  await expect(shortcut).toHaveValue(/V$/)
+  await expect(shortcut).toHaveValue('⇧⌘V')
   await page.getByRole('tab', { name: 'scratch.md (preview)' }).click()
   await expect(preview).toBeFocused()
-  await preview.press('Control+Shift+v')
+  await preview.press('Meta+Shift+v')
   await expect(editor).toBeFocused()
-  await editor.press('Control+Shift+v')
+  await editor.press('Meta+Shift+v')
   await expect(preview).toBeVisible()
 })
 

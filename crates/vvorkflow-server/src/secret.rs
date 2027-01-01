@@ -38,11 +38,17 @@ pub(crate) fn file(
 /// The contents of the private file at `path`, with the checks of [`file`],
 /// or none when no file is there.
 #[cfg(feature = "host")]
-pub(crate) fn read_private(path: &Path) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_private(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     match open(path) {
-        Ok(mut file) => {
+        Ok(file) => {
             let mut data = Vec::new();
-            file.read_to_end(&mut data)?;
+            file.take(limit.saturating_add(1)).read_to_end(&mut data)?;
+            if data.len() as u64 > limit {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Private file too large.",
+                ));
+            }
             Ok(Some(data))
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),

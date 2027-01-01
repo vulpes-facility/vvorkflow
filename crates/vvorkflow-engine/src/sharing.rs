@@ -472,6 +472,13 @@ fn windows_relative<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
     same_key(&crate::paths::windows_lexical(prefix), base).then_some(parts.as_path())
 }
 
+/// The part of `path`, with its `.` and `..` resolved, in the open folder
+/// `root` by its text.
+#[cfg(windows)]
+pub(crate) fn lexical_rest<'a>(path: &'a Path, root: &RealPath) -> Option<&'a Path> {
+    lexical_relative(path, &plain(root.as_path()))
+}
+
 /// The identity of the folder that `dir` opened, as [`identity`] gives it.
 pub(crate) fn dir_identity(dir: &cap_std::fs::Dir) -> Option<String> {
     use cap_fs_ext::MetadataExt;
@@ -1015,6 +1022,9 @@ impl Engine {
 }
 
 #[cfg(windows)]
+pub(crate) use volume::local_letter;
+
+#[cfg(windows)]
 mod volume {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::os::windows::io::AsRawHandle;
@@ -1060,6 +1070,14 @@ mod volume {
         }
         // SAFETY: `volume` holds a text that ends with a zero.
         LOCAL.contains(&unsafe { GetDriveTypeW(volume.as_ptr()) })
+    }
+
+    /// Whether the drive with this letter is a drive of this computer, with
+    /// no access to its volume.
+    pub(crate) fn local_letter(letter: char) -> bool {
+        let root: Vec<u16> = format!(r"{letter}:\").encode_utf16().chain([0]).collect();
+        // SAFETY: the text ends with a zero.
+        LOCAL.contains(&unsafe { GetDriveTypeW(root.as_ptr()) })
     }
 
     /// Whether an open entry is on a drive of this computer, by the final
@@ -1364,8 +1382,6 @@ mod tests {
             .handle_remote(
                 vvorkflow_protocol::Request::OpenFolder(vvorkflow_protocol::OpenFolder {
                     path: outside.to_str().unwrap().to_owned(),
-                    worktree_root: None,
-                    approved: Vec::new(),
                 }),
                 &[7; 32],
             )
@@ -1381,7 +1397,14 @@ mod tests {
         let admission = engine.admission();
         engine
             .admitted(admission, || {
-                engine.watch_worktree(&worktree, 1, wake.clone())
+                engine.watch_worktree(
+                    &vvorkflow_protocol::WatchWorktree {
+                        worktree: worktree.clone(),
+                        ..Default::default()
+                    },
+                    1,
+                    wake.clone(),
+                )
             })
             .unwrap();
         assert!(engine.watches.generation(&worktree).is_some());
@@ -1391,7 +1414,14 @@ mod tests {
         std::thread::scope(|scope| {
             let watching = scope.spawn(|| {
                 engine.admitted(admission, || {
-                    engine.watch_worktree(&worktree, 2, wake.clone())
+                    engine.watch_worktree(
+                        &vvorkflow_protocol::WatchWorktree {
+                            worktree: worktree.clone(),
+                            ..Default::default()
+                        },
+                        2,
+                        wake.clone(),
+                    )
                 })
             });
             gate.reached.wait();

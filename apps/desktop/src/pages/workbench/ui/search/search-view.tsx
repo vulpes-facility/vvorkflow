@@ -17,6 +17,7 @@ import {
   Search,
   ReplaceAll,
 } from 'lucide-react'
+import { useSearchWatches } from '../../model/changes'
 import { JournalContext } from '../../model/workspace-journal'
 import {
   useEffect,
@@ -144,6 +145,12 @@ export function SearchView({
   initial,
 }: SearchViewProps) {
   const journal = useContext(JournalContext)
+  // A saved scope may have left the visible list. Keep the query, but
+  // never silently replay it against every remaining checkout.
+  const [paused, setPaused] = useState(
+    () =>
+      !!initial?.root && !worktrees.some((tree) => tree.path === initial.root),
+  )
   const [query, setQuery] = useState(initial?.query ?? '')
   const [options, setOptions] = useState<SearchOptions>({
     matchCase: initial?.matchCase ?? false,
@@ -151,10 +158,10 @@ export function SearchView({
     regex: initial?.regex ?? false,
     include: initial?.include ?? '',
     exclude: initial?.exclude ?? '',
-    folder: initial?.folder ?? '',
+    folder: paused ? '' : (initial?.folder ?? ''),
     includeIgnored: initial?.includeIgnored ?? false,
   })
-  const [root, setRoot] = useState(initial?.root ?? '')
+  const [root, setRoot] = useState(paused ? '' : (initial?.root ?? ''))
   const field = useRef<HTMLTextAreaElement>(null)
   const filterCount = [
     root,
@@ -183,7 +190,18 @@ export function SearchView({
   const [report, setReport] =
     useState<Awaited<ReturnType<typeof replaceResults>>>()
   const [files, setFiles] = useState<SearchFile[]>([])
-  const [state, setState] = useState<'idle' | 'searching' | 'done'>('idle')
+  const [phase, setPhase] = useState<'idle' | 'first' | 'searching' | 'done'>(
+    'idle',
+  )
+  const state = phase === 'first' ? 'searching' : phase
+  useSearchWatches(
+    state === 'idle'
+      ? []
+      : worktrees
+          .filter((tree) => !root || tree.path === root)
+          .map((tree) => tree.path),
+    phase === 'first',
+  )
   const [truncated, setTruncated] = useState(false)
   const [error, setError] = useState<string>()
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
@@ -193,7 +211,7 @@ export function SearchView({
 
   function reset() {
     run.current++
-    setState('idle')
+    setPhase('idle')
     setError(undefined)
     setReport(undefined)
     setFiles([])
@@ -204,6 +222,7 @@ export function SearchView({
   const applyScope = useEffectEvent(() => {
     if (!findInFolder) return
     reset()
+    setPaused(false)
     setRoot(worktrees.length > 1 ? findInFolder.root : '')
     setOptions((previous) => ({ ...previous, folder: findInFolder.folder }))
     setFilters(true)
@@ -224,6 +243,7 @@ export function SearchView({
   }, [findInFolder?.at])
 
   async function start(text: string, next: SearchOptions) {
+    setPaused(false)
     const current = ++run.current
     setFiles([])
     setTruncated(false)
@@ -231,13 +251,16 @@ export function SearchView({
     setCollapsed(new Set())
     setActive(undefined)
     if (!text) {
-      setState('idle')
+      setPhase('idle')
       return
     }
-    setState('searching')
+    // Keep the watches of a previous answer when the text changes.
+    setPhase((previous) =>
+      previous === 'idle' || previous === 'first' ? 'first' : 'searching',
+    )
     if (root && !worktrees.some((tree) => tree.path === root)) {
       setError('This worktree is unavailable. Select a different search scope.')
-      setState('idle')
+      setPhase('idle')
       return
     }
     for (const worktree of worktrees) {
@@ -247,6 +270,7 @@ export function SearchView({
         // this one, which stops it.
         await eachPage(search(worktree.path, text, next), (page) => {
           if (run.current !== current) return false
+          setPhase('searching')
           setFiles((shown) => withPage(shown, worktree.path, page.matches))
           if (page.truncated) setTruncated(true)
           return true
@@ -255,18 +279,22 @@ export function SearchView({
       } catch (thrown) {
         if (run.current !== current) return
         setError(errorText(thrown))
-        setState('idle')
+        setPhase('idle')
         return
       }
     }
-    if (run.current === current) setState('done')
+    if (run.current === current) setPhase('done')
   }
 
   useEffect(() => {
     if (journal) {
-      journal.searched({ query, ...options, root })
+      journal.searched({
+        query,
+        ...options,
+        root: paused ? initial?.root : root,
+      })
     }
-  }, [journal, query, options, root])
+  }, [journal, query, options, root, paused, initial?.root])
   // A command shows the view with the selection of the editor as the query,
   // which runs at once, or with no results; the filters stay.
   const applyRequest = useEffectEvent(() => {
@@ -307,7 +335,7 @@ export function SearchView({
   // A folder or a command request takes the place of the saved query.
   const [restoreQuery] = useState(!findInFolder && !request)
   const restore = useEffectEvent(() => {
-    if (restoreQuery && query) void start(query, options)
+    if (restoreQuery && !paused && query) void start(query, options)
   })
   useEffect(() => {
     const generation = run
@@ -667,6 +695,7 @@ export function SearchView({
               choose={(path) => {
                 if (path === root) return
                 reset()
+                setPaused(false)
                 setRoot(path)
               }}
               options={[

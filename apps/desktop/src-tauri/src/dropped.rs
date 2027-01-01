@@ -106,8 +106,8 @@ struct Limits {
 
 impl Limits {
     const DROP: Limits = Limits {
-        depth: 64,
-        entries: 100_000,
+        depth: vvorkflow_protocol::TRANSFER_DEPTH,
+        entries: vvorkflow_protocol::TRANSFER_ENTRIES,
     };
 }
 
