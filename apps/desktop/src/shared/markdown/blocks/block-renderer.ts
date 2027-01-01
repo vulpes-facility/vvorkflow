@@ -15,6 +15,7 @@ export type BlockJob =
       display: boolean
     }
   | { kind: 'mermaid'; source: string; colors: DiagramColors }
+  | { kind: 'dot'; source: string; colors: DiagramColors }
 
 /** A job for one library. */
 export type JobFor<Kind extends BlockJob['kind']> = Extract<

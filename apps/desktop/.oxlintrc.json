@@ -87,27 +87,21 @@
               {
                 "name": "cn",
                 "message": "Use cn of @/shared/lib: it knows the names that the theme of the app adds, such as text-ui."
-              },
+              }
+            ],
+            "patterns": [
               {
-                "name": "katex",
-                "message": "Only src/shared/markdown/blocks/math.ts runs KaTeX, in the block worker, which has no way out."
-              },
-              {
-                "name": "mermaid",
-                "message": "Only src/shared/markdown/blocks/mermaid-diagram.ts runs Mermaid, in the block worker, which has no way out."
+                "group": [
+                  "katex",
+                  "mermaid",
+                  "@ts-graphviz/ast",
+                  "@dagrejs/dagre"
+                ],
+                "message": "Only the Markdown block worker can load the rendering libraries."
               }
             ]
           }
         ]
-      }
-    },
-    {
-      "files": [
-        "src/shared/markdown/blocks/math.ts",
-        "src/shared/markdown/blocks/mermaid-diagram.ts"
-      ],
-      "rules": {
-        "no-restricted-imports": "off"
       }
     },
     {
@@ -149,6 +143,15 @@
                   "../api/**"
                 ],
                 "message": "The Android UI reaches the PC, the app core and the system only through its ports: usePorts of model/ports.ts, which api/ports.ts builds."
+              },
+              {
+                "group": [
+                  "katex",
+                  "mermaid",
+                  "@ts-graphviz/ast",
+                  "@dagrejs/dagre"
+                ],
+                "message": "Only the Markdown block worker can load the rendering libraries."
               }
             ]
           }

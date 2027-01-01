@@ -1480,14 +1480,16 @@ test(
 )
 
 test(
-  'a formula and a diagram of a Markdown preview come from a worker with the policy of the app core',
+  'the Markdown preview draws math, Mermaid and DOT with the worker policy of the app core',
   { skip: !app, timeout },
   async () => {
     const folder = project('formulas')
     const fence = '```'
+    const dot = 'digraph Build { edit -> test; test -> test [label="Retry"] }'
     writeFileSync(
       join(folder, 'math.md'),
-      `# Math\n\n$$\\frac{a}{b}$$\n\n${fence}mermaid\nflowchart LR\n  A --> B\n${fence}\n`,
+      `# Math\n\n$$\\frac{a}{b}$$\n\n${fence}mermaid\nflowchart LR\n  A --> B\n${fence}\n\n` +
+        `${fence}dot\n${dot}\n${fence}\n`,
     )
     const session = await Session.start(driver, app!, [folder], environment())
     try {
@@ -1497,6 +1499,47 @@ test(
       // gives here (src-tauri/src/worker_policy.rs).
       await session.wait('[aria-label="Markdown preview"] math mfrac')
       await session.wait('[aria-label="Markdown preview"] img[alt="Diagram"]')
+      await until(
+        () =>
+          session.run<boolean>(
+            `const image = document.querySelector('[aria-label="Markdown preview"] img[alt="Build"]')
+             return !!image && image.complete && image.naturalWidth > 0`,
+          ),
+        'the WebView decodes the DOT picture',
+      )
+      // Keep the system clipboard of a developer out of this check.
+      if (
+        process.platform === 'win32' &&
+        process.env.GITHUB_ACTIONS === 'true' &&
+        process.env.VVORKFLOW_SYSTEM_INPUT === '1'
+      ) {
+        const group = '[role="group"]:has(img[alt="Build"])'
+        const point = await session.run<{ x: number; y: number }>(
+          `const box = document.querySelector('img[alt="Build"]').getBoundingClientRect()
+           return { x: box.left + box.width / 2, y: box.top + box.height / 2 }`,
+        )
+        await session.pointAt(point.x, point.y)
+        await (
+          await session.wait(group + ' button[aria-label="Copy source"]')
+        ).click()
+        await session.wait(group + ' button[aria-label="Copied"]')
+        const clipboard = spawnSync(
+          'pwsh',
+          [
+            '-NoProfile',
+            '-Sta',
+            '-Command',
+            '[Console]::Write((Get-Clipboard -Raw))',
+          ],
+          { encoding: 'utf8', timeout: 10000 },
+        )
+        assert.equal(
+          clipboard.status,
+          0,
+          String(clipboard.error ?? clipboard.stderr),
+        )
+        assert.equal(clipboard.stdout, dot)
+      }
     } finally {
       await session.close()
     }

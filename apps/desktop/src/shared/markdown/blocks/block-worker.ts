@@ -15,6 +15,10 @@ async function load(
     const { renderMath } = await import('./math')
     return () => renderMath(job)
   }
+  if (job.kind === 'dot') {
+    const { renderDot } = await import('./dot')
+    return () => renderDot(job)
+  }
   const { loadDiagram } = await import('./mermaid-diagram')
   return loadDiagram(job)
 }

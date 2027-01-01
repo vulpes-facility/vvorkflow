@@ -11,6 +11,7 @@ interface HastNode {
 const pictures = new Map([
   ['language-math', 'formula-block'],
   ['language-mermaid', 'diagram'],
+  ['language-dot', 'dot-diagram'],
 ])
 
 /** The element and the source of a block that shows as a picture. */
@@ -52,8 +53,8 @@ function onlyFormula(node: HastNode): Picture | undefined {
 /**
  * A rehype plugin. It puts the element `formula-block` in the place of each
  * formula that stands alone: a paragraph with one formula of two dollar signs,
- * and a fence with the language `math`. A fence with the language `mermaid`
- * becomes the element `diagram`. The text of the element is the source.
+ * and a fence with the language `math`. The other picture fences become
+ * diagrams. The text of each element is its source.
  */
 export function blockElements() {
   return (tree: HastNode) => {

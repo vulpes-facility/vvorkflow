@@ -8,13 +8,14 @@ import { MarkdownImage } from './markdown-image'
 
 /**
  * The elements of a document, in the design tokens. `formula`,
- * `formula-block` and `diagram` are the elements of `mathSyntax` and
+ * `formula-block`, `diagram` and `dot-diagram` are the elements of `mathSyntax` and
  * `blockElements`.
  */
 export const markdownComponents: Partial<Components> = {
   formula: Formula,
   'formula-block': FormulaBlock,
   diagram: Diagram,
+  'dot-diagram': ({ children }) => <Diagram kind="dot">{children}</Diagram>,
   h1: (props) => <Heading level={1} {...props} />,
   h2: (props) => <Heading level={2} {...props} />,
   h3: (props) => <Heading level={3} {...props} />,
