@@ -1078,7 +1078,13 @@ test(
     const windows = process.platform === 'win32'
     const profile = windows ? join(base, 'recovery') : base
     const env = runEnvironment(profile)
-    if (windows) t.after(() => stopRun([], profile, app!))
+    if (windows) {
+      t.after(() => stopRun([], profile, app!))
+      // Save As starts in a known folder of the disposable user profile.
+      // A missing folder puts a location warning in front of the picker.
+      for (const name of ['Desktop', 'Documents'])
+        mkdirSync(join(env.USERPROFILE!, name), { recursive: true })
+    }
     const folder = project('recover-folder', env.VVORKFLOW_ROOT)
     writeFileSync(join(folder, 'empty.txt'), 'remove this line')
     const moved = join(profile, 'moved-folder')
@@ -1229,18 +1235,8 @@ test(
           expected,
         )
         const save = async (...args: string[]) => {
-          await session.run(`
-            window.saveTrace = []
-            window.saveBefore = new Set(window.__TAURI_INTERNALS__.callbacks.keys())
-            window.saveStarted = performance.now()
-            for (const name of ['click','focus','blur','error','unhandledrejection'])
-              window.addEventListener(name, e => {
-                if (e.target === window || name === 'click')
-                  window.saveTrace.push([e.type, e.target.tagName, e.target.textContent?.slice(0, 20), e.message])
-              }, true)
-          `)
           await action('Save a copy…')
-          const nativeState = run(
+          run(
             '-File',
             fileURLToPath(new URL('./save-copy.ps1', import.meta.url)),
             '-App',
@@ -1254,23 +1250,12 @@ test(
                 'Save a copy…',
               ),
             'the picker returns control to the draft',
-          ).catch(async (error: unknown) => {
-            const state = await session.run(
-              `return { trace: window.saveTrace, focus:document.hasFocus(), visibility:document.visibilityState,
-                callbacks: [...window.__TAURI_INTERNALS__.callbacks.keys()].filter(key => !window.saveBefore.has(key)).length,
-                requests:performance.getEntriesByType('resource').filter(e => e.startTime > window.saveStarted && e.name.includes("dialog")).map(e=>[new URL(e.name).pathname,e.duration,e.responseStatus]),
-                dialogs:Array.from(document.querySelectorAll('[role="dialog"]'), element => ({
-                enabled: Array.from(element.querySelectorAll('button:enabled'), b => b.textContent)
-              }))}`,
-            )
-            throw new Error(
-              `${String(error)} after the native dialog closed: ${nativeState} ${JSON.stringify(state)}`,
-            )
-          })
+          )
         }
         const path = join(profile, 'recovered copy.md')
         await save()
         assert.equal(existsSync(path), false)
+        assert.equal(await draft(), expected)
         assert.equal(
           await session.find('[role="dialog"] [role="status"]'),
           undefined,
