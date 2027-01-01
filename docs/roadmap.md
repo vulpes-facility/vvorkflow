@@ -389,7 +389,7 @@ The live check between two computers is still open ([M35](#m35-peer-connections)
 - Prefer supported sources on the active engine.\
   Check Codex `account/rateLimits/read` and `account/rateLimits/updated`, [Claude Code status line data](https://code.claude.com/docs/en/statusline) and [Antigravity quota output](https://antigravity.google/docs/cli/commands/usage/).\
   Preserve the user's status line and settings.
-- Keep reports in memory when the view closes and refresh them on provider events.\
+- Keep the last report for each agent across window, engine and computer restarts and refresh it on provider events.\
   Refresh expired reports when the view opens and allow a manual refresh for one agent or all agents.\
   Do not poll in the background, start a paid turn or infer a limit from a token count.\
   Show the last update time and distinguish unavailable or stale data from a zero balance.

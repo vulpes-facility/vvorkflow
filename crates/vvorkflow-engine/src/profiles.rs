@@ -116,6 +116,7 @@ pub fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
             vvorkflow_protocol::AgentProgram {
                 command: command.into(),
                 path: path.and_then(|p| p.to_str().map(str::to_owned)),
+                usage: None,
             }
         })
         .collect()

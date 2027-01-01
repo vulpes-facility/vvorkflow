@@ -1,4 +1,8 @@
-import { queryOptions, skipToken } from '@tanstack/react-query'
+import {
+  queryOptions,
+  skipToken,
+  type UseQueryResult,
+} from '@tanstack/react-query'
 import type { readAgentUsage } from '@/shared/api'
 import { engineKeys } from './query-keys'
 
@@ -15,6 +19,20 @@ export interface UsageSource {
 
 export function usageAgent(value: string): value is UsageAgent {
   return value === 'codex' || value === 'claude' || value === 'agy'
+}
+
+/** Keep the engine's last reading visible while the first read arms its
+ * watch. A display value must never make a live query fresh. */
+export function usageForDisplay(
+  agent: string,
+  query: Pick<UseQueryResult<AgentUsage>, 'data' | 'isError' | 'isStale'>,
+  last?: AgentUsage | null,
+) {
+  const report = query.data ?? (last?.agent === agent ? last : undefined)
+  return {
+    report,
+    stale: query.isError || (query.data ? query.isStale : report?.stale),
+  }
 }
 
 /** A manual refresh bypasses the engine cache for one read only.

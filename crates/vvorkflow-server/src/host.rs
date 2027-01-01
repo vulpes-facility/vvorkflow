@@ -170,6 +170,26 @@ pub fn endpoint_busy(message: &str) -> bool {
     message.starts_with(crate::endpoint::BUSY)
 }
 
+/// A standalone command, including a local forward, has no app settings.
+/// Give only its usage reports a persistent folder. The Unix runtime
+/// directory goes away at logout. Isolated endpoints must never fall back
+/// to the user's data.
+fn usage_folder(endpoint: &Endpoint, root: &Path, settings: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = settings {
+        return path.parent().map(Path::to_path_buf);
+    }
+    if !endpoint.is_of_user() {
+        return None;
+    }
+    #[cfg(unix)]
+    let data = dirs::data_local_dir()?.join(PROFILE_DIR);
+    #[cfg(windows)]
+    let data = endpoint.folder().to_owned();
+    let base = data.join("standalone");
+    let key = access::profile_key(root, &base);
+    Some(base.join(key))
+}
+
 async fn run_host(
     endpoint: &Endpoint,
     engine: Arc<Engine>,
@@ -296,12 +316,24 @@ async fn run_host(
     // A hide on the primary engine reaches the connections that this
     // engine keeps after a handover.
     let _hidden = crate::hidden::watch(&engine);
-    // The private files of the agent tools are beside `listener.json`, so an
-    // isolated endpoint keeps its own copy.
+    // Managed engines keep private agent files beside `listener.json`.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
     let owner_commands = Arc::new(crate::agent_tools::owner_commands::OwnerCommands::load(
         beside(crate::agent_tools::owner_commands::FILE),
     ));
+    let usage = {
+        let endpoint = endpoint.clone();
+        let root = engine.canonical_projects_root().clone();
+        let settings = settings.clone();
+        let profile = manager.profile.clone();
+        tokio::task::spawn_blocking(move || {
+            usage_folder(&endpoint, root.as_path(), settings.as_deref())
+                .map(|folder| crate::agent_tools::usage::Usage::load(&folder, profile))
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
+    };
     let shared = Arc::new(connection::Shared {
         retired: watch::channel(false).0,
         endpoint: endpoint.clone(),
@@ -309,7 +341,7 @@ async fn run_host(
         display: Arc::default(),
         access,
         greeted: Default::default(),
-        usage: Arc::default(),
+        usage: Arc::new(usage),
         launch: Arc::new(crate::agent_tools::launch::LaunchPolicy::load(beside(
             crate::agent_tools::launch::FILE,
         ))),

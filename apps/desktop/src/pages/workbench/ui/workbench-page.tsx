@@ -329,7 +329,14 @@ function Page(ports: WorkbenchPorts) {
     ports.agents.mail,
     workspace?.key,
   )
-  const agentUsage = ports.agents.usage
+  // A new greeting can revoke a remote terminal grant while a previous
+  // program list and its reports are still in the query cache.
+  const agentUsage =
+    !local &&
+    ports.engines.permissions &&
+    !ports.engines.permissions.includes('terminal')
+      ? undefined
+      : ports.agents.usage
   // Closed views become stale without IPC. The next open reads the engine cache.
   useEffect(
     () =>
@@ -1215,7 +1222,7 @@ function Page(ports: WorkbenchPorts) {
           engine={engine}
           name={currentEngineName(engineList.data)}
           list={ports.agents.list}
-          usage={ports.agents.usage}
+          usage={agentUsage}
           home={local ? ports.agents.home : undefined}
           openInstruction={(path) => opener.file(undefined, path)}
           settings={settings.data}
@@ -1364,6 +1371,7 @@ function Page(ports: WorkbenchPorts) {
   const panelFiles = { ...ports.files, loose: looseFiles }
   const panelAgents = {
     ...ports.agents,
+    usage: agentUsage,
     home: local ? ports.agents.home : undefined,
   }
   const panelState: ContextType<typeof PanelState> = {

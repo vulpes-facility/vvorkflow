@@ -253,6 +253,70 @@ export const protocol = z.object({
   agent_program: z.object({
     command: z.string(),
     path: z.union([z.string(), z.null()]).optional(),
+    usage: z
+      .union([
+        z
+          .object({
+            agent: z.enum(['claude', 'codex', 'agy']),
+            details: z
+              .union([
+                z.object({
+                  lifetimeTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionCostMicrosUsd: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionInputTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionOutputTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                }),
+                z.null(),
+              ])
+              .optional(),
+            stale: z.boolean(),
+            updatedAt: z
+              .union([z.number().int().gte(1).lte(253402300799), z.null()])
+              .optional(),
+            windows: z
+              .array(
+                z.object({
+                  group: z.union([z.string(), z.null()]).optional(),
+                  period: z.string(),
+                  remainingBps: z
+                    .number()
+                    .int()
+                    .gte(0)
+                    .lte(10000)
+                    .describe(
+                      'A value of 10000 means the full allowance remains.',
+                    ),
+                  resetsAt: z
+                    .union([
+                      z.number().int().gte(1).lte(253402300799),
+                      z.null(),
+                    ])
+                    .optional(),
+                }),
+              )
+              .max(128),
+          })
+          .describe(
+            'The last report for display until the first live usage answer.',
+          ),
+        z
+          .null()
+          .describe(
+            'The last report for display until the first live usage answer.',
+          ),
+      ])
+      .describe(
+        'The last report for display until the first live usage answer.',
+      )
+      .optional(),
   }),
   agent_usage: z
     .object({
@@ -698,6 +762,91 @@ export const protocol = z.object({
                       z.object({
                         command: z.string(),
                         path: z.union([z.string(), z.null()]).optional(),
+                        usage: z
+                          .union([
+                            z
+                              .object({
+                                agent: z.enum(['claude', 'codex', 'agy']),
+                                details: z
+                                  .union([
+                                    z.object({
+                                      lifetimeTokens: z
+                                        .union([
+                                          z.number().int().gte(0),
+                                          z.null(),
+                                        ])
+                                        .optional(),
+                                      sessionCostMicrosUsd: z
+                                        .union([
+                                          z.number().int().gte(0),
+                                          z.null(),
+                                        ])
+                                        .optional(),
+                                      sessionInputTokens: z
+                                        .union([
+                                          z.number().int().gte(0),
+                                          z.null(),
+                                        ])
+                                        .optional(),
+                                      sessionOutputTokens: z
+                                        .union([
+                                          z.number().int().gte(0),
+                                          z.null(),
+                                        ])
+                                        .optional(),
+                                    }),
+                                    z.null(),
+                                  ])
+                                  .optional(),
+                                stale: z.boolean(),
+                                updatedAt: z
+                                  .union([
+                                    z.number().int().gte(1).lte(253402300799),
+                                    z.null(),
+                                  ])
+                                  .optional(),
+                                windows: z
+                                  .array(
+                                    z.object({
+                                      group: z
+                                        .union([z.string(), z.null()])
+                                        .optional(),
+                                      period: z.string(),
+                                      remainingBps: z
+                                        .number()
+                                        .int()
+                                        .gte(0)
+                                        .lte(10000)
+                                        .describe(
+                                          'A value of 10000 means the full allowance remains.',
+                                        ),
+                                      resetsAt: z
+                                        .union([
+                                          z
+                                            .number()
+                                            .int()
+                                            .gte(1)
+                                            .lte(253402300799),
+                                          z.null(),
+                                        ])
+                                        .optional(),
+                                    }),
+                                  )
+                                  .max(128),
+                              })
+                              .describe(
+                                'The last report for display until the first live usage answer.',
+                              ),
+                            z
+                              .null()
+                              .describe(
+                                'The last report for display until the first live usage answer.',
+                              ),
+                          ])
+                          .describe(
+                            'The last report for display until the first live usage answer.',
+                          )
+                          .optional(),
                       }),
                     ),
                   })
@@ -745,6 +894,66 @@ export const protocol = z.object({
         }),
       }),
     ),
+    usage: z
+      .array(
+        z
+          .object({
+            agent: z.enum(['claude', 'codex', 'agy']),
+            details: z
+              .union([
+                z.object({
+                  lifetimeTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionCostMicrosUsd: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionInputTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  sessionOutputTokens: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                }),
+                z.null(),
+              ])
+              .optional(),
+            stale: z.boolean(),
+            updatedAt: z
+              .union([z.number().int().gte(1).lte(253402300799), z.null()])
+              .optional(),
+            windows: z
+              .array(
+                z.object({
+                  group: z.union([z.string(), z.null()]).optional(),
+                  period: z.string(),
+                  remainingBps: z
+                    .number()
+                    .int()
+                    .gte(0)
+                    .lte(10000)
+                    .describe(
+                      'A value of 10000 means the full allowance remains.',
+                    ),
+                  resetsAt: z
+                    .union([
+                      z.number().int().gte(1).lte(253402300799),
+                      z.null(),
+                    ])
+                    .optional(),
+                }),
+              )
+              .max(128),
+          })
+          .describe(
+            'Times are UTC seconds. Only the client converts them to local time.',
+          ),
+      )
+      .max(3)
+      .describe(
+        'Local readings for the first frame of a local window. Never published.',
+      )
+      .optional(),
     version: z
       .object({ epoch: z.string(), revision: z.number().int().gte(0) })
       .strict(),
@@ -2385,6 +2594,91 @@ export const protocol = z.object({
                     z.object({
                       command: z.string(),
                       path: z.union([z.string(), z.null()]).optional(),
+                      usage: z
+                        .union([
+                          z
+                            .object({
+                              agent: z.enum(['claude', 'codex', 'agy']),
+                              details: z
+                                .union([
+                                  z.object({
+                                    lifetimeTokens: z
+                                      .union([
+                                        z.number().int().gte(0),
+                                        z.null(),
+                                      ])
+                                      .optional(),
+                                    sessionCostMicrosUsd: z
+                                      .union([
+                                        z.number().int().gte(0),
+                                        z.null(),
+                                      ])
+                                      .optional(),
+                                    sessionInputTokens: z
+                                      .union([
+                                        z.number().int().gte(0),
+                                        z.null(),
+                                      ])
+                                      .optional(),
+                                    sessionOutputTokens: z
+                                      .union([
+                                        z.number().int().gte(0),
+                                        z.null(),
+                                      ])
+                                      .optional(),
+                                  }),
+                                  z.null(),
+                                ])
+                                .optional(),
+                              stale: z.boolean(),
+                              updatedAt: z
+                                .union([
+                                  z.number().int().gte(1).lte(253402300799),
+                                  z.null(),
+                                ])
+                                .optional(),
+                              windows: z
+                                .array(
+                                  z.object({
+                                    group: z
+                                      .union([z.string(), z.null()])
+                                      .optional(),
+                                    period: z.string(),
+                                    remainingBps: z
+                                      .number()
+                                      .int()
+                                      .gte(0)
+                                      .lte(10000)
+                                      .describe(
+                                        'A value of 10000 means the full allowance remains.',
+                                      ),
+                                    resetsAt: z
+                                      .union([
+                                        z
+                                          .number()
+                                          .int()
+                                          .gte(1)
+                                          .lte(253402300799),
+                                        z.null(),
+                                      ])
+                                      .optional(),
+                                  }),
+                                )
+                                .max(128),
+                            })
+                            .describe(
+                              'The last report for display until the first live usage answer.',
+                            ),
+                          z
+                            .null()
+                            .describe(
+                              'The last report for display until the first live usage answer.',
+                            ),
+                        ])
+                        .describe(
+                          'The last report for display until the first live usage answer.',
+                        )
+                        .optional(),
                     }),
                   ),
                 })
@@ -3137,6 +3431,99 @@ export const protocol = z.object({
                                 command: z.string(),
                                 path: z
                                   .union([z.string(), z.null()])
+                                  .optional(),
+                                usage: z
+                                  .union([
+                                    z
+                                      .object({
+                                        agent: z.enum([
+                                          'claude',
+                                          'codex',
+                                          'agy',
+                                        ]),
+                                        details: z
+                                          .union([
+                                            z.object({
+                                              lifetimeTokens: z
+                                                .union([
+                                                  z.number().int().gte(0),
+                                                  z.null(),
+                                                ])
+                                                .optional(),
+                                              sessionCostMicrosUsd: z
+                                                .union([
+                                                  z.number().int().gte(0),
+                                                  z.null(),
+                                                ])
+                                                .optional(),
+                                              sessionInputTokens: z
+                                                .union([
+                                                  z.number().int().gte(0),
+                                                  z.null(),
+                                                ])
+                                                .optional(),
+                                              sessionOutputTokens: z
+                                                .union([
+                                                  z.number().int().gte(0),
+                                                  z.null(),
+                                                ])
+                                                .optional(),
+                                            }),
+                                            z.null(),
+                                          ])
+                                          .optional(),
+                                        stale: z.boolean(),
+                                        updatedAt: z
+                                          .union([
+                                            z
+                                              .number()
+                                              .int()
+                                              .gte(1)
+                                              .lte(253402300799),
+                                            z.null(),
+                                          ])
+                                          .optional(),
+                                        windows: z
+                                          .array(
+                                            z.object({
+                                              group: z
+                                                .union([z.string(), z.null()])
+                                                .optional(),
+                                              period: z.string(),
+                                              remainingBps: z
+                                                .number()
+                                                .int()
+                                                .gte(0)
+                                                .lte(10000)
+                                                .describe(
+                                                  'A value of 10000 means the full allowance remains.',
+                                                ),
+                                              resetsAt: z
+                                                .union([
+                                                  z
+                                                    .number()
+                                                    .int()
+                                                    .gte(1)
+                                                    .lte(253402300799),
+                                                  z.null(),
+                                                ])
+                                                .optional(),
+                                            }),
+                                          )
+                                          .max(128),
+                                      })
+                                      .describe(
+                                        'The last report for display until the first live usage answer.',
+                                      ),
+                                    z
+                                      .null()
+                                      .describe(
+                                        'The last report for display until the first live usage answer.',
+                                      ),
+                                  ])
+                                  .describe(
+                                    'The last report for display until the first live usage answer.',
+                                  )
                                   .optional(),
                               }),
                             ),

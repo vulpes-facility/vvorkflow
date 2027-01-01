@@ -721,6 +721,7 @@ mod tests {
                         revision: 1,
                     },
                     entries: vec![],
+                    usage: vec![],
                 }),
                 overlays: vec![Overlay {
                     engine: None,

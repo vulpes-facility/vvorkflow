@@ -352,6 +352,148 @@ async fn exchange(from: &Machine, to: &Machine, approve: bool) {
     assert_eq!(right.address.as_ref(), Some(&from.address));
 }
 
+fn allowance_program(home: &Path) -> PathBuf {
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let provider = bin.join("agy");
+    support::programs::write_program(
+        &provider,
+        r#"#!/bin/sh
+[ "$*" = "usage --json" ] || exit 1
+echo read >> "$HOME/calls"
+echo '{"command":{"data":{"groups":[{"name":"test","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}'
+"#,
+    );
+    provider
+}
+
+#[tokio::test]
+async fn a_standalone_engine_restores_its_forwarded_reading_only_for_the_same_profile() {
+    use vvorkflow_protocol::{ListAgents, MailAgent, ReadAgentUsage};
+    use vvorkflow_server::Token;
+    let temp = tempfile::tempdir_in("/tmp").unwrap();
+    let home = temp.path();
+    allowance_program(home);
+    let run = |root: &'static str, forward: bool| async move {
+        let projects = home.join(root);
+        std::fs::create_dir_all(&projects).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vvorkflow-server"));
+        command
+            .env_clear()
+            .env("PATH", PROGRAMS)
+            .env("HOME", home)
+            .env("XDG_RUNTIME_DIR", home)
+            .env("VVORKFLOW_ROOT", &projects);
+        let ep = Endpoint::in_folder(home.join(vvorkflow_server::PROFILE_DIR));
+        let client = if forward {
+            let port = machine_port();
+            let token = uuid::Uuid::new_v4().simple().to_string();
+            command
+                .env("VVORKFLOW_REMOTE_PORT", port.to_string())
+                .env("VVORKFLOW_TOKEN", &token);
+            EngineClient::remote(format!("127.0.0.1:{port}"), Token::new(&token).unwrap())
+        } else {
+            EngineClient::new(ep.clone(), || panic!("the engine is running"))
+        };
+        let server = Server(support::start(&mut command).unwrap());
+        timeout(Duration::from_secs(5), async {
+            while ep.connect().await.is_err() {
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let programs = client
+            .request(Request::ListAgents(ListAgents {}))
+            .await
+            .unwrap();
+        let agy = programs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["command"] == "agy")
+            .unwrap();
+        (server, client, agy.get("usage").cloned())
+    };
+    let read = Request::ReadAgentUsage(ReadAgentUsage {
+        agent: MailAgent::Agy,
+        refresh: false,
+    });
+    let first = {
+        let (_server, client, saved) = run("projects", true).await;
+        assert!(saved.is_none());
+        client.request(read.clone()).await.unwrap()
+    };
+    assert_eq!(first["windows"][0]["remainingBps"], 5000);
+    assert!(run("other", false).await.2.is_none());
+    let (_server, client, saved) = run("projects", false).await;
+    assert_eq!(saved.as_ref(), Some(&first));
+    assert_eq!(client.request(read).await.unwrap(), first);
+    assert_eq!(
+        std::fs::read_to_string(home.join("calls")).unwrap(),
+        "read\n"
+    );
+}
+
+#[tokio::test]
+async fn the_remote_program_list_restores_only_the_authorized_engines_readings() {
+    use vvorkflow_protocol::{ListAgents, MailAgent, ReadAgentUsage};
+    let mut pc = Machine::start().await;
+    let peer = Machine::start().await;
+    let provider = allowance_program(pc._home.path());
+    exchange(&pc, &peer, true).await;
+    let list = || Request::ListAgents(ListAgents {});
+    let read = || {
+        Request::ReadAgentUsage(ReadAgentUsage {
+            agent: MailAgent::Agy,
+            refresh: false,
+        })
+    };
+    let limited = peer.to(&pc);
+    for request in [list(), read()] {
+        assert_eq!(
+            limited.request(request).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+    pc.update(
+        &peer,
+        Permissions([Permission::Read, Permission::Terminal].into()),
+    )
+    .await;
+    let client = peer.to(&pc);
+    let programs = client.request(list()).await.unwrap();
+    let agy = programs
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|p| p["command"] == "agy")
+        .unwrap();
+    assert_eq!(programs[agy]["path"], provider.to_str().unwrap());
+    assert!(programs[agy].get("usage").is_none());
+    let before = client.request(read()).await.unwrap();
+    assert_eq!(before["windows"][0]["remainingBps"], 5000);
+    drop(client);
+    pc.restart().await;
+    let reopened = peer.to(&pc);
+    let programs = reopened.request(list()).await.unwrap();
+    assert_eq!(programs[agy]["usage"], before);
+    assert_eq!(reopened.request(read()).await.unwrap(), before);
+    assert_eq!(
+        std::fs::read_to_string(pc._home.path().join("calls")).unwrap(),
+        "read\n"
+    );
+    pc.update(&peer, Permissions([Permission::Read].into()))
+        .await;
+    let limited = peer.to(&pc);
+    for request in [list(), read()] {
+        assert_eq!(
+            limited.request(request).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+}
+
 // Run the same production host on a different release endpoint, in the
 // disposable machine's process environment (including device storage).
 #[tokio::test]

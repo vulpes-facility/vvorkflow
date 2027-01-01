@@ -148,6 +148,16 @@ An agent launches a terminal only through `vv ide`, on the local mail endpoint o
    A file in a folder that fails the check never loads, also at the start of the engine.\
    An isolated endpoint has its own settings folder, so it keeps its own copy.\
    No such file is ever in a project or in the settings of a workspace.
+   The files `agent-usage-claude.json`, `agent-usage-codex.json` and `agent-usage-agy.json` have the same protection.\
+   A managed engine keeps them beside `listener.json`.\
+   Without `--app-settings`, the server uses the `standalone` subfolder of the engine's local data folder for this OS user, including for a local forward.\
+   The profile key for the projects root, the standalone folder and the build kind selects a subfolder there.\
+   This choice affects only usage reports.\
+   An isolated endpoint without settings MUST NOT use the user's data folder.\
+   Each file holds one versioned report with at most 128 allowance windows.\
+   The engine MUST reject a file over 64 KiB, an unknown version or a report with an invalid provider, label, time or number.\
+   In a desktop profile, only the primary engine can replace these files.\
+   A failed write leaves the report available in memory.
 2. The policy is off by default.\
    It allows 1 to 4 launched sessions at once, 2 by default, and approves each profile: `claude`, `codex`, `agy` and `shell`.\
    An agent profile lists its models and its efforts, with a default of each in its list; `shell` has no model and no effort.

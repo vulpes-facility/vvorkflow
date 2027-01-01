@@ -40,9 +40,14 @@ The report expires at the first reset or after 15 minutes, whichever comes first
 Return to **Agents** to refresh expired reports, or select **Refresh** in the header of **Agents** to update the visible reports now.\
 If a read fails, **Stale as of** identifies the last available figures.
 
-All windows on the same engine share the latest report in memory.\
-If the engine stays open, you can restart the app and use the same report.\
-The engine discards its report when it stops.
+All windows on the same engine share the last report for each agent.\
+The engine saves one private copy of the report.\
+When you start the server without `--app-settings`, it keeps the report in the local data folder of your OS account, separately for each projects root.\
+This also applies to a [local forward](remote-engines.md#connect-through-a-local-forward).\
+After you restart the app or the computer, **Agents** shows the saved figures while the engine checks for updates.\
+The time on a saved report is the time of the original reading.\
+The engine keeps no history.\
+If you change accounts in an agent program, select **Refresh** or wait for the next Claude Code report.
 
 Codex and Antigravity read usage automatically from the account on the connected engine.\
 A custom start command disables the Codex and Antigravity checks.\

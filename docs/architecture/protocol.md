@@ -311,6 +311,8 @@ Protocol 21 lets the app core keep the last display values in the base engine.
    `version` returns no entries.\
    `window` selects workspace lists and the current engine’s facts, availability and terminal profiles.
    It includes sharing for the Workspaces view and local inventory for the local Agents view when requested.\
+   Only a window on the local engine also gets the optional `usage` list, with the last report for each of up to three agents.\
+   The engine adds these reports to the answer from memory and MUST NOT accept them in a published inventory.\
    `engines` selects facts, availability and local access for Engine settings.
    `workspaces` selects recent lists and sharing.\
    A read with a view fits in 1 MiB.

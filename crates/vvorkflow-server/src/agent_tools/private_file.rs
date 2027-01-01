@@ -1,7 +1,6 @@
-//! The private settings files of the engine beside `listener.json`: the
-//! launch policy, the commands of the owner and the agent catalog
-//! (`docs/architecture/limits.md`). They
-//! are never in a project or in the settings of a workspace. On macOS and
+//! The private files of the engine for launch policy, owner commands,
+//! the agent catalog and the last usage reports (`docs/architecture/limits.md`).
+//! They are never in a project or in workspace settings. On macOS and
 //! Linux, the folder and each folder above it belong to this user or root,
 //! and no other user can change them (0700 when the engine makes the
 //! folder); each file is 0600. A read and a write check the folders the same
@@ -25,6 +24,14 @@ fn parts(path: &Path) -> Result<(&Path, &std::ffi::OsStr), String> {
 
 /// The value of the JSON file at `path`, or none when no file is there.
 pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+    read_limited(path, u64::MAX)
+}
+
+/// Enforce the byte limit on the checked, open file before parsing it.
+pub(crate) fn read_limited<T: DeserializeOwned>(
+    path: &Path,
+    limit: u64,
+) -> Result<Option<T>, String> {
     let (folder, name) = parts(path)?;
     #[cfg(unix)]
     let Some(folder) =
@@ -33,7 +40,8 @@ pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String
         return Ok(None);
     };
     let checked = folder.join(name);
-    let Some(data) = crate::secret::read_private(&checked).map_err(|e| failure(path, e))? else {
+    let Some(data) = crate::secret::read_private(&checked, limit).map_err(|e| failure(path, e))?
+    else {
         return Ok(None);
     };
     serde_json::from_slice(&data)

@@ -100,7 +100,7 @@ mod tests {
     #[tokio::test]
     async fn status_reports_send_only_numbers_and_repeated_values_coalesce() {
         let usage = Usage::default();
-        let mut rx = usage.claude.subscribe();
+        let mut rx = usage.claude.value.subscribe();
         let status = json!({
             "workspace":{"current_dir":"/private/project"},"session_id":"private",
             "rate_limits":{"five_hour":{"used_percentage":23.5, "resets_at":123},"seven_day":{"used_percentage":100}},
@@ -118,10 +118,10 @@ mod tests {
                 .updated_at
                 .is_none()
         );
-        usage.report(parse());
+        usage.report(parse()).await;
         assert!(rx.has_changed().unwrap());
         rx.borrow_and_update();
-        usage.report(parse());
+        usage.report(parse()).await;
         assert!(!rx.has_changed().unwrap());
         let result = usage.read(Agent::Claude, false).await.1;
         assert_eq!(result.windows[1].remaining_bps, 0);
@@ -148,18 +148,19 @@ mod tests {
             }))
             .unwrap()
         };
-        usage.report(partial());
+        usage.report(partial()).await;
         assert!(usage.read(Agent::Claude, false).await.1.windows.is_empty());
-        usage.report(full(75));
+        usage.report(full(75)).await;
         usage
             .claude
+            .value
             .send_modify(|(_, last)| last.as_mut().unwrap().updated_at = Some(123));
-        let rx = usage.claude.subscribe();
+        let rx = usage.claude.value.subscribe();
         let before = usage.read(Agent::Claude, false).await.1;
-        usage.report(partial());
+        usage.report(partial()).await;
         assert!(!rx.has_changed().unwrap());
         assert_eq!(usage.read(Agent::Claude, false).await.1, before);
-        usage.report(full(100));
+        usage.report(full(100)).await;
         assert!(rx.has_changed().unwrap());
         assert_eq!(
             usage.read(Agent::Claude, false).await.1.windows[0].remaining_bps,

@@ -12,10 +12,15 @@ use super::dispatch::{Handled, Reader};
 
 pub(super) fn handle(reader: &mut Reader<'_>, id: u64, request: Request) -> Handled {
     let engine = Arc::clone(&reader.shared.engine);
+    let usage = Arc::clone(&reader.shared.usage);
     let attached = reader.attached;
     let (remote, admission, grant) = (attached.remote, attached.admission, attached.grant());
     reader.on_worker(id, move || {
-        answer(&engine, request, remote, admission, &grant)
+        let mut response = answer(&engine, request, remote, admission, &grant)?;
+        if let Response::Agents(programs) = &mut response {
+            usage.for_display(programs);
+        }
+        Ok(response)
     })
 }
 

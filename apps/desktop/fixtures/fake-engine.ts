@@ -85,6 +85,12 @@ export class FakeEngine {
   warm = false
   warmAgents = false
   homeReads = 0
+  private readonly lastReport = {
+    agent: 'claude',
+    updatedAt: 10_000,
+    stale: true,
+    windows: [{ period: '5h', remainingBps: 0 }],
+  }
   private inventory(installed: boolean) {
     return {
       programs: [{ command: 'claude', path: '/usr/bin/claude' }],
@@ -219,7 +225,19 @@ export class FakeEngine {
       case 'git.status':
         return []
       case 'agent.list':
-        return this.warmAgents ? this.inventory(false).programs : []
+        return this.warmAgents
+          ? this.inventory(false).programs.map((p) => ({
+              ...p,
+              usage: this.lastReport,
+            }))
+          : []
+      case 'agent.usage':
+        return {
+          ...this.lastReport,
+          updatedAt: Math.floor(Date.now() / 1000),
+          stale: false,
+          windows: [{ period: '5h', remainingBps: 2500 }],
+        }
       case 'worktree.watch':
       case 'worktree.unwatch':
       case 'session.detach':
@@ -361,6 +379,7 @@ export class FakeEngine {
           display: this.warmAgents
             ? {
                 version: { epoch: 'existing', revision: 5 },
+                usage: [this.lastReport],
                 entries: [
                   {
                     kind: 'facts',

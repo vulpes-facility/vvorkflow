@@ -63,11 +63,12 @@ pub(super) async fn handle(
     let Some(DisplayGrant { store, profile }) = grant else {
         return reader.answer(id, Err(local_only())).await;
     };
+    let usage = Arc::clone(&reader.shared.usage);
     reader.on_worker(id, move || {
         let mut store = locks::lock(&store);
         let _primary = profile
             .writing()
             .map_err(|_| EngineError::failed(crate::access::SECONDARY))?;
-        store.request(request)
+        store.request(request, || usage.reports())
     })
 }
