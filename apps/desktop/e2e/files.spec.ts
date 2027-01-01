@@ -888,6 +888,31 @@ test('Command+Shift+V toggles a full-width live preview and keeps the draft', as
   expect(await disk(page)).toBe(before)
 })
 
+test('a DOT picture stays during an incomplete edit and follows the next valid source', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await tab(page).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  await expect(preview).toBeFocused()
+  const type = async (graph: string) => {
+    await editor.press('Meta+a')
+    await page.keyboard.insertText(`~~~dot\n${graph}\n~~~`)
+  }
+  await type('digraph First { a -> b }')
+  const image = preview.getByRole('img', { name: 'First' })
+  await expect(image).toBeVisible()
+  const first = await image.getAttribute('src')
+  await type('digraph Second { a -> }')
+  await expect(preview.getByRole('alert')).toBeVisible()
+  expect(await image.getAttribute('src')).toBe(first)
+  await type('digraph Second { a -> b -> c }')
+  await expect(preview.getByRole('img', { name: 'Second' })).toBeVisible()
+  await expect(preview.getByRole('alert')).toHaveCount(0)
+  await expect(editor).toBeFocused()
+})
+
 // The preview parses the draft only after a pause in typing, so that a key
 // never waits for a parse (docs/conventions/design.md, "Markdown preview and
 // media viewer"). The clock of the page is fake, so the test controls the

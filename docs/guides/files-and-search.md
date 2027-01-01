@@ -15,7 +15,23 @@ The image shows by itself when the file is there.\
 Images from the internet load only after you select **Load remote images**.\
 The preview also shows the images of `<img>` and `<picture>` in a document, and no other HTML.
 
-To draw a Mermaid diagram, put its text in a fenced code block with the language `mermaid`.\
+To draw a diagram, use a fenced code block with the language `mermaid` or `dot`.\
+In DOT, use `digraph` and `->` for arrows, or `graph` and `--` for lines.
+
+````markdown
+```dot
+digraph Build {
+  rankdir=LR
+  Edit -> Test -> Publish
+  Test -> Test [label="Retry"]
+}
+```
+````
+
+The DOT preview supports boxes, ellipses, circles and diamonds.\
+For subgraphs, ports, images or HTML labels, it shows the source and the reason.\
+PlantUML stays as code.
+
 Select **Open larger** to zoom in, **Show source** to read the code or **Copy source** to reuse it.\
 You can also use `$x$`, `$$x$$` or a `math` block for a formula.\
 Diagrams and formulas work offline.\

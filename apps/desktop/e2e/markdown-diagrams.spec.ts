@@ -107,6 +107,80 @@ async function open(page: Page, text: string) {
 const blockWorker = (page: Page) =>
   page.workers().find((worker) => worker.url().includes('block-worker'))
 
+test('DOT shares the preview with Mermaid and math and keeps other fences as code', async ({
+  page,
+}) => {
+  const source = [
+    'digraph Build {',
+    '  graph [rankdir=LR, label="Release & updates"]',
+    '  edit [shape=box, label="소스 편집"]',
+    '  edit -> test -> publish',
+    '  publish -> publish [label="Update"]',
+    '}',
+  ].join('\n')
+  await open(
+    page,
+    [
+      `~~~DOT\n${source}\n~~~`,
+      fence('flowchart LR\n A --> B'),
+      '$$x+2$$',
+      '~~~plantuml\nAlice -> Bob\n~~~',
+      '~~~dot\n~~~',
+    ].join('\n\n'),
+  )
+  await expect(diagram(page)).toHaveCount(2)
+  const dot = diagram(page).first()
+  const name = 'Release & updates'
+  const image = dot.getByRole('img', { name })
+  await expect(image).toBeVisible()
+  await expect(diagram(page).last().getByRole('img')).toBeVisible()
+  await expect(preview(page).locator('math')).toHaveCount(1)
+  await expect(preview(page).locator('pre code')).toHaveText([
+    'Alice -> Bob',
+    '',
+  ])
+  const picture = await drawn(page)
+  expect(picture).toContain('>소스 편집<')
+  expect(picture).toContain('>Update<')
+  await dot.hover()
+  const openLarger = dot.getByRole('button', { name: 'Open larger' })
+  await openLarger.click()
+  const dialog = page.getByRole('dialog', { name })
+  await expect(dialog.getByRole('img', { name })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await dot.hover()
+  await dot.getByRole('button', { name: 'Show source' }).click()
+  expect(await dot.locator('code').textContent()).toBe(source)
+})
+
+test('a DOT refusal preserves the source and a later graph still draws', async ({
+  page,
+}) => {
+  const source = 'graph { ' + 'a -- b;'.repeat(129) + ' }'
+  const requests: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('dot-images.test')) requests.push(request.url())
+  })
+  await open(
+    page,
+    [
+      `~~~dot\n${source}\n~~~`,
+      '~~~dot\ngraph { a [image="https://dot-images.test/a.png"] }\n~~~',
+      '~~~dot\ngraph Local { a -- b [URL="https://dot-images.test/"] }\n~~~',
+    ].join('\n\n'),
+  )
+  const first = diagram(page).first()
+  await expect(first.getByRole('alert')).toContainText('too large')
+  expect(await first.locator('code').textContent()).toBe(source)
+  await expect(diagram(page).nth(1).getByRole('alert')).toContainText(
+    'does not load images',
+  )
+  await expect(diagram(page).getByRole('img', { name: 'Local' })).toBeVisible()
+  expect(await drawn(page, 2)).not.toContain('dot-images.test')
+  expect(requests).toEqual([])
+})
+
 test('a document shows its diagrams, and tells why a source has no picture', async ({
   page,
 }) => {
@@ -193,9 +267,9 @@ test('a document with no diagram loads nothing for them, and a diagram only the 
   await expect(page.getByText('The end.')).toBeVisible()
   await page.waitForTimeout(300)
   expect(blockWorker(page)).toBeUndefined()
-  expect(loaded.filter((path) => /block-worker|mermaid/i.test(path))).toEqual(
-    [],
-  )
+  expect(
+    loaded.filter((path) => /block-worker|mermaid|\/dot-/i.test(path)),
+  ).toEqual([])
   for (const type of ['Flowchart', 'Sequence', 'Gantt']) {
     const before = loaded.length
     const text = `${type}\n\n${fence(diagramSources[type]!)}`
@@ -204,6 +278,10 @@ test('a document with no diagram loads nothing for them, and a diagram only the 
     await expect(diagram(page).locator('img')).toBeVisible()
     await expect.poll(() => loaded.length, type).toBeGreaterThan(before)
   }
+  expect(loaded.some((path) => path.includes('/dot-'))).toBe(false)
+  await update(page, 'document', { text: '~~~dot\ngraph Plan { a -- b }\n~~~' })
+  await expect(diagram(page).getByRole('img', { name: 'Plan' })).toBeVisible()
+  expect(loaded.some((path) => path.includes('/dot-'))).toBe(true)
 })
 
 test('the last diagram stays in its place while the user types', async ({
@@ -233,7 +311,7 @@ test('a document draws very large diagrams up to its limit, and a scroll draws n
     target.jobs = 0
     const post = Worker.prototype.postMessage
     Worker.prototype.postMessage = function (message: { kind?: string }) {
-      if (message.kind === 'mermaid') target.jobs += 1
+      if (message.kind === 'mermaid' || message.kind === 'dot') target.jobs += 1
       post.call(this, message)
     }
   })
@@ -243,12 +321,13 @@ test('a document draws very large diagrams up to its limit, and a scroll draws n
       { length: 340 },
       (_, index) => `  a${index}[${name}] --> a${index + 1}`,
     ).join('\n')
-  await open(
-    page,
-    Array.from({ length: 24 }, (_, index) =>
-      fence(`flowchart LR\n${chain(`n${index + 10}`)}`),
-    ).join('\n\n'),
+  const blocks = Array.from({ length: 24 }, (_, index) =>
+    fence(`flowchart LR\n${chain(`n${index + 10}`)}`),
   )
+  // A DOT graph after a full document shares the same budget.
+  const last = 'digraph End { a -> b }'
+  blocks.push(`~~~dot\n${last}\n~~~`)
+  await open(page, blocks.join('\n\n'))
   const refused = page.getByText(
     'The diagrams of the document are too large together.',
   )
@@ -257,8 +336,9 @@ test('a document draws very large diagrams up to its limit, and a scroll draws n
   expect(shown).toBeGreaterThan(1)
   expect(shown).toBeLessThan(8)
   // Each other diagram shows its source with the reason.
-  await expect(refused).toHaveCount(24 - shown)
-  await expect(diagram(page).locator('pre')).toHaveCount(24 - shown)
+  await expect(refused).toHaveCount(blocks.length - shown)
+  await expect(diagram(page).locator('pre')).toHaveCount(blocks.length - shown)
+  await expect(diagram(page).last().locator('code')).toHaveText(last)
   const before = await jobs()
   const { bottom } = await preview(page).evaluate(async (region) => {
     const step = region.clientHeight / 2
@@ -381,11 +461,18 @@ test('a long refusal keeps the source and the next diagram can draw', async ({
 })
 
 test('a change of the theme draws the diagrams again', async ({ page }) => {
-  await open(page, fence('flowchart LR\n  A --> B'))
-  await expect(diagram(page).locator('img')).toBeVisible()
-  const dark = await drawn(page)
+  await open(
+    page,
+    [
+      fence('flowchart LR\n  A --> B'),
+      '~~~dot\ndigraph Build { edit -> test }\n~~~',
+    ].join('\n\n'),
+  )
+  await expect(diagram(page).locator('img')).toHaveCount(2)
+  const dark = [await drawn(page), await drawn(page, 1)]
   await page.evaluate(() => {
     document.documentElement.classList.remove('dark')
   })
-  await expect.poll(() => drawn(page)).not.toBe(dark)
+  for (const [index, image] of dark.entries())
+    await expect.poll(() => drawn(page, index)).not.toBe(image)
 })

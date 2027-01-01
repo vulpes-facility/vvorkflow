@@ -225,6 +225,10 @@ The text of a document can come from anybody, so the worker has no way out, and 
    A close during a drawing leaves a mark too, and one **Draw again** clears all marks.
 6. The window checks the SVG text of a diagram again, because an SVG image can stop the window too: short dashes on a long line and wide lines over the whole picture take seconds in WebKit.\
    `diagramPicture` counts them with the limits of the table and refuses the picture before the browser reads it.
+7. For DOT, the worker checks the source before it parses it and the number of nodes and edges before layout.\
+   It counts each pair in a group of edge targets before it expands that group, even for a repeated edge of a strict graph.\
+   Only text, sizes, shapes and directions reach the drawing code.\
+   DOT and Mermaid share the time and picture limits and the budget of the document.
 
 | Limit                                  | Value                                                     |
 | -------------------------------------- | --------------------------------------------------------- |
@@ -236,8 +240,12 @@ The text of a document can come from anybody, so the worker has no way out, and 
 | Elements side by side in a row         | 500                                                       |
 | Depth of the elements                  | 40                                                        |
 | Elements of the formulas of a document | 20,000, counted the same                                  |
-| Source of a diagram                    | 50,000 characters                                         |
-| Parts of a diagram                     | 1,000 nodes, 1,000 links and a depth of 50                |
+| Source of a Mermaid diagram            | 50,000 characters                                         |
+| Parts of a Mermaid diagram             | 1,000 nodes, 1,000 links and a depth of 50                |
+| Source of a DOT graph                  | 16,384 UTF-16 code units                                  |
+| DOT syntax tree                        | 4,096 nodes and a nesting depth of 8                      |
+| Parts of a DOT graph                   | 80 distinct nodes and 128 pairs of edge targets           |
+| DOT name or label                      | 160 UTF-16 code units and at most 4 lines per label       |
 | SVG text of a diagram                  | 200,000 characters and a depth of 200 elements            |
 | Dashes of the lines of a diagram       | 300,000, and one dash pattern of 1 pixel or more          |
 | Widths of the lines of a diagram       | 50,000 pixels in all                                      |

@@ -789,23 +789,27 @@ Known gaps:
 
 ### Diagrams
 
-The preview draws a fenced block with the language `mermaid` as a diagram.
+The preview draws a fenced block with the language `mermaid` or `dot` as a diagram.\
+The name of the language can have upper-case letters.\
+An empty block and a block with another diagram language stay as code.
 
 1. These types show as a picture, with the names of the Mermaid documentation: flowchart, sequence, class, state, entity relationship, Gantt, pie, Git graph, mindmap, timeline, quadrant, XY chart, architecture, Sankey, user journey, C4, packet, kanban, requirement, radar, treemap, tree view, Ishikawa, JSON, ZenUML, Wardley and Cynefin.\
    Each other type, and a diagram inside a diagram, shows its source and the reason.\
    The list is a list of the types that draw (`src/shared/markdown/blocks/mermaid-diagram.ts`), so a type of a later version stays off until its memory and time are known ([Block worker](../architecture/limits.md#block-worker)).
 2. The block worker of the [formulas](#formulas) draws the diagrams with the same guard, times and buttons.\
-   The library MUST NOT run in the window; oxlint refuses the import of `mermaid` in each other module.\
+   The libraries MUST NOT run in the window.\
+   The import rules of oxlint keep Mermaid, the DOT parser and Dagre in the worker.\
    Only the code of the type of a diagram loads.
 3. The SVG text of the worker MUST NOT go into the page as markup.\
    `diagramPicture` writes a new SVG text from its lists of elements and attributes, and the page shows it only as an image, which runs no script and loads nothing.\
    One element outside the list refuses the whole picture, and an attribute outside the list goes away.\
    So a diagram has no link, no movement and no style sheet.
-4. The settings in a diagram, such as its front matter, MUST NOT change the theme, the look, the layout, the font or a limit.\
+4. Settings in Mermaid front matter and style attributes in DOT MUST NOT change the theme, the look, the layout, the font or a limit.\
    The colors come from the theme of the page and the design tokens, and a change of the theme draws the diagrams again.
 5. A diagram shrinks to the width of the document and to a height of 720 pixels, and is never larger than its own size.\
    **Open larger** shows it in the size of the window with the zoom of the [image viewer](#markdown-preview-and-media-viewer), and on Android with a pinch.
-6. The text alternative is the title that the document gives with `accTitle`, or else "Diagram".\
+6. The text alternative for Mermaid is its `accTitle`, or else "Diagram".\
+   For DOT it is the label of the graph, then its name, then "DOT graph".\
    **Show source** and **Copy source** give the source, with all that the picture hides, such as a comment.
 7. While the user types, a diagram keeps its last picture, and the reason of a mistake lies over its bottom edge.
 8. The diagrams of a document share a budget ([Block worker](../architecture/limits.md#block-worker)), as the formulas do.\
@@ -821,7 +825,26 @@ Known gaps:
 
 - A picture is an image, so its text cannot be selected or found.
 - The labels of a Sankey diagram have a low contrast in the dark theme.
-- An icon or an image of a node does not show; a diagram with an image shows its source.
+- A node cannot show an icon or an image.\
+  A diagram with an image shows its source.
+
+#### DOT graphs
+
+The block worker reads one [DOT graph](https://graphviz.org/doc/info/lang.html) with `@ts-graphviz/ast`.\
+It gives generated node IDs and sizes to `@dagrejs/dagre` and draws the shapes and lines itself.\
+The app does not start Graphviz.
+
+- Use `graph` or `digraph` with optional `strict`.\
+  The graph can have isolated nodes, chains, groups of edge targets, repeated edges, cycles and loops.\
+  In a strict graph a later edge for the same pair updates the earlier edge.
+- `rankdir` selects `TB`, `BT`, `LR` or `RL`.\
+  An edge can have `dir` set to `forward`, `back`, `both` or `none`.\
+  Each node has an ellipse by default, or a box, a circle or a diamond.
+- The graph, nodes and edges can have text labels.\
+  A loop goes from the node to the place of its label and back to the same outline.\
+  The layout includes this place even when the loop has no label.
+- A subgraph, port, image, HTML label or unsupported shape shows the source and a reason.\
+  The worker ignores links, colors, fonts and explicit coordinates.
 
 ## Android
 

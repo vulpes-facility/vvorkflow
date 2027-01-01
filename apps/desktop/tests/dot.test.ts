@@ -33,6 +33,44 @@ describe('DOT diagrams', () => {
     expect(markup.match(/<polygon /g)).toHaveLength(4)
   })
 
+  it.each(['LR', 'RL', 'TB', 'BT'])(
+    'connects both ends of each loop and fits its label in %s',
+    (dir) => {
+      const label = 'Review the next release with a very long label'
+      const { markup } = draw(
+        `digraph { rankdir=${dir}; a -> a; a -> a [label="${label}"] }`,
+      )
+      const [, cx, cy, rx, ry] = markup
+        .match(
+          /<ellipse cx="([\d.]+)" cy="([\d.]+)" rx="([\d.]+)" ry="([\d.]+)"/,
+        )!
+        .map(Number)
+      const loops = [...markup.matchAll(/<polyline [^>]*points="([^"]+)"/g)]
+      expect(loops).toHaveLength(2)
+      for (const [, line] of loops) {
+        const points = line!.split(' ')
+        expect(points[0]).not.toBe(points.at(-1))
+        for (const point of [points[0]!, points.at(-1)!]) {
+          const [x, y] = point.split(',').map(Number)
+          const distance = Math.hypot((x! - cx!) / rx!, (y! - cy!) / ry!)
+          expect(distance).toBeCloseTo(1, 1)
+        }
+        expect(markup).toContain(`<polygon points="${points.at(-1)} `)
+      }
+      const [, width, height] = markup
+        .match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/)!
+        .map(Number)
+      const [, x, y, w, h] = markup
+        .match(
+          /<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/,
+        )!
+        .map(Number)
+      expect(x! + w!).toBeLessThanOrEqual(width!)
+      expect(y! + h!).toBeLessThanOrEqual(height!)
+      expect(markup).toContain(`>${label}</text>`)
+    },
+  )
+
   it('updates a strict edge, keeps its defaults and checks the direction', () => {
     const { markup } = draw(
       'strict graph { a -- b [label=one]; b -- a [label=two] }',
@@ -82,6 +120,15 @@ describe('DOT diagrams', () => {
     )
     expect(markup).toContain('&lt;draft&gt; &amp; file')
     expect(markup).not.toMatch(/example\.org|magenta|dashed|Example|<draft>/)
+  })
+
+  it('keeps spaces in a quoted label and gives an unnamed graph a name', () => {
+    const { title, markup } = draw('graph { a [label="  left    right  "] }')
+    expect(title).toBe('DOT graph')
+    expect(markup).toContain('xml:space="preserve"')
+    expect(markup).toContain(
+      '> &#160;left &#160;&#160;&#160;right &#160;</text>',
+    )
   })
 
   it.each([

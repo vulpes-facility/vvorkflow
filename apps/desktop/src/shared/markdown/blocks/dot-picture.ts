@@ -106,7 +106,13 @@ function text(lines: string[], x: number, y: number) {
   return lines
     .map((line, i) => {
       const baseline = coordinate(top + i * lineHeight)
-      return `<text x="${coordinate(x)}" y="${baseline}" dominant-baseline="central">${escapeText(line)}</text>`
+      // Like Graphviz, keep each space after the first with a nonbreaking
+      // space. WebViews can collapse a run even with xml:space.
+      const label = escapeText(line).replace(
+        / {2,}/g,
+        (spaces) => ' ' + '&#160;'.repeat(spaces.length - 1),
+      )
+      return `<text xml:space="preserve" x="${coordinate(x)}" y="${baseline}" dominant-baseline="central">${label}</text>`
     })
     .join('')
 }
@@ -161,7 +167,10 @@ export function dotPicture(
       const middle = box(key)
       const out = graph.edge(from, key).points!
       const back = graph.edge(key, to).points!
-      return { ...middle, points: [...out.slice(0, -1), middle, ...back.slice(1)] }
+      return {
+        ...middle,
+        points: [...out.slice(0, -1), middle, ...back.slice(1)],
+      }
     }
   })
   layout(graph)

@@ -283,9 +283,8 @@ test(
     })
     const build = preview.getByRole('img', { name: 'Build' })
     await expect(build).toBeVisible({ timeout: 15_000 })
-    await expect
-      .poll(() => build.evaluate((img: HTMLImageElement) => img.naturalWidth))
-      .toBeGreaterThan(0)
+    await expect(build).toHaveJSProperty('complete', true)
+    await expect(build).not.toHaveJSProperty('naturalWidth', 0)
     await preview.getByRole('link', { name: 'Web' }).click()
     await expect(page.getByRole('dialog')).toContainText('example.org')
     await tap('Cancel')
