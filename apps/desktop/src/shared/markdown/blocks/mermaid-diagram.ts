@@ -1,5 +1,4 @@
-// The Mermaid diagrams in the block worker. Only the worker loads this module,
-// so the library never runs in the window.
+// oxlint-disable-next-line no-restricted-imports -- Only the block worker loads this Mermaid adapter.
 import mermaid, { MermaidError } from 'mermaid'
 import type { BlockAnswer, JobFor } from './block-renderer'
 import { DRAWING_LIMITS } from './drawing-limits'

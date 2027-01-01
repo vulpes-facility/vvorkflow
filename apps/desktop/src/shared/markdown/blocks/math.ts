@@ -1,5 +1,4 @@
-// The formulas in the block worker. Only the worker loads this module, so the
-// library never runs in the window.
+// oxlint-disable-next-line no-restricted-imports -- Only the block worker loads this KaTeX adapter.
 import katex from 'katex'
 import type { BlockAnswer, JobFor } from './block-renderer'
 import { markupWeight } from './markup-weight'

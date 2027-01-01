@@ -1,4 +1,4 @@
-// Import only in the block worker. The parser supplies data, never SVG or CSS.
+// oxlint-disable-next-line no-restricted-imports -- Only the block worker parses DOT into data.
 import {
   ASTNodeCountExceededError,
   DotSyntaxError,

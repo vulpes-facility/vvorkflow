@@ -1,3 +1,4 @@
+// oxlint-disable-next-line no-restricted-imports -- Only the DOT renderer in the block worker uses Dagre for layout.
 import {
   Graph,
   layout,

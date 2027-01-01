@@ -87,37 +87,21 @@
               {
                 "name": "cn",
                 "message": "Use cn of @/shared/lib: it knows the names that the theme of the app adds, such as text-ui."
-              },
+              }
+            ],
+            "patterns": [
               {
-                "name": "katex",
-                "message": "Only src/shared/markdown/blocks/math.ts runs KaTeX, in the block worker, which has no way out."
-              },
-              {
-                "name": "mermaid",
-                "message": "Only src/shared/markdown/blocks/mermaid-diagram.ts runs Mermaid, in the block worker, which has no way out."
-              },
-              {
-                "name": "@ts-graphviz/ast",
-                "message": "Only the DOT parser of the block worker can read a DOT source."
-              },
-              {
-                "name": "@dagrejs/dagre",
-                "message": "Only the DOT layout of the block worker can run Dagre."
+                "group": [
+                  "katex",
+                  "mermaid",
+                  "@ts-graphviz/ast",
+                  "@dagrejs/dagre"
+                ],
+                "message": "Only the Markdown block worker can load the rendering libraries."
               }
             ]
           }
         ]
-      }
-    },
-    {
-      "files": [
-        "src/shared/markdown/blocks/math.ts",
-        "src/shared/markdown/blocks/mermaid-diagram.ts",
-        "src/shared/markdown/blocks/dot.ts",
-        "src/shared/markdown/blocks/dot-picture.ts"
-      ],
-      "rules": {
-        "no-restricted-imports": "off"
       }
     },
     {
@@ -159,6 +143,15 @@
                   "../api/**"
                 ],
                 "message": "The Android UI reaches the PC, the app core and the system only through its ports: usePorts of model/ports.ts, which api/ports.ts builds."
+              },
+              {
+                "group": [
+                  "katex",
+                  "mermaid",
+                  "@ts-graphviz/ast",
+                  "@dagrejs/dagre"
+                ],
+                "message": "Only the Markdown block worker can load the rendering libraries."
               }
             ]
           }
