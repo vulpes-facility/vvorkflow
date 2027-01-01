@@ -38,6 +38,33 @@ Select a workspace under **Recent** or a folder under **Projects**.
 - **Terminal** opens an existing session or starts one in a project folder.\
   Back leaves the shell running.
 
+## Use a wide window
+
+At a width of 840 CSS pixels or more, the list stays beside the file, the diff or the terminal.\
+Select another row to change the item on the right.\
+Use Back in the right pane to close that view.\
+When the window gets narrower, the open item fills the window.
+
+Use Tab to reach the list and the Up and Down arrows to move between rows.\
+The following shortcuts work when Android sends them to the app.
+
+| Keys         | Action                                      |
+| ------------ | ------------------------------------------- |
+| Ctrl+Shift+E | Show Files                                  |
+| Ctrl+P       | Find a file with Quick Open                 |
+| Ctrl+Shift+F | Search the text of the files                |
+| Ctrl+Shift+G | Show Changes                                |
+| Ctrl+S       | Save the file                               |
+| Ctrl+Shift+V | Switch between Edit and Preview in Markdown |
+
+When the terminal has the focus, the program in the terminal gets the keys.\
+Connect a physical keyboard to hide the terminal key bar.\
+Disconnect it to use the bar again.
+
+Drag the pen over the text in an editor or terminal to select it.\
+Use the pen button or a right click for **Copy** and **Select all**.\
+If a terminal program takes mouse clicks, hold Shift when you right-click.
+
 ## Open a file in another app
 
 In **Files**, tap the button beside a file and select **Open copy** to send the saved version on the PC to another Android app.\

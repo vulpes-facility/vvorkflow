@@ -10,10 +10,19 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {
+    private var updateKeyboard: ((Configuration) -> Unit)? = null
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateKeyboard?.invoke(newConfig)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -21,14 +30,40 @@ class MainActivity : TauriActivity() {
 
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
+        // The window can fold or gain a keyboard without replacing the
+        // activity. Keep the input connection for composition and handwriting.
+        val ime = WindowInsetsCompat.Type.ime()
+        val controller = WindowInsetsControllerCompat(window, webView)
+        var physical = false
+        var script: ScriptHandler? = null
+        val atStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
+        updateKeyboard = { config ->
+            val attached = config.keyboard == Configuration.KEYBOARD_QWERTY &&
+                config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+            if (physical != attached) {
+                physical = attached
+                if (attached) controller.hide(ime)
+                val state = "window.__VV_HARD_KEYBOARD__ = $attached;"
+                if (atStart) {
+                    script?.remove()
+                    script = WebViewCompat.addDocumentStartJavaScript(webView, state, origins)
+                }
+                webView.evaluateJavascript(
+                    state + "window.dispatchEvent(new Event('vvorkflow-keyboard'));",
+                    null,
+                )
+            }
+        }
+        updateKeyboard?.invoke(resources.configuration)
         // Pointer coordinates in the terminal are in CSS pixels. Give the
         // app the device's touch slop in the same units before it starts.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        if (atStart) {
             val slop = ViewConfiguration.get(webView.context).scaledTouchSlop
             WebViewCompat.addDocumentStartJavaScript(
                 webView,
                 "window.__VV_TOUCH_SLOP__ = $slop / window.devicePixelRatio;",
-                setOf("http://tauri.localhost", "https://tauri.localhost"),
+                origins,
             )
         }
 
@@ -45,7 +80,6 @@ class MainActivity : TauriActivity() {
 
         // The inset can disappear for a frame while the IME opens. Telling
         // the page that it closed would make WebView cancel the show.
-        val ime = WindowInsetsCompat.Type.ime()
         var opening: WindowInsetsAnimationCompat? = null
         ViewCompat.setWindowInsetsAnimationCallback(
             content,
@@ -90,6 +124,7 @@ class MainActivity : TauriActivity() {
             )
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             val visible = insets.isVisible(ime)
+            if (visible && physical && !keyboardVisible) controller.hide(ime)
             val resized = (layout.diff(resources.configuration) and windowChanges) != 0
             if (!visible) {
                 if (resized) opening = null

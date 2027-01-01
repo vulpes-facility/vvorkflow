@@ -145,6 +145,8 @@
   --vv-narrow-max-w: 640px;
   /* The narrowest common phone; a narrower Android window keeps fewer actions in a top bar. */
   --vv-phone-min-w: 360px;
+  /* The Android workspace can fit a list and its document side by side. */
+  --vv-tablet-min-w: 840px;
   --vv-hairline-w: 1px;
   /* The longest line of a document in the Markdown preview. */
   --vv-measure: 44rem;

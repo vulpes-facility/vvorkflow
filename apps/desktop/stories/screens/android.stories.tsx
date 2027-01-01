@@ -30,6 +30,7 @@ function PhoneTerminal(props: { session: TerminalSession; info: SessionInfo }) {
       )}
       <AndroidTerminal
         {...props}
+        lock={fn()}
         kill={fn()}
         back={fn()}
         offline={false}

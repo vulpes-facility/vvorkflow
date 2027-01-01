@@ -127,6 +127,24 @@ test(
     const button = (name: string | RegExp) =>
       page.getByRole('button', { name, exact: typeof name === 'string' })
     const tap = (name: string | RegExp) => button(name).click()
+    // Change the display that contains the real WebView. A larger CSS
+    // viewport in the test client would skip the activity and the insets.
+    async function wide(check: () => Promise<void>) {
+      const sizes = adb('shell', 'wm', 'size')
+      const override = /Override size: (\d+x\d+)/.exec(sizes)?.[1]
+      const initial = await page.evaluate<number>('innerWidth')
+      const scale = await page.evaluate<number>('devicePixelRatio')
+      const side = Math.round(960 * scale)
+      const width = () => page.evaluate<number>('innerWidth')
+      try {
+        adb('shell', 'wm', 'size', `${side}x${side}`)
+        await expect.poll(width).toBeGreaterThanOrEqual(840)
+        await check()
+      } finally {
+        adb('shell', 'wm', 'size', override ?? 'reset')
+      }
+      await expect.poll(width).toBe(initial)
+    }
     const back = () => tap('Back')
     const theme = (name: string) => page.getByRole('radio', { name })
     const fileSize = () => page.getByRole('group', { name: 'File text size' })
@@ -290,6 +308,71 @@ test(
     await tap('Cancel')
     await switchView('Edit')
     await expect(readme).toContainText('Workflow draft')
+    const list = page.getByRole('region', { name: 'Workspace list' })
+    const current = list.locator('button[aria-current="true"]')
+    await expect(list).toBeHidden()
+    await wide(async () => {
+      await expect(readme).toContainText('Workflow draft')
+      await expect(current).toContainText('README.md')
+      await expect(current).toContainText('Draft')
+      // The edit left the caret at the end of an unwrapped line. Bring
+      // the start back into the pane before using screen coordinates.
+      await readme.press('Control+Home')
+      const first = page
+        .locator('[aria-label="Workspace detail"] .cm-line')
+        .first()
+      await expect(first).toContainText('Workflow')
+      await expect
+        .poll(() =>
+          page.evaluate('document.querySelector(".cm-scroller")?.scrollLeft'),
+        )
+        .toBe(0)
+      const line = (await first.boundingBox())!
+      const scale = await page.evaluate<number>('devicePixelRatio')
+      const x = (at: number) =>
+        String(origin.screenX + Math.round((line.x + at) * scale))
+      const y = String(
+        origin.screenY + Math.round((line.y + line.height / 2) * scale),
+      )
+      t.diagnostic(`First line at ${x(2)}, ${y}, scale ${scale}`)
+      await page.evaluate(`
+        window.vvPointers = []
+        window.vvMoves = []
+        window.vvLog = e => {
+          if (window.vvMoves.length < 18) window.vvMoves.push([e.type, e.pointerType, e.target.nodeName, e.target.closest('.cm-content')?.ariaLabel, Math.round(e.clientX), Math.round(e.clientY)])
+        }
+        window.vvPointerLog = new AbortController()
+        for(const type of ['pointerdown','pointermove','pointerup','pointercancel']){
+          document.addEventListener(type,window.vvLog,{capture:true,signal:window.vvPointerLog.signal})
+        }
+        document.addEventListener('pointerdown', e =>
+          window.vvPointers.push(e.pointerType),
+          {capture:true, signal:window.vvPointerLog.signal})
+      `)
+      try {
+        for (const tool of ['stylus', 'mouse'])
+          adb('shell', 'input', tool, 'tap', x(20), y)
+        await expect
+          .poll(() => page.evaluate('window.vvPointers.join(",")'))
+          .toBe('pen,mouse')
+        await expect(readme).toContainText('Workflow draft')
+        adb('shell', 'input', 'stylus', 'swipe', x(2), y, x(164), y, '320')
+        await expect
+          .poll(() => page.evaluate('window.getSelection()?.toString()'))
+          .toContain('Workflow')
+      } finally {
+        t.diagnostic(
+          await page.evaluate<string>('JSON.stringify(window.vvMoves)'),
+        )
+        await page.evaluate('window.vvPointerLog.abort()')
+      }
+      t.diagnostic(
+        'The wide WebView received a pen and a mouse and selected text with the pen.',
+      )
+      await expect(readme).toContainText('Workflow draft')
+    })
+    await expect(readme).toContainText('Workflow draft')
+    await expect(list).toBeHidden()
     // The action of More options asks, and the button of the question
     // discards.
     await tap('More options')
@@ -316,7 +399,10 @@ test(
       await page.keyboard.insertText(text)
     }
     await append('2')
-    await tap('Save')
+    adb('shell', 'input', 'keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_S')
+    await expect
+      .poll(() => readFileSync(disk, 'utf8'))
+      .toBe('const value = 12\r\n')
     await tap('More options')
     await expect(button('Discard changes')).toHaveCount(0)
     await tap('More options')
@@ -367,6 +453,35 @@ test(
     // Attach to a PC-created shell. Leaving the view preserves it. An end
     // event from the PC must remove the row without a manual refresh.
     await tap(/\/sample$/)
+    await wide(async () => {
+      await expect(page.locator('.xterm-screen')).toBeVisible()
+      await expect(button('New terminal')).toBeVisible()
+      await expect(current).toBeVisible()
+      t.diagnostic(
+        `Physical keyboard in the WebView: ${await page.evaluate('!!window.__VV_HARD_KEYBOARD__')}`,
+      )
+      await expect(button('Enter')).toBeVisible()
+      // A pen selects the cells of the PC terminal through the real
+      // WebView. Only a visible selection rectangle counts as a drag.
+      const printed = page
+        .locator('.xterm-rows > div')
+        .filter({ hasText: 'VV_ORIGIN' })
+        .first()
+      await expect(printed).toBeVisible()
+      const row = (await printed.boundingBox())!
+      const scale = await page.evaluate<number>('devicePixelRatio')
+      const x = (at: number) =>
+        String(origin.screenX + Math.round((row.x + at) * scale))
+      const y = String(
+        origin.screenY + Math.round((row.y + row.height / 2) * scale),
+      )
+      adb('shell', 'input', 'stylus', 'swipe', x(3), y, x(96), y, '350')
+      const selection = page.locator('.xterm-selection > div').first()
+      await expect(selection).toBeVisible()
+      assert.ok((await selection.boundingBox())!.width > 50)
+      t.diagnostic('The stylus selected terminal cells in the wide WebView.')
+    })
+    await expect(list).toBeHidden()
     async function checkKeyboard(what: string) {
       await until(async () => keyboardShown(), what)
       const input = page.locator('.xterm-helper-textarea')

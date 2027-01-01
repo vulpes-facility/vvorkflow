@@ -10,7 +10,8 @@ import {
   SquareTerminal,
   Trash2,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
+import type { Terminal } from '@xterm/xterm'
 import type {
   SessionInfo,
   SessionList,
@@ -21,12 +22,14 @@ import { displayPath, useActiveEngine } from '@/shared/lib'
 import {
   Button,
   TerminalSurface,
+  screenPoint,
   type TerminalInput,
   type TerminalSurfaceProps,
 } from '@/shared/ui'
 import { usePorts, type Checkout } from '../model/ports'
 import { sessionsQuery, settingsQuery } from '../model/queries'
 import { useTerminalTextZoom } from '../model/text-zoom'
+import { hasKeyboard, useHardwareKeyboard } from '../model/keyboard'
 import {
   BarButton,
   Failure,
@@ -39,6 +42,7 @@ import {
   bottomBar,
 } from './controls'
 import { usePinchZoom } from './pinch-zoom'
+import { SelectionMenu } from './selection-menu'
 
 declare global {
   interface Window {
@@ -52,6 +56,7 @@ export function Terminals({
   workspace,
   trees,
   selected,
+  current,
   open,
   back,
   disabled,
@@ -61,6 +66,7 @@ export function Terminals({
   workspace: Workspace
   trees: Checkout[]
   selected?: Checkout
+  current?: string
   open: (info: SessionInfo) => void
   back: () => void
   disabled: boolean
@@ -121,6 +127,7 @@ export function Terminals({
         {sessions.data?.map((info) => (
           <Row
             key={info.id}
+            current={info.id === current}
             icon={SquareTerminal}
             title={info.title || 'Terminal'}
             detail={displayPath(info.folder)}
@@ -174,9 +181,17 @@ const bindKeyboard: NonNullable<TerminalSurfaceProps['bindInput']> = (
 ) => {
   const input = terminal.textarea
   window.addEventListener(
+    'vvorkflow-keyboard',
+    () => {
+      if (input) input.removeAttribute('inputmode')
+    },
+    { signal },
+  )
+  window.addEventListener(
     'vvorkflow-ime-hidden',
     () => {
-      if (input && document.activeElement === input) input.inputMode = 'none'
+      if (input && !hasKeyboard() && document.activeElement === input)
+        input.inputMode = 'none'
     },
     { signal },
   )
@@ -194,6 +209,7 @@ const keys = [
   { label: 'Enter', value: '\r' },
 ]
 export function Shell({
+  lock,
   session,
   kill,
   info,
@@ -202,6 +218,7 @@ export function Shell({
   confirmLink,
 }: {
   session: TerminalSession
+  lock: (busy: boolean) => void
   kill: () => Promise<void>
   info: SessionInfo
   back: () => void
@@ -213,6 +230,7 @@ export function Shell({
   const [ending, setEnding] = useState(false)
   // The title that the program of the session sets, as a terminal tab shows it.
   const [title, setTitle] = useState(info.title)
+  const hardware = useHardwareKeyboard()
   // The keys of the toolbar go through the input of the terminal, after the
   // IME commits its syllable (docs/architecture/android.md, "Terminals and
   // recovery").
@@ -223,18 +241,35 @@ export function Shell({
   const { fontSize, zoom } = useTerminalTextZoom()
   const [sizing, setSizing] = useState(false)
   const pinchArea = useRef<HTMLDivElement>(null)
+  const attached = useRef<Terminal | undefined>(undefined)
+  const bind = useCallback<NonNullable<TerminalSurfaceProps['bindInput']>>(
+    (terminal, signal, send, commit) => {
+      attached.current = terminal
+      signal.addEventListener(
+        'abort',
+        () => {
+          if (attached.current === terminal) attached.current = undefined
+        },
+        { once: true },
+      )
+      return bindKeyboard(terminal, signal, send, commit)
+    },
+    [],
+  )
   const sizer = useRef<HTMLButtonElement>(null)
   usePinchZoom(pinchArea, zoom)
   async function end() {
     if (ending || offline || !confirm) return
     setEnding(true)
-    try {
-      await kill()
-      back()
-    } catch (e) {
-      setError(e)
-      setEnding(false)
-    }
+    lock(true)
+    await Promise.resolve()
+      .then(kill)
+      .then(back)
+      .catch((e: unknown) => {
+        setError(e)
+        setEnding(false)
+      })
+      .finally(() => lock(false))
   }
   return (
     <>
@@ -305,14 +340,45 @@ export function Shell({
           description="Press Back to leave this terminal running on the PC."
           onTitleChange={setTitle}
           onInput={setInput}
-          bindInput={bindKeyboard}
+          bindInput={bind}
           onOpenLink={confirmLink}
           tapSlop={window.__VV_TOUCH_SLOP__ ?? 8}
         />
       </div>
+      <SelectionMenu
+        host={pinchArea}
+        current={() => {
+          const terminal = attached.current
+          if (!terminal?.textarea || confirm) return
+          const { cols } = terminal
+          return {
+            input: terminal.textarea,
+            reportsMouse: terminal.modes.mouseTrackingMode !== 'none',
+            at: ({ x, y }) => {
+              const cell = screenPoint(terminal, x, y)
+              if (!cell || cols !== terminal.cols) return null
+              return (
+                (terminal.buffer.active.viewportY + Math.floor(cell.row)) *
+                  cols +
+                Math.round(cell.column)
+              )
+            },
+            select: (anchor, head) => {
+              const from = Math.min(anchor, head)
+              terminal.select(
+                from % cols,
+                Math.floor(from / cols),
+                Math.abs(head - anchor),
+              )
+            },
+            selectAll: () => terminal.selectAll(),
+            selection: () => terminal.getSelection(),
+          }
+        }}
+      />
       {sizing ? (
         <ZoomBar fontSize={fontSize} zoom={zoom} opener={sizer} />
-      ) : (
+      ) : hardware ? null : (
         <div role="group" aria-label="Terminal keys" className={bottomBar}>
           {keys.map(({ label, icon: Icon, value }) => (
             <BarButton

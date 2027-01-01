@@ -574,8 +574,11 @@ jobs:
             --name check --package "$AVD"
           # The install of the debug APK did not fit the default data partition.
           echo "disk.dataPartition.size=8G" >> "$ANDROID_AVD_HOME/check.avd/config.ini"
+          # The x86 emulator exposes a PS/2 keyboard even with hw.keyboard=no.
+          # Boot the phone without it so a touch can open the real IME.
           nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
             -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
+            -qemu -append i8042.nokbd \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!
           booted() {
@@ -594,6 +597,7 @@ jobs:
             exit 1
           fi
           adb -s "$SERIAL" shell getprop ro.build.version.release_or_codename
+          adb -s "$SERIAL" shell am get-config
 
       - name: Install the debug APK
         run: |

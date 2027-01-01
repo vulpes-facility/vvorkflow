@@ -12,17 +12,34 @@ function narrowQuery() {
   return `(max-width: ${readPixelToken('--vv-phone-min-w', 360) - 0.02}px)`
 }
 
-function subscribe(onChange: () => void) {
-  const media = window.matchMedia(narrowQuery())
-  media.addEventListener('change', onChange)
-  return () => media.removeEventListener('change', onChange)
+function watch(query: () => string) {
+  return (onChange: () => void) => {
+    const media = window.matchMedia(query())
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }
 }
+
+const subscribe = watch(narrowQuery)
 
 /** Whether the window is narrower than a common phone. */
 export function useNarrowPhone() {
   return useSyncExternalStore(
     subscribe,
     () => window.matchMedia(narrowQuery()).matches,
+    () => false,
+  )
+}
+
+const wideQuery = () =>
+  `(min-width: ${readPixelToken('--vv-tablet-min-w', 840)}px)`
+const subscribeWide = watch(wideQuery)
+
+/** The available width changes on rotation, folding and split screen. */
+export function useWideWorkspace() {
+  return useSyncExternalStore(
+    subscribeWide,
+    () => window.matchMedia(wideQuery()).matches,
     () => false,
   )
 }
