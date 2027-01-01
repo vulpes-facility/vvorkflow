@@ -30,10 +30,15 @@ impl Staged {
 
     /// Puts the file in the place of `path`, also over a file that is there.
     pub fn replace(self, path: &Path) -> io::Result<()> {
+        self.try_replace(path).map_err(|(error, _)| error)
+    }
+
+    /// Keeps the same synced file on failure for a caller that can retry.
+    pub(crate) fn try_replace(self, path: &Path) -> Result<(), (io::Error, Self)> {
         self.0
             .persist(path)
             .map(drop)
-            .map_err(|failed| failed.error)
+            .map_err(|failed| (failed.error, Self(failed.file)))
     }
 
     /// Puts the file at `path` only when no entry is there; else fails with

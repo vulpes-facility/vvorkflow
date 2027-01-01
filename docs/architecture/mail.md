@@ -30,6 +30,9 @@ See the [Pager guide](../guides/pager.md#install-the-pager-plugin) for installat
    Each workspace terminal gets its mail profile in `VVORKFLOW_PROFILE`.\
    The CLI reads `primary-<profile>.json` in the checked endpoint folder to find the current engine.\
    A detached hook first reads the profile from `mail-profile-<engine>.json` for its CLI version.\
+   On Windows, a reader can prevent the replacement of either file.\
+   The engine retries the rename of the same complete file after delays of 2, 4, 8, 16, 32, 64 and 128 ms for access denied or a sharing violation.\
+   If the last rename fails, the previous file stays in place and the engine reports the error.\
    Without a pointer the CLI uses the endpoint of its own version.\
    The CLI MUST keep debug and release profiles separate.\
    A standalone engine or an explicit listener uses `standalone-<engine>` as its own profile.

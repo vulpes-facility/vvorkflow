@@ -226,7 +226,14 @@ async fn run_host(
         {
             eprintln!("Could not remove stale workspace mail credentials: {error}");
         }
-        match mailbox::discovery::publish(endpoint, key) {
+        let ep = endpoint.clone();
+        let profile = key.map(str::to_owned);
+        let publication = tokio::task::spawn_blocking(move || {
+            mailbox::discovery::publish(&ep, profile.as_deref())
+        })
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)));
+        match publication {
             Ok(profile) => engine.sessions().set_mail_profile(profile),
             Err(error) => eprintln!("Could not publish the mail profile: {error}"),
         }
