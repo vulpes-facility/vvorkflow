@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.22.1](https://github.com/vulpes-facility/vvorkflow/compare/v0.22.0...v0.22.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **desktop:** preserve drafts when another pane opens the same file ([e4f3452](https://github.com/vulpes-facility/vvorkflow/commit/e4f34529d11ea8f26998633e1e52aa6e1fe76a43))
+* **desktop:** preserve drafts when another pane opens the same file ([#548](https://github.com/vulpes-facility/vvorkflow/issues/548)) ([9a2e58e](https://github.com/vulpes-facility/vvorkflow/commit/9a2e58e19f46f4f840a5a8e287c23b5e591ef8ff))
+
 ## [0.22.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.21.0...v0.22.0) (2027-01-01)
 
 
