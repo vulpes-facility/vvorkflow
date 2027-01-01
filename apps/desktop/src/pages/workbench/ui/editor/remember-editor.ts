@@ -9,6 +9,8 @@ export interface EditorMemory {
   id: string
   journal: WorkspaceJournal
   initial?: EditorSnapshot
+  /** Keep a restored edit in Review drafts when another editor has changed. */
+  keepDraft?: () => void
 }
 
 /** Register the live document. Read the bytes only at a checkpoint. */

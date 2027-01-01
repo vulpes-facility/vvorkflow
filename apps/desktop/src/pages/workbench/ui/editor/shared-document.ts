@@ -96,14 +96,15 @@ function receive(view: EditorView, edit: DocumentEdit) {
 }
 
 /**
- * Joins an editor to the other editors of its document: it takes their text
- * now, and each of its own edits, its saves and its compositions reach them.
+ * Joins an editor to the other editors of its document. The hub resolves a
+ * restored draft before the editors share edits, saves and compositions.
  * An undo or a redo of the editor runs in the editor that owns the history of
  * the document, and the cursor of this editor goes to the edit.
  *
  * @param view The editable view of the editor now, which a diff makes again
  *   when its layout changes.
  * @param slot The compartment of the undo history of the view.
+ * @param keepDraft Retain the backup separately if a live edit would replace it.
  * @returns The extension that each view of the editor needs, and the
  *   removal of the editor.
  */
@@ -113,6 +114,7 @@ export function shareDocument(
   session: TextSession,
   view: () => EditorView | null,
   slot: Compartment,
+  keepDraft?: () => void,
 ): { relay: Extension; leave: () => void } {
   const run = (command: StateCommand) => {
     const current = view()
@@ -136,6 +138,10 @@ export function shareDocument(
       const current = view()
       return current ? session.snapshot(current) : {}
     },
+    follow: (snapshot) => {
+      const current = view()
+      if (current) session.follow(current, snapshot)
+    },
     noteHanded: (text) => session.noteHanded(text),
     composing: () => view()?.compositionStarted ?? false,
     undo: (back) => run(back ? redo : undo),
@@ -152,9 +158,6 @@ export function shareDocument(
       }),
     disown: () => view()?.dispatch({ effects: slot.reconfigure([]) }),
   }
-  const open = hub.snapshot(key)
-  const current = view()
-  if (open && current) session.follow(current, open)
   // Each editor takes a new text of the disk itself; only the owner of the
   // history clears it.
   const resetHistory = session.resetHistory
@@ -165,7 +168,7 @@ export function shareDocument(
     composing: () => hub.composing(key, editor),
     handed: (text) => hub.noteSave(key, editor, text),
   }
-  const leave = hub.join(key, editor)
+  const leave = hub.join(key, editor, keepDraft)
   const step = (back: boolean) => {
     const edit = hub.undo(key, back)
     const target = view()

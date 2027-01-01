@@ -170,7 +170,15 @@ export function FileView({
     documentKey: key,
     location: worktree === undefined ? undefined : { worktree, panel },
     language,
-    memory: journal && { id: panel.id, journal, initial },
+    memory: journal && {
+      id: panel.id,
+      journal,
+      initial,
+      keepDraft:
+        worktree !== undefined && initial?.draft
+          ? () => journal.keepDraft(worktree, path, initial)
+          : undefined,
+    },
     text: file.disk?.text ?? '',
     version: file.disk?.version ?? UNAVAILABLE_VERSION,
     platform,

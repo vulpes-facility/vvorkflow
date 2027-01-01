@@ -11,7 +11,7 @@ import {
   spawnSync,
   type ChildProcess,
 } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   copyFileSync,
   existsSync,
@@ -27,7 +27,7 @@ import {
 import { createServer as createWebServer } from 'node:http'
 import { createServer, connect, type Socket, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, toNamespacedPath } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
@@ -1411,6 +1411,117 @@ test(
     } finally {
       await session.close()
       if (existsSync(moved)) renameSync(moved, folder)
+    }
+  },
+)
+
+test(
+  'a restored draft survives an earlier preview and a second edit remains available for review',
+  { skip: !app, timeout },
+  async () => {
+    // An earlier release could save a preview of the original alongside its
+    // unavailable draft. Open this backup directly, as on the first upgrade.
+    const folder = project('draft-overlap')
+    const worktree = toNamespacedPath(realpathSync.native(folder))
+    const hash = (text: string) =>
+      createHash('sha256').update(text).digest('hex')
+    const saved = (path: string, text: string) => ({
+      kind: 'file',
+      worktree,
+      path,
+      editor: {
+        anchor: 0,
+        head: 0,
+        top: 0,
+        left: 0,
+        draft: { text, expected: hash('on disk') },
+      },
+    })
+    for (const name of ['before.txt', 'both.txt'])
+      writeFileSync(join(folder, name), 'on disk')
+    const state = {
+      groups: [
+        {
+          active: 0,
+          tabs: [
+            { kind: 'file', worktree, path: 'before.txt', preview: true },
+            saved('both.txt', 'second edit'),
+          ],
+        },
+      ],
+      unavailable: [saved('before.txt', 'first edit'), saved('both.txt', '')],
+    }
+    const dir = join(root, '.vvorkflow', 'state')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, hash(worktree) + '.json'),
+      JSON.stringify({ key: worktree, state }),
+      { flag: 'wx' },
+    )
+
+    for (let start = 0; start < 2; start++) {
+      const session = await Session.start(driver, app!, [folder], environment())
+      try {
+        await opened(session, 'draft-overlap')
+        for (const [name, text] of [
+          ['before.txt', 'first edit'],
+          ['both.txt', 'second edit'],
+        ] as const) {
+          const tab = await until(
+            () => session.findText('.dv-tab', name),
+            name + ' opens',
+          )
+          await tab.click()
+          const editor = await until(
+            () => session.findText('.dv-active-group .cm-content', text),
+            name + ' retains the edit',
+          )
+          const file = join(folder, name)
+          const save = name === 'both.txt'
+          assert.equal(
+            readFileSync(file, 'utf8'),
+            start && save ? text : 'on disk',
+          )
+          if (save && !start) {
+            // The earlier edit must not replace this saved text at restart.
+            await editor.click()
+            await session.keys([Key.control, 's'])
+            await until(
+              async () => readFileSync(file, 'utf8') === text,
+              'the newer edit is saved',
+            )
+          }
+        }
+        const review = await until(
+          () =>
+            session.findText(
+              '[data-slot="status-notice"] button',
+              'Review drafts',
+            ),
+          'the other edit stays in the backup',
+        )
+        await review.click()
+        await session.wait('textarea[aria-label="Draft text"]')
+        assert.equal(
+          await session.run<string>(
+            'return document.querySelector(\'textarea[aria-label="Draft text"]\').value',
+          ),
+          '',
+        )
+        await (
+          await until(
+            () => session.findText('[role="dialog"] button', 'Close'),
+            'close the review without discarding the draft',
+          )
+        ).click()
+        await until(
+          async () =>
+            !(await session.find('textarea[aria-label="Draft text"]')),
+          'the review closes',
+        )
+      } finally {
+        await session.close()
+      }
     }
   },
 )
