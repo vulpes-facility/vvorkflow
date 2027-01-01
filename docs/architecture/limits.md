@@ -221,6 +221,8 @@ The text of a document can come from anybody, so the worker has no way out, and 
    A worker also ends after any block exceeds a limit, so the next block starts with a new worker.
 5. Before a block draws, the web UI stores a mark with a hash of its source, and removes it after the block shows or fails.\
    The app opens its tabs again at each start, so a block with a mark waits for **Draw again**, and one document cannot end each start of the window.\
+   The mark of a diagram includes its language, so the same text in another language can still draw.\
+   A change of the theme keeps the same mark.\
    The mark never has the text.\
    A close during a drawing leaves a mark too, and one **Draw again** clears all marks.
 6. The window checks the SVG text of a diagram again, because an SVG image can stop the window too: short dashes on a long line and wide lines over the whole picture take seconds in WebKit.\

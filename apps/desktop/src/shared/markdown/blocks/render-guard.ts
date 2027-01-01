@@ -14,10 +14,16 @@ function hashOf(text: string): string {
   return `${(first >>> 0).toString(36)}-${(second >>> 0).toString(36)}`
 }
 
+/** Keep the original formula marks. Each diagram language has its own. */
+function markOf(job: BlockJob): string {
+  const hash = hashOf(job.source)
+  return job.kind === 'math' ? hash : `${job.kind}:${hash}`
+}
+
 /**
  * Keeps a mark of each render that runs, so that a source that ends the
  * window does not end it again at each start: the app opens its tabs again.
- * A mark has only a hash of the source, and goes when the block shows or
+ * A mark has no source text and goes when the block shows or
  * fails. A mark that is there when the window starts tells of a window that
  * ended during the render, also by a close or a reload of the user, so the
  * block then waits for the user, who starts it with a button.
@@ -33,7 +39,7 @@ export class RenderGuard {
 
   /** Whether the window ended during an earlier render of `job`. */
   stops(job: BlockJob): boolean {
-    return this.stopped.size > 0 && this.stopped.has(hashOf(job.source))
+    return this.stopped.size > 0 && this.stopped.has(markOf(job))
   }
 
   /**
@@ -49,9 +55,9 @@ export class RenderGuard {
    * the mark away.
    */
   enter(job: BlockJob): () => void {
-    const hash = hashOf(job.source)
-    this.write([...new Set([...this.read(), hash])])
-    return () => this.write(this.read().filter((other) => other !== hash))
+    const mark = markOf(job)
+    this.write([...new Set([...this.read(), mark])])
+    return () => this.write(this.read().filter((other) => other !== mark))
   }
 
   private read(): string[] {

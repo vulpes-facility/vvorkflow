@@ -269,6 +269,27 @@ describe('the mark of a render', () => {
     expect(new RenderGuard(shared).stops(job('secret bomb'))).toBe(false)
   })
 
+  it('keeps the same text in different languages independent across starts', () => {
+    const shared = storage()
+    const source = 'digraph Twin { a }'
+    const formula = job(source)
+    const dot = { kind: 'dot', source, colors: { dark: false } } as const
+    const mermaid = { ...dot, kind: 'mermaid' } as const
+    const guard = new RenderGuard(shared)
+    const finish = guard.enter(dot)
+    const again = new RenderGuard(shared)
+    expect(again.stops({ ...dot, colors: { dark: true } })).toBe(true)
+    expect(again.stops(mermaid)).toBe(false)
+    expect(again.stops(formula)).toBe(false)
+    guard.enter(formula)
+    finish()
+    const next = new RenderGuard(shared)
+    expect(next.stops(formula)).toBe(true)
+    expect(next.stops(dot)).toBe(false)
+    expect(next.stops(mermaid)).toBe(false)
+    expect(shared.text()).not.toContain(source)
+  })
+
   it('keeps the marks of the other renders', () => {
     const shared = storage()
     const guard = new RenderGuard(shared)
