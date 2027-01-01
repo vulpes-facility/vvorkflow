@@ -2271,11 +2271,39 @@ async function openOutsideFiles(
   )
 }
 
+// The engines advertise live rooms to each other. Only the local engine
+// has the history of a room that ended before the connection.
+async function localRoom(session: Session) {
+  const agent = join(base, 'local-room.mjs')
+  writeFileSync(
+    agent,
+    `import { execFileSync } from 'node:child_process'
+const id = '44444444-4444-4444-8444-444444444444'
+const env = { ...process.env, CLAUDE_CODE_SESSION_ID: id }
+const vv = (args, input) => execFileSync(process.env.VVORKFLOW_CLI, args, { env, input })
+vv(['agent','hook','claude'], JSON.stringify({hook_event_name:'SessionStart',session_id:id}))
+vv(['room','join','local-room'])
+vv(['room','leave','local-room'])
+console.log('room ' + 'ready')
+`,
+  )
+  await runInNewTerminal(session, `node "${agent}"`, 'room ready')
+  await (await session.wait(pagerTab)).click()
+  await session.wait(localRoomDetails)
+  await until(
+    () => session.findText('li', 'local-roomEnded'),
+    'the local room shows from history only',
+  )
+}
+
+const pagerTab = 'button[role="tab"][aria-label="Pager"]'
+const localRoomDetails = '[aria-label="local-room details"]'
+
 // Each later start of the app uses the remote engine.
 test(
   'a folder of a saved remote engine moves only this window, and the app remembers its engine',
   { skip: !app, timeout },
-  async () => {
+  async (t) => {
     const far = join(base, 'far')
     mkdirSync(join(far, 'projects', 'remote'), { recursive: true })
     mkdirSync(join(far, 'run'), { recursive: true })
@@ -2290,14 +2318,9 @@ test(
     const engine = spawn(join(dirname(app!), server), [], {
       stdio: ['ignore', 'ignore', 'inherit'],
       env: {
-        ...process.env,
-        VVORKFLOW_ROOT: join(far, 'projects'),
+        ...runEnvironment(far),
         VVORKFLOW_REMOTE_PORT: String(port),
         VVORKFLOW_TOKEN: token,
-        // The remote engine also has a local endpoint, which must not be
-        // the one of the local engine of the app.
-        XDG_RUNTIME_DIR: join(far, 'run'),
-        LOCALAPPDATA: join(far, 'run'),
       },
     })
     try {
@@ -2310,6 +2333,7 @@ test(
       )
       try {
         await opened(session, 'access')
+        await localRoom(session)
         // Exercise the real webview permissions before changing engines.
         await until(
           () =>
@@ -2399,6 +2423,33 @@ test(
         )
         await switchEngine(session, confirm, 'Far box')
         await showRemoteFile(session)
+        await (await session.wait(pagerTab)).click()
+        // The room ended before the remote engine connected. Only the
+        // base can show its log, also in a remote workspace.
+        await session.wait(localRoomDetails)
+        const choosePager = async (name: string) => {
+          const option = await until(
+            () =>
+              session.findText(
+                'select[aria-label="Pager engine"] option',
+                name,
+              ),
+            name + ' is available in Pager',
+          )
+          await option.click()
+        }
+        await choosePager('Far box')
+        await until(
+          () => session.findText('p', 'No rooms'),
+          'the empty remote history',
+        )
+        assert.equal(await session.find(localRoomDetails), undefined)
+        await choosePager('Local engine')
+        await session.wait(localRoomDetails)
+        assert.ok(await session.findText(farVersion, 'Far box'))
+        t.diagnostic(
+          'Pager switched between engines inside the remote workspace.',
+        )
         await (await session.wait(workspaceTab)).click()
         const recent = async (selector: string, name: string) =>
           until(

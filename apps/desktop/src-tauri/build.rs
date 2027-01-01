@@ -124,6 +124,8 @@ fn main() {
             "check_release",
             "open_release_page",
             "request",
+            "pager_engines",
+            "pager_request",
             "stream",
             "media_base",
             "read_document",

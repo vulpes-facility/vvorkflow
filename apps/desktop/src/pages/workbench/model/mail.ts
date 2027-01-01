@@ -1,7 +1,7 @@
 import { queryOptions, skipToken } from '@tanstack/react-query'
 import type { PagerAgentGrouping } from './settings'
 import { workspaceName } from './switch-progress'
-import { engineKeys } from './query-keys'
+import { baseKeys, engineKeys } from './query-keys'
 import type {
   clearMailHistory,
   MailHistoryTarget,
@@ -28,6 +28,21 @@ export interface MailSource {
   clear: typeof clearMailHistory
   subscribe: (changed: () => void) => () => void
 }
+
+/** Only Pager can choose an engine independent of the workspace. */
+export interface PagerSources {
+  engines: () => Promise<string[]>
+  subscribe: (changed: () => void) => () => void
+  source: (id: string | null) => MailSource
+}
+
+export const pagerEnginesQuery = (sources: PagerSources | undefined) =>
+  queryOptions({
+    queryKey: baseKeys.pagerEngines,
+    queryFn: sources?.engines ?? skipToken,
+    retry: false,
+    gcTime: 0,
+  })
 
 export interface PagerRead {
   snapshot: MailSnapshot
@@ -72,6 +87,9 @@ export const pagerQuery = (
 export interface PagerState {
   scope: string
   source?: MailSource
+  engine: string | null
+  engines: { id: string; name: string }[]
+  choose: (id: string | null) => void
   engineName: string
   workspace?: string
   current: string

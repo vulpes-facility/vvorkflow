@@ -443,7 +443,9 @@ See [the launch instructions](guides/pager.md#codex-conversations) for this case
   Removing a saved engine MUST prevent further deliveries through that connection.\
   Delivery MUST preserve run IDs, retry keys, acknowledgments and event notifications.\
   A retry MUST NOT redirect a message to a replacement run.\
-  The [Pager view](architecture/workbench.md#pager-view) MUST let the owner inspect current registrations and the history of each agent and room without consuming an agent's messages.
+  The [Pager view](architecture/workbench.md#pager-view) MUST let the owner inspect current registrations and the history of each agent and room without consuming an agent's messages.\
+  Check local history in a read-only remote workspace and the selection of another engine with admin access.\
+  Disconnect the selected engine with a clear dialog open and check that both histories stay intact.
 
 The Agents tab does not include enable switches, session management or task coordination.\
 The [terminal session](architecture/terminals.md#terminal-sessions) determines how long an agent can run.

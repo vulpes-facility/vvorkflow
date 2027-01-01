@@ -1026,9 +1026,8 @@ function Page(ports: WorkbenchPorts) {
   useTabMenuKeys()
   useRegionShortcuts(root, getEditor, platform)
   const pager = usePager(
-    ports.agents.mail,
-    engine,
-    currentEngineName(engineList.data),
+    ports.agents,
+    nameOfEngine,
     workspace?.key,
     sideBarOpen && view === 'mail',
     tabIds.has('pager'),
@@ -1182,7 +1181,7 @@ function Page(ports: WorkbenchPorts) {
       {view === 'mail' && (
         <PagerSection
           workspace={!!workspace}
-          available={!!ports.agents.mail}
+          available={!!(ports.agents.pager || ports.agents.mail)}
           pager={pager}
           grouping={
             settings.data?.pagerAgentGrouping ??

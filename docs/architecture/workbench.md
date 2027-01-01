@@ -150,6 +150,8 @@ Each piece of data has one key.
    `['base']` is the scope of the data of the app core and the base engine, such as the settings, the engine catalog, the access of the local engine, the sharing list, and the inventory of the local agents and plugins.\
    `['engine', id]` is the scope of the data of one engine, such as the files, the folders, the git state, the sessions, the search, and the Pager.\
    The id is the id of the engine in the catalog, or `local` for the local engine.\
+   The [Pager view](#pager-view) uses the selected engine ID and the workspace key for its data.\
+   Its list of available engines has the key `['base', 'pager-engines']`.\
    On Android, the id is the id of the PC of the connection.
 2. The active engine of a window supplies the content of its workspace.\
    The page reads the id of the active engine from the catalog and gives it to its views with `ActiveEngine` in `apps/desktop/src/shared/lib/state/query-scope.ts`.\
@@ -1111,6 +1113,20 @@ A peer engine and a remote client never reach them.
 
 ## Pager view
 
+The side bar and the tab start on the local base engine in each workspace, also in a remote window.\
+**Engine** changes only the Pager view.\
+The app core offers each remote engine with an open admin connection in a workbench window once.\
+For a paired device, the greeting MUST include `admin`.\
+The local forward uses the full access of its token.\
+The app core MUST NOT open a remote connection for Pager or replace the stream of a window.
+
+The app core accepts only `mail.read`, `mail.history` and `mail.clear` on this route.\
+It checks the connection again for each request.\
+The engine checks its grant.\
+A change of the source resets the selection, both filters, the pages of records and the clear dialog.\
+When the last admin connection to the selected engine closes, the view returns to the local engine.\
+The app MUST NOT send a failed clear to another engine.
+
 1. **Pager** in the activity bar and **Show Pager** in the command palette open a read-only view.\
    **Rooms** and **Agents** show the live state: the runs in all local workspaces, the runs advertised by direct peers, and their rooms.\
    They also show each agent ledger and room log of the history index that has no live run or room, as ended.\
@@ -1148,7 +1164,8 @@ A peer engine and a remote client never reach them.
    A registration, membership, description or peer roster change invalidates the snapshot, and so does each change of a history shard: a delivery, a failed delivery, an acknowledgment, a room record, a clear or an expiry.\
    A read that changes no shard sends no event, so a read after the event does not start a loop.\
    The event contains no mail data.\
-   When the Pager side bar or the Pager tab is visible, the window reads the next snapshot after a change or reconnection without polling.
+   The app core sends only the engine ID to the windows on a change of mail or connection.\
+   When the Pager side bar or the Pager tab is visible, the window reads the next snapshot of its selected engine after a change or reconnection without polling.
 4. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
    Without a target, it answers the index: each agent ledger and each room log, with no message body, and the count of its changes that the engine could not save in the last day ([History](mail.md#history), rule 5).\
    With a target, an agent or a room, it answers one page of records, newest first, and the `nextCursor` of the next page.\

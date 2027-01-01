@@ -1243,7 +1243,26 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     );
     let owner = connect(&admin, &cert);
     let mail_view = || Request::ReadMail(vvorkflow_protocol::ReadMail {});
+    let mut pager = owner.pager();
+    assert!(!*pager.borrow());
+    assert!(owner.request_mail(mail_view()).await.is_err());
     assert!(owner.request(mail_view()).await.is_ok());
+    assert!(*pager.borrow_and_update());
+    assert!(owner.request_mail(mail_view()).await.is_ok());
+    assert!(
+        owner
+            .request_mail(Request::ReadMailHistory(Default::default()))
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        owner.request_mail(hello()).await.unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+    owner.set_remote_enabled(false).await;
+    assert!(!*pager.borrow_and_update());
+    owner.set_remote_enabled(true).await;
+    assert!(owner.request_mail(mail_view()).await.is_err());
     assert_eq!(
         owner.request(create_session()).await.unwrap_err().code,
         ErrorCode::PermissionDenied
@@ -1253,6 +1272,8 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     read.request(Request::ListProjects(ListProjects {}))
         .await
         .unwrap();
+    assert!(!*read.pager().borrow());
+    assert!(read.request_mail(mail_view()).await.is_err());
     let mut transfer = read
         .transfer_target()
         .await

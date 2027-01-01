@@ -111,8 +111,12 @@ impl Observation {
 }
 
 impl BaseEngine {
-    pub fn start(&self, settings: &Path) {
-        self.open(|| engine_client(None, settings.to_owned()));
+    pub fn start(&self, app: &tauri::AppHandle, settings: &Path) {
+        self.open(|| {
+            let router = engine_client(None, settings.to_owned());
+            super::pager::observe(app, None, &router);
+            router
+        });
     }
 
     fn open(&self, client: impl FnOnce() -> EngineState) {

@@ -30,6 +30,7 @@ import {
 import {
   engineLaunches,
   engineMail,
+  pagerSources,
   engineUsage,
   ideWatch,
   worktreeWatch,
@@ -83,6 +84,7 @@ export function nativePorts(platform: Platform): NativePorts | undefined {
     agents: {
       actions: ideWatch,
       mail: engineMail,
+      pager: pagerSources,
       list: listAgents,
       home: agentHome,
       usage: engineUsage,

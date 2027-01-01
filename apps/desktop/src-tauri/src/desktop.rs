@@ -15,6 +15,7 @@ use crate::links;
 mod media;
 mod media_listener;
 mod menu;
+mod pager;
 mod settings;
 mod transfers;
 mod tray;
@@ -795,7 +796,7 @@ async fn change_engine(
         .await
         .map_err(|_| EngineError::failed("The peer did not respond."))??;
     }
-    let mut next = Workbench::new(Ok(router), id.clone())?;
+    let mut next = Workbench::new(app, Ok(router), id.clone())?;
     next.startup = startup;
     // The first window of a later start opens on the engine that a window
     // moved to last.
@@ -1111,6 +1112,8 @@ pub fn run() {
         .manage(access::Pairing::default())
         .invoke_handler(tauri::generate_handler![
             request,
+            pager::pager_engines,
+            pager::pager_request,
             stream,
             ack,
             startup_folders,
@@ -1242,7 +1245,7 @@ pub fn run() {
                 .base
                 .set_commands(app.state::<SettingsFile>().read().local_agent_commands());
             // Start independently of the first window's credential lookup.
-            views.base.start(&views.settings);
+            views.base.start(app.handle(), &views.settings);
             app.manage(views);
             {
                 use crate::remote_copies::{Limits, RemoteCopies, SystemClock, provenance};

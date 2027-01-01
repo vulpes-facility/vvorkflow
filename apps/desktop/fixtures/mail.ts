@@ -1,4 +1,5 @@
 import type {
+  AgentPort,
   MailHistory,
   MailRecord,
   MailRun,
@@ -7,6 +8,35 @@ import type {
 } from '../src/pages/workbench'
 
 type Party = MailRecord['from']
+
+/** The engines have different rooms and independent ledgers of the same run. */
+export function samplePager(): NonNullable<AgentPort['pager']> {
+  const local = sampleMail()
+  const remote = sampleMail()
+  const build: MailSource = {
+    ...remote,
+    async read() {
+      const state = await remote.read()
+      return {
+        ...state,
+        rooms: [{ id: 'build', description: '', members: [codex.id] }],
+      }
+    },
+  }
+  let connected = true
+  return {
+    engines: async () => (connected ? ['1'] : []),
+    source: (id) => (id === null ? local : build),
+    subscribe(changed) {
+      const unplug = () => {
+        connected = !connected
+        changed()
+      }
+      window.addEventListener('sample-pager-connection', unplug)
+      return () => window.removeEventListener('sample-pager-connection', unplug)
+    },
+  }
+}
 
 const codex: MailRun = {
   id: '843de0c5-5138-4785-affd-fcb12ce5b757',

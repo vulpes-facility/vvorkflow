@@ -57,6 +57,8 @@ export {
   readAgentUsage,
   readMail,
   readMailHistory,
+  pagerEngines,
+  pagerRequests,
   clearMailHistory,
   type MailHistoryQuery,
   type MailHistoryTarget,

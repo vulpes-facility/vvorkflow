@@ -3,6 +3,10 @@ import {
   IdeWatch,
   listSessions,
   openStream,
+  onWindowEvent,
+  onWorkspaceClaims,
+  pagerEngines,
+  pagerRequests,
   readMail,
   readMailHistory,
   readAgentUsage,
@@ -22,7 +26,7 @@ import {
 } from '@/shared/api'
 import { createEmitter, createStore } from '@/shared/lib'
 import type { UsageAgent, UsageSource } from '../model/agent-usage'
-import type { MailSource } from '../model/mail'
+import type { MailSource, PagerSources } from '../model/mail'
 import type { LaunchSource } from '../model/agent-launches'
 
 const usageChanges = createEmitter<[agent: UsageAgent]>()
@@ -36,6 +40,38 @@ export const engineUsage: UsageSource = {
 }
 
 const mailChanges = createEmitter()
+
+/** The window stream still serves plugin notices on the active engine. */
+export const pagerSources: PagerSources = {
+  engines: pagerEngines,
+  subscribe(changed) {
+    const stop = onWindowEvent(
+      'pager-changed',
+      (id) => {
+        if (typeof id === 'string') changed()
+      },
+      changed,
+    )
+    const claims = onWorkspaceClaims(changed)
+    return () => {
+      stop()
+      claims()
+    }
+  },
+  source(id) {
+    return {
+      ...pagerRequests(id),
+      subscribe: (changed) =>
+        onWindowEvent(
+          'pager-changed',
+          (engine) => {
+            if (engine === id) changed()
+          },
+          changed,
+        ),
+    }
+  },
+}
 
 export const engineMail: MailSource = {
   async read() {

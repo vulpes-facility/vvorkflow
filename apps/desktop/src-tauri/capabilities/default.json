@@ -18,6 +18,8 @@
     "core:window:allow-is-maximized",
     "core:window:allow-set-title",
     "allow-request",
+    "allow-pager-engines",
+    "allow-pager-request",
     "allow-stream",
     "allow-ack",
     "allow-startup-folders",

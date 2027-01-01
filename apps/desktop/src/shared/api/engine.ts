@@ -262,10 +262,14 @@ function refusal(thrown: unknown): EngineRequestError {
 async function request<M extends Method>(
   method: M,
   params: z.input<(typeof methods)[M]['params']>,
+  pager?: { engine: string | null },
 ): Promise<z.output<(typeof methods)[M]['result']>> {
   let value: unknown
   try {
-    value = await invoke('request', { request: { method, params } })
+    value = await invoke(pager ? 'pager_request' : 'request', {
+      ...pager,
+      request: { method, params },
+    })
   } catch (thrown) {
     throw refusal(thrown)
   }
@@ -1589,6 +1593,23 @@ export function readMailHistory(query: MailHistoryQuery) {
 /** Clears the history of an agent, of a room, or of the whole engine. */
 export async function clearMailHistory(target?: MailHistoryTarget) {
   await request('mail.clear', target ? { target } : {})
+}
+
+/** The admin connections of the open windows. The base is always local. */
+export function pagerEngines() {
+  return command('pager_engines', {}, z.array(z.string()))
+}
+
+/** Keep the destination with each read and with the confirmed clear. */
+export function pagerRequests(engine: string | null) {
+  return {
+    read: () => request('mail.read', {}, { engine }),
+    history: (query: MailHistoryQuery) =>
+      request('mail.history', query, { engine }),
+    async clear(target?: MailHistoryTarget) {
+      await request('mail.clear', target ? { target } : {}, { engine })
+    },
+  }
 }
 
 /** Locate installed programs on the connected engine without running them. */
