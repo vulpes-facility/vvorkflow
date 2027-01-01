@@ -127,7 +127,7 @@ describe('DOT diagrams', () => {
     expect(title).toBe('DOT graph')
     expect(markup).toContain('xml:space="preserve"')
     expect(markup).toContain(
-      '> &#160;left &#160;&#160;&#160;right &#160;</text>',
+      '> \u00a0left \u00a0\u00a0\u00a0right \u00a0</text>',
     )
   })
 

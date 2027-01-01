@@ -110,7 +110,7 @@ function text(lines: string[], x: number, y: number) {
       // space. WebViews can collapse a run even with xml:space.
       const label = escapeText(line).replace(
         / {2,}/g,
-        (spaces) => ' ' + '&#160;'.repeat(spaces.length - 1),
+        (spaces) => ' ' + '\u00a0'.repeat(spaces.length - 1),
       )
       return `<text xml:space="preserve" x="${coordinate(x)}" y="${baseline}" dominant-baseline="central">${label}</text>`
     })
