@@ -352,6 +352,75 @@ async fn exchange(from: &Machine, to: &Machine, approve: bool) {
     assert_eq!(right.address.as_ref(), Some(&from.address));
 }
 
+#[tokio::test]
+async fn the_remote_program_list_restores_only_the_authorized_engines_readings() {
+    use vvorkflow_protocol::{ListAgents, MailAgent, ReadAgentUsage};
+    let mut pc = Machine::start().await;
+    let peer = Machine::start().await;
+    let bin = pc._home.path().join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let provider = bin.join("agy");
+    support::programs::write_program(
+        &provider,
+        r#"#!/bin/sh
+[ "$*" = "usage --json" ] || exit 1
+echo read >> "$HOME/calls"
+echo '{"command":{"data":{"groups":[{"name":"test","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}'
+"#,
+    );
+    exchange(&pc, &peer, true).await;
+    let list = || Request::ListAgents(ListAgents {});
+    let read = || {
+        Request::ReadAgentUsage(ReadAgentUsage {
+            agent: MailAgent::Agy,
+            refresh: false,
+        })
+    };
+    let limited = peer.to(&pc);
+    for request in [list(), read()] {
+        assert_eq!(
+            limited.request(request).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+    pc.update(
+        &peer,
+        Permissions([Permission::Read, Permission::Terminal].into()),
+    )
+    .await;
+    let client = peer.to(&pc);
+    let programs = client.request(list()).await.unwrap();
+    let agy = programs
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|p| p["command"] == "agy")
+        .unwrap();
+    assert_eq!(programs[agy]["path"], provider.to_str().unwrap());
+    assert!(programs[agy].get("usage").is_none());
+    let before = client.request(read()).await.unwrap();
+    assert_eq!(before["windows"][0]["remainingBps"], 5000);
+    drop(client);
+    pc.restart().await;
+    let reopened = peer.to(&pc);
+    let programs = reopened.request(list()).await.unwrap();
+    assert_eq!(programs[agy]["usage"], before);
+    assert_eq!(reopened.request(read()).await.unwrap(), before);
+    assert_eq!(
+        std::fs::read_to_string(pc._home.path().join("calls")).unwrap(),
+        "read\n"
+    );
+    pc.update(&peer, Permissions([Permission::Read].into()))
+        .await;
+    let limited = peer.to(&pc);
+    for request in [list(), read()] {
+        assert_eq!(
+            limited.request(request).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+}
+
 // Run the same production host on a different release endpoint, in the
 // disposable machine's process environment (including device storage).
 #[tokio::test]

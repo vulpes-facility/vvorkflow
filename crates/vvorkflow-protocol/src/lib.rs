@@ -1114,6 +1114,9 @@ pub struct MailRecord {
 pub struct AgentProgram {
     pub command: String,
     pub path: Option<String>,
+    /// The last report for display until the first live usage answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<AgentUsage>,
 }
 
 /// Lists the terminal profiles of the engine.

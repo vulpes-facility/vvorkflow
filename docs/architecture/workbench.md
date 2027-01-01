@@ -130,6 +130,8 @@ It adds the current window claims to the answer for this page.\
 The [first answer](limits.md#desktop-display-values) contains only the lists for the open engines and the base, and facts and terminal profiles for the current engine.\
 An open Workspaces view can also request the saved sections and sharing.
 An open local Agents view can request local inventory.\
+Each local window also gets the last available allowance reports so that the first frame of **Agents** has the meters even if the window opens in Explorer.\
+This step does not start an agent program.\
 Opening Workspaces or Engine settings later requests the display values for that view from the local engine.
 The app checks the catalog again before it gives the window these values.\
 When the base fails, Settings still opens and the status bar reports the problem.\
@@ -921,13 +923,19 @@ A project file cannot change these commands.
 For each detected agent with its default command, the view also calls `agent.usage` on the active engine.\
 The engine resolves the built-in provider name again and uses its own working directory.\
 Direct peers MUST have the terminal grant.\
-The engine keeps one report per agent in memory for the life of its process.\
-Windows and Android clients on the same engine share this report.\
-A new window or an app restart can use it as long as the engine still runs.\
+The engine restores one [private report](limits.md#agent-launches) per agent at startup.\
+Clients of the same engine share these reports.\
+The answer to `agent.list` can include the last `usage` report for each program.\
+After a remote engine grants terminal access, the window requests this list in the background.\
+The local window can show its reports from the [first answer](#first-render-of-a-desktop-window) before the list arrives.\
+The view MUST keep the last figures and their original time visible during a read.\
+These display values MUST NOT make a live query fresh or prevent its first subscription.
+
 The engine MUST read Codex and Antigravity again on the first request after a limit resets or after 15 minutes, whichever comes first.\
 A missing timestamp or a stale report also requires another read.\
 Concurrent requests share one provider read with a ten-second deadline.\
 A failed read keeps the last report and marks it stale.\
+A Codex answer with only a token count MUST NOT replace a report with limits.\
 Repeated failures MUST NOT send the same change again.
 
 A request MAY set `refresh` to `true` to read a provider before the report expires.\

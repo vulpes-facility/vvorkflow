@@ -295,6 +295,14 @@ async fn run_host(
     let owner_commands = Arc::new(crate::agent_tools::owner_commands::OwnerCommands::load(
         beside(crate::agent_tools::owner_commands::FILE),
     ));
+    let usage = if let Some(path) = settings.clone() {
+        let profile = manager.profile.clone();
+        tokio::task::spawn_blocking(move || crate::agent_tools::usage::Usage::load(&path, profile))
+            .await
+            .unwrap_or_default()
+    } else {
+        Default::default()
+    };
     let shared = Arc::new(connection::Shared {
         retired: watch::channel(false).0,
         endpoint: endpoint.clone(),
@@ -302,7 +310,7 @@ async fn run_host(
         display: Arc::default(),
         access,
         greeted: Default::default(),
-        usage: Arc::default(),
+        usage: Arc::new(usage),
         launch: Arc::new(crate::agent_tools::launch::LaunchPolicy::load(beside(
             crate::agent_tools::launch::FILE,
         ))),

@@ -405,6 +405,118 @@
             "string",
             "null"
           ]
+        },
+        "usage": {
+          "description": "The last report for display until the first live usage answer.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "agent": {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "agy"
+              ]
+            },
+            "details": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "lifetimeTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "sessionCostMicrosUsd": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "sessionInputTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "sessionOutputTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              }
+            },
+            "stale": {
+              "type": "boolean"
+            },
+            "updatedAt": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "maximum": 253402300799,
+              "minimum": 1
+            },
+            "windows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "period": {
+                    "type": "string"
+                  },
+                  "remainingBps": {
+                    "description": "A value of 10000 means the full allowance remains.",
+                    "type": "integer",
+                    "format": "uint16",
+                    "maximum": 10000,
+                    "minimum": 0
+                  },
+                  "resetsAt": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "maximum": 253402300799,
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "period",
+                  "remainingBps"
+                ]
+              },
+              "maxItems": 128
+            }
+          },
+          "required": [
+            "agent",
+            "stale",
+            "windows"
+          ]
         }
       },
       "required": [
@@ -1169,6 +1281,118 @@
                                     "string",
                                     "null"
                                   ]
+                                },
+                                "usage": {
+                                  "description": "The last report for display until the first live usage answer.",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "agent": {
+                                      "type": "string",
+                                      "enum": [
+                                        "claude",
+                                        "codex",
+                                        "agy"
+                                      ]
+                                    },
+                                    "details": {
+                                      "type": [
+                                        "object",
+                                        "null"
+                                      ],
+                                      "properties": {
+                                        "lifetimeTokens": {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint64",
+                                          "minimum": 0
+                                        },
+                                        "sessionCostMicrosUsd": {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint64",
+                                          "minimum": 0
+                                        },
+                                        "sessionInputTokens": {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint64",
+                                          "minimum": 0
+                                        },
+                                        "sessionOutputTokens": {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ],
+                                          "format": "uint64",
+                                          "minimum": 0
+                                        }
+                                      }
+                                    },
+                                    "stale": {
+                                      "type": "boolean"
+                                    },
+                                    "updatedAt": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint64",
+                                      "maximum": 253402300799,
+                                      "minimum": 1
+                                    },
+                                    "windows": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "group": {
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          },
+                                          "period": {
+                                            "type": "string"
+                                          },
+                                          "remainingBps": {
+                                            "description": "A value of 10000 means the full allowance remains.",
+                                            "type": "integer",
+                                            "format": "uint16",
+                                            "maximum": 10000,
+                                            "minimum": 0
+                                          },
+                                          "resetsAt": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint64",
+                                            "maximum": 253402300799,
+                                            "minimum": 1
+                                          }
+                                        },
+                                        "required": [
+                                          "period",
+                                          "remainingBps"
+                                        ]
+                                      },
+                                      "maxItems": 128
+                                    }
+                                  },
+                                  "required": [
+                                    "agent",
+                                    "stale",
+                                    "windows"
+                                  ]
                                 }
                               },
                               "required": [
@@ -1203,6 +1427,120 @@
               "value"
             ]
           }
+        },
+        "usage": {
+          "description": "Local readings for the first frame of a local window. Never published.",
+          "type": "array",
+          "items": {
+            "description": "Times are UTC seconds. Only the client converts them to local time.",
+            "type": "object",
+            "properties": {
+              "agent": {
+                "type": "string",
+                "enum": [
+                  "claude",
+                  "codex",
+                  "agy"
+                ]
+              },
+              "details": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "lifetimeTokens": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "sessionCostMicrosUsd": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "sessionInputTokens": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "sessionOutputTokens": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 0
+                  }
+                }
+              },
+              "stale": {
+                "type": "boolean"
+              },
+              "updatedAt": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "maximum": 253402300799,
+                "minimum": 1
+              },
+              "windows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "group": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "period": {
+                      "type": "string"
+                    },
+                    "remainingBps": {
+                      "description": "A value of 10000 means the full allowance remains.",
+                      "type": "integer",
+                      "format": "uint16",
+                      "maximum": 10000,
+                      "minimum": 0
+                    },
+                    "resetsAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint64",
+                      "maximum": 253402300799,
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "period",
+                    "remainingBps"
+                  ]
+                },
+                "maxItems": 128
+              }
+            },
+            "required": [
+              "agent",
+              "stale",
+              "windows"
+            ]
+          },
+          "maxItems": 3
         },
         "version": {
           "type": "object",
@@ -3805,6 +4143,118 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "usage": {
+                            "description": "The last report for display until the first live usage answer.",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "agent": {
+                                "type": "string",
+                                "enum": [
+                                  "claude",
+                                  "codex",
+                                  "agy"
+                                ]
+                              },
+                              "details": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "lifetimeTokens": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "uint64",
+                                    "minimum": 0
+                                  },
+                                  "sessionCostMicrosUsd": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "uint64",
+                                    "minimum": 0
+                                  },
+                                  "sessionInputTokens": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "uint64",
+                                    "minimum": 0
+                                  },
+                                  "sessionOutputTokens": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "uint64",
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              "stale": {
+                                "type": "boolean"
+                              },
+                              "updatedAt": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "uint64",
+                                "maximum": 253402300799,
+                                "minimum": 1
+                              },
+                              "windows": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "group": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "period": {
+                                      "type": "string"
+                                    },
+                                    "remainingBps": {
+                                      "description": "A value of 10000 means the full allowance remains.",
+                                      "type": "integer",
+                                      "format": "uint16",
+                                      "maximum": 10000,
+                                      "minimum": 0
+                                    },
+                                    "resetsAt": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint64",
+                                      "maximum": 253402300799,
+                                      "minimum": 1
+                                    }
+                                  },
+                                  "required": [
+                                    "period",
+                                    "remainingBps"
+                                  ]
+                                },
+                                "maxItems": 128
+                              }
+                            },
+                            "required": [
+                              "agent",
+                              "stale",
+                              "windows"
+                            ]
                           }
                         },
                         "required": [
@@ -4838,6 +5288,118 @@
                                     "type": [
                                       "string",
                                       "null"
+                                    ]
+                                  },
+                                  "usage": {
+                                    "description": "The last report for display until the first live usage answer.",
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ],
+                                    "properties": {
+                                      "agent": {
+                                        "type": "string",
+                                        "enum": [
+                                          "claude",
+                                          "codex",
+                                          "agy"
+                                        ]
+                                      },
+                                      "details": {
+                                        "type": [
+                                          "object",
+                                          "null"
+                                        ],
+                                        "properties": {
+                                          "lifetimeTokens": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint64",
+                                            "minimum": 0
+                                          },
+                                          "sessionCostMicrosUsd": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint64",
+                                            "minimum": 0
+                                          },
+                                          "sessionInputTokens": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint64",
+                                            "minimum": 0
+                                          },
+                                          "sessionOutputTokens": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint64",
+                                            "minimum": 0
+                                          }
+                                        }
+                                      },
+                                      "stale": {
+                                        "type": "boolean"
+                                      },
+                                      "updatedAt": {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ],
+                                        "format": "uint64",
+                                        "maximum": 253402300799,
+                                        "minimum": 1
+                                      },
+                                      "windows": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "group": {
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ]
+                                            },
+                                            "period": {
+                                              "type": "string"
+                                            },
+                                            "remainingBps": {
+                                              "description": "A value of 10000 means the full allowance remains.",
+                                              "type": "integer",
+                                              "format": "uint16",
+                                              "maximum": 10000,
+                                              "minimum": 0
+                                            },
+                                            "resetsAt": {
+                                              "type": [
+                                                "integer",
+                                                "null"
+                                              ],
+                                              "format": "uint64",
+                                              "maximum": 253402300799,
+                                              "minimum": 1
+                                            }
+                                          },
+                                          "required": [
+                                            "period",
+                                            "remainingBps"
+                                          ]
+                                        },
+                                        "maxItems": 128
+                                      }
+                                    },
+                                    "required": [
+                                      "agent",
+                                      "stale",
+                                      "windows"
                                     ]
                                   }
                                 },

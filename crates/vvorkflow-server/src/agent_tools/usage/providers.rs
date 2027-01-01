@@ -36,12 +36,15 @@ async fn codex(path: &Path) -> Option<AgentUsage> {
 }
 
 fn label(value: &str) -> Option<String> {
-    (!value.is_empty()
+    valid_label(value).then(|| value.to_owned())
+}
+
+pub(super) fn valid_label(value: &str) -> bool {
+    !value.is_empty()
         && value.len() <= 80
         && value
             .chars()
-            .all(|ch| ch.is_alphanumeric() || " ._-+/()".contains(ch)))
-    .then(|| value.to_owned())
+            .all(|ch| ch.is_alphanumeric() || " ._-+/()".contains(ch))
 }
 
 fn period(minutes: Option<u64>, fallback: &str) -> String {

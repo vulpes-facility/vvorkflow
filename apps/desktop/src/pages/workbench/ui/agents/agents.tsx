@@ -77,9 +77,12 @@ export function Agents({
           </p>
         )}
         <ul aria-label="Agents">
-          {shown?.map(({ command, path }) => {
+          {shown?.map(({ command, path, usage: last }) => {
             const launch = settings.agentCommands?.[harnessKey(engine, command)]
-            const found = !!(launch || path)
+            const found = !!(launch || path || (!programs.data && last))
+            // Only Claude Code can supply a report with a custom command.
+            const source =
+              found && (!launch || command === 'claude') ? usage : undefined
             return (
               <AgentAllowance
                 key={command}
@@ -88,15 +91,8 @@ export function Agents({
                 agent={command}
                 label={names[command] ?? command}
                 found={found}
-                // The engine reads a report only for the default command,
-                // and the Claude Code status line for any command.
-                usage={
-                  programs.isSuccess &&
-                  found &&
-                  (!launch || command === 'claude')
-                    ? usage
-                    : undefined
-                }
+                last={source ? last : undefined}
+                usage={programs.isSuccess ? source : undefined}
               />
             )
           })}

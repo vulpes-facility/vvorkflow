@@ -2,9 +2,9 @@
 //! catalog, holds credentials and asks the other engines for these values.
 
 use vvorkflow_protocol::{
-    DisplayEntry, DisplayScope, DisplaySlice, DisplaySnapshot, DisplayVersion, DisplayView,
-    EngineError, InvalidateDisplay, MAX_DISPLAY_BOOTSTRAP, MAX_DISPLAY_PEERS, MAX_RECENT,
-    PublishDisplay, ReadDisplay, Response,
+    AgentUsage, DisplayEntry, DisplayScope, DisplaySlice, DisplaySnapshot, DisplayVersion,
+    DisplayView, EngineError, InvalidateDisplay, MAX_DISPLAY_BOOTSTRAP, MAX_DISPLAY_PEERS,
+    MAX_RECENT, PublishDisplay, ReadDisplay, Response,
 };
 
 // Keep entries in their exact wire size. Leave room for the version, envelope,
@@ -157,15 +157,23 @@ pub(crate) enum DisplayRequest {
 }
 
 impl Store {
-    pub(crate) fn request(&mut self, request: DisplayRequest) -> Result<Response, EngineError> {
+    pub(crate) fn request(
+        &mut self,
+        request: DisplayRequest,
+        reports: impl FnOnce() -> Vec<AgentUsage>,
+    ) -> Result<Response, EngineError> {
         match request {
-            DisplayRequest::Read(read) => self.snapshot(read).map(Response::Display),
+            DisplayRequest::Read(read) => self.snapshot(read, reports).map(Response::Display),
             DisplayRequest::Publish(write) => self.publish(write).map(Response::DisplayVersion),
             DisplayRequest::Invalidate(drop) => self.invalidate(drop).map(Response::DisplayVersion),
         }
     }
 
-    fn snapshot(&self, read: ReadDisplay) -> Result<DisplaySnapshot, EngineError> {
+    fn snapshot(
+        &self,
+        read: ReadDisplay,
+        reports: impl FnOnce() -> Vec<AgentUsage>,
+    ) -> Result<DisplaySnapshot, EngineError> {
         if read.sources.len() > MAX_DISPLAY_PEERS {
             return Err(full());
         }
@@ -181,6 +189,9 @@ impl Store {
                     .is_none_or(|source| read.sources.iter().any(|s| s == source.as_ref()))
             })
             .collect();
+        // Only a local window may use this engine's last reports. Reserve
+        // their exact size before choosing entries. Never store the reports.
+        let mut usage = Vec::new();
         if let Some(view) = &read.view {
             slots.retain(|slot| slot.shown(view));
             // Prefer the small answers. The epoch is 32 ASCII bytes and
@@ -188,6 +199,13 @@ impl Store {
             // for both JSON envelopes, revisions and separators.
             slots.sort_by_key(|slot| slot.bytes.len());
             let mut remaining = MAX_DISPLAY_BOOTSTRAP - 128;
+            if matches!(view, DisplayView::Window { current: None, .. }) {
+                usage = reports();
+                let size = serde_json::to_vec(&usage)
+                    .expect("usage reports serialize")
+                    .len();
+                remaining = remaining.checked_sub(size + 9).ok_or_else(full)?;
+            }
             slots.retain(|slot| {
                 let size = slot.bytes.len() + MAX_SOURCE + 64;
                 if size > remaining {
@@ -200,6 +218,7 @@ impl Store {
         Ok(DisplaySnapshot {
             version: self.version.clone(),
             entries: slots.into_iter().map(Slot::entry).collect(),
+            usage,
         })
     }
 
@@ -215,6 +234,15 @@ impl Store {
                 return Err(invalid());
             }
             DisplaySlice::Profiles(rows) if rows.len() > 256 => return Err(full()),
+            // The engine supplies the last readings only on the way out.
+            DisplaySlice::Inventory(inventory)
+                if inventory
+                    .programs
+                    .iter()
+                    .any(|program| program.usage.is_some()) =>
+            {
+                return Err(invalid());
+            }
             DisplaySlice::Inventory(inventory)
                 if inventory.files.len() > 4096
                     || inventory.plugins.len() > 64
@@ -345,11 +373,64 @@ mod tests {
 
     fn snapshot(store: &Store, names: &[&str]) -> DisplaySnapshot {
         store
-            .snapshot(ReadDisplay {
-                sources: names.iter().map(|s| s.to_string()).collect(),
-                view: None,
-            })
+            .snapshot(
+                ReadDisplay {
+                    sources: names.iter().map(|s| s.to_string()).collect(),
+                    view: None,
+                },
+                Vec::new,
+            )
             .unwrap()
+    }
+
+    #[test]
+    fn only_a_local_window_gets_readings_and_cannot_publish_them() {
+        use vvorkflow_protocol::{AgentProgram, Allowance, DisplayInventory, MailAgent};
+        let mut store = Store::default();
+        let last = AgentUsage {
+            agent: MailAgent::Claude,
+            updated_at: Some(123),
+            windows: vec![Allowance {
+                group: None,
+                period: "5h".into(),
+                remaining_bps: 0,
+                resets_at: None,
+            }],
+            details: None,
+            stale: true,
+        };
+        let view = |current| ReadDisplay {
+            view: Some(DisplayView::Window {
+                current,
+                sharing: false,
+                inventory: false,
+            }),
+            sources: vec![],
+        };
+        let local = store.snapshot(view(None), || vec![last.clone()]).unwrap();
+        assert_eq!(local.usage, std::slice::from_ref(&last));
+        assert!(local.entries.is_empty());
+        let inventory = DisplaySlice::Inventory(DisplayInventory {
+            programs: vec![AgentProgram {
+                command: "claude".into(),
+                path: None,
+                usage: Some(last),
+            }],
+            files: vec![],
+            plugins: vec![],
+        });
+        assert!(
+            store
+                .publish(write(&local.version, None, inventory))
+                .is_err()
+        );
+        assert!(snapshot(&store, &[]).usage.is_empty());
+        let remote = store
+            .snapshot(view(Some("peer".into())), || {
+                panic!("local usage for a peer")
+            })
+            .unwrap();
+        assert!(remote.usage.is_empty());
     }
 
     #[test]
@@ -611,11 +692,13 @@ mod tests {
                 inventory: false,
             }),
         };
-        let local_window = store.snapshot(view(None)).unwrap();
+        let local_window = store.snapshot(view(None), Vec::new).unwrap();
         assert_eq!(local_window.entries.len(), 1);
         assert_eq!(local_window.entries[0].value, local);
         let active = Some(sources[2].clone());
-        let remote = store.snapshot(view(active.clone())).unwrap();
+        let remote = store
+            .snapshot(view(active.clone()), || panic!("local usage for a peer"))
+            .unwrap();
         assert_eq!(remote.entries.len(), 2);
         assert!(remote.entries.iter().any(|entry| entry.engine == active));
         assert!(serde_json::to_vec(&remote).unwrap().len() <= MAX_DISPLAY_BOOTSTRAP);
@@ -628,16 +711,19 @@ mod tests {
                 DisplaySlice::Workspaces(vec![large]),
             ))
             .unwrap();
-        let bounded = store.snapshot(view(active)).unwrap();
+        let bounded = store.snapshot(view(active), Vec::new).unwrap();
         assert_eq!(bounded.entries.len(), 1);
         assert!(serde_json::to_vec(&bounded).unwrap().len() <= MAX_DISPLAY_BOOTSTRAP);
         assert_eq!(snapshot(&store, &["peer2"]).entries.len(), 2);
         assert!(
             store
-                .snapshot(ReadDisplay {
-                    sources,
-                    view: Some(DisplayView::Version)
-                })
+                .snapshot(
+                    ReadDisplay {
+                        sources,
+                        view: Some(DisplayView::Version)
+                    },
+                    Vec::new
+                )
                 .unwrap()
                 .entries
                 .is_empty()

@@ -414,7 +414,13 @@ export function SettingsView({
               hint: 'Report usage from workspace terminals.',
               terms: 'limits tokens statusLine',
               section: true,
-              control: <StatusLine home={home} usage={usage} />,
+              control: (
+                <StatusLine
+                  home={home}
+                  usage={usage}
+                  last={detected?.find((p) => p.command === 'claude')?.usage}
+                />
+              ),
             }
           : undefined,
         claude: harness('claude'),

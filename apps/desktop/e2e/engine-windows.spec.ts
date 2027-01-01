@@ -537,6 +537,7 @@ test('warm engine facts and local inventory paint before live answers and never 
     'hello',
     'agent_home',
     'agent.list',
+    'agent.usage',
     'session.profiles',
     'local_access',
   ])
@@ -559,10 +560,12 @@ test('warm engine facts and local inventory paint before live answers and never 
         !!document.querySelector('footer [title="Engine vwarm"]') &&
           !!view.textContent?.includes('CLAUDE.md') &&
           !!view.textContent?.includes('Claude Code') &&
-          !/No user instructions|Reading user instructions/.test(
+          !!view.textContent?.includes('0% left') &&
+          !!view.textContent?.includes('Stale as of') &&
+          !/Checking…|Usage unavailable|No user instructions|Reading user instructions/.test(
             view.textContent ?? '',
           ) &&
-          !view.querySelector('.animate-spin'),
+          !view.querySelector('[aria-busy="true"],.animate-spin'),
       )
     }
     new MutationObserver(sample).observe(document, {
@@ -615,6 +618,9 @@ test('warm engine facts and local inventory paint before live answers and never 
     expect(engine.homeReads).toBe(1)
     release()
     await expect(file).toHaveCount(0)
+    await expect(page.getByRole('list', { name: 'Agents' })).toContainText(
+      '25% left',
+    )
     await expect(page.getByRole('button', { name: /AGENTS\.md/ })).toBeEnabled()
     await expect(access).not.toBeChecked()
     await expect(page.locator('footer [title="Engine v0.0.0"]')).toBeVisible()

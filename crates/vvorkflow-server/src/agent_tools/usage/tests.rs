@@ -15,6 +15,146 @@ fn report(at: u64) -> AgentUsage {
 }
 
 #[tokio::test]
+async fn a_restart_keeps_the_last_complete_reading_and_does_not_extend_its_lifetime() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = root.path().join("config/listener.json");
+    let open = || Usage::load(&settings, None);
+    let original = report(now() - 30);
+    let first = open();
+    first
+        .codex
+        .read(Agent::Codex, false, async { Some(original.clone()) })
+        .await;
+    let claude = |value| serde_json::from_value::<ClaudeReport>(value).unwrap();
+    first
+        .report(claude(serde_json::json!({
+            "rate_limits": {"five_hour": {"used_percentage": 100}},
+            "session_id": "private-session",
+            "workspace": {"current_dir": "private-folder"}
+        })))
+        .await;
+    let before = first.read(Agent::Claude, false).await.1;
+    drop(first);
+
+    let second = open();
+    let cached = second
+        .codex
+        .read(Agent::Codex, false, async { panic!("already fresh") })
+        .await;
+    assert_eq!(cached.1, original);
+    second
+        .report(claude(serde_json::json!({"cost": {"total_cost_usd": 0.1}})))
+        .await;
+    assert_eq!(second.read(Agent::Claude, false).await.1, before);
+    assert_eq!(before.windows[0].remaining_bps, 0);
+    let saved =
+        std::fs::read_to_string(settings.with_file_name("agent-usage-claude.json")).unwrap();
+    assert!(!saved.contains("private"));
+    let tokens = UsageDetails {
+        lifetime_tokens: Some(500),
+        ..Default::default()
+    };
+    second
+        .codex
+        .read(Agent::Codex, true, async {
+            available(Agent::Codex, vec![], tokens)
+        })
+        .await;
+    drop(second);
+
+    let third = open();
+    let mut expected = original;
+    expected.stale = true;
+    let mut programs = vvorkflow_engine::detected_agents();
+    third.for_display(&mut programs);
+    let last = |name| {
+        programs
+            .iter()
+            .find(|p| p.command == name)
+            .unwrap()
+            .usage
+            .clone()
+    };
+    assert_eq!(last("codex"), Some(expected));
+    assert_eq!(last("claude"), Some(before));
+    assert_eq!(last("agy"), None);
+    let replacement = report(now());
+    assert_eq!(
+        third
+            .codex
+            .read(Agent::Codex, false, async { Some(replacement.clone()) })
+            .await
+            .1,
+        replacement
+    );
+    assert_eq!(open().codex.value.borrow().1.as_ref(), Some(&replacement));
+}
+
+#[tokio::test]
+async fn a_bad_file_affects_only_its_provider_and_a_failed_write_keeps_memory() {
+    use crate::agent_tools::private_file;
+    let root = tempfile::tempdir().unwrap();
+    let settings = root.path().join("config/listener.json");
+    let file = settings.with_file_name("agent-usage-codex.json");
+    let initial = report(now());
+    let write = |version, report: &AgentUsage| {
+        private_file::write(
+            &file,
+            &serde_json::json!({"version": version, "report": report}),
+        )
+        .unwrap();
+    };
+    let load = || Usage::load(&settings, None);
+    let good = load();
+    let agy = AgentUsage {
+        agent: Agent::Agy,
+        ..initial.clone()
+    };
+    good.agy
+        .read(Agent::Agy, true, async { Some(agy.clone()) })
+        .await;
+    let check = || {
+        let usage = load();
+        assert!(usage.codex.value.borrow().1.is_none());
+        assert_eq!(usage.agy.value.borrow().1.as_ref(), Some(&agy));
+    };
+    write(2, &initial);
+    check();
+    write(1, &agy);
+    check();
+    let mut invalid = initial.clone();
+    invalid.windows[0].remaining_bps = 10_001;
+    write(1, &invalid);
+    check();
+    std::fs::write(&file, "{").unwrap();
+    check();
+    write(1, &initial);
+    let mut padded = std::fs::read(&file).unwrap();
+    padded.resize(70_000, b' ');
+    std::fs::write(&file, padded).unwrap();
+    check();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let offline = load();
+    assert_eq!(
+        offline
+            .codex
+            .read(Agent::Codex, true, async { Some(initial.clone()) })
+            .await
+            .1,
+        initial
+    );
+    assert_eq!(
+        offline
+            .codex
+            .read(Agent::Codex, false, async { panic!("retained") })
+            .await
+            .1,
+        initial
+    );
+}
+
+#[tokio::test]
 async fn a_warm_read_keeps_the_version_and_refresh_or_expiry_reads_again() {
     let provider = Provider::default();
     let read = |refresh| provider.read(Agent::Codex, refresh, async { Some(report(now())) });
