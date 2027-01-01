@@ -2,8 +2,8 @@
  * The private parts of xterm.js 6.1 that the terminal uses, all in this
  * module (docs/conventions/engineering.md, "Dependency inversion"). The public
  * API cannot place or flush the input of an IME, tell the input of the user
- * from the replies of the terminal, change the win32 input records, or print
- * a REP with another count.
+ * from the replies of the terminal, change the win32 input records, keep
+ * the mouse listeners on a second press, or print a REP with another count.
  *
  * Each function checks the shape of each part that it uses, and gives
  * `undefined` when the installed xterm.js does not have one, so that the
@@ -41,16 +41,65 @@ interface KeyboardService {
   evaluateKeyUp(event: KeyboardEvent): unknown
 }
 
+interface MouseBinding {
+  requestedEvents?: {
+    mouseup: ((event: MouseEvent) => void) | null
+    mousedrag: ((event: MouseEvent) => void) | null
+  }
+}
+
+interface MouseService {
+  _handleMouseDown(context: MouseBinding, event: MouseEvent): void
+}
+
 /** The core of a browser or headless terminal of xterm.js. */
 interface Core {
   _compositionHelper?: CompositionHelper
   _syncTextArea?: () => void
   coreService?: { onUserInput?: (listener: () => void) => Disposable }
   _keyboardService?: KeyboardService
+  _mouseService?: MouseService
   _inputHandler?: { repeatPrecedingCharacter?: unknown }
 }
 
 const coreOf = (terminal: object) => (terminal as { _core?: Core })._core
+
+/**
+ * On a second press, xterm.js 6.1 adds the same listeners to the document
+ * before it removes the old ones. The DOM keeps just one of each, so both
+ * go away. Give that press distinct callbacks. xterm.js still owns each
+ * listener, decides whether to listen and encodes the original events.
+ */
+export function keepMouseReports(terminal: object, signal: AbortSignal) {
+  const service = coreOf(terminal)?._mouseService
+  if (!service || typeof service._handleMouseDown !== 'function') return
+  const press = service._handleMouseDown
+  const down = (context: MouseBinding, event: MouseEvent) => {
+    const { buttons } = event
+    const handlers = context?.requestedEvents
+    const up = handlers?.mouseup
+    const drag = handlers?.mousedrag
+    if (
+      (buttons & (buttons - 1)) !== 0 &&
+      typeof up === 'function' &&
+      (drag === null || typeof drag === 'function')
+    ) {
+      context = {
+        ...context,
+        requestedEvents: {
+          ...handlers,
+          mouseup: (event) => up(event),
+          mousedrag: drag && ((event) => drag(event)),
+        },
+      }
+    }
+    press.call(service, context, event)
+  }
+  if (!Reflect.set(service, '_handleMouseDown', down)) return
+  signal.addEventListener('abort', () => {
+    if (service._handleMouseDown === down) service._handleMouseDown = press
+  })
+}
 
 /**
  * Places the textarea of the input at the cursor, with the cell metrics of

@@ -575,6 +575,16 @@ export class Session {
     if (held.length) await press('keyUp')
   }
 
+  /** Presses the right button while holding the left one, then releases each. */
+  pressBoth(): Promise<void> {
+    return this.mouse([
+      { type: 'pointerDown', button: 0 },
+      { type: 'pointerDown', button: 2 },
+      { type: 'pointerUp', button: 2 },
+      { type: 'pointerUp', button: 0 },
+    ])
+  }
+
   private mouse(actions: object[]): Promise<void> {
     return command(`${this.url}/actions`, 'POST', {
       actions: [

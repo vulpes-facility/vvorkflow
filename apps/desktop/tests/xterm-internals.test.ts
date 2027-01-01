@@ -59,7 +59,7 @@ describe('the private parts of the installed xterm.js', () => {
     terminal.dispose()
   })
 
-  it('has the composition helper that a terminal makes when it opens', () => {
+  it('has the composition helper and mouse service that a terminal makes when it opens', () => {
     // A terminal opens only in a document, which these tests do not have, so
     // check the names in the module of xterm.js that the app bundles.
     const bundle = readFileSync(
@@ -74,6 +74,10 @@ describe('the private parts of the installed xterm.js', () => {
       'this._isSendingComposition=',
       'this._textareaChangeTimer=',
       '_finalizeComposition(',
+      'this._mouseService=',
+      'this._handleMouseDown(',
+      'requestedEvents.mouseup',
+      'requestedEvents.mousedrag',
     ])
       expect(bundle, `xterm.js has ${part}`).toContain(part)
   })

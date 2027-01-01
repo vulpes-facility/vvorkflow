@@ -45,7 +45,7 @@ import {
   type FileLinkActions,
 } from './terminal-links'
 import { limitRepeat } from './terminal-repeat'
-import { onUserInput } from './xterm-internals'
+import { keepMouseReports, onUserInput } from './xterm-internals'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
 function terminalTheme(): ITheme {
@@ -649,6 +649,7 @@ export function TerminalSurface({
       opened = true
       attached.disconnect()
       terminal.open(element)
+      keepMouseReports(terminal, bindings.signal)
       clicks.watch(bindings.signal)
       if (tapSlop !== undefined)
         tapWebLinks(

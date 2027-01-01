@@ -327,6 +327,10 @@ It has no rule for one program, such as Claude Code or Codex.
     A press of another button during the click is a part of the click.\
     The program gets each other click whole, such as a click without the modifier, a click where the terminal shows no link, a press on a path before the check of rule 10 ends, or a press while another button is down.\
     Links do not change the moves of the mouse with no button and the wheel.\
+    When a second button goes down, xterm.js 6.1 installs the same listeners for a drag and a release before it removes the old ones.\
+    The browser keeps only one copy of each, so the program loses the releases of both buttons and of later clicks.\
+    The adapter in `xterm-internals.ts` gives each additional press its own callbacks to the same listeners.\
+    The mouse mode and the encoding of each report stay with xterm.js.\
     Known limit: a mouse report can tell Shift, Alt and Ctrl, but not Command, so a Command+click where the terminal shows no link reaches the program as a click without a modifier.\
     Use **Shift+right-click** when the program requests mouse reports and **Right-click** otherwise.\
     On a file link or a `file:` hyperlink, the menu shows the items of the link (rule 16) before the items of the terminal menu.\
