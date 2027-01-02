@@ -242,9 +242,20 @@ async fn read_terminal_selection(
     webview: tauri::Webview,
     views: State<'_, Workbenches>,
     primary: bool,
-) -> Result<String, ()> {
+    image: Option<bool>,
+) -> Result<tauri::ipc::Response, &'static str> {
+    const FAILED: &str = "Cannot read the clipboard.";
     if !views.contains(webview.label()) || !webview.window().is_focused().unwrap_or(false) {
-        return Err(());
+        return Err(FAILED);
+    }
+    let allow_image = !primary
+        && image == Some(true)
+        && views
+            .route(webview.label())
+            .is_ok_and(|(router, _)| !router.is_local());
+    enum Selection {
+        Text(String),
+        Png(Vec<u8>),
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
     webview
@@ -254,12 +265,34 @@ async fn read_terminal_selection(
             } else {
                 gtk::gdk::SELECTION_CLIPBOARD
             };
-            gtk::Clipboard::get(&selection).request_text(move |_, text| {
-                let _ = tx.send(text.map(str::to_owned));
+            gtk::Clipboard::get(&selection).request_text(move |clipboard, text| {
+                if !allow_image || text.is_some_and(|s| !s.is_empty()) {
+                    let _ = tx.send(text.map(str::to_owned).map(Selection::Text).ok_or(FAILED));
+                    return;
+                }
+                // Ask for encoded bytes only. GTK must not decode an image
+                // on the UI thread. PRIMARY never comes through this branch.
+                let png = gtk::gdk::Atom::intern("image/png");
+                clipboard.request_contents(&png, move |_, item| {
+                    let result = if item.length() > 16 * 1024 * 1024 {
+                        Err("Paste a PNG of 16 MiB or less.")
+                    } else if item.length() <= 0 || item.format() != 8 || item.data_type() != png {
+                        Err("Copy text or a PNG image, then paste again.")
+                    } else {
+                        Ok(Selection::Png(item.data()))
+                    };
+                    let _ = tx.send(result);
+                });
             });
         })
-        .map_err(|_| ())?;
-    rx.await.map_err(|_| ())?.ok_or(())
+        .map_err(|_| FAILED)?;
+    let value = match rx.await.map_err(|_| FAILED)?? {
+        Selection::Text(text) => {
+            InvokeResponseBody::Json(serde_json::to_string(&text).map_err(|_| FAILED)?)
+        }
+        Selection::Png(png) => InvokeResponseBody::Raw(png),
+    };
+    Ok(tauri::ipc::Response::new(value))
 }
 
 /// Builds the menu bar of macOS from the menus of the web UI

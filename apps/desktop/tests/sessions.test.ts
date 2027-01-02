@@ -76,6 +76,61 @@ function pendingRequest() {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('the session hub', () => {
+  it('starts an image after the preceding input is confirmed', async () => {
+    const { requests } = recorder()
+    const first = pendingRequest()
+    const pasteImage = vi.fn(async () => {})
+    const session = new SessionHub({
+      ...requests,
+      write: () => first.promise,
+      pasteImage,
+    }).session(info)
+    session.subscribe(terminal().sink)
+    session.write?.('before')
+    const task = session.pasteImage!(new Blob(['png']), {
+      signal: new AbortController().signal,
+      progress: vi.fn(),
+      confirm: vi.fn(),
+    })
+    await flush()
+    expect(pasteImage).not.toHaveBeenCalled()
+    first.resolve()
+    await task
+    expect(pasteImage).toHaveBeenCalledOnce()
+  })
+
+  for (const reason of ['disconnect', 'hide', 'unsubscribe', 'kill'])
+    it('abandons a waiting paste on ' + reason, async () => {
+      const { requests } = recorder()
+      const first = pendingRequest()
+      const pasteImage = vi.fn(async () => {})
+      const hub = new SessionHub({
+        ...requests,
+        write: () => first.promise,
+        pasteImage,
+      })
+      const session = hub.session(info)
+      const sink = terminal().sink
+      const stop = session.subscribe(sink)
+      const controller = new AbortController()
+      session.onInputReset!(() => controller.abort())
+      session.write?.('first')
+      const task = session.pasteImage!(new Blob(['png']), {
+        signal: controller.signal,
+        progress: vi.fn(),
+        confirm: vi.fn(),
+      })
+      await flush()
+      if (reason === 'disconnect') hub.closed()
+      else if (reason === 'hide') session.setShown?.(sink, false)
+      else if (reason === 'unsubscribe') stop()
+      else void hub.kill(info.id)
+      expect(controller.signal.aborted).toBe(true)
+      first.resolve()
+      await expect(task).rejects.toMatchObject({ name: 'AbortError' })
+      expect(pasteImage).not.toHaveBeenCalled()
+    })
+
   it('uses the requested history on attach and updates the running terminal', async () => {
     const { requests } = recorder()
     const attach = vi.spyOn(requests, 'attach')

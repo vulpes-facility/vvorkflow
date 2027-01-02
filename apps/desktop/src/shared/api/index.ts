@@ -13,9 +13,11 @@ export {
   onWindowEvent,
   onWorkspaceClaims,
   readTerminalSelection,
+  readTerminalClipboard,
   setWindowTitle,
   trackWindowFocus,
   watchFileDrop,
+  windowBlurEvent,
   windowFocusEvent,
   windowHasFocus,
   type DroppedPath,
@@ -160,6 +162,7 @@ export {
   type TerminalSession,
   type TerminalSink,
 } from './sessions'
+export { maxPasteImageBytes } from './session-images'
 export {
   closePage,
   navigatePage,
