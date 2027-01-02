@@ -1,4 +1,10 @@
-import type { FileSource, LooseFileSource } from '../model/files'
+import type {
+  FileSource,
+  LooseFileSource,
+  FileText,
+  RangeData,
+} from '../model/files'
+import { FileChanged, OutsideFile } from '../model/large-text'
 import { remoteLooseFiles } from '../model/remote-loose-files'
 import {
   EngineRequestError,
@@ -7,9 +13,38 @@ import {
   mediaUrl,
   readDocument,
   readFile,
+  readFileRange,
   showFile,
   writeFile,
 } from '@/shared/api'
+
+/** Translate only disk reads. A size error in HEAD or a save stays an error. */
+async function disk(file: Promise<FileText>) {
+  try {
+    return await file
+  } catch (error) {
+    if (error instanceof EngineRequestError && error.code === 'tooLarge')
+      return { tooLarge: error.message }
+    throw error
+  }
+}
+
+async function part(file: Promise<RangeData>) {
+  try {
+    return await file
+  } catch (error) {
+    if (error instanceof EngineRequestError) {
+      if (error.code === 'conflict') throw new FileChanged(error.message)
+      if (error.code === 'invalidArgument') throw new OutsideFile(error.message)
+    }
+    throw error
+  }
+}
+
+const looseReads = {
+  read: (token) => disk(looseFiles.read(token)),
+  readRange: (token, range) => part(looseFiles.readRange(token, range)),
+} satisfies Pick<LooseFileSource, 'read' | 'readRange'>
 
 /**
  * The text files of the engine. A refusal of a write for a changed file is
@@ -19,7 +54,9 @@ import {
  */
 export const engineFiles: FileSource = {
   id: 'engine',
-  read: readFile,
+  read: (worktree, path) => disk(readFile(worktree, path)),
+  readRange: (worktree, path, range) =>
+    part(readFileRange(worktree, path, range)),
   document: readDocument,
   convertOffice: (worktree, path) => readDocument(worktree, path, true),
   mediaUrl,
@@ -52,7 +89,7 @@ export const engineFiles: FileSource = {
 export const engineLooseFiles: LooseFileSource = {
   open: looseFiles.open,
   close: looseFiles.close,
-  read: looseFiles.read,
+  ...looseReads,
   mediaUrl: looseFiles.mediaUrl,
   local: {
     resolve: looseFiles.resolve,
@@ -73,7 +110,7 @@ export const engineLooseFiles: LooseFileSource = {
 export const engineRemoteLooseFiles = remoteLooseFiles({
   open: looseFiles.open,
   close: looseFiles.close,
-  read: looseFiles.read,
+  ...looseReads,
   mediaUrl: looseFiles.mediaUrl,
   locate: locateLinks,
   gone: (error) =>

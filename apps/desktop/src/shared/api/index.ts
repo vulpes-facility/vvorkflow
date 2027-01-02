@@ -99,6 +99,7 @@ export {
   openStream,
   readDocument,
   readFile,
+  readFileRange,
   readSettings,
   readBootstrap,
   readSurfaceDisplay,

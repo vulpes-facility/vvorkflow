@@ -788,6 +788,32 @@ export async function locateLink(
   return found ?? { kind: 'none' }
 }
 
+/** A bounded part of a file, independent of editable text and its version. */
+interface ByteRange {
+  offset: number
+  length: number
+  revision?: string
+}
+
+function decodeRange({
+  data,
+  revision,
+  size,
+}: z.infer<typeof types.file_range>) {
+  const bytes = Uint8Array.from(atob(data), (value) => value.charCodeAt(0))
+  return { bytes, revision, size }
+}
+
+export function readFileRange(
+  worktree: string,
+  path: string,
+  range: ByteRange,
+) {
+  return request('file.readRange', { worktree, path, ...range }).then(
+    decodeRange,
+  )
+}
+
 /**
  * The files outside the open worktrees, each by the token that
  * `entry.locate` gave the window (docs/architecture/files.md, "Files outside
@@ -814,6 +840,12 @@ export const looseFiles = {
   /** Reads the text of the file of a token that a tab keeps. */
   read(token: string): Promise<FileText> {
     return request('file.readLoose', { token })
+  },
+  readRange(token: string, range: ByteRange) {
+    return request('file.readCopyRange', {
+      source: { kind: 'loose', token },
+      ...range,
+    }).then(decodeRange)
   },
   /**
    * Writes the text of the file of a token that a tab keeps, when the file
