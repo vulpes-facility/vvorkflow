@@ -151,7 +151,8 @@ local workbench ─────► primary engine ◄───── paired work
    An explicit change of the connection settings first asks such a release to stop listening, and then opens the selected address.\
    If the change fails, the primary asks the release to listen on its address again, so a failed change removes no listener.
 6. The session requests keep their shape from protocol 4: `session.list`, `session.attach`, `session.detach`, `session.write`, `session.resize`, and `session.kill`, with their params and their results, the binary frames, and the events `session.resized` and `session.ended`.\
-   A later protocol MAY add a request or an optional field, and MUST NOT change or remove one, so that an app can use the sessions of an engine of an earlier version.
+   A later protocol MAY add a request or an optional field, and MUST NOT change or remove one, so that an app can use the sessions of an engine of an earlier version.\
+   The `updates` job of CI does each of these requests on the engines of released versions, so a change that breaks this rule fails there.
 7. Each workbench sees one engine.
    - `session.list` answers the sessions of all engines: those of the engines of earlier versions first, and then those of its own engine, each in the order of its start.
    - In that list, the primary gives each session of an earlier engine the optional `engineVersion`: the version in the names of that engine (rule 2), in place of a value that the engine sent.\
@@ -190,6 +191,10 @@ local workbench ─────► primary engine ◄───── paired work
 The handover and routing tests in `crates/vvorkflow-server/tests/managed_access.rs` use three release endpoints, a paired device and real shells.\
 `crates/vvorkflow-server/tests/router.rs` checks the router with the engines of two versions in the test process, also on Windows, and the `engineVersion` of their sessions.\
 CI checks the router with the engine of the last release whose endpoint differs from that of the commit as a real process, from its Linux package (`crates/vvorkflow-server/tests/earlier_release.rs`); on this Mac, the engine of v0.3.0 passed the same test.\
+The `updates` job of CI checks the desktop handover with released engines as real processes on Linux and Windows (`crates/vvorkflow-server/tests/update_sessions.rs`).\
+The engines of v0.9.0, v0.16.0 and the last release each keep a terminal, and then the engine of the commit takes over.\
+Each terminal takes input, also Korean text, a paste of two lines, a new size, a clear, a second window, a new start of the app, and a close.\
+An operation that a release does not know, such as an image paste, gets its fixed refusal, and the terminal goes on.\
 The `app` job of CI checks it in the real apps on Linux: a terminal of the app of that release keeps its session, its tab, and its screen after the update to the app of the commit (`apps/desktop/e2e-app/app.test.ts`).
 
 ### Engine status

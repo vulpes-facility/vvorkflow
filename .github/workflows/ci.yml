@@ -92,6 +92,39 @@ jobs:
           cargo test --locked -p vvorkflow-server --bin vvorkflow-server service::
       - run: python3 -B -m unittest discover -s .github/scripts -p 'test_engine_packages.py'
 
+  # The terminals of the released engines after an update, with the engines of
+  # the release packages and the engine of this commit as real processes
+  # (crates/vvorkflow-server/tests/update_sessions.rs). Only release builds
+  # share the desktop profile of a release, so the test is a release build.
+  updates:
+    needs: plan
+    if: needs.plan.outputs.engine == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Take the engines of the earlier releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/take-earlier-engines.sh
+
+      - name: Use the terminals of the earlier engines after an update
+        run: cargo test --locked --release -p vvorkflow-server --test update_sessions -- --nocapture
+
   checks:
     needs: plan
     if: contains(fromJSON('["full","changed","native"]'), needs.plan.outputs.mode)
