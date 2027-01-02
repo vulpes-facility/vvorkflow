@@ -134,10 +134,14 @@ The desktop reads a PDF or one of six Office formats, up to 64 MiB per file.\
 The app core checks the container header of an Office file. A normal read returns the original bytes.\
 The Office adapter loads the parser for the selected type and transfers a copy of the snapshot.\
 Word documents and presentations use the page reader. A workbook has a separate viewport with a sheet selector, a cell selection and a search of the visible sheets.\
+A slide search uses the text of each shape, up to 1,048,576 characters per shape.\
+The Word adapter joins the text runs of each source paragraph, including words split by a font change or a soft line break.\
+A paragraph or a table cell starts a new line in the page text.\
 On a file change, the reader cancels the previous load and discards its results. A page search refreshes its matches without moving to the first result.
 
 Only an explicit conversion request MAY run LibreOffice on a temporary copy.\
 Its result goes to the PDF adapter. The query cache MUST NOT use the converted PDF as the original file.\
+The PDF of a workbook keeps its own position while the tab is open. Its page number MUST NOT replace the sheet number.\
 A file change or a workspace restore MUST NOT repeat the conversion. See [Office preview limits](limits.md#office-preview-limits).
 
 ### Transfer sources

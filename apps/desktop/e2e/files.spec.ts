@@ -1367,6 +1367,68 @@ test('the built-in PowerPoint preview reads both slides and turns on the same ke
   await expect(reader.getByRole('spinbutton')).toHaveValue('1')
 })
 
+for (const name of ['slides.pptx', 'report.docx']) {
+  test(
+    'Office search keeps Korean words across font changes and soft wraps in ' +
+      name,
+    async ({ page }) => {
+      await page.goto(story)
+      await page
+        .getByRole('treeitem')
+        .filter({ hasText: name })
+        .first()
+        .dblclick()
+      const reader = page.getByRole('region', { name: 'Document preview' })
+      const search = reader.getByRole('searchbox')
+      await expect(reader.locator('canvas')).toHaveCount(1)
+      for (const term of [
+        '1분기',
+        '문장이라서',
+        ...(name.endsWith('.docx') ? ['2행 4열'] : []),
+      ]) {
+        await search.fill(term)
+        await search.press('Enter')
+        await expect(reader.locator('mark')).toHaveText(term)
+      }
+      // Adjacent shapes or table cells are separate source text.
+      await search.fill(name.endsWith('.docx') ? '도시합계' : 'Page 11분기')
+      await search.press('Enter')
+      await expect(reader.getByText('0 matching pages')).toBeVisible()
+    },
+  )
+}
+
+test('Office conversion keeps the sheet and the printed page separate', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^report\.xlsx/ }).dblclick()
+  const sheet = page.getByRole('combobox', { name: 'Sheet' })
+  const convert = page.getByRole('button', { name: 'Preview with LibreOffice' })
+  const back = page.getByRole('button', { name: 'Use built-in preview' })
+  const reader = page.getByRole('region', { name: 'Document preview' })
+  const shown = (n: number) =>
+    expect(reader.locator('canvas')).toHaveAttribute('aria-label', 'Page ' + n)
+  await expect(sheet.locator('option')).toHaveText([
+    '서울 지점',
+    'More numbers',
+  ])
+  const search = page.getByRole('searchbox', { name: 'Find in workbook' })
+  await search.fill('HIDDEN ONLY')
+  await search.press('Enter')
+  await expect(page.getByText('No matching cells')).toBeVisible()
+  await sheet.selectOption({ label: 'More numbers' })
+  await expect(sheet).toHaveValue('2')
+  await convert.click()
+  await shown(1)
+  await reader.getByRole('button', { name: 'Next page', exact: true }).click()
+  await shown(2)
+  await back.click()
+  await expect(sheet).toHaveValue('2')
+  await convert.click()
+  await shown(2)
+})
+
 test('Office conversion leaves focus where the user moved it', async ({
   page,
 }) => {

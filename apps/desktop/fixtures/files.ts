@@ -21,6 +21,8 @@ export const fileRepositories: SampleRepository[] = repositories.map(
               { kind: 'file', id: 'tt/slides.pptx', name: 'slides.pptx' },
               { kind: 'file', id: 'tt/photo.jpg', name: 'photo.jpg' },
               { kind: 'file', id: 'tt/clip.webm', name: 'clip.webm' },
+              { kind: 'file', id: 'tt/report.docx', name: 'report.docx' },
+              { kind: 'file', id: 'tt/report.xlsx', name: 'report.xlsx' },
             ],
           }
         : worktree,
@@ -104,8 +106,9 @@ export function sampleFiles(): SampleFiles {
     id: 'sample',
     document: async (worktree, path) => {
       current(worktree, path)
-      if (path.endsWith('.pptx')) {
-        const response = await fetch('/media/slides.pptx')
+      const file = path.split('/').at(-1)!
+      if (['slides.pptx', 'report.docx', 'report.xlsx'].includes(file)) {
+        const response = await fetch('/media/' + file)
         return new Uint8Array(await response.arrayBuffer())
       }
       return samplePdf()

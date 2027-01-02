@@ -24,15 +24,17 @@ export interface PageReaderProps {
   data: Uint8Array
   initial?: ViewerSnapshot
   panel: DockviewPanelApi
+  onPosition?: (snapshot: ViewerSnapshot) => void
 }
 
 export function PageReader({
   data,
   initial,
   panel,
+  onPosition,
   open,
 }: PageReaderProps & { open: OpenPages }) {
-  const { position, remember } = useViewer(panel, initial)
+  const { position, remember } = useViewer(panel, initial, onPosition)
   const [page, setPage] = useState(initial?.page ?? 1)
   const [zoom, setZoom] = useState(initial?.zoom ?? 100)
   const [book, setBook] = useState<DocumentPages>()
@@ -369,7 +371,9 @@ export function PageReader({
           <summary className="min-h-6 cursor-pointer text-xs">
             Page text
           </summary>
-          <p className="wrap-anywhere select-text">{text}</p>
+          <p className="wrap-anywhere whitespace-pre-line select-text">
+            {text}
+          </p>
         </details>
       )}
     </section>

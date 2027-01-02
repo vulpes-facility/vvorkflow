@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { PageReader, type PageReaderProps } from './page-reader'
+import { wordPageText } from './office-text'
 import type { OpenPages } from './document-pages'
 import { imageResources, loadOffice, officeOptions } from './office-options'
 
@@ -64,27 +65,15 @@ const slides =
       },
       async text(page, stop) {
         stop.throwIfAborted()
-        if (deck.mode === 'worker')
-          return (await deck.collectSlideRuns(page - 1))
-            .map((run) => run.text)
-            .join(' ')
-            .replace(/\s+/g, ' ')
-        // collectSlideRuns needs OffscreenCanvas. Read the text from a bounded
-        // scratch render in WebKit, with no image retained for search.
-        const scratch = document.createElement('canvas')
-        const runs: string[] = []
-        try {
-          await deck.renderSlide(scratch, page - 1, {
-            width: Math.min(512, Math.floor((1024 * unit.width) / unit.height)),
-            dpr: 1,
-            imageResources,
-            skipMediaControls: true,
-            onTextRun: (run) => runs.push(run.text),
-          })
-          return runs.join(' ').replace(/\s+/g, ' ')
-        } finally {
-          scratch.width = 0
-        }
+        // A shape owns its original words, paragraphs and table cells.
+        // The drawing runs split words at font changes and soft wraps.
+        const elements = await deck.collectSlideElements(page - 1, {
+          maxTextCharacters: 1024 * 1024,
+        })
+        stop.throwIfAborted()
+        return elements
+          .flatMap((element) => (element.text ? [element.text] : []))
+          .join('\n')
       },
     }
   }
@@ -114,10 +103,7 @@ const pages =
       },
       async text(page, stop) {
         stop.throwIfAborted()
-        return (await doc.collectPageRuns(page - 1))
-          .map((run) => run.text)
-          .join(' ')
-          .replace(/\s+/g, ' ')
+        return wordPageText(await doc.collectPageRuns(page - 1))
       },
     }
   }

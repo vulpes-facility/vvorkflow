@@ -53,6 +53,10 @@ export function DocumentFile({
     return () => subscription.dispose()
   }, [panel])
   const office = isOffice(path)
+  // A sheet and a printed page use different coordinates. Keep the
+  // conversion's position only for the lifetime of this tab.
+  const [print, setPrint] = useState<ViewerSnapshot>()
+  const workbook = /\.xlsx?$/i.test(path)
   const changes = useContext(ChangesContext)
   const engine = useActiveEngine()
   // Conversion is a user action. A watch, restore or query refetch must
@@ -113,7 +117,12 @@ export function DocumentFile({
           original
         ) : conversion.data ? (
           <Suspense fallback={waiting}>
-            <PdfReader {...props} data={conversion.data} />
+            <PdfReader
+              panel={panel}
+              initial={workbook ? print : initial}
+              onPosition={workbook ? setPrint : undefined}
+              data={conversion.data}
+            />
           </Suspense>
         ) : (
           <EmptyState
