@@ -251,6 +251,8 @@ A direct connection needs both `terminal` and `files.write` for each request.
    The desktop sends the path in the form for the receiving program.\
    The engine puts that text between the bracketed paste markers as one input, with no Enter.
 3. Both operations use the worker for transfers on this connection.\
+   The app core waits for the answer to each image request, including a discard, before sending the next image request on the same connection.\
+   A key in another terminal does not wait for that answer.\
    The engine checks that the session is live and visible to the same attachment and that bracketed paste stayed on.\
    The check and the insertion of input MUST exclude a change of attachment or mode.\
    A new connection cannot use the upload.\

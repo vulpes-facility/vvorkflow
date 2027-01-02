@@ -22,6 +22,7 @@ declare global {
     shareTerminalSize?: (columns: number, rows: number) => Promise<void>
     terminalResized?: (columns: number, rows: number) => void
     beforeTerminalWrite?: () => Promise<void>
+    beforeTerminalImage?: () => Promise<void>
     terminalOutput?: (data: string, passive?: boolean) => Promise<void>
     /** Sends a screen frame of the session, as the engine does on a restore. */
     terminalScreen?: (
@@ -234,6 +235,22 @@ export const lateSizeTerminal: TerminalSession = (() => {
     },
   }
 })()
+
+/** Let the test hold the engine's answer while the user continues typing. */
+export const imageTerminals: TerminalSession[] = [
+  {
+    ...lateSizeTerminal,
+    title: 'Image reader',
+    async pasteImage(_image, { signal, progress, confirm }) {
+      progress(50)
+      await window.beforeTerminalImage?.()
+      signal.throwIfAborted()
+      const word = confirm('/remote/photo.png', 'linux')
+      ;(window.terminalInput ??= []).push(`\x1b[200~${word}\x1b[201~`)
+    },
+  },
+  transcript('0000000000000002', 'Unknown program', [`${esc}?2004h`], 'other'),
+]
 
 /**
  * A shell of an engine on Windows. It starts as ConPTY starts: it asks for

@@ -18,6 +18,7 @@ export type PasteCheck = (
  * when the paste reaches the front of the input queue. */
 export interface PasteUpload {
   bytes: number
+  lostFocus: () => void
   send: (signal: AbortSignal, confirm: () => void) => Promise<void>
 }
 
@@ -44,8 +45,9 @@ export function orderedPaste(
   // The check of the first paste asks the user, whose answer has the focus.
   let asking: AbortController | undefined
   // Unlike the warning dialog, a transfer never owns the focus.
-  let transfer: AbortController | undefined
-  let confirming = false
+  let transfer:
+    | { controller: AbortController; upload: PasteUpload; confirming: boolean }
+    | undefined
   let imageBytes = 0
   let waitingBytes = 0
   const encoder = new TextEncoder()
@@ -62,9 +64,8 @@ export function orderedPaste(
   function cancel() {
     asking?.abort()
     asking = undefined
-    transfer?.abort()
+    transfer?.controller.abort()
     transfer = undefined
-    confirming = false
     imageBytes = 0
     waitingBytes = 0
     queue.length = 0
@@ -83,23 +84,26 @@ export function orderedPaste(
       )
   }
   function interrupt() {
-    if (!transfer || confirming || composing()) return false
+    if (!transfer || transfer.confirming || composing()) return false
     cancel()
     return true
   }
   function followFocus(event: FocusEvent) {
     if (event.target === input) queueMicrotask(drain)
-    else if (!asking && !inMenu(event.target)) cancel()
+    else if (!inMenu(event.target)) blur()
   }
   input.addEventListener(
     'blur',
     (event) => {
-      if (!asking && !inMenu(event.relatedTarget)) cancel()
+      if (!inMenu(event.relatedTarget)) blur()
     },
     { signal },
   )
   function blur() {
-    if (!asking) cancel()
+    if (asking) return
+    const pending = transfer
+    cancel()
+    if (pending && !pending.confirming) pending.upload.lostFocus()
   }
   window.addEventListener('blur', blur, { signal })
   signal.addEventListener('abort', cancel, { once: true })
@@ -156,9 +160,10 @@ export function orderedPaste(
 
   function start(item: Read, upload: PasteUpload) {
     const controller = new AbortController()
-    transfer = controller
+    const current = { controller, upload, confirming: false }
+    transfer = current
     const timeout = setTimeout(() => {
-      if (transfer === controller)
+      if (transfer === current)
         fail(
           new Error(
             'Image paste timed out. Check the terminal before pasting again.',
@@ -170,7 +175,7 @@ export function orderedPaste(
 
     function confirm() {
       if (
-        transfer !== controller ||
+        transfer !== current ||
         queue[0] !== item ||
         document.activeElement !== input ||
         terminal.options.disableStdin ||
@@ -180,20 +185,19 @@ export function orderedPaste(
         throw new Error('The terminal changed. Paste the image again.')
       // Once confirmation is on the wire, the program can receive the
       // image. A later Escape belongs to the program.
-      confirming = true
+      current.confirming = true
     }
     void upload.send(controller.signal, confirm).then(
       () => {
         stop()
-        if (transfer !== controller) return
+        if (transfer !== current) return
         transfer = undefined
-        confirming = false
         imageBytes -= upload.bytes
         queue.shift()
         drain()
       },
       (error: unknown) => {
-        if (transfer === controller) fail(error)
+        if (transfer === current) fail(error)
       },
     )
   }
