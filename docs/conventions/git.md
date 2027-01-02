@@ -49,6 +49,8 @@ Changing the target branch selects the checks again.
 - The two Linux engine jobs build and check the [server packages](release.md#linux-engine-packages) on native x64 and ARM64 runners.
   They run in the full suite, for a change to the crates, Cargo files, Rust toolchain, `tauri.bundle.json`, `third-party/`, engine packaging scripts or action, CI workflow or planner, and when the base is unknown.
   Both jobs MUST pass for a full run to count as evidence for another commit with the same tree.
+- The two `updates` jobs use the terminals of released engines after an update, on Linux and Windows ([Engine versions](../architecture/engine.md#engine-versions)).
+  They run when the Linux engine jobs run.
 - The Android job builds the Android app and runs its check on an emulator ([Android](../architecture/android.md#checks)).
   It runs in the full suite, and in a pull request into `develop` or a push to `develop` when a changed file reaches the Android app.
   The list `ANDROID` of `.github/scripts/ci_plan.py` names these files: the web entry of Android and the code that it imports, the TypeScript configurations of `apps/desktop`, the Rust files of its app core and its icons, the Gradle project, the engine, protocol and server crates, which the app core and the PC engine of the check build, `third-party/`, which writes the notices of the APK, the root `Cargo.toml`, `package.json` and `pnpm-workspace.yaml`, the locks, the Rust toolchain, and CI itself with the action `.github/actions/android`, which installs the Android toolchain for this job and the release.
