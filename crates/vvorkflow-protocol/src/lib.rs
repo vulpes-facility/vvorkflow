@@ -581,6 +581,11 @@ pub struct Worktree {
     pub branch: Option<String>,
     /// True for the worktree of the opened folder.
     pub current: bool,
+    /// True for the main worktree of the repository, which holds its git
+    /// data; its other worktrees are linked. False for a plain folder, and
+    /// from an engine that does not give it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub main: bool,
 }
 
 /// Lists one folder of a worktree. The engine reads only this folder, so that

@@ -519,6 +519,7 @@ export const LinkedWorktree: Story = {
             path: '/code/app',
             branch: 'main',
             current: true,
+            main: true,
             children: [{ id: 'readme', name: 'README.md', kind: 'file' }],
           },
           {

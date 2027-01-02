@@ -3221,6 +3221,12 @@ export const protocol = z.object({
             current: z
               .boolean()
               .describe('True for the worktree of the opened folder.'),
+            main: z
+              .boolean()
+              .describe(
+                'True for the main worktree of the repository, which holds its git\ndata; its other worktrees are linked. False for a plain folder, and\nfrom an engine that does not give it.',
+              )
+              .optional(),
             path: z.string().describe('The absolute path of the worktree.'),
           })
           .describe('One worktree of a repository.'),
@@ -5924,6 +5930,12 @@ export const protocol = z.object({
                                     .describe(
                                       'True for the worktree of the opened folder.',
                                     ),
+                                  main: z
+                                    .boolean()
+                                    .describe(
+                                      'True for the main worktree of the repository, which holds its git\ndata; its other worktrees are linked. False for a plain folder, and\nfrom an engine that does not give it.',
+                                    )
+                                    .optional(),
                                   path: z
                                     .string()
                                     .describe(

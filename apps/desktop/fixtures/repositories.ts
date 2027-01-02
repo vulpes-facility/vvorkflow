@@ -28,6 +28,7 @@ export interface SampleRepository {
     branch: string
     path: string
     current?: boolean
+    main?: boolean
     children: SampleEntry[]
   }[]
 }
@@ -90,6 +91,7 @@ export const repositories: SampleRepository[] = [
         id: 'vvorkflow/main',
         branch: 'main',
         path: '~/code/vvorkflow',
+        main: true,
         children: [file('m/README.md', 'README.md')],
       },
       {
@@ -111,6 +113,7 @@ export const repositories: SampleRepository[] = [
         id: 'atlas/main',
         branch: 'main',
         path: '~/code/atlas/api',
+        main: true,
         children: [file('at/go.mod', 'go.mod')],
       },
       {
@@ -145,6 +148,7 @@ export const largeRepositories: SampleRepository[] = [
         branch: 'main',
         path: largePath,
         current: true,
+        main: true,
         children: [
           folder(
             'large/big',
@@ -206,10 +210,11 @@ export function sampleRepositories(
     project: sample.project,
     repositoryId: sample.project,
     git: true,
-    worktrees: sample.worktrees.map(({ path, branch, current }) => ({
+    worktrees: sample.worktrees.map(({ path, branch, current, main }) => ({
       path,
       branch,
       current,
+      main,
     })),
   }))
 }

@@ -25,6 +25,23 @@ test('an external checkout appears collapsed beside the current one', async ({
   ).toBeVisible()
 })
 
+test('the main worktree has its own icon, name and tooltip', async ({
+  page,
+}) => {
+  await page.goto(story())
+  const row = page.getByRole('treeitem', {
+    name: 'main , main worktree ~/code/vvorkflow',
+    exact: true,
+  })
+  await expect(row.locator('.lucide-house')).toBeVisible()
+  await expect(row.locator('.lucide-git-branch')).toHaveCount(0)
+  await expect(row.getByTitle('Main worktree · ~/code/vvorkflow')).toBeVisible()
+  const linked = active(page)
+  await expect(linked).not.toHaveAccessibleName(/main worktree/)
+  await expect(linked.locator('.lucide-git-branch')).toBeVisible()
+  await expect(linked.getByTitle(/^Linked worktree · /)).toBeVisible()
+})
+
 test('Quick Open and text search answer with a watch that never finishes', async ({
   page,
 }) => {

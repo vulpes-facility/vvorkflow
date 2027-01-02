@@ -20,6 +20,7 @@
    The engine does not run `git init`: the user does that in a terminal.
 5. Explorer groups the open worktrees of one repository by the hash of its common Git directory.\
    The selected checkout stays current, including a submodule or a checkout with a separate Git directory.\
+   `folder.open` tells the main worktree of the repository with the optional field `main`, which an engine before it leaves out; Explorer then marks no worktree.\
    The engine MUST also open each verified local checkout, in any folder.\
    It MUST skip an invalid, duplicate, missing or bare checkout without stopping discovery.\
    For automatic discovery of the main checkout, the common directory MUST be its `.git` directory.\

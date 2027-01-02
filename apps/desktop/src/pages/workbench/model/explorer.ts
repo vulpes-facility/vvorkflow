@@ -24,6 +24,8 @@ export interface ExplorerWorktree {
   hidden?: boolean
   /** Whether the window works on this worktree now. */
   current?: boolean
+  /** Whether this is the main worktree of its repository; the others are linked. */
+  main?: boolean
 }
 
 /** An open folder: a repository and its worktrees, or a plain folder. */
@@ -235,6 +237,11 @@ export interface TreeNode {
   /** The status of a file, or the most important status in a folder or a worktree. */
   status?: GitStatus
   current?: boolean
+  /**
+   * The kind of the checkout of a worktree, when its project has a main
+   * worktree and a linked one to tell apart.
+   */
+  checkout?: 'main' | 'linked'
   /** Hidden worktrees can be shown for individual restore, without children. */
   hidden?: boolean
   hiddenCount?: number
@@ -392,6 +399,10 @@ export function buildTree(
     const hiddenCount = repository.worktrees.filter(
       (tree) => tree.hidden,
     ).length
+    // Hidden worktrees count, so that a hide changes no other row.
+    const marked =
+      repository.worktrees.length > 1 &&
+      repository.worktrees.some((tree) => tree.main)
     const displayed = showingHidden
       ? repository.worktrees
       : repository.worktrees.filter((tree) => !tree.hidden)
@@ -409,6 +420,7 @@ export function buildTree(
             label: worktree.branch ?? absoluteName(worktree.path),
             detail: displayPath(worktree.path),
             current: worktree.current,
+            ...(marked && { checkout: worktree.main ? 'main' : 'linked' }),
             ...(worktree.hidden && { hidden: true }),
             status: worktree.hidden
               ? undefined

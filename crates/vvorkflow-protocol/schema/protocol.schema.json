@@ -4851,6 +4851,10 @@
                 "description": "True for the worktree of the opened folder.",
                 "type": "boolean"
               },
+              "main": {
+                "description": "True for the main worktree of the repository, which holds its git\ndata; its other worktrees are linked. False for a plain folder, and\nfrom an engine that does not give it.",
+                "type": "boolean"
+              },
               "path": {
                 "description": "The absolute path of the worktree.",
                 "type": "string"
@@ -8970,6 +8974,10 @@
                                         },
                                         "current": {
                                           "description": "True for the worktree of the opened folder.",
+                                          "type": "boolean"
+                                        },
+                                        "main": {
+                                          "description": "True for the main worktree of the repository, which holds its git\ndata; its other worktrees are linked. False for a plain folder, and\nfrom an engine that does not give it.",
                                           "type": "boolean"
                                         },
                                         "path": {

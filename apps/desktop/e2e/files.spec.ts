@@ -259,7 +259,10 @@ test('the question before a close lists two unsaved files of the same name', asy
   await page.goto(story)
   // The main worktree has a README.md too.
   await page
-    .getByRole('treeitem', { name: 'main ~/code/vvorkflow', exact: true })
+    .getByRole('treeitem', {
+      name: 'main , main worktree ~/code/vvorkflow',
+      exact: true,
+    })
     .focus()
   await page.keyboard.press('ArrowRight')
   const rows = page.getByRole('treeitem', { name: /^README\.md/ })

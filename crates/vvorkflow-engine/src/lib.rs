@@ -1202,6 +1202,7 @@ impl Engine {
                     }
                     repository.worktrees.push(Worktree {
                         current: *path == top,
+                        main: checkout.main,
                         path: path.as_str().to_owned(),
                         branch,
                     });
@@ -1241,6 +1242,7 @@ impl Engine {
                         path: folder.as_str().to_owned(),
                         branch: None,
                         current: true,
+                        main: false,
                     }],
                 };
                 (repository, vec![root])
