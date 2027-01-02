@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 // Use a real PDF. Drawing thousands of shapes keeps the page in flight
 // long enough to press another key before the new canvas takes its place.
@@ -119,4 +119,62 @@ test('a reread preserves the matching page and scroll, and Enter repeats on a pa
   await expect.poll(top).toBe(saved)
   await search.press('Enter')
   await at(6)
+})
+
+// A key moves the viewport immediately. Keep the next native notification
+// from the reader so a redraw always has to use the live offset, even on a
+// browser that normally delivers scroll before the new canvas is ready.
+async function scrollBeforeNotice(
+  view: Locator,
+  key: 'PageDown' | 'ArrowRight',
+) {
+  await view.focus()
+  await view.evaluate((port) => {
+    port.addEventListener(
+      'scroll',
+      (event) => event.stopImmediatePropagation(),
+      {
+        capture: true,
+        once: true,
+      },
+    )
+  })
+  await view.press(key)
+  const offset = () =>
+    view.evaluate(
+      (port, vertical) => (vertical ? port.scrollTop : port.scrollLeft),
+      key === 'PageDown',
+    )
+  const saved = await offset()
+  expect(saved).toBeGreaterThan(0)
+  return { offset, saved }
+}
+
+async function zoomIn(page: Page, view: Locator) {
+  const width = () =>
+    view.locator('canvas').evaluate((canvas) => canvas.clientWidth)
+  const before = await width()
+  await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
+  await expect.poll(width).toBeGreaterThan(before)
+}
+
+test('a zoom redraw keeps the latest vertical scroll before its event', async ({
+  page,
+}) => {
+  const { view } = await open(page)
+  const { offset, saved } = await scrollBeforeNotice(view, 'PageDown')
+  await zoomIn(page, view)
+  await expect.poll(offset).toBe(saved)
+})
+
+test('a reread keeps the latest horizontal scroll before its event', async ({
+  page,
+}) => {
+  const { view, at } = await open(page)
+  await zoomIn(page, view)
+  const { offset, saved } = await scrollBeforeNotice(view, 'ArrowRight')
+  await source(page, report(6))
+  await expect(page.getByText('of 6', { exact: true })).toBeVisible()
+  await at(1)
+  await expect.poll(offset).toBe(saved)
 })

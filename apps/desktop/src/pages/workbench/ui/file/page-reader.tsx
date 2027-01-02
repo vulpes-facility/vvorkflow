@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useEffectEvent, useRef } from 'react'
 import type { DockviewPanelApi } from 'dockview-react'
 import {
   BookOpen,
@@ -84,6 +84,22 @@ export function PageReader({
     setTwo(!two)
     view.current?.focus({ preventScroll: true })
   }
+  // The viewport can move before its scroll event arrives. Use the live
+  // offsets until the old canvas goes away, except during a page turn.
+  const rememberScroll = () => {
+    const port = view.current
+    if (
+      !landing.current &&
+      host.current?.firstChild &&
+      port?.clientWidth &&
+      port.clientHeight
+    )
+      remember({ page, top: port.scrollTop, left: port.scrollLeft })
+  }
+  const replacePages = useEffectEvent((...canvases: HTMLCanvasElement[]) => {
+    rememberScroll()
+    host.current?.replaceChildren(...canvases)
+  })
   // A file watch can replace the snapshot during the first open. Reset only
   // the old results and keep the focused view and its fields mounted.
   const [snapshot, setSnapshot] = useState(data)
@@ -97,7 +113,7 @@ export function PageReader({
   useEffect(() => {
     const load = new AbortController()
     submitted.current = false
-    host.current?.replaceChildren()
+    replacePages()
     void open(data, load.signal)
       .then((doc) => {
         if (load.signal.aborted) return
@@ -139,7 +155,7 @@ export function PageReader({
         const active = canvases[visible.indexOf(page)]!
         active.setAttribute('aria-current', 'page')
         if (two) active.classList.add('ring-2', 'ring-ring')
-        surface.replaceChildren(...canvases)
+        replacePages(...canvases)
         port.scrollTop =
           landing.current === 'bottom'
             ? port.scrollHeight
@@ -148,13 +164,14 @@ export function PageReader({
           ? active.offsetLeft - canvases[0]!.offsetLeft
           : position.current.left
         landing.current = undefined
-        remember({ page, top: port.scrollTop, left: port.scrollLeft })
+        if (port.clientWidth && port.clientHeight)
+          remember({ page, top: port.scrollTop, left: port.scrollLeft })
         fail('')
       })
       .catch((reason) => {
         if (!signal.aborted) {
+          replacePages()
           landing.current = undefined
-          surface.replaceChildren()
           fail(errorText(reason))
         }
       })
@@ -354,15 +371,7 @@ export function PageReader({
         data-tab-focus
         aria-label="Page view"
         className="min-h-0 flex-1 overflow-auto bg-muted p-3 focus-visible:outline-ring"
-        onScroll={(e) =>
-          book &&
-          host.current?.firstChild &&
-          !landing.current &&
-          remember({
-            left: e.currentTarget.scrollLeft,
-            top: e.currentTarget.scrollTop,
-          })
-        }
+        onScroll={rememberScroll}
       >
         <div ref={host} className="mx-auto flex w-fit items-start gap-3" />
       </div>
