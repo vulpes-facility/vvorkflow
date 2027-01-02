@@ -20,6 +20,20 @@ export async function readTerminalClipboard(): Promise<string | Blob> {
   return z.string().parse(value)
 }
 
+/**
+ * Asks for a folder in the dialog of the system. The app core shows it, so
+ * that the app does not hold the folder after the dialog.
+ *
+ * @returns The path of the folder, or none when the user cancels.
+ */
+export async function pickFolder(): Promise<string | undefined> {
+  const path = z
+    .string()
+    .nullable()
+    .parse(await invoke('pick_folder'))
+  return path ?? undefined
+}
+
 /** The controls of the native window, for the custom title bar. */
 export interface WindowControls {
   newWindow: () => Promise<void>

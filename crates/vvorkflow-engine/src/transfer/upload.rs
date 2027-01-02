@@ -240,7 +240,7 @@ impl TransferWrites {
                 }
             }
             Upload::Abort(arg) => {
-                engine.shared_root(&arg.worktree)?;
+                engine.shared_folder(&arg.worktree)?;
                 if let Some(mut pending) = self.take(&arg.worktree, &arg.upload)? {
                     pending.stage.discard()?;
                 }
@@ -338,7 +338,7 @@ impl TransferWrites {
         if self.open.len() >= OPEN {
             return Err(EngineError::failed("Two uploads are already open."));
         }
-        engine.shared_root(&batch.worktree)?;
+        engine.shared_folder(&batch.worktree)?;
         let mut writes = Vec::with_capacity(batch.files.len());
         for SmallPut {
             path,

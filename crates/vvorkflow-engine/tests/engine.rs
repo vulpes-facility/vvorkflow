@@ -355,8 +355,7 @@ fn a_symbolic_link_cannot_lead_a_request_out_of_the_open_folder() {
     assert_eq!(linked.code, ErrorCode::PermissionDenied);
 
     // The open folder moves away, and a link to another folder takes its
-    // path: a read stays in the folder that the user opened, and git does
-    // not run on the other one.
+    // path: no request reads the other folder, and git does not run on it.
     let path = text(&main);
     std::fs::rename(&main, base.path().join("moved")).unwrap();
     symlink(&outside, &main).unwrap();
@@ -365,8 +364,8 @@ fn a_symbolic_link_cannot_lead_a_request_out_of_the_open_folder() {
             worktree: path.clone(),
             path: String::new(),
         })
-        .unwrap();
-    assert!(listed.iter().all(|entry| entry.name != "key"));
+        .unwrap_err();
+    assert_eq!(listed.code, ErrorCode::PermissionDenied);
     let status = engine
         .read_status(ReadStatus { worktree: path })
         .unwrap_err();

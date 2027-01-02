@@ -128,6 +128,7 @@ Each new field is optional, so the primary reads the sessions of an earlier engi
    The engine sends the event once after the next change, with no data, and sends no other one until the client reads again.
 4. `ide.watch` is a lasting subscription: it sends the IDE events of one workspace to the connection until it ends.\
    A later `ide.watch` on the same connection replaces the scope, and one without `workspace`, or with `null`, ends the watch, so that `vv ide open` no longer reaches that connection.\
+   The window then shows no workspace, so the engine also ends the watch of the workspace file that `workspace.open` started on that connection.\
    `ide.open` asks the workbench to open a file or a diff of an open worktree of the workspace, at a line, in a background tab, and names the program of the agent that asks in `agent`.\
    `session.created` gives each new terminal session of the workspace, with `launched` when an agent launched it; only a connection that also runs terminals gets it ([Engine connections](peers.md#how-the-engine-checks-permissions)).\
    These events carry data, so the engine sends each one, not one notice for many.\

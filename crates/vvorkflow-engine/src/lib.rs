@@ -143,8 +143,10 @@ pub fn projects_root(
     }
 }
 
-/// A folder that a request can reach.
-struct Root {
+/// A folder that a request can reach, as the engine keeps it between the
+/// requests: with no handle, because Windows lets nobody rename or delete a
+/// folder while a handle on it is open (`docs/conventions/engine.md`, rule 3).
+struct Opened {
     /// The private folder of the engine, `.vvorkflow` in the projects root,
     /// relative to this root, when this root is the projects root or a
     /// folder that holds it.
@@ -152,13 +154,47 @@ struct Root {
     /// Other checkouts inside this one, relative to this root.
     nested: Vec<PathBuf>,
     path: RealPath,
-    /// The folder, opened when the user opened it. The engine reads through
-    /// this handle, so a path that changes later, for example to a symbolic
-    /// link, cannot lead a read out of the folder.
-    dir: Dir,
+    /// The folder that the user opened, which [`Opened::root`] finds again.
+    identity: files::Entry,
     /// The Git directory and the common directory at open. Git commands
     /// stay bound to this repository and watches reuse the same locations.
     git: Option<(PathBuf, PathBuf)>,
+}
+
+impl Opened {
+    /// The folder with its handle, for one request or one watch. Refuses a
+    /// path that leads to another folder than the one that the user opened
+    /// (`permissionDenied`), and a folder that is gone (`notFound`).
+    fn root(self: &Arc<Self>) -> Result<Root, EngineError> {
+        let dir = open_dir(self.path.as_path())?;
+        if identity_of(&dir, &self.path)? != self.identity {
+            return Err(EngineError::denied(format!(
+                "{} is no longer the open folder.",
+                self.path.for_external().display()
+            )));
+        }
+        Ok(Root {
+            opened: Arc::clone(self),
+            dir,
+        })
+    }
+}
+
+/// An opened folder in use, which its handle holds until the request or the
+/// watch ends. The engine reads through this handle, so a path that changes
+/// later, for example to a symbolic link, cannot lead a read out of the
+/// folder.
+struct Root {
+    opened: Arc<Opened>,
+    dir: Dir,
+}
+
+impl std::ops::Deref for Root {
+    type Target = Opened;
+
+    fn deref(&self) -> &Opened {
+        &self.opened
+    }
 }
 
 fn is_private_folder(relative: &Path) -> bool {
@@ -344,7 +380,7 @@ impl Root {
 /// requests can reach.
 pub struct Engine {
     projects: Projects,
-    roots: Mutex<BTreeMap<RealPath, Arc<Root>>>,
+    roots: Mutex<BTreeMap<RealPath, Arc<Opened>>>,
     sessions: Arc<Sessions>,
     /// The watches of the worktrees.
     watches: watch::Watches,
@@ -448,7 +484,7 @@ impl Engine {
             }
             Request::SearchFiles(files) => {
                 for worktree in &files.worktrees {
-                    self.shared_root(worktree)?;
+                    self.shared_folder(worktree)?;
                 }
                 return Ok(());
             }
@@ -581,20 +617,26 @@ impl Engine {
                 };
             }
         };
-        self.shared_root(worktree).map(drop)
+        self.shared_folder(worktree).map(drop)
     }
 
-    fn shared_root(&self, worktree: &str) -> Result<Arc<Root>, EngineError> {
-        let root = self.remote_root(worktree)?;
-        self.remote_project(&root.path, worktree)?;
-        Ok(root)
+    fn shared_root(&self, worktree: &str) -> Result<Root, EngineError> {
+        self.shared_folder(worktree)?.root()
+    }
+
+    /// The check of [`Engine::shared_root`], for a request that reads no
+    /// entry of the folder.
+    fn shared_folder(&self, worktree: &str) -> Result<Arc<Opened>, EngineError> {
+        let opened = self.remote_folder(worktree)?;
+        self.remote_project(&opened.path, worktree)?;
+        Ok(opened)
     }
 
     /// The open folder of a worktree that a remote request names. A folder
     /// that is not open has the one answer of a path that is not shared,
     /// unless its text is in the reach.
-    fn remote_root(&self, worktree: &str) -> Result<Arc<Root>, EngineError> {
-        self.root(worktree).map_err(|failed| {
+    fn remote_folder(&self, worktree: &str) -> Result<Arc<Opened>, EngineError> {
+        self.opened(worktree).map_err(|failed| {
             if absolute(worktree).is_ok_and(|path| self.lexically_reached(&path)) {
                 failed
             } else {
@@ -1147,7 +1189,7 @@ impl Engine {
                         continue;
                     }
                     registered.push(path.clone());
-                    if roots.last().is_some_and(|root: &Root| root.path == *path) {
+                    if roots.last().is_some_and(|root: &Opened| root.path == *path) {
                         continue;
                     }
                     let (dir, branch) = match checkout.open() {
@@ -1163,9 +1205,9 @@ impl Engine {
                         path: path.as_str().to_owned(),
                         branch,
                     });
-                    roots.push(Root {
+                    roots.push(Opened {
                         private: self.private_in(path),
-                        dir,
+                        identity: identity_of(&dir, path)?,
                         git: Some((checkout.git_dir, common.clone())),
                         path: checkout.path,
                         nested: Vec::new(),
@@ -1184,10 +1226,10 @@ impl Engine {
             None => {
                 let dir = open_dir(folder.as_path())?;
                 sharing::check_volume(&dir, &request.path)?;
-                let root = Root {
+                let root = Opened {
                     private: self.private_in(&folder),
                     nested: Vec::new(),
-                    dir,
+                    identity: identity_of(&dir, &folder)?,
                     git: None,
                     path: folder.clone(),
                 };
@@ -1954,8 +1996,8 @@ impl Engine {
             .iter()
             .filter_map(|project| RealPath::resolve(project).ok())
             .collect();
-        let roots: Vec<Arc<Root>> = locks::lock(&self.roots).values().cloned().collect();
-        let common = |root: &Root| {
+        let roots: Vec<Arc<Opened>> = locks::lock(&self.roots).values().cloned().collect();
+        let common = |root: &Opened| {
             let (git_dir, _) = root.git.as_ref()?;
             git::common_dir(git_dir, root.path.as_path()).ok()
         };
@@ -1976,9 +2018,15 @@ impl Engine {
             .collect())
     }
 
+    /// The open folder of a worktree text that the engine gave, with its
+    /// handle ([`Opened::root`]).
+    fn root(&self, path: &str) -> Result<Root, EngineError> {
+        self.opened(path)?.root()
+    }
+
     /// The open folder of a worktree text that the engine gave, with no call
     /// to the file system: a text in another form names no open folder.
-    fn root(&self, path: &str) -> Result<Arc<Root>, EngineError> {
+    fn opened(&self, path: &str) -> Result<Arc<Opened>, EngineError> {
         absolute(path)?;
         let roots = locks::lock(&self.roots);
         RealPath::issued(path)
@@ -2016,6 +2064,13 @@ pub fn session_info(info: session::Info) -> SessionInfo {
         // Only the primary engine names the release of an earlier engine.
         engine_version: None,
     }
+}
+
+/// The identity of the folder `path`, which `dir` opened.
+fn identity_of(dir: &Dir, path: &RealPath) -> Result<files::Entry, EngineError> {
+    dir.dir_metadata()
+        .map(|data| files::Entry::of(&data))
+        .map_err(|error| io_error(error, path.as_str()))
 }
 
 fn open_dir(path: &Path) -> Result<Dir, EngineError> {

@@ -344,5 +344,11 @@ Its supported range MUST include the protocol of every host, including those wit
    Descriptors at or above this bound are outside the scan.\
    The child keeps its standard streams and can still report an exec failure through the pipe of the Rust standard library.\
    Exec closes the marked descriptors one at a time from the highest, and that pipe is the highest, so `spawn` can return a moment before the child closes a socket.
+9. A process of vvorkflow that stays MUST NOT keep a folder of the user as its current folder.\
+   Windows lets nobody rename or delete the current folder of a process, or a folder above it, and a process starts in the folder of its starter.\
+   So the app, the engine, and the commands that stay beside an agent (`vv agent monitor`, the owner of a registration, `vv event wait` and `vv event listen`) move to a folder of the system at their start (`leave_folder`): `%SystemRoot%` on Windows, and `/` on the other systems.\
+   On Windows, the dialog that picks a folder moves the app to that folder.\
+   So the app core shows each dialog that picks a folder through `apps/desktop/src-tauri/src/dialogs.rs`, which leaves the folder after the dialog, and the web UI asks for it with the command `pick_folder`.\
+   The shell of a terminal stays in its folder, because it is the process of the user.
 
 Status: done, in `crates/vvorkflow-engine/src/process.rs`.

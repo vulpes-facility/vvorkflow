@@ -388,6 +388,7 @@ fn parse(args: &[&str]) -> Result<Command, String> {
 /// followed last, and without the variables of a workspace terminal it
 /// waits silently.
 async fn monitor() -> ! {
+    vvorkflow_engine::process::leave_folder();
     let mut monitor = ClaudeMonitor {
         seen: None,
         conversation: env_id("CLAUDE_CODE_SESSION_ID").ok(),
@@ -574,6 +575,10 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
         Command::Send { key, .. } | Command::Broadcast { key, .. } => Some(key.clone()),
         _ => None,
     };
+    if matches!(command, Command::Listen) {
+        // It stays until mail comes.
+        vvorkflow_engine::process::leave_folder();
+    }
     let caller = binding.is_none();
     let mut ws = hooks::call(binding, Some(command), caller).await?;
     loop {

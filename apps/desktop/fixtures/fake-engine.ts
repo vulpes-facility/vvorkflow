@@ -532,6 +532,7 @@ export class FakeEngine {
         }
       case 'external_terminals':
         return []
+      case 'pick_folder':
       case 'plugin:dialog|open':
       case 'plugin:dialog|save':
         return this.picks.shift() ?? null

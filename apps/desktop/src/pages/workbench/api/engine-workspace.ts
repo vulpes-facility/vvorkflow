@@ -32,6 +32,7 @@ import {
   type PickedFolder,
   type ResumeTarget,
   listDirectory,
+  pickFolder,
   removalMessage,
   sameDefinition,
   workspaceFailure,
@@ -318,16 +319,16 @@ export function useEngineWorkspace(
   }, [tauri, openPath, switcher, reopenLast, refresh])
 
   async function openFromDialog(directory: boolean) {
-    const path = await open(
-      directory ? { directory: true } : { filters: WORKSPACE_FILTER },
-    )
+    const path = directory
+      ? await pickFolder()
+      : await open({ filters: WORKSPACE_FILTER })
     if (typeof path === 'string') await openPath(path)
   }
 
   /** Adds `picked`, or a folder that the user picks, to the workspace. */
   async function addProject(picked?: string) {
-    const folder = picked ?? (await open({ directory: true }))
-    if (typeof folder !== 'string') return
+    const folder = picked ?? (await pickFolder())
+    if (folder === undefined) return
     const now = current?.workspace
     if (!now) return openPath(folder)
     if (now.projects.includes(folder)) return

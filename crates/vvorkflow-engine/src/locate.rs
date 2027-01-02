@@ -15,7 +15,7 @@ use vvorkflow_protocol::{EngineError, EntryKind, FileText, FileVersion, LocateBa
 
 use crate::browse::{Reader, names_a_drive};
 use crate::lookup::{Found, Lookup};
-use crate::{Engine, Grant, RealPath, Root, files, is_private_folder, sharing};
+use crate::{Engine, Grant, Opened, RealPath, files, is_private_folder, sharing};
 
 /// Where a located path is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,7 +157,7 @@ enum Base<'a> {
 struct Finder<'a> {
     engine: &'a Engine,
     reader: Reader,
-    open: &'a [Arc<Root>],
+    open: &'a [Arc<Opened>],
     lookup: Lookup<'a>,
     /// Whether a file outside the worktrees is a link.
     outside: bool,
@@ -283,7 +283,7 @@ impl Finder<'_> {
         let root = deepest_root(self.open, folder)?;
         let inside = folder.relative_to(&root.path)?;
         if !inside.as_os_str().is_empty() {
-            root.check_entry(inside, text).ok()?;
+            root.root().ok()?.check_entry(inside, text).ok()?;
         }
         files::refuse_reserved_name(rest, text).ok()?;
         Some(Location::Missing {
@@ -539,7 +539,7 @@ impl Engine {
     }
 
     /// The open roots of `worktrees`.
-    fn known_roots(&self, worktrees: &[String]) -> Vec<Arc<Root>> {
+    fn known_roots(&self, worktrees: &[String]) -> Vec<Arc<Opened>> {
         let roots = locks::lock(&self.roots);
         worktrees
             .iter()
@@ -550,16 +550,16 @@ impl Engine {
 }
 
 /// The deepest of the open roots `open` that holds `real`.
-fn deepest_root<'a>(open: &'a [Arc<Root>], real: &RealPath) -> Option<&'a Root> {
+fn deepest_root<'a>(open: &'a [Arc<Opened>], real: &RealPath) -> Option<&'a Arc<Opened>> {
     open.iter()
-        .map(Arc::as_ref)
         .filter(|root| real.starts_with(&root.path))
         .max_by_key(|root| root.path.depth())
 }
 
 /// The entry of `root` at `real`, when the rules of an entry allow it: a
 /// file or a folder, also the root itself.
-fn worktree_entry(root: &Root, real: &RealPath, text: &str) -> Option<Location> {
+fn worktree_entry(opened: &Arc<Opened>, real: &RealPath, text: &str) -> Option<Location> {
+    let root = opened.root().ok()?;
     let relative = real.relative_to(&root.path)?;
     let data = if relative.as_os_str().is_empty() {
         root.dir.dir_metadata().ok()?

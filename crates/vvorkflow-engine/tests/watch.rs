@@ -508,3 +508,101 @@ fn a_new_info_folder_can_exclude_a_folder_created_later() {
     std::fs::write(place.root.join("a.txt"), "visible").unwrap();
     assert_eq!(place.paths(1, &["a.txt"]), owned(&["a.txt"]));
 }
+
+/// Renames a folder as the user does. Windows refuses it while a process
+/// holds a handle on the folder or on an entry in it. The system can end a
+/// watch a moment after its last client, so this waits five seconds at most.
+fn rename(from: &Path, to: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Err(error) = std::fs::rename(from, to) {
+        assert!(
+            Instant::now() < deadline,
+            "{} is in use: {error}",
+            from.display()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Uses a worktree as the Explorer, Quick Open and Source Control do.
+fn read_all(place: &Place, worktree: &str) {
+    let engine = &place.engine;
+    engine
+        .list_directory(vvorkflow_protocol::ListDirectory {
+            worktree: worktree.to_owned(),
+            path: String::new(),
+        })
+        .unwrap();
+    engine
+        .read_status(ReadStatus {
+            worktree: worktree.to_owned(),
+        })
+        .unwrap();
+    engine.git_state(worktree).unwrap();
+    engine
+        .search_files(
+            &vvorkflow_protocol::SearchFiles {
+                worktrees: vec![worktree.to_owned()],
+                query: "a".into(),
+            },
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+}
+
+/// The engine holds a folder only while a request or a watch uses it, so
+/// the user can rename or delete a folder that no window shows
+/// (`docs/conventions/engine.md`, rule 3).
+#[test]
+fn a_folder_that_no_client_watches_is_free() {
+    let place = Place::new();
+    let linked = place.base.path().canonicalize().unwrap().join("linked");
+    git(&place.root, &["worktree", "add", "-q", "../linked"]);
+    place
+        .engine
+        .open_folder(OpenFolder {
+            path: place.worktree.clone(),
+        })
+        .unwrap();
+    place.watch(1);
+    place.scope(2, true);
+    read_all(&place, &place.worktree);
+    read_all(&place, linked.to_str().unwrap());
+
+    // A linked worktree that only its repository opened has no watch.
+    let parked = place.base.path().join("parked");
+    rename(&linked, &parked);
+    rename(&parked, &linked);
+
+    // One client closes the folder, and the connection of the other ends.
+    place.engine.unwatch_worktree(&place.worktree, 1);
+    place.engine.forget_watches(2);
+    let moved = place.base.path().join("moved");
+    rename(&place.root, &moved);
+
+    // Another folder at the path is not the folder that the user opened.
+    std::fs::create_dir(&place.root).unwrap();
+    std::fs::write(place.root.join("other.txt"), "other\n").unwrap();
+    let list = || {
+        place
+            .engine
+            .list_directory(vvorkflow_protocol::ListDirectory {
+                worktree: place.worktree.clone(),
+                path: String::new(),
+            })
+    };
+    assert_eq!(
+        list().unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::PermissionDenied
+    );
+    std::fs::remove_dir_all(&place.root).unwrap();
+    assert_eq!(
+        list().unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::NotFound
+    );
+
+    // The folder at its path again serves the requests.
+    rename(&moved, &place.root);
+    assert!(list().unwrap().iter().any(|entry| entry.name == "a.txt"));
+    std::fs::remove_dir_all(&place.root).unwrap();
+}

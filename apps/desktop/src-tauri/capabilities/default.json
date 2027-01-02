@@ -37,6 +37,7 @@
     "allow-external-entry-apps",
     "allow-inspect-dropped-paths",
     "allow-import-dropped-entries",
+    "allow-pick-folder",
     "allow-start-transfer",
     "allow-transfer-state",
     "allow-answer-transfer",
