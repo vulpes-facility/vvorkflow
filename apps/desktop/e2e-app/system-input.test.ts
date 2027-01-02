@@ -13,7 +13,8 @@
 // takes the foreground and changes the clipboard. It runs after the
 // foreground test, which needs a computer with no input in the last minutes.
 import assert from 'node:assert/strict'
-import { spawnSync, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import {
   copyFileSync,
   existsSync,
@@ -30,7 +31,15 @@ import { compose, SYLLABLES } from './perf/app.ts'
 import { Cdp } from './perf/cdp.ts'
 import { runEnvironment, stopRun } from './profile.ts'
 import { activeTitle, newTerminal, screen, typeInTerminal } from './terminal.ts'
-import { Key, Session, startDriver, stopDriver, until } from './webdriver.ts'
+import {
+  Key,
+  Session,
+  listens,
+  startDriver,
+  stopDriver,
+  until,
+} from './webdriver.ts'
+import { freePort, openForward } from './remote.ts'
 
 const app = process.env.VVORKFLOW_APP
 const runs =
@@ -682,22 +691,132 @@ const terminalModes = (session: Session) =>
  * Clears the clipboard of the runner, and then puts an image with no text on
  * it when `image` is true.
  */
-function setClipboard(image: boolean) {
+function setClipboard(image: boolean | string) {
   const commands = [
     'Add-Type -AssemblyName System.Windows.Forms, System.Drawing',
     '[System.Windows.Forms.Clipboard]::Clear()',
   ]
-  if (image)
+  if (typeof image === 'string')
+    commands.push(
+      '[System.Windows.Forms.Clipboard]::SetText($env:VV_TEST_CLIP)',
+    )
+  else if (image)
     commands.push(
       '[System.Windows.Forms.Clipboard]::SetImage((New-Object System.Drawing.Bitmap 7, 5))',
     )
   const set = spawnSync(
     'pwsh',
     ['-NoProfile', '-STA', '-Command', commands.join('; ')],
-    { encoding: 'utf8', timeout: helperTime },
+    {
+      encoding: 'utf8',
+      timeout: helperTime,
+      env: {
+        ...process.env,
+        VV_TEST_CLIP: typeof image === 'string' ? image : '',
+      },
+    },
   )
   assert.equal(set.status, 0, String(set.error ?? (set.stderr || set.stdout)))
 }
+
+// Exercise the receiving PTY. Even a headless remote program must be able
+// to open an image without looking at the computer's system clipboard.
+test(
+  'a terminal of another engine gets clipboard text and a readable image once',
+  { skip: !runs, timeout: 300_000 },
+  async (t) => {
+    const own = mkdtempSync(join(tmpdir(), 'vv-remote-input-'))
+    const local = runEnvironment(join(own, 'client'))
+    const far = runEnvironment(join(own, 'server'))
+    const folder = join(far.VVORKFLOW_ROOT!, 'remote')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'far.md'), '# remote\n')
+    copyFileSync(join(here, 'paste-probe.cjs'), join(folder, 'paste-probe.cjs'))
+    const start = join(local.VVORKFLOW_ROOT!, 'local')
+    mkdirSync(start)
+    writeFileSync(join(start, 'local.txt'), 'local')
+    const port = await freePort()
+    const token = randomBytes(24).toString('hex')
+    const server = spawn(join(dirname(app!), 'vvorkflow-server.exe'), [], {
+      stdio: ['ignore', 'ignore', 'inherit'],
+      env: {
+        ...far,
+        VVORKFLOW_REMOTE_PORT: String(port),
+        VVORKFLOW_TOKEN: token,
+      },
+    })
+    try {
+      await until(() => listens(port), 'the remote engine listens')
+      const session = await Session.start(driver, app!, [start], local)
+      try {
+        await until(
+          () => session.findText('[role="treeitem"]', 'local.txt'),
+          'the client shows its local file',
+        )
+        await openForward(session, port, token)
+        await newTerminal(session)
+        const read = async (
+          name: string,
+          contents: string | true,
+          keys: string[],
+        ) => {
+          const path = join(folder, name + '.json')
+          await typeInTerminal(
+            session,
+            'node paste-probe.cjs ' + name + ' ' + name + '.json claude remote',
+          )
+          await until(
+            async () => (await screen(session)).includes(name + '-ready'),
+            name + ' is ready',
+          )
+          const box = await session.run<[number, number]>(
+            `const box = document.querySelector('.dv-active-group .xterm-screen').getBoundingClientRect()
+             return [box.left + box.width / 2, box.top + box.height / 2]`,
+          )
+          setClipboard(contents)
+          await input(session, [{ click: box }, { keys }])
+          if (keys.includes('F10')) {
+            const item = await until(
+              () => session.findText('[role="menuitem"]', 'Paste'),
+              'Paste in the terminal menu',
+            )
+            await item.click()
+          }
+          await input(session, [{ keys: ['Q'] }])
+          const data = JSON.parse(
+            await until(
+              async () =>
+                existsSync(path)
+                  ? readFileSync(path, 'utf8') || undefined
+                  : undefined,
+              name + ' receives the input',
+            ),
+          ) as { input: string; image?: number[] }
+          t.diagnostic(name + ' ' + JSON.stringify(data))
+          return data
+        }
+        const first = '한글 https://example.org/a#top'
+        const lines = '첫 줄\r\nfile:///C:/folder/test.png'
+        const pasted = await read('short', first, ['Control', 'V'])
+        const menu = await read('menu', lines, ['Shift', 'F10'])
+        const image = await read('image', true, ['Control', 'V'])
+        const photo = await read('photo', true, ['Shift', 'F10'])
+        const bracketed = (v: string) => '\x1b[200~' + v + '\x1b[201~q'
+        assert.equal(pasted.input, bracketed(first))
+        assert.equal(menu.input, bracketed(lines.replace('\r\n', '\r')))
+        assert.deepEqual(image.image, [7, 5])
+        assert.deepEqual(photo.image, [7, 5])
+      } finally {
+        setClipboard(false)
+        await session.close()
+      }
+    } finally {
+      if (server.exitCode === null) server.kill()
+      stopRun([], join(own, 'client'), app!)
+      stopRun([], join(own, 'server'), app!)
+    }
+  },
+)
 
 test(
   'Alt+V and Ctrl+V with an image on the clipboard reach a program in a terminal as in Windows Terminal, and the program reads the image',

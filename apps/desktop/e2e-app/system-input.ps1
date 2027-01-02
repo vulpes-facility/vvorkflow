@@ -124,7 +124,7 @@ public static class SystemInput {
 '@
 if ($LoadOnly) { return }
 
-$codes = @{ Control = 0x11; Shift = 0x10; Alt = 0x12; Tab = 0x09; PageUp = 0x21; PageDown = 0x22; F5 = 0x74; Q = 0x51; R = 0x52; V = 0x56 }
+$codes = @{ Control = 0x11; Shift = 0x10; Alt = 0x12; Tab = 0x09; PageUp = 0x21; PageDown = 0x22; F5 = 0x74; F10 = 0x79; Q = 0x51; R = 0x52; V = 0x56 }
 [SystemInput]::DpiAware()
 . (Join-Path $PSScriptRoot 'app-window.ps1')
 $window = [AppWindows]::Find($App)
