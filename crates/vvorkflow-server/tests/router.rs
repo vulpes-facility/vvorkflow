@@ -615,6 +615,31 @@ async fn the_primary_knows_the_protocol_and_the_connection_of_each_earlier_engin
         methods.try_recv().is_err(),
         "the earlier engine got a clear"
     );
+    for request in [
+        Request::StageImage(vvorkflow_protocol::StageImage {
+            session: OLD.into(),
+            upload: None,
+            total: 1,
+            offset: 0,
+            data: "YQ==".into(),
+        }),
+        Request::FinishImage(vvorkflow_protocol::FinishImage {
+            session: OLD.into(),
+            upload: "ticket".into(),
+            text: None,
+        }),
+    ] {
+        let refusal = router.request(request).await.unwrap_err();
+        assert_eq!(
+            refusal.code,
+            vvorkflow_protocol::ErrorCode::FailedPrecondition
+        );
+        assert!(refusal.message.contains("new terminal"));
+        assert!(
+            methods.try_recv().is_err(),
+            "the earlier engine got an image"
+        );
+    }
 
     drop.notify_waiters();
     let event = next_for(&mut stream, OLD).await;

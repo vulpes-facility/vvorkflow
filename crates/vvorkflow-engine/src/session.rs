@@ -31,6 +31,7 @@ use crate::terminal::{COLUMNS, ROWS, Terminal};
 #[cfg(windows)]
 mod console_job;
 mod history;
+pub mod images;
 
 /// The most sessions of an engine.
 pub const MAX_SESSIONS: usize = 64;
@@ -255,6 +256,8 @@ struct Queue {
     /// The turn of the last activity of the client in the session: its
     /// attach, input, size or clear. A later turn is a more recent activity.
     active: u64,
+    /// The turn of the last attach, independent of input and resize.
+    attached_at: u64,
     wake: Waker,
 }
 
@@ -279,6 +282,7 @@ impl Queue {
             hidden: false,
             changed: false,
             active: 0,
+            attached_at: 0,
             wake,
         }
     }
@@ -389,6 +393,9 @@ impl State {
             )),
         }
         self.note_active(client);
+        if let Some(queue) = self.clients.iter_mut().find(|q| q.client == client) {
+            queue.attached_at = self.turns;
+        }
     }
 
     /// Notes an activity of `client`, when it is attached for the output: the
@@ -702,6 +709,7 @@ struct Input {
 /// One terminal session.
 pub struct Session {
     mailbox_key: uuid::Uuid,
+    images: images::Pasted,
     id: String,
     folder: RealPath,
     shell: String,
@@ -1025,6 +1033,10 @@ impl Session {
         if self.state.lock().ended {
             return Err(self.gone());
         }
+        self.enqueue(data)
+    }
+
+    fn enqueue(&self, data: &[u8]) -> Result<(), EngineError> {
         let mut queue = locks::lock(&self.input.queue);
         if queue.0.len() + data.len() > INPUT_LIMIT {
             return Err(EngineError::failed(
@@ -1228,6 +1240,8 @@ impl Session {
         }
         self.stop.stop();
         self.close();
+        // Remove images on the wait thread, outside the screen and input locks.
+        self.images.clear();
         let mut queue = locks::lock(&self.input.queue);
         queue.1 = true;
         self.input.ready.notify_all();
@@ -1240,6 +1254,7 @@ pub type Created = Arc<dyn Fn(Info) + Send + Sync>;
 /// The sessions of one engine, in the order of their start.
 #[derive(Default)]
 pub struct Sessions {
+    image_cache: std::sync::OnceLock<images::Cache>,
     cli_dir: std::sync::OnceLock<std::path::PathBuf>,
     mail_profile: std::sync::OnceLock<String>,
     list: Mutex<Vec<Arc<Session>>>,
@@ -1506,6 +1521,7 @@ impl Sessions {
         };
         let session = Arc::new(Session {
             mailbox_key,
+            images: images::Pasted::default(),
             id,
             folder,
             shell: name,

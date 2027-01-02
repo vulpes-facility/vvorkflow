@@ -9,7 +9,7 @@ import { serialQueue } from '../lib/timing/serial-queue'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 22
+export const PROTOCOL_VERSION = 23
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -112,6 +112,8 @@ export const methods = {
   'session.detach': { params: types.session_ref, result: types.done },
   'session.hide': { params: types.session_ref, result: types.done },
   'session.write': { params: types.write_session, result: types.done },
+  'session.stageImage': { params: types.stage_image, result: types.image_stage },
+  'session.finishImage': { params: types.finish_image, result: types.done },
   'session.resize': { params: types.resize_session, result: types.done },
   'session.clear': { params: types.session_ref, result: types.done },
   'session.kill': { params: types.session_ref, result: types.done },

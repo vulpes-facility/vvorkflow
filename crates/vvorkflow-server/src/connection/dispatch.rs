@@ -106,6 +106,8 @@ pub(super) fn route(request: Request) -> Routed {
         R::DetachSession(target) => Work::Sessions(SessionWork::Detach(target)),
         R::HideSession(target) => Work::Sessions(SessionWork::Hide(target)),
         R::WriteSession(write) => Work::Sessions(SessionWork::Write(write)),
+        R::StageImage(part) => Work::Transfer(transfer::Work::StageImage(part)),
+        R::FinishImage(finish) => Work::Transfer(transfer::Work::FinishImage(finish)),
         R::ClearSession(target) => Work::Sessions(SessionWork::Clear(target)),
         R::ResizeSession(resize) => Work::Sessions(SessionWork::Resize(resize)),
         R::ReadMail(_) => Work::Mail(MailWork::Read),

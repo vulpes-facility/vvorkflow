@@ -334,6 +334,7 @@ impl Attached {
                     }
                     Delivery::Ended(exit) => {
                         attached = false;
+                        self.transfers.end_session(id);
                         event(Event::SessionEnded(SessionEnded {
                             session: id.clone(),
                             exit_code: exit.code,
@@ -827,7 +828,12 @@ async fn read<S>(
             .as_ref()
             .is_some_and(|rights| !rights.allows(&request))
         {
-            answer(send, id, Err(EngineError::denied("Device access denied."))).await;
+            let message = if matches!(request, Request::StageImage(_) | Request::FinishImage(_)) {
+                "To paste an image, this device needs Run terminals and Write files."
+            } else {
+                "Device access denied."
+            };
+            answer(send, id, Err(EngineError::denied(message))).await;
             continue;
         }
         let target = match &request {
@@ -837,6 +843,8 @@ async fn read<S>(
             }
             Request::ResizeSession(r) => Some(&r.session),
             Request::WriteSession(r) => Some(&r.session),
+            Request::StageImage(r) => Some(&r.session),
+            Request::FinishImage(r) => Some(&r.session),
             _ => None,
         }
         .cloned();
