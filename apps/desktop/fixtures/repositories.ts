@@ -240,9 +240,16 @@ function hasLetters(path: string, query: string) {
 
 export function sampleSource(
   original: SampleRepository[],
-  read?: FileSource['read'],
+  readFile?: FileSource['read'],
   write?: FileSource['write'],
 ): ExplorerSource {
+  const read =
+    readFile &&
+    (async (path: string, file: string) => {
+      const result = await readFile(path, file)
+      if ('tooLarge' in result) throw new Error(result.tooLarge)
+      return result
+    })
   const samples = structuredClone(original)
   const worktree = (path: string) =>
     samples

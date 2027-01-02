@@ -85,6 +85,22 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
     A file that is not in that commit, and a repository with no commit, answer `notFound`: the diff then shows each line as new.\
     Each other error, such as `notText`, shows as an error in the place of the diff, and never as an empty text.
 
+### Read a large text file
+
+If the first read of a desktop file returns `tooLarge`, **Open** can show the working file in read-only parts.\
+The query keeps the size refusal and checks the revision with a zero-length read on later changes.\
+A file at or below the edit limit returns to the normal read.\
+A failed refresh of an open editor keeps its full text and edits.\
+A restored draft takes priority over the reader. A save or a read of `HEAD` cannot offer this action.
+
+The reader has only a range port. It uses [Ranges](#ranges) or `file.readCopyRange` with the token of an outside file.\
+It reads a 64 KiB part with up to three preceding bytes and one following byte to keep a UTF-8 character or CRLF together.\
+It refuses invalid text and NUL in the part. It never passes a part to the editor, diff, Markdown parser, undo history, save or draft backup.\
+A failure to refresh keeps the visible part and the scroll position.\
+Navigation stays on one revision until **Reload** or **Last part** reads the current bytes and revision together.\
+If an offset is past the new end, the reader checks the size and moves to the last part.\
+It tries at most three parts per action, even if the file keeps growing.
+
 ### Ranges
 
 1. `file.readRange` answers a part of a regular file: the bytes from `offset`, at most `length` of them, in Base64 (RFC 4648, with padding), the size of the file, and a revision.\

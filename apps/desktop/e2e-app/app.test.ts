@@ -2014,6 +2014,82 @@ const loaded = (session: Session, tag: 'img' | 'video') =>
   )
 
 test(
+  'Open reads a large file through its last character without saving a partial file',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('large-text')
+    const file = join(folder, 'large.log')
+    const limit = 4 * 1024 * 1024
+    const data = Buffer.alloc(limit + 1, 'a'.repeat(127) + '\n')
+    data.write('First part')
+    data.write('🦊', limit - 3)
+    writeFileSync(file, data)
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await openFile(session, 'large.log')
+      const active = '.dv-active-group '
+      const reader = active + '[aria-label="Large text file"]'
+      const open = await until(
+        () =>
+          session.findText(
+            active + '[aria-label="Open large text file"] button',
+            'Open',
+          ),
+        'Open is available for a file over the text limit',
+      )
+      assert.equal(
+        await session.findText(active + 'button', 'Try again'),
+        undefined,
+      )
+      await open.click()
+      const content = reader + ' [aria-label="File content"]'
+      await until(
+        () => session.findText(content, 'First part'),
+        'the first part shows',
+      )
+      await (await session.wait(reader + ' [aria-label="Last part"]')).click()
+      await until(
+        () => session.findText(content, '🦊'),
+        'the last part includes the whole character',
+      )
+      assert.equal(await session.find(active + '.cm-content'), undefined)
+      await session.keys([Key.control, 's'])
+      assert.equal(readFileSync(file).equals(data), true)
+      writeFileSync(file, Buffer.concat([data, Buffer.from(' end')]))
+      await until(
+        () => session.findText(reader + ' [role="alert"]', 'changed on disk'),
+        'the old part stays with a notice',
+      )
+      await (await session.wait(reader + ' [aria-label="Reload"]')).click()
+      await until(
+        () => session.findText(content, '🦊 end'),
+        'Reload reopens the same part',
+      )
+      writeFileSync(
+        file,
+        Buffer.concat([data, Buffer.alloc(65536, 65), Buffer.from('New end')]),
+      )
+      await until(
+        () => session.findText(reader + ' [role="alert"]', 'changed on disk'),
+        'the log grew past the previous end',
+      )
+      await (await session.wait(reader + ' [aria-label="Last part"]')).click()
+      await until(
+        () => session.findText(content, 'New end'),
+        'Last part finds the current end after the log grows',
+      )
+      writeFileSync(file, 'Short again')
+      await until(
+        () => session.findText(active + '.cm-content', 'Short again'),
+        'the file is small enough to edit',
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
   'an image and a video of one part open from the scheme of the app',
   { skip: !app, timeout },
   async () => {

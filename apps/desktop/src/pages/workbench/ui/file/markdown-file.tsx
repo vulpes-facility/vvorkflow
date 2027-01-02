@@ -13,6 +13,7 @@ import { DrawingDialog, type Drawing } from '@/shared/image-viewer'
 import { useActiveEngine, useSettledValue } from '@/shared/lib'
 import { EmptyState } from '@/shared/ui'
 import { fileQuery, mediaQuery, type TabFile } from '../../model/files'
+import { LargeTextReader } from './large-text-reader'
 import {
   imagePlacesQuery,
   imageReads,
@@ -93,7 +94,9 @@ export function MarkdownFile({
     previewPause,
   )
   const text = useMemo(
-    () => live?.toString() ?? file.data?.text,
+    () =>
+      live?.toString() ??
+      (file.data && 'text' in file.data ? file.data.text : undefined),
     [live, file.data],
   )
   // One parse of each change of the text, for the images and the preview.
@@ -135,6 +138,22 @@ export function MarkdownFile({
     [engine, near, resolveImage, queryClient],
   )
 
+  if (
+    !inPlace &&
+    text === undefined &&
+    file.data &&
+    'tooLarge' in file.data &&
+    tabFile.readRange
+  )
+    return (
+      <LargeTextReader
+        key={tabFile.document}
+        message={file.data.tooLarge}
+        read={tabFile.readRange}
+        revision={file.data.revision}
+        refreshError={file.error?.message}
+      />
+    )
   if (text === undefined && file.error)
     return (
       <div className="flex h-full items-center justify-center bg-editor">
