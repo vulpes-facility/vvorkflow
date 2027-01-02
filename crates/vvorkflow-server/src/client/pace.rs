@@ -4,13 +4,41 @@
 
 use std::collections::VecDeque;
 use std::time::Duration;
-use vvorkflow_protocol::MAX_RANGE;
+use tokio::time::Instant;
+use vvorkflow_protocol::{
+    EngineError, Hello, MAX_RANGE, PROTOCOL_VERSION, Permission, Request, Welcome,
+};
 
-const FIRST: u32 = 8 * 1024;
+use super::{ANSWER, stopped};
+
+pub(super) const FIRST: u32 = 8 * 1024;
 const TYPING_MS: f64 = 12.0;
 const QUIET_MS: f64 = 94.0;
 const WINDOW: usize = 16;
 const LATE: usize = 6;
+
+/// Measure the delay separately from the payload, on the same connection.
+pub(super) async fn probe<F: Future<Output = Result<Welcome, EngineError>>>(
+    hello: impl Fn(Request) -> F,
+) -> Result<(Duration, Option<Vec<Permission>>), EngineError> {
+    let mut shortest = Duration::MAX;
+    let mut permissions = None;
+    for _ in 0..3 {
+        let start = Instant::now();
+        let answer = hello(Request::Hello(Hello {
+            protocol: PROTOCOL_VERSION,
+        }));
+        let welcome = tokio::time::timeout(ANSWER, answer)
+            .await
+            .map_err(|_| stopped())??;
+        if welcome.protocol != PROTOCOL_VERSION {
+            return Err(EngineError::failed("The transfer protocol changed."));
+        }
+        permissions = welcome.permissions;
+        shortest = shortest.min(start.elapsed());
+    }
+    Ok((shortest, permissions))
+}
 
 #[derive(Default)]
 pub(super) struct Pace {
