@@ -120,6 +120,16 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    On a webview that cannot do it, the app core gives the same answers from a listener on `127.0.0.1` with a random port and a random secret in each URL; the protocol of the engine stays the same.\
    WebKitGTK plays no video from the scheme, also a video of one part, and shows its images: on Linux, the web UI gets each image, video, and sound from the listener, with the secret of the start of the app as the path of the URL, and the content security policy of Linux lets in `http://127.0.0.1:*` only for images and media.
 
+### Document pages
+
+The desktop reads an immutable snapshot from a worktree through the [range requests](#ranges).\
+A renderer supplies the number, size, text and drawing of the pages.\
+Only the PDF adapter loads PDF.js and owns its loading and drawing tasks.\
+The page reader owns the keyboard, search and layout. It commits a single page or a consecutive pair together.\
+An active view has at most two visible canvases. They share a limit of 16,777,216 pixels, with at most 8,192 pixels on each axis.\
+A new draw cancels a previous draw. A hidden tab drops the renderer.\
+The workspace keeps the selected page, the optional two-page layout, zoom and scroll position. It does not keep the snapshot, canvases or search results.
+
 ### Transfer sources
 
 1. The engine reads an Explorer transfer through the open worktree.\

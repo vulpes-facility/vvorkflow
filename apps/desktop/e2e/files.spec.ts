@@ -1197,6 +1197,50 @@ test('the page keys leave fields and shortcuts alone, scroll, then turn once', a
   await at(1)
 })
 
+test('two pages share one viewport, follow search and restore the active page', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^report\.pdf/ }).dblclick()
+  const reader = page.getByRole('region', { name: 'Document preview' })
+  const view = reader.getByRole('region', { name: 'Page view' })
+  const two = reader.getByRole('button', { name: 'Two pages' })
+  const canvases = view.locator('canvas')
+  await expect(canvases).toHaveCount(1)
+  await expect(two).toHaveAttribute('aria-pressed', 'false')
+  await two.click()
+  await expect(two).toHaveAttribute('aria-pressed', 'true')
+  await expect(canvases).toHaveCount(2)
+  const first = await canvases.first().boundingBox()
+  const second = await canvases.last().boundingBox()
+  expect(first!.x + first!.width).toBeLessThan(second!.x)
+  expect(first!.y).toBe(second!.y)
+  await expect
+    .poll(() => view.evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBeLessThanOrEqual(1)
+  await expect(
+    reader.getByRole('button', { name: 'Next page', exact: true }),
+  ).toBeDisabled()
+  await reader.getByRole('searchbox').fill('results')
+  await reader.getByRole('searchbox').press('Enter')
+  await expect(reader.locator('mark')).toHaveText('results')
+  await expect(reader.getByRole('spinbutton')).toHaveValue('2')
+  await expect(view.locator('[aria-current="page"]')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .press('Meta+ArrowDown')
+  await expect(tab(page)).toBeVisible()
+  await page.getByRole('tab', { name: 'report.pdf' }).click()
+  await expect(canvases).toHaveCount(2)
+  await expect(reader.getByRole('spinbutton')).toHaveValue('2')
+  await two.click()
+  await expect(canvases).toHaveCount(1)
+  await expect(canvases).toHaveAttribute('aria-label', 'Page 2')
+})
+
 test('the fields of the PDF reader show the focus as the other fields do', async ({
   page,
 }) => {

@@ -128,3 +128,8 @@ In the page view, use Left and Right to turn pages.\
 When a page is wider than the view, these keys scroll across the page.\
 Up, Down, Page Up and Page Down scroll the page first. At the top or bottom, press the key again to turn the page.\
 The page number and search fields keep their usual keys.
+
+Select **Two pages** to see pages 1 and 2 together, then 3 and 4, and so on.\
+At 100%, both pages fit in the view. An odd last page appears alone. The arrows move one pair at a time.\
+Enter a page number or search for text to select a page in a pair.\
+Select **Two pages** again to see only that page. The tab keeps its layout, page, zoom and scroll position.
