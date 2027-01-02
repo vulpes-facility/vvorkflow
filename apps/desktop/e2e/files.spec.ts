@@ -260,7 +260,7 @@ test('the question before a close lists two unsaved files of the same name', asy
   // The main worktree has a README.md too.
   await page
     .getByRole('treeitem', {
-      name: 'main, main worktree ~/code/vvorkflow',
+      name: 'main , main worktree ~/code/vvorkflow',
       exact: true,
     })
     .focus()

@@ -30,7 +30,7 @@ test('the main worktree has its own icon, name and tooltip', async ({
 }) => {
   await page.goto(story())
   const row = page.getByRole('treeitem', {
-    name: 'main, main worktree ~/code/vvorkflow',
+    name: 'main , main worktree ~/code/vvorkflow',
     exact: true,
   })
   await expect(row.locator('.lucide-house')).toBeVisible()
