@@ -10,6 +10,7 @@ import { ChevronLeft, ChevronRight, Minus, Plus, Search } from 'lucide-react'
 import { Button, IconButton, Input } from '@/shared/ui'
 import type { ViewerSnapshot } from '../../model/workspace-tabs'
 import { useViewer } from './use-viewer'
+import { pageKey } from './page-key'
 import { errorText } from '@/shared/lib'
 
 GlobalWorkerOptions.workerSrc = worker
@@ -44,18 +45,37 @@ export default function PdfReader({
   const host = useRef<HTMLDivElement>(null)
   const [width, measure] = useState(0)
   const pages = pdf?.numPages ?? 0
-  const move = (n: number) => {
+  // A last scroll event of the previous canvas can arrive during a turn.
+  const landing = useRef<'top' | 'bottom' | undefined>(undefined)
+  const move = (n: number, bottom = false) => {
     if (!Number.isInteger(n) || n < 1 || n > pages || n === page) return
+    landing.current = bottom ? 'bottom' : 'top'
     remember({ page: n, top: 0, left: 0 })
     setPage(n)
+  }
+  const turn = (direction: -1 | 1, bottom = false) => {
+    // Navigation can disable the button that has the focus.
+    view.current?.focus({ preventScroll: true })
+    move(page + direction, bottom)
   }
   const scale = (n: number) => {
     if (n < 25 || n > 400) return
     remember({ zoom: n })
     setZoom(n)
   }
+  // A file watch can replace the snapshot during the first open. Reset only
+  // the old results and keep the focused view and its fields mounted.
+  const [snapshot, setSnapshot] = useState(data)
+  if (snapshot !== data) {
+    setSnapshot(data)
+    setPdf(undefined)
+    fail('')
+    results(undefined)
+    showText('')
+  }
   useEffect(() => {
     let disposed = false
+    host.current?.replaceChildren()
     const task = getDocument({
       data: data.slice(),
       useWasm: false,
@@ -121,8 +141,11 @@ export default function PdfReader({
       await render.promise
       if (cancelled) return
       surface.replaceChildren(canvas)
-      port.scrollTop = position.current.top
+      port.scrollTop =
+        landing.current === 'bottom' ? port.scrollHeight : position.current.top
       port.scrollLeft = position.current.left
+      landing.current = undefined
+      remember({ top: port.scrollTop, left: port.scrollLeft })
       fail('')
     }
     void draw().catch((reason) => {
@@ -139,7 +162,7 @@ export default function PdfReader({
       cancelled = true
       cancel?.()
     }
-  }, [pdf, page, width, zoom, position])
+  }, [pdf, page, width, zoom, position, remember])
   useEffect(() => {
     if (!pdf || !query) return
     let stopped = false
@@ -152,6 +175,8 @@ export default function PdfReader({
       }
       results(hits)
       if (hits[0]) {
+        if (hits[0] !== position.current.page) landing.current = 'top'
+        else view.current?.scrollTo(0, 0)
         remember({ page: hits[0], top: 0, left: 0 })
         setPage(hits[0])
       }
@@ -162,14 +187,16 @@ export default function PdfReader({
     return () => {
       stopped = true
     }
-  }, [pdf, query, remember])
+  }, [pdf, query, remember, position])
   const match = text.toLowerCase().indexOf(query)
   const find = () => {
     if (matches?.length) move(matches.find((n) => n > page) ?? matches[0]!)
   }
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Keys bubble from the focusable page view and its buttons.
     <section
       aria-label="Document preview"
+      onKeyDown={(event) => pageKey(event, view.current, turn)}
       className="flex h-full min-w-0 flex-col bg-editor text-ui text-foreground"
     >
       <div className="flex flex-wrap items-center gap-1 border-b border-hairline px-2 py-1">
@@ -177,7 +204,8 @@ export default function PdfReader({
           label="Previous page"
           icon={ChevronLeft}
           disabled={page <= 1}
-          onClick={() => move(page - 1)}
+          keys="←"
+          onClick={() => turn(-1)}
         />
         <form
           onSubmit={(e) => {
@@ -207,7 +235,8 @@ export default function PdfReader({
           label="Next page"
           icon={ChevronRight}
           disabled={page >= pages}
-          onClick={() => move(page + 1)}
+          keys="→"
+          onClick={() => turn(1)}
         />
         <IconButton
           label="Zoom out"
@@ -296,6 +325,7 @@ export default function PdfReader({
         aria-label="Page view"
         className="min-h-0 flex-1 overflow-auto bg-muted p-3 focus-visible:outline-ring"
         onScroll={(e) =>
+          !landing.current &&
           remember({
             left: e.currentTarget.scrollLeft,
             top: e.currentTarget.scrollTop,

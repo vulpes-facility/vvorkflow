@@ -123,3 +123,8 @@ The viewer opens PDF files directly.\
 For read-only Office previews, install LibreOffice in its default location on the computer that runs the desktop app.\
 Open a PPT, PPTX, DOC, DOCX, XLS or XLSX file and select **Preview with LibreOffice**.\
 The input file and the converted PDF can each have up to 64 MiB.
+
+In the page view, use Left and Right to turn pages.\
+When a page is wider than the view, these keys scroll across the page.\
+Up, Down, Page Up and Page Down scroll the page first. At the top or bottom, press the key again to turn the page.\
+The page number and search fields keep their usual keys.

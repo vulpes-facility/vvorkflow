@@ -87,12 +87,7 @@ export function DocumentFile({
   if (!document.data) return waiting
   return (
     <Suspense fallback={waiting}>
-      <Reader
-        key={document.dataUpdatedAt}
-        data={document.data}
-        panel={panel}
-        initial={initial}
-      />
+      <Reader data={document.data} panel={panel} initial={initial} />
     </Suspense>
   )
 }

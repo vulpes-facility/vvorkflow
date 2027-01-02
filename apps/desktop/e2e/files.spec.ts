@@ -1137,6 +1137,66 @@ test('a PDF preview renders pages, zooms and finds text without an editor', asyn
   await expect(page.locator('.cm-editor')).toHaveCount(0)
 })
 
+test('the page keys leave fields and shortcuts alone, scroll, then turn once', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page
+    .getByRole('treeitem', { name: /^report\.pdf/ })
+    .press('Meta+ArrowDown')
+  const reader = page.getByRole('region', { name: 'Document preview' })
+  const view = reader.getByRole('region', { name: 'Page view' })
+  const at = (page: number) =>
+    expect(view.locator('canvas')).toHaveAttribute('aria-label', 'Page ' + page)
+  const top = () => view.evaluate((port) => port.scrollTop)
+  const bottom = () =>
+    view.evaluate(
+      (port) => port.scrollHeight - port.scrollTop - port.clientHeight,
+    )
+  await at(1)
+  await view.press('ArrowLeft')
+  await view.press('ArrowRight')
+  await at(2)
+  await view.press('ArrowRight')
+  await view.press('ArrowLeft')
+  await at(1)
+  await view.press('PageDown')
+  await expect.poll(top).toBeGreaterThan(0)
+  await at(1)
+  for (let n = 0; n < 8 && (await bottom()) > 1; n++)
+    await view.press('PageDown')
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  await view.press('ArrowDown')
+  await at(2)
+  await expect.poll(top).toBe(0)
+  await view.press('PageUp')
+  await at(1)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  // A delayed scroll from the preceding page must not move the next page.
+  await view.press('PageDown')
+  await at(2)
+  await expect.poll(top).toBe(0)
+  await view.press('PageUp')
+  await at(1)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  const search = reader.getByRole('searchbox')
+  await search.fill('text')
+  await search.press('ArrowRight')
+  await search.press('PageDown')
+  await reader.getByRole('spinbutton').press('ArrowRight')
+  await view.press('Shift+ArrowRight')
+  await at(1)
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect
+    .poll(() => view.evaluate((port) => port.scrollWidth - port.clientWidth))
+    .toBeGreaterThan(1)
+  await view.press('ArrowRight')
+  await expect
+    .poll(() => view.evaluate((port) => port.scrollLeft))
+    .toBeGreaterThan(0)
+  await at(1)
+})
+
 test('the fields of the PDF reader show the focus as the other fields do', async ({
   page,
 }) => {
