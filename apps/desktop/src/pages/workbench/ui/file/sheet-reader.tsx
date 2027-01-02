@@ -19,6 +19,19 @@ interface Hit {
   ref: string
 }
 
+async function openWorkbook(
+  data: Uint8Array,
+  legacy: boolean,
+  signal: AbortSignal,
+) {
+  const legacyXls = legacy
+    ? (await import('@silurus/ooxml-legacy-office/xls')).legacyXls
+    : undefined
+  return loadOffice(data, signal, (bytes) =>
+    XlsxWorkbook.load(bytes, { ...officeOptions(), legacyXls }),
+  )
+}
+
 /** The spreadsheet library owns a single scrolling canvas and cell selection.
  * The tab owns the visible sheet, viewport, search and document lifetime. */
 export default function SheetReader({
@@ -80,12 +93,7 @@ export default function SheetReader({
         void owned.relayout().catch(failure)
     })
     const open = async () => {
-      const legacyXls = legacy
-        ? (await import('@silurus/ooxml-legacy-office/xls')).legacyXls
-        : undefined
-      const book = await loadOffice(data, signal, (bytes) =>
-        XlsxWorkbook.load(bytes, { ...officeOptions(), legacyXls }),
-      )
+      const book = await openWorkbook(data, legacy, signal)
       signal.throwIfAborted()
       const visible = book.sheetNames.flatMap((name, i) =>
         book.isHidden(i) ? [] : [{ name, index: i }],
@@ -172,9 +180,8 @@ export default function SheetReader({
     } catch (reason) {
       if (active.current === view && ticket === serial.current)
         fail(errorText(reason))
-    } finally {
-      if (active.current === view) busy(false)
     }
+    if (active.current === view) busy(false)
   }
   const find = () =>
     navigate(async (view, ticket) => {
