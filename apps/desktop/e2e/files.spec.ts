@@ -1390,6 +1390,11 @@ for (const name of ['slides.pptx', 'report.docx']) {
         await search.press('Enter')
         await expect(reader.locator('mark')).toHaveText(term)
       }
+      if (name.endsWith('.docx')) {
+        const text = await reader.locator('details p').textContent()
+        expect(text).toContain('첫줄\n둘째줄')
+        expect(text).toContain('이름\t금액')
+      }
       // Adjacent shapes or table cells are separate source text.
       await search.fill(name.endsWith('.docx') ? '도시합계' : 'Page 11분기')
       await search.press('Enter')

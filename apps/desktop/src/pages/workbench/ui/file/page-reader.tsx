@@ -371,7 +371,7 @@ export function PageReader({
           <summary className="min-h-6 cursor-pointer text-xs">
             Page text
           </summary>
-          <p className="wrap-anywhere whitespace-pre-line select-text">
+          <p className="wrap-anywhere whitespace-pre-wrap select-text">
             {text}
           </p>
         </details>

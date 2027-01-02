@@ -137,6 +137,10 @@ Word documents and presentations use the page reader. A workbook has a separate 
 A slide search uses the text of each shape, up to 1,048,576 characters per shape.\
 The Word adapter joins the text runs of each source paragraph, including words split by a font change or a soft line break.\
 A paragraph or a table cell starts a new line in the page text.\
+The Word adapter keeps explicit tab runs.\
+A line break has a source index but no drawing run.\
+Within a paragraph the adapter infers a break only from a gap in the indices together with a change of line.\
+The page text keeps at most one empty line between runs and can omit empty lines at the page edges.\
 On a file change, the reader cancels the previous load and discards its results. A page search refreshes its matches without moving to the first result.
 
 Only an explicit conversion request MAY run LibreOffice on a temporary copy.\
