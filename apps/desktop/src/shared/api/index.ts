@@ -12,6 +12,7 @@ export {
   isTauri,
   onWindowEvent,
   onWorkspaceClaims,
+  pickFolder,
   readTerminalSelection,
   readTerminalClipboard,
   setWindowTitle,

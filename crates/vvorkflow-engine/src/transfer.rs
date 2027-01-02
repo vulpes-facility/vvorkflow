@@ -185,7 +185,7 @@ impl TransferReads {
                 Self::small(engine, read, &active).map(Response::TransferFiles)
             }
             Download::Abort(abort) => {
-                engine.shared_root(&abort.worktree)?;
+                engine.shared_folder(&abort.worktree)?;
                 self.listing.take_if(|entry| {
                     entry.token == abort.token && entry.worktree == abort.worktree
                 });

@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State, Window};
-use tauri_plugin_dialog::DialogExt;
 use vvorkflow_protocol::{EngineError, Permission, TRANSFER_ENTRIES};
 use vvorkflow_server::{EngineRouter, TransferTarget};
 
@@ -140,8 +139,7 @@ impl Dialogs for Native {
     async fn choose(&self, picker: Picker) -> Result<Vec<PathBuf>> {
         let window = self.0.clone();
         crate::blocking::run(move || {
-            let dialog = window.dialog().file().set_parent(&window);
-            let files = match picker {
+            let files = crate::desktop::dialogs::pick(&window, |dialog| match picker {
                 Picker::Files => dialog
                     .set_title("Upload files")
                     .blocking_pick_files()
@@ -161,8 +159,8 @@ impl Dialogs for Native {
                     .set_file_name(name)
                     .blocking_save_file()
                     .into_iter()
-                    .collect(),
-            };
+                    .collect::<Vec<_>>(),
+            });
             files
                 .into_iter()
                 .map(|file| {

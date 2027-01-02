@@ -143,6 +143,7 @@ fn main() {
             "external_entry_apps",
             "inspect_dropped_paths",
             "import_dropped_entries",
+            "pick_folder",
             "start_transfer",
             "transfer_state",
             "answer_transfer",

@@ -3,6 +3,7 @@ mod access;
 mod agent_home;
 mod base;
 mod browser;
+mod dialogs;
 mod document;
 mod dropped;
 use crate::drafts;
@@ -1091,6 +1092,26 @@ async fn open_external_terminal(
     blocking::run(move || external_terminal::open(wanted.as_deref(), &folder)).await?
 }
 
+/// Asks for a folder in the dialog of the system.
+///
+/// Returns its path, or none when the user cancels.
+#[tauri::command]
+async fn pick_folder(window: Window) -> Result<Option<String>, EngineError> {
+    let picked =
+        blocking::run(move || dialogs::pick(&window, |dialog| dialog.blocking_pick_folder()))
+            .await?;
+    let Some(folder) = picked else {
+        return Ok(None);
+    };
+    let path = folder
+        .simplified()
+        .into_path()
+        .ok()
+        .and_then(|path| path.into_os_string().into_string().ok())
+        .ok_or_else(|| EngineError::invalid("The path of the folder is not UTF-8."))?;
+    Ok(Some(path))
+}
+
 /// Opens a link of the Markdown preview outside the app: a web link in the
 /// browser, and a mail link in the mail app of the system.
 ///
@@ -1116,6 +1137,9 @@ pub fn run() {
                 .map_or(argument, |path| path.to_string_lossy().into_owned())
         })
         .collect();
+    // The children of the app, such as the engine and the webviews, start in
+    // its folder too.
+    vvorkflow_engine::process::leave_folder();
     let builder = tauri::Builder::default().on_menu_event(menu::on_event);
     #[cfg(target_os = "macos")]
     let builder = builder.menu(menu::build);
@@ -1163,6 +1187,7 @@ pub fn run() {
             external_entry::external_entry_apps,
             dropped::inspect_dropped_paths,
             dropped::import_dropped_entries,
+            pick_folder,
             transfers::start_transfer,
             transfers::transfer_state,
             transfers::answer_transfer,

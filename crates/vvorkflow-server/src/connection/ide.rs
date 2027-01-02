@@ -11,8 +11,13 @@ use super::{admitted, stopped};
 pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, watch: WatchIde) -> Handled {
     let (shared, attached) = (reader.shared, reader.attached);
     if watch.workspace.is_none() {
-        // A watch of no workspace ends the watch of the connection.
+        // A watch of no workspace ends the watch of the connection. The
+        // window shows no workspace then, so the watch of its workspace file
+        // ends too, and no longer holds the folder of the file. An open that
+        // still runs keeps the old watch until it ends.
         reader.ide = None;
+        reader.workspace = Arc::default();
+        reader.watching_workspace = false;
         return reader.answer(id, Ok(Response::Done(Done {}))).await;
     }
     // The check of a remote client resolves the path of the workspace: it

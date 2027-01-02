@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient, focusManager } from '@tanstack/react-query'
-import { open } from '@tauri-apps/plugin-dialog'
 import {
   useCallback,
   useEffect,
@@ -26,6 +25,7 @@ import {
   focusEngineFolder,
   openEngineFolder,
   openWorkspaceWindow,
+  pickFolder,
   switchWorkspace,
   type SharingAction,
   type SharingState,
@@ -266,10 +266,7 @@ export function useEngineWorkspaces(
               })
             }),
             create: (group, name) => createEngineWorkspace(group.engine, name),
-            chooseFolder: async () => {
-              const path = await open({ directory: true })
-              return typeof path === 'string' ? path : undefined
-            },
+            chooseFolder: pickFolder,
             folderSource: (engine, current) =>
               remoteFolderSource(
                 current ? currentFolder : undefined,

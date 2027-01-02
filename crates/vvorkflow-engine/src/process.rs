@@ -142,6 +142,23 @@ pub fn detach(command: &mut Command) {
     }
 }
 
+/// Moves this process to a folder of the system. A process that stays, such as
+/// the engine, calls it at its start: Windows lets nobody rename or delete the
+/// current folder of a process or a folder above it, and Unix does not unmount
+/// its volume. The process starts in the folder of its starter, such as the
+/// project of an agent, and its children start in its own. Make each relative
+/// path absolute first.
+pub fn leave_folder() {
+    #[cfg(windows)]
+    let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from);
+    #[cfg(not(windows))]
+    let system = Some(std::path::PathBuf::from("/"));
+    // Without the system folder, the process stays where it is and works.
+    if let Some(system) = system {
+        let _ = std::env::set_current_dir(system);
+    }
+}
+
 /// A program that shows its own window on purpose: the external terminal.
 /// On Windows, a console program gets a console window of its own, and a
 /// program with windows shows them.

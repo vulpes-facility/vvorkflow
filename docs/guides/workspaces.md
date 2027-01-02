@@ -51,6 +51,13 @@ This does not change the file on disk.\
 After you resolve all edits and stop the terminals, switch to another workspace.\
 You can then select **Remove from recent** for the missing folder.
 
+## Rename or delete a folder on Windows
+
+Windows refuses to rename or delete a folder while a program uses it.\
+vvorkflow releases a folder when you remove it from the workspace, open another workspace or close the window.\
+Close the terminals in that folder first, and the agents that run in them, because each shell uses the folder that it is in.\
+vvorkflow keeps the projects folder (`~/vvorkflow`) itself in use while its engine runs.
+
 ## Close the app
 
 The app connects to its local engine even when all workspaces are remote.\

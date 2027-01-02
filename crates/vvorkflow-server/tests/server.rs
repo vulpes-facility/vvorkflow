@@ -163,6 +163,67 @@ async fn a_workspace_that_a_workbench_shows_stays_in_the_recent_list() {
     server.abort();
 }
 
+/// Renames a folder as the user does. Windows refuses it while a process
+/// holds a handle on the folder or on an entry in it. A watch of the system
+/// can end a moment late, so this waits five seconds at most.
+async fn rename(from: &std::path::Path, to: &std::path::Path) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Err(error) = std::fs::rename(from, to) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{} is in use: {error}",
+            from.display()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+// A window keeps its connection when it closes a folder or its workspace,
+// and a retired engine stays for its sessions after its windows are gone.
+// Neither holds a folder that no window shows.
+#[tokio::test]
+async fn a_closed_workspace_and_an_ended_connection_free_their_folders() {
+    let place = place();
+    let server = start(&place, limits());
+    let group = place.root.parent().unwrap().join("group");
+    let app = group.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("a.txt"), "a").unwrap();
+    let file = group.join("files").join("team.vvorkflow-workspace");
+    std::fs::create_dir(group.join("files")).unwrap();
+    std::fs::write(&file, json!({"projects": [{"path": app}]}).to_string()).unwrap();
+    let moved = group.with_file_name("moved");
+
+    let mut window = connect(&place.endpoint).await;
+    hello(&mut window, PROTOCOL_VERSION).await;
+    let show = async |window: &mut Socket| {
+        let params = json!({"path": file.to_str().unwrap(), "watch": true});
+        let opened = local(window, 2, "workspace.open", params).await;
+        let key = opened["result"]["key"].clone();
+        assert!(key.is_string(), "{opened}");
+        local(window, 3, "ide.watch", json!({"workspace": key})).await;
+        let params = json!({"path": app.to_str().unwrap()});
+        let folder = local(window, 4, "folder.open", params).await;
+        let worktree = folder["result"]["worktrees"][0]["path"].clone();
+        assert!(worktree.is_string(), "{folder}");
+        let params = json!({"worktree": worktree});
+        let watch = local(window, 5, "worktree.watch", params.clone()).await;
+        assert_eq!(watch["result"], json!({}));
+        params
+    };
+
+    let worktree = show(&mut window).await;
+    local(&mut window, 6, "worktree.unwatch", worktree).await;
+    local(&mut window, 7, "ide.watch", json!({"workspace": null})).await;
+    rename(&group, &moved).await;
+    rename(&moved, &group).await;
+
+    show(&mut window).await;
+    drop(window);
+    rename(&group, &moved).await;
+    server.abort();
+}
+
 // The app client pings a connection that is silent, and ends it when no
 // pong or other message comes (`client.rs`, `KEEPALIVE`).
 #[tokio::test]

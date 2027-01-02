@@ -8,12 +8,16 @@ These rules keep each request of the protocol inside the folders that the user o
    A path in a request is absolute for a root, and relative to the root for a folder in it.\
    A relative path MUST hold plain names only, with no `..`, no `.`, and no root.
 2. The engine also reaches the projects root, only to list its projects and to make a new, empty project folder in it.\
-   It opens the projects root as a directory handle when it starts, and does both through that handle.\
+   It opens the projects root as a directory handle when it starts, keeps that handle while it runs, and does both through it.\
    The name of a new project is one plain name, so it cannot lead out of the root, and the engine never changes a folder that exists.\
    [Projects and workspaces](../architecture/workspaces.md#projects-root) gives the rules of the projects root.
-3. The engine opens each root as a directory handle (`cap-std`), and reads the folders through it.\
+3. The engine opens each root as a directory handle (`cap-std`) for each request and each watch, and reads the folders through it.\
+   Between them it MUST keep only the path and the identity of the folder that the user opened, and no handle: Windows lets nobody rename or delete a folder while a handle on it, or on an entry in it, is open.\
+   So a folder that no request and no watch uses is free, also in an earlier engine that stays only for its sessions.\
+   A folder at the path with another identity is not the root: the engine refuses it (`permissionDenied`) until the user opens it.\
    So a path that turns into a symbolic link later cannot lead a read out of the root.\
-   A symbolic link that stays in the root works.
+   A symbolic link that stays in the root works.\
+   `Opened::root` gives the handle and does this check.
 4. Git takes paths, not handles.\
    So the engine runs git with the git directory and the worktree that git named when the folder opened, and git never looks for a repository above the root.\
    Just before git runs, the engine checks that the path of the root still leads to its handle.\

@@ -6,7 +6,7 @@
 //! does not send answers.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1594,4 +1594,57 @@ async fn a_new_terminal_accepts_a_command_before_its_tab_attaches() {
         std::fs::read_to_string(place.root.join("ran-command")).unwrap(),
         "ready\n"
     );
+}
+
+/// Windows holds the current folder of a process for it, so a process of
+/// vvorkflow that stays leaves the folder that it started in, such as the
+/// project of an agent (`docs/architecture/engine.md`, "Child processes").
+#[tokio::test]
+async fn a_process_that_stays_leaves_the_folder_that_it_started_in() {
+    let place = place();
+    let folders = tempfile::tempdir().unwrap();
+    let folders = folders.path().canonicalize().unwrap();
+    // The owner of a registration waits four seconds for an engine.
+    let id = uuid::Uuid::new_v4().to_string();
+    for (name, arguments) in [
+        ("engine", &[][..]),
+        ("monitor", &["agent", "monitor"][..]),
+        ("owner", &["agent", "owner", "claude", &id, "0", "e30"][..]),
+    ] {
+        let folder = folders.join(name);
+        std::fs::create_dir(&folder).unwrap();
+        let mut process = tokio::process::Command::new(env!("CARGO_BIN_EXE_vvorkflow-server"))
+            .args(arguments)
+            .current_dir(&folder)
+            .env("VVORKFLOW_ROOT", &place.root)
+            .env("XDG_RUNTIME_DIR", &place.runtime)
+            .env("LOCALAPPDATA", &place.runtime)
+            // The monitor waits with no engine and no conversation.
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("VVORKFLOW_MAILBOX_KEY")
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let moved = folders.join(format!("{name}-moved"));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            #[cfg(target_os = "linux")]
+            let free = std::fs::read_link(format!("/proc/{}/cwd", process.id().unwrap()))
+                .is_ok_and(|now| !now.starts_with(&folders));
+            #[cfg(not(target_os = "linux"))]
+            let free = true;
+            // The process can still start: only its stay counts.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if free && std::fs::rename(&folder, &moved).is_ok() {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the {name} holds the folder that it started in"
+            );
+        }
+        assert!(process.try_wait().unwrap().is_none(), "the {name} stopped");
+        process.kill().await.unwrap();
+    }
 }

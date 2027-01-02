@@ -173,6 +173,8 @@ fn start(name: &str, native: Uuid, scope: &str, parent: u32) -> Result<Uuid, Str
 }
 
 pub(super) async fn own(name: &str, id: &str, _parent: &str, encoded: &str) -> Result<(), String> {
+    // The scope has the folder of the agent.
+    vvorkflow_engine::process::leave_folder();
     let agent = agent(name)?;
     let native = id.parse::<Uuid>().map_err(error)?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]

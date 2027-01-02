@@ -31,7 +31,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 
 1. The `worktree` of a request is the path of an open worktree on the machine of the engine, as `folder.open` answered it; a client never reads it as a path of its own machine.\
    Each other path is a plain relative path in that worktree, as [`conventions/engine.md`](../conventions/engine.md) says, and it MUST NOT be empty.\
-   The engine does each request through the handle of the worktree, and never opens a path of the request as an absolute path.
+   The engine does each request through the handle of the worktree, and never opens a path of the request as an absolute path.\
+   It opens that handle for the request, and refuses a folder that is no longer the one that the user opened ([Engine](../conventions/engine.md), rule 3).
 2. Each path and each name in the protocol is the exact name, as UTF-8.\
    A listing and the git status leave out a name that is not valid UTF-8.\
    `folder.open` refuses a folder whose path is not valid UTF-8 (`invalidArgument`), and leaves out a worktree of its repository whose path is not valid UTF-8.\
@@ -279,6 +280,7 @@ A file change or a workspace restore MUST NOT repeat the conversion. See [Office
    For other watches the desktop waits 750 ms after the last reader leaves, so that a row can open again without another watch.\
    The app stops the watches for checkouts that leave the active workspace.\
    The end of the connection ends its watches.\
+   A watch holds the folder on Windows, so the user can rename or delete a folder only after its last watch ends.\
    Quick Open, Search and folder reads MUST start without a wait for the watch or Git status.\
    If a folder read starts before its watch is ready, the web UI reads that folder again after both finish, so that a change in the interval shows.\
    File tabs and Git status wait for their watch before the first read.\

@@ -96,9 +96,9 @@ fn run(_failure: &mut ExitCode) -> Result<(), String> {
             .map_err(|e| admin::display(&e));
     }
     let settings = if command.as_deref() == Some(std::ffi::OsStr::new("--app-settings")) {
-        Some(std::path::PathBuf::from(
-            args.next().ok_or("Missing app settings path.")?,
-        ))
+        let path = args.next().ok_or("Missing app settings path.")?;
+        // The engine leaves the folder that a relative path starts from.
+        Some(std::path::absolute(path).map_err(|error| error.to_string())?)
     } else if command.is_some() {
         return Err("Unknown server command.".into());
     } else {
@@ -125,8 +125,10 @@ fn run(_failure: &mut ExitCode) -> Result<(), String> {
         })
 }
 
-/// Both launch paths use the hidden list of the same projects root.
+/// Both launch paths leave their start folder, and use the hidden list of the
+/// same projects root.
 fn local_engine(root: &std::path::Path) -> Result<Arc<Engine>, String> {
+    vvorkflow_engine::process::leave_folder();
     // A burst of PTYs starts three threads per shell. A separate glibc
     // arena per worker can retain hundreds of MiB after the workers exit.
     // Apply this to the engine process only, before starting its threads.
