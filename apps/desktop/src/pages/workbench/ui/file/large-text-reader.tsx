@@ -64,13 +64,9 @@ export function LargeTextReader({
     const top = action === 'reload' ? (content.current?.scrollTop ?? 0) : 0
     wait(true)
     fail(undefined)
+    const expected = action === 'move' ? part?.revision : undefined
     try {
-      const next = await readTextPart(
-        read,
-        index,
-        action === 'move' ? part?.revision : undefined,
-        action === 'last',
-      )
+      const next = await readTextPart(read, index, expected, action === 'last')
       if (serial.current !== ticket) return
       scroll.current = top
       show({ ...next, watched: revision })
@@ -79,9 +75,8 @@ export function LargeTextReader({
       if (serial.current !== ticket) return
       if (error instanceof FileChanged) mark(true)
       else fail(errorText(error))
-    } finally {
-      if (serial.current === ticket) wait(false)
     }
+    wait(false)
   }
   useEffect(() => {
     if (content.current && part) content.current.scrollTop = scroll.current

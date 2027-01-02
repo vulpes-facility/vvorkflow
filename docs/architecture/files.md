@@ -157,6 +157,7 @@ The Word adapter keeps explicit tab runs.\
 A line break has a source index but no drawing run.\
 For each source paragraph it skips the ranges of deleted text and text moved to another position.\
 It infers a break only from a remaining gap in the indices together with a change of line.\
+If separate deletions reuse the same change ID, author and time, the parser can miss a range and the page text can show an extra line break.\
 The page text keeps at most one empty line between runs and can omit empty lines at the page edges.\
 On a file change, the reader cancels the previous load and discards its results. A page search refreshes its matches without moving to the first result.
 
