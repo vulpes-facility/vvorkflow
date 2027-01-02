@@ -234,6 +234,7 @@
         "src/pages/workbench/ui/file/**",
         "src/pages/workbench/model/file-links.ts",
         "src/pages/workbench/model/files.ts",
+        "src/pages/workbench/model/large-text.ts",
         "src/pages/workbench/model/preview-images.ts",
         "src/pages/workbench/api/engine-files.ts",
         "fixtures/files.ts"
