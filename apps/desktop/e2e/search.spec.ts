@@ -116,16 +116,34 @@ test('a match that the Search view opens in the drawer of a narrow window closes
   ).toBeFocused()
 })
 
+test('document and media previews do not contribute code to a text search', async ({
+  page,
+}) => {
+  const field = await searchFor(page, 'RETRY_DELAY_MS')
+  const panel = page.getByRole('tabpanel', { name: 'Search' })
+  const status = panel.getByRole('status')
+  await expect(status).toHaveText(/results? in/)
+  await panel.getByRole('button', { name: 'Filters' }).click()
+  await panel
+    .getByLabel('Files to include')
+    .fill('*.pptx,*.docx,*.xlsx,*.pdf,*.jpg,*.webm')
+  await field.press('Enter')
+  await expect(status).toHaveText('No results.')
+})
+
 // The engine stops at 2,000 matches. A list that long renders only the rows
 // near the scroll area, so that a search draws in one frame, and each row
 // still tells its place in the tree (docs/architecture/tools.md, "Search").
 test('a long result list renders only the rows near the scroll area, and the keyboard reaches each row', async ({
   page,
 }) => {
-  await searchFor(page, 'e')
+  // Two frequent letters give almost 2,000 matches in the text files alone.
+  const field = await searchFor(page, '[tu]')
   const panel = page.getByRole('tabpanel', { name: 'Search' })
+  await panel.getByRole('button', { name: 'Use regular expression' }).click()
+  await field.press('Enter')
   await expect(panel.getByRole('status')).toHaveText(
-    '1944 results in 19 files.',
+    '1952 results in 15 files.',
   )
   const items = panel
     .getByRole('tree', { name: 'Results' })
@@ -134,7 +152,7 @@ test('a long result list renders only the rows near the scroll area, and the key
   await expect(first).toBeVisible()
   expect(await items.count()).toBeLessThan(200)
   await expect(first).toHaveAttribute('aria-posinset', '1')
-  await expect(first).toHaveAttribute('aria-setsize', '19')
+  await expect(first).toHaveAttribute('aria-setsize', '15')
 
   // End goes to the last match, which tells its place in its file.
   await first.focus()
