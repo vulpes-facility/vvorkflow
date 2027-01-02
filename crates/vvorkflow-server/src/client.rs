@@ -729,12 +729,8 @@ impl EngineClient {
     /// sent again.
     pub async fn request(&self, request: Request) -> Result<Value, EngineError> {
         #[cfg(feature = "host")]
-        if matches!(self.target, Target::Remote { .. } | Target::Direct { .. }) {
-            match request {
-                Request::StageImage(part) => return self.stage_image(part).await,
-                Request::FinishImage(_) => return self.issue(request, None, false).await,
-                _ => {}
-            }
+        if matches!(request, Request::StageImage(_) | Request::FinishImage(_)) {
+            return self.image_request(request).await;
         }
         self.request_before_frames(request, None).await
     }
