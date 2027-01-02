@@ -160,9 +160,11 @@ local workbench ─────► primary engine ◄───── paired work
      The workbench shows this version while the tab of the session is active ([Workspaces view](workbench.md#workspaces-view), rule 11).
    - A request that names a session goes to the engine of that session.\
      The primary checks its own sessions first and refreshes the list for an unknown session.\
-     There are two exceptions, for the methods that an earlier engine of an earlier protocol does not know.\
+     The primary handles methods that an earlier protocol does not have.\
      The primary does not send `session.hide` (protocol 14) to an earlier engine, and answers `notFound`, so that the session of an earlier engine sends its output to the terminal as before.\
-     The primary does not send `session.clear` (protocol 18) to an earlier engine that took an earlier protocol at `hello`, and answers `failedPrecondition`, so that the web UI clears only its view ([Clear terminal](terminals.md#clear-terminal)).
+     The primary does not send `session.clear` (protocol 18) to an earlier engine that took an earlier protocol at `hello`, and answers `failedPrecondition`, so that the web UI clears only its view ([Clear terminal](terminals.md#clear-terminal)).\
+     For `session.stageImage` and `session.finishImage`, the primary requires protocol 23 or later on the engine of the session.\
+     It answers `failedPrecondition` for an earlier protocol so that the user can start a new terminal.
    - The requests of a workbench for the earlier engines, and the part of `session.list` that asks them, go through one queue in the order that the workbench sent them.\
      The primary MUST NOT wait for an earlier engine before it reads the next request of the workbench.\
      So a slow earlier engine holds only the requests for its own sessions, and the input, the other requests and the events of the workbench go on.\

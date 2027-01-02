@@ -89,6 +89,34 @@ A key changes the next budget at once.\
 It cannot interrupt a part already on the wire.\
 A change of rate, scheduling or network delay can make the actual time longer.
 
+### Pasted images
+
+A [terminal image upload](protocol.md#terminal-image-upload) starts with up to 8 KiB.\
+The app core uses the same rate control as a file transfer, on the terminal connection.\
+An upload can have up to 16 MiB of PNG data.\
+The engine accepts one still image of at most 8,192 pixels per side and 16,777,216 pixels in all.\
+On a worker it checks the PNG through the last row and the end marker.\
+A header alone can describe an image that the receiving program cannot read.\
+The decoder has an 8 MiB allocation limit and skips text and color profiles.\
+The engine does not allocate a full decoded image.
+
+Each connection can have two unconfirmed uploads.\
+Discard each one after 60 seconds without use or 180 seconds in all, on cancellation, or when the session or connection ends.\
+A session can hold 256 files and 64 MiB, including the full reserved sizes of unfinished files.\
+All engines of the user that share the cache can hold 4,096 files and 256 MiB in all.\
+Reserve space under one file lock.\
+Refuse a new image at the limit so that a program can still open each earlier path.\
+A confirmed file stays until the session ends, even while the desktop is closed.
+
+On Windows the cache is `terminal-images` under the per-user endpoint in local app data.\
+It inherits the access control list of the profile folder.\
+On macOS and Linux the cache is `vvorkflow-terminal-images` in the user cache directory.\
+The engine checks the owner and private directory permissions and creates files with mode `0600`.\
+Each live engine holds a shared lock.\
+Only an engine that gets the exclusive lock on startup can remove files left by a crash.\
+It removes only regular files with the generated names.\
+Until removal these files count against the shared limits.
+
 ### Scrollback
 
 Each engine MUST share a 256 MiB scrollback budget across its sessions.
@@ -107,6 +135,21 @@ This keeps the threads of a terminal burst from leaving a separate heap for each
 An explicit `MALLOC_ARENA_MAX` or `glibc.malloc.arena_max` setting takes precedence.
 When the last session releases its state after the total reached 8 MiB, the engine asks the Windows process heap, macOS or glibc on Linux to return unused pages.
 The allocator and the operating system decide how many pages to release.
+
+## Office preview limits
+
+The desktop app reads at most 64 MiB of one revision for each [document preview](files.md#document-pages).\
+The Office parser accepts up to 4,096 entries in an archive, 16 MiB per entry and 64 MiB of uncompressed data in total.\
+Worksheet limits include 100,000 rows, 250,000 cells, 32 MiB of owned UTF-8 data and 64 MiB of JSON.\
+The image decoder has a budget of 32 MiB. The timeout for a worker request is 15 seconds.\
+These limits apply to individual operations. They do not cap the total memory of the process.
+
+The desktop build emits the parser and renderer workers as scripts of the app.\
+Both the development server and the app core give each worker the policy in `apps/desktop/src-tauri/office-worker.csp`.\
+It allows local code and resources. It blocks remote requests and nested workers.\
+The worker holds incoming messages until it checks that the policy blocks a script from a data URL.\
+The built-in viewer does not start a macro, follow a document link or fetch a remote font.\
+A hidden tab drops its renderer. The active query can keep the snapshot so the tab can open again without a second transfer.
 
 ## Workspace resume limits
 

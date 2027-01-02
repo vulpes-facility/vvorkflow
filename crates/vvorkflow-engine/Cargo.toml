@@ -11,6 +11,7 @@ base64 = "0.23.1"
 cap-std = "4.0.3"
 cap-fs-ext = { version = "4.0.3", default-features = false, features = ["std"] }
 portable-pty = "0.9.0"
+png = "0.18.1"
 notify = "9.0.0"
 same-file = "1.0.6"
 sha2 = "0.10.9"

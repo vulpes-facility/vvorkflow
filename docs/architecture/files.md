@@ -85,6 +85,22 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
     A file that is not in that commit, and a repository with no commit, answer `notFound`: the diff then shows each line as new.\
     Each other error, such as `notText`, shows as an error in the place of the diff, and never as an empty text.
 
+### Read a large text file
+
+If the first read of a desktop file returns `tooLarge`, **Open** can show the working file in read-only parts.\
+The query keeps the size refusal and checks the revision with a zero-length read on later changes.\
+A file at or below the edit limit returns to the normal read.\
+A failed refresh of an open editor keeps its full text and edits.\
+A restored draft takes priority over the reader. A save or a read of `HEAD` cannot offer this action.
+
+The reader has only a range port. It uses [Ranges](#ranges) or `file.readCopyRange` with the token of an outside file.\
+It reads a 64 KiB part with up to three preceding bytes and one following byte to keep a UTF-8 character or CRLF together.\
+It refuses invalid text and NUL in the part. It never passes a part to the editor, diff, Markdown parser, undo history, save or draft backup.\
+A failure to refresh keeps the visible part and the scroll position.\
+Navigation stays on one revision until **Reload** or **Last part** reads the current bytes and revision together.\
+If an offset is past the new end, the reader checks the size and moves to the last part.\
+It tries at most three parts per action, even if the file keeps growing.
+
 ### Ranges
 
 1. `file.readRange` answers a part of a regular file: the bytes from `offset`, at most `length` of them, in Base64 (RFC 4648, with padding), the size of the file, and a revision.\
@@ -119,6 +135,36 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 7. M5 checks on WebKitGTK, WKWebView, and WebView2 that a video larger than one part starts and seeks from this scheme.\
    On a webview that cannot do it, the app core gives the same answers from a listener on `127.0.0.1` with a random port and a random secret in each URL; the protocol of the engine stays the same.\
    WebKitGTK plays no video from the scheme, also a video of one part, and shows its images: on Linux, the web UI gets each image, video, and sound from the listener, with the secret of the start of the app as the path of the URL, and the content security policy of Linux lets in `http://127.0.0.1:*` only for images and media.
+
+### Document pages
+
+The desktop reads an immutable snapshot from a worktree through the [range requests](#ranges).\
+A renderer supplies the number, size, text and drawing of the pages.\
+Only the PDF adapter loads PDF.js and owns its loading and drawing tasks.\
+The page reader owns the keyboard, search and layout. It commits a single page or a consecutive pair together.\
+An active view has at most two visible canvases. They share a limit of 16,777,216 pixels, with at most 8,192 pixels on each axis.\
+A new draw cancels a previous draw. A hidden tab drops the renderer.\
+The workspace keeps the selected page, the optional two-page layout, zoom and scroll position. It does not keep the snapshot, canvases or search results.
+
+The desktop reads a PDF or one of six Office formats, up to 64 MiB per file.\
+The app core checks the container header of an Office file. A normal read returns the original bytes.\
+The Office adapter loads the parser for the selected type and transfers a copy of the snapshot.\
+Word documents and presentations use the page reader. A workbook has a separate viewport with a sheet selector, a cell selection and a search of the visible sheets.\
+A slide search uses the text of each shape, up to 1,048,576 characters per shape.\
+The Word adapter joins the text runs of each source paragraph, including words split by a font change or a soft line break.\
+A paragraph or a table cell starts a new line in the page text.\
+The Word adapter keeps explicit tab runs.\
+A line break has a source index but no drawing run.\
+For each source paragraph it skips the ranges of deleted text and text moved to another position.\
+It infers a break only from a remaining gap in the indices together with a change of line.\
+If separate deletions reuse the same change ID, author and time, the parser can miss a range and the page text can show an extra line break.\
+The page text keeps at most one empty line between runs and can omit empty lines at the page edges.\
+On a file change, the reader cancels the previous load and discards its results. A page search refreshes its matches without moving to the first result.
+
+Only an explicit conversion request MAY run LibreOffice on a temporary copy.\
+Its result goes to the PDF adapter. The query cache MUST NOT use the converted PDF as the original file.\
+The PDF of a workbook keeps its own position while the tab is open. Its page number MUST NOT replace the sheet number.\
+A file change or a workspace restore MUST NOT repeat the conversion. See [Office preview limits](limits.md#office-preview-limits).
 
 ### Transfer sources
 

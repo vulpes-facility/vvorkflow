@@ -5629,6 +5629,7 @@ dependencies = [
  "libc",
  "mio",
  "notify",
+ "png",
  "portable-pty",
  "regex",
  "rustix",

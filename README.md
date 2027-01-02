@@ -8,7 +8,7 @@ Its front end and its Rust engine are separate programs, so the engine can run o
 ## Features
 
 - **Files and worktrees:** Browse projects and linked Git worktrees with their Git status, and edit code.\
-  Preview Markdown, media and PDF files, and Office files with LibreOffice.
+  Preview Markdown, media, PDF files and Office documents.
 - **Search and Git:** Search and replace across open worktrees, inspect diffs, stage single lines, view line history, and commit.
 - **Persistent terminals:** Terminal sessions continue after you close or update the app.\
   The terminal shows file links and inline images.

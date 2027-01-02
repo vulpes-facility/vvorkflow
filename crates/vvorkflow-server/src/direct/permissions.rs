@@ -37,6 +37,10 @@ impl Permissions {
         use Request::*;
         let required = match request {
             Hello(_) => return self.app(),
+            StageImage(_) | FinishImage(_) => {
+                return self.0.contains(&Permission::Terminal)
+                    && self.0.contains(&Permission::Write);
+            }
             ReadDisplay(_) | PublishDisplay(_) | InvalidateDisplay(_) => return false,
             Shutdown(_) | ReadMail(_) | ReadMailHistory(_) | ClearMailHistory(_)
             | ReadLaunchPolicy(_) | SetLaunchPolicy(_) | SetAgentCommands(_)
@@ -331,6 +335,35 @@ mod tests {
                 assert!(!Permissions([permission].into()).allows(request));
             }
             assert!(Permissions([Permission::Admin].into()).allows(request));
+        }
+    }
+
+    #[test]
+    fn both_steps_of_an_image_paste_need_write_and_terminal() {
+        for request in [
+            Request::StageImage(vvorkflow_protocol::StageImage {
+                session: "s".into(),
+                upload: None,
+                total: 1,
+                offset: 0,
+                data: "YQ==".into(),
+            }),
+            Request::FinishImage(vvorkflow_protocol::FinishImage {
+                session: "s".into(),
+                upload: "u".into(),
+                text: Some("a.png".into()),
+            }),
+        ] {
+            for only in [
+                Permission::Read,
+                Permission::Write,
+                Permission::Terminal,
+                Permission::Admin,
+                Permission::Mail,
+            ] {
+                assert!(!Permissions([only].into()).allows(&request));
+            }
+            assert!(Permissions([Permission::Terminal, Permission::Write].into()).allows(&request));
         }
     }
 

@@ -190,6 +190,33 @@ fn usage_folder(endpoint: &Endpoint, root: &Path, settings: Option<&Path>) -> Op
     Some(base.join(key))
 }
 
+/// A disk cache for terminal images, separate from the Unix socket volume.
+/// The profile ACL protects the Windows folder. On Unix use the same owner
+/// and mode checks as the private endpoint. Tests with a custom endpoint
+/// keep all files under that endpoint.
+fn image_cache(endpoint: &Endpoint, engine: &Engine) -> Result<(), String> {
+    let folder = endpoint
+        .check()
+        .map_err(|e| e.to_string())?
+        .join("terminal-images");
+    #[cfg(unix)]
+    let folder = if endpoint.is_of_user() {
+        let base = dirs::cache_dir()
+            .filter(|p| p.is_absolute())
+            .ok_or("Cannot find the user cache directory.")?;
+        std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+        base.join("vvorkflow-terminal-images")
+    } else {
+        folder
+    };
+    let private = Endpoint::in_folder(folder);
+    private.prepare()?;
+    engine
+        .sessions()
+        .set_image_cache(private.check().map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())
+}
+
 async fn run_host(
     endpoint: &Endpoint,
     engine: Arc<Engine>,
@@ -326,7 +353,11 @@ async fn run_host(
         let root = engine.canonical_projects_root().clone();
         let settings = settings.clone();
         let profile = manager.profile.clone();
+        let engine = Arc::clone(&engine);
         tokio::task::spawn_blocking(move || {
+            if let Err(error) = image_cache(&endpoint, &engine) {
+                eprintln!("Cannot prepare the terminal image cache. {error}");
+            }
             usage_folder(&endpoint, root.as_path(), settings.as_deref())
                 .map(|folder| crate::agent_tools::usage::Usage::load(&folder, profile))
                 .unwrap_or_default()

@@ -9,7 +9,7 @@ import { serialQueue } from '../lib/timing/serial-queue'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 22
+export const PROTOCOL_VERSION = 23
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -112,6 +112,11 @@ export const methods = {
   'session.detach': { params: types.session_ref, result: types.done },
   'session.hide': { params: types.session_ref, result: types.done },
   'session.write': { params: types.write_session, result: types.done },
+  'session.stageImage': {
+    params: types.stage_image,
+    result: types.image_stage,
+  },
+  'session.finishImage': { params: types.finish_image, result: types.done },
   'session.resize': { params: types.resize_session, result: types.done },
   'session.clear': { params: types.session_ref, result: types.done },
   'session.kill': { params: types.session_ref, result: types.done },
@@ -788,6 +793,32 @@ export async function locateLink(
   return found ?? { kind: 'none' }
 }
 
+/** A bounded part of a file, independent of editable text and its version. */
+interface ByteRange {
+  offset: number
+  length: number
+  revision?: string
+}
+
+function decodeRange({
+  data,
+  revision,
+  size,
+}: z.infer<typeof types.file_range>) {
+  const bytes = Uint8Array.from(atob(data), (value) => value.charCodeAt(0))
+  return { bytes, revision, size }
+}
+
+export function readFileRange(
+  worktree: string,
+  path: string,
+  range: ByteRange,
+) {
+  return request('file.readRange', { worktree, path, ...range }).then(
+    decodeRange,
+  )
+}
+
 /**
  * The files outside the open worktrees, each by the token that
  * `entry.locate` gave the window (docs/architecture/files.md, "Files outside
@@ -814,6 +845,12 @@ export const looseFiles = {
   /** Reads the text of the file of a token that a tab keeps. */
   read(token: string): Promise<FileText> {
     return request('file.readLoose', { token })
+  },
+  readRange(token: string, range: ByteRange) {
+    return request('file.readCopyRange', {
+      source: { kind: 'loose', token },
+      ...range,
+    }).then(decodeRange)
   },
   /**
    * Writes the text of the file of a token that a tab keeps, when the file
@@ -871,8 +908,8 @@ export function listDirectory(
 }
 
 /**
- * Reads a PDF document of an open worktree, or an Office document that the
- * app core converts to PDF.
+ * Reads a PDF or Office document of an open worktree. Only the optional
+ * conversion command asks the app core to start LibreOffice.
  *
  * @throws {EngineRequestError} With the code of the app core or of the
  *   engine, such as `notFound`, `invalidArgument` for a type with no
@@ -881,11 +918,12 @@ export function listDirectory(
 export async function readDocument(
   worktree: string,
   path: string,
+  convertOffice = false,
 ): Promise<Uint8Array> {
   return new Uint8Array(
     await command(
       'read_document',
-      { worktree, path },
+      { worktree, path, convertOffice },
       z.instanceof(ArrayBuffer),
     ),
   )
@@ -1705,6 +1743,32 @@ export async function writeSession(
     ? Uint8Array.from(data, (character) => character.charCodeAt(0) & 0xff)
     : new TextEncoder().encode(data)
   await request('session.write', { session, data: base64(bytes) })
+}
+
+/** A part can be a short write. The native client measures the link. */
+export function stageSessionImage(
+  session: string,
+  upload: string | undefined,
+  offset: number,
+  total: number,
+  part: Uint8Array,
+) {
+  return request('session.stageImage', {
+    session,
+    upload,
+    offset,
+    total,
+    data: base64(part),
+  })
+}
+
+/** Without text this only releases an unfinished upload. */
+export async function finishSessionImage(
+  session: string,
+  upload: string,
+  text?: string,
+): Promise<void> {
+  await request('session.finishImage', { session, upload, text })
 }
 
 /** Changes the size of a session, for each client. */

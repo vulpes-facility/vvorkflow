@@ -23,6 +23,8 @@ use vvorkflow_protocol::{
 };
 use vvorkflow_server::{Endpoint, EngineClient, Limits, RemoteListener, Token, serve};
 
+#[path = "support/terminal_images.rs"]
+mod terminal_images;
 #[cfg(unix)]
 #[path = "support/transfer_bench.rs"]
 mod transfer_bench;

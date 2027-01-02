@@ -102,7 +102,9 @@ Each permission is independent and applies to that device across workspaces.
 | `terminal`    | List profiles and agent programs, start a shell, attach to existing sessions, send input, resize and stop sessions. |
 | `admin`       | Read and clear the Pager history, and shut down the engine.                                                         |
 
-For file editing, grant both `files.read` and `files.write`.
+For file editing, grant both `files.read` and `files.write`.\
+To [paste an image in a remote terminal](terminals.md#paste-into-a-remote-terminal), grant both `terminal` and `files.write`.\
+A paste of text needs only `terminal` for the input.
 
 The engine runs terminal commands with the OS user and groups of the engine process.\
 A device with `terminal` can use the shell to access files and local services available to that account, even outside the projects root.\

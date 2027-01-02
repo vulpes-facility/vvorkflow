@@ -219,8 +219,9 @@ export class PanelNotices {
   }
 
   /** Sets the notices of a panel; none removes them. */
-  set(id: string, notices: readonly Notice[]) {
-    this.history?.changes(this.get(id), notices)
+  set(id: string, notices: readonly Notice[], record = true) {
+    // Progress reports update in place without filling the history.
+    if (record) this.history?.changes(this.get(id), notices)
     if (notices.length) this.notices.set(id, notices)
     else if (!this.notices.delete(id)) return
     this.changed.emit()

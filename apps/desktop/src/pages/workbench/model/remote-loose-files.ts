@@ -30,6 +30,7 @@ interface Kept {
 export function remoteLooseFiles({
   locate,
   gone,
+  readRange,
   ...engine
 }: RemoteLooseReads): LooseFileSource {
   const tabs = new Map<string, Kept>()
@@ -79,6 +80,9 @@ export function remoteLooseFiles({
       await engine.close(token)
     },
     read: (name) => withToken(name, engine.read),
+    readRange:
+      readRange &&
+      ((name, range) => withToken(name, (token) => readRange(token, range))),
     mediaUrl: (name, file) =>
       withToken(name, (token) => engine.mediaUrl(token, file)),
   }

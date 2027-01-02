@@ -16,6 +16,7 @@ import {
 import { UNAVAILABLE_VERSION } from '../editor/text-session'
 import { DiffEditor } from '../editor/diff-editor'
 import { ConflictDialog } from './conflict-dialog'
+import { LargeTextReader } from './large-text-reader'
 import type { Reveal } from '../editor/reveal'
 import { absoluteName } from '@/shared/lib'
 
@@ -151,6 +152,18 @@ export function FileView({
   }, [notices, panel.id, problem, changed, name])
   useEffect(() => () => notices.set(panel.id, []), [notices, panel.id])
 
+  if (file.failure !== undefined && !recovering && file.large)
+    return (
+      <LargeTextReader
+        key={key}
+        message={file.failure}
+        read={file.large}
+        revision={file.revision}
+        refreshError={file.refreshError}
+        diff={diff}
+        line={reveal?.line}
+      />
+    )
   if (file.failure !== undefined && !recovering)
     return (
       <div className="flex h-full items-center justify-center bg-editor">

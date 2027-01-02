@@ -2,7 +2,7 @@ import type { LocateLinks } from '@/shared/api'
 import { absoluteName, displayPath, relativeParent } from '@/shared/lib'
 import type {
   FileSource,
-  FileText,
+  FileRead,
   LocalLooseFiles,
   LooseFileSource,
   WriteAnswer,
@@ -97,13 +97,14 @@ export interface UntitledWrites {
 
 /** Writes over the file that is there, at the version of a new read. */
 async function writeOver(
-  read: () => Promise<FileText>,
+  read: () => Promise<FileRead>,
   write: (text: string, expected: string) => Promise<WriteAnswer>,
   text: string,
   shown: string,
 ) {
-  const { version } = await read()
-  const answer = await write(text, version)
+  const file = await read()
+  if ('tooLarge' in file) throw new Error(file.tooLarge)
+  const answer = await write(text, file.version)
   if ('conflict' in answer)
     throw new Error(`${shown} changed during the save. Save it again.`)
 }

@@ -34,6 +34,14 @@ function engine(files: Record<string, { text: string; real?: string }>) {
     open: async (token) => fileOf(token).path,
     close,
     read: async (token) => ({ text: fileOf(token).text, version: 'v1' }),
+    readRange: async (token, { offset, length, revision }) => {
+      const bytes = new TextEncoder().encode(fileOf(token).text)
+      return {
+        bytes: bytes.slice(offset, offset + length),
+        size: bytes.length,
+        revision: revision ?? token,
+      }
+    },
     mediaUrl: async (token, name) => `${fileOf(token).path}?${token}&${name}`,
   })
   async function open(path: string) {
@@ -53,9 +61,20 @@ describe('the files outside the worktrees of a remote engine', () => {
     const { source, open, locate } = engine({ '/a.md': { text: 'one' } })
     const tab = await open('/a.md')
     expect(looseFile(source, tab, 'a.md').write).toBeUndefined()
-    expect((await source.read(tab)).text).toBe('one')
+    expect(await source.read(tab)).toMatchObject({ text: 'one' })
     expect(await source.mediaUrl(tab, 'a.md')).toBe('/a.md?t1&a.md')
     expect(locate).toHaveBeenCalledOnce()
+  })
+
+  it('renews a range read after disconnect while keeping the requested part', async () => {
+    const { source, open, locate, disconnect } = engine({
+      '/log': { text: 'abc' },
+    })
+    const tab = looseFile(source, await open('/log'), 'log')
+    disconnect()
+    const part = await tab.readRange!({ offset: 1, length: 1, revision: 'old' })
+    expect(part).toEqual({ bytes: Uint8Array.of(98), size: 3, revision: 'old' })
+    expect(locate).toHaveBeenCalledTimes(2)
   })
 
   it('finds its file again after the connection ended, once for the reads of a tab', async () => {
@@ -66,7 +85,7 @@ describe('the files outside the worktrees of a remote engine', () => {
     disconnect()
     files['/a.md'] = { text: 'two' }
     const reads = await Promise.all([source.read(tab), source.read(tab)])
-    expect(reads.map(({ text }) => text)).toEqual(['two', 'two'])
+    expect(reads).toMatchObject([{ text: 'two' }, { text: 'two' }])
     expect(locate).toHaveBeenCalledTimes(2)
     expect(locate).toHaveBeenLastCalledWith({
       base: { kind: 'terminal' },
@@ -90,7 +109,7 @@ describe('the files outside the worktrees of a remote engine', () => {
     await expect(source.read(tab)).rejects.toBe(gone)
     // The next read finds a file that is back.
     files['/a.md'] = { text: 'back' }
-    expect((await source.read(tab)).text).toBe('back')
+    expect(await source.read(tab)).toMatchObject({ text: 'back' })
   })
 
   it('closes the new token of a tab that closed during the search', async () => {

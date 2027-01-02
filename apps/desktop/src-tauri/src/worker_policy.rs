@@ -1,5 +1,4 @@
-//! The content security policy of the block worker, which runs the libraries of
-//! the Markdown preview (`src/shared/markdown/blocks/block-worker.ts`). Tauri
+//! Separate content policies for the Markdown and Office workers. Tauri
 //! gives the policy of the app only to a page, and a worker takes its policy
 //! from the response of its script. The worker renders nothing without it.
 
@@ -11,15 +10,24 @@ use tauri::http::{HeaderValue, Request, Response, header::CONTENT_SECURITY_POLIC
 /// (`scripts/worker-policy.ts`).
 const POLICY: &str = include_str!("../block-worker.csp");
 
-/// Adds the policy to the response of the script of the block worker, and
+const OFFICE: &str = include_str!("../office-worker.csp");
+
+/// Adds the policy to each protected worker script response, and
 /// leaves each other response of the app as it is.
 pub fn add(request: Request<Vec<u8>>, response: &mut Response<Cow<'static, [u8]>>) {
     let path = request.uri().path();
     let name = path.rsplit('/').next().unwrap_or(path);
-    if name.starts_with("block-worker") {
+    let policy = if name.starts_with("block-worker") {
+        Some(POLICY)
+    } else if name.starts_with("office-worker-") && name.ends_with(".js") {
+        Some(OFFICE)
+    } else {
+        None
+    };
+    if let Some(policy) = policy {
         response.headers_mut().insert(
             CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static(POLICY.trim_ascii()),
+            HeaderValue::from_static(policy.trim_ascii()),
         );
     }
 }
@@ -38,7 +46,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_block_worker_gets_the_policy() {
+    fn each_worker_gets_its_own_policy() {
+        let office = policy("tauri://localhost/assets/office-worker-2d017a.js").unwrap();
+        assert_eq!(office, OFFICE.trim_ascii());
+        assert!(office.contains("connect-src 'self'"));
+        assert!(office.contains("worker-src 'none'"));
+        assert!(!office.contains("https:"));
         let expected = Some("default-src 'none'; script-src 'self'".to_owned());
         for url in [
             "tauri://localhost/assets/block-worker-BNu8KQRu.js",
@@ -50,6 +63,7 @@ mod tests {
             "tauri://localhost/",
             "tauri://localhost/index.html",
             "tauri://localhost/assets/index-block-worker.js",
+            "tauri://localhost/assets/office-worker-2d017a.wasm",
             "tauri://localhost/assets/markdown-worker-BxIGYw9a.js",
         ] {
             assert_eq!(policy(url), None, "{url}");

@@ -5,6 +5,26 @@ import { documentKey } from './editor-documents'
 import { engineKeys, fileIds } from './query-keys'
 import { errorText, useActiveEngine } from '@/shared/lib'
 
+export interface ByteRange {
+  offset: number
+  length: number
+  revision?: string
+}
+
+export interface RangeData {
+  bytes: Uint8Array
+  size: number
+  revision: string
+}
+export type ReadRange = (range: ByteRange) => Promise<RangeData>
+
+/** Keep only the size refusal in the file cache, never a partial text.
+ * Refetching a refusal must not unmount the reader between versions. */
+export type FileRead = FileText | { tooLarge: string; revision?: string }
+// Mirrors TEXT_LIMIT in vvorkflow-engine/src/files.rs only to skip redundant
+// reads of large files. Only a refusal of a full read can start the reader.
+const editLimit = 4 * 1024 * 1024
+
 /** The text of a file, byte for byte, and its version. */
 export interface FileText {
   text: string
@@ -30,7 +50,12 @@ export interface FileSource {
    * Reads a file. Rejects with an error whose message tells why, for example
    * for a file that is not text.
    */
-  read: (worktree: string, path: string) => Promise<FileText>
+  read: (worktree: string, path: string) => Promise<FileRead>
+  readRange?: (
+    worktree: string,
+    path: string,
+    range: ByteRange,
+  ) => ReturnType<ReadRange>
   /**
    * Writes a file when it is at the version `expected`. Rejects with an
    * error for each other refusal.
@@ -54,8 +79,10 @@ export interface FileSource {
    * shows as new; rejects with an error for each other refusal.
    */
   head?: (worktree: string, path: string) => Promise<FileText | null>
-  /** Reads the PDF snapshot, converting a copy of an Office file on request. */
+  /** Reads the original PDF or Office snapshot without starting an application. */
   document?: (worktree: string, path: string) => Promise<Uint8Array>
+  /** Converts a temporary copy to PDF only on a user's explicit request. */
+  convertOffice?: (worktree: string, path: string) => Promise<Uint8Array>
   /**
    * Makes the URL of an image, a video, or a sound, for its state now.
    * A later change of the file needs a new URL.
@@ -77,7 +104,8 @@ export interface LooseFileSource {
   open: (token: string) => Promise<string>
   close: (token: string) => Promise<void>
   /** Reads the file of a token that a tab keeps. */
-  read: (token: string) => Promise<FileText>
+  read: (token: string) => Promise<FileRead>
+  readRange?: (token: string, range: ByteRange) => ReturnType<ReadRange>
   /** Makes the URL of an image, a video, or a sound, for its state now. */
   mediaUrl: (token: string, name: string) => Promise<string>
   /**
@@ -115,7 +143,8 @@ export interface TabFile {
   key: readonly string[]
   /** The key of its document: the panes of one key show one text. */
   document: string
-  read: () => Promise<FileText>
+  read: () => Promise<FileRead>
+  readRange?: ReadRange
   /** Writes the file; none for a file that the tab only reads. */
   write?: (text: string, expected: string) => Promise<WriteAnswer>
   /**
@@ -137,13 +166,31 @@ export interface TabFile {
  */
 export function fileQuery(
   engine: string,
-  file: Pick<TabFile, 'key' | 'read' | 'watch'>,
+  file: Pick<TabFile, 'key' | 'read' | 'readRange' | 'watch'>,
 ) {
   return queryOptions({
     queryKey: engineKeys.file(engine, file.key),
-    queryFn: async () => {
+    queryFn: async ({ client, queryKey }): Promise<FileRead> => {
       await file.watch?.()
-      return file.read()
+      const previous = client.getQueryData<FileRead>(queryKey)
+      // Do not re-read the first 4 MiB on every append to a large log.
+      if (previous && 'tooLarge' in previous && file.readRange) {
+        const { size, revision } = await file.readRange({
+          offset: 0,
+          length: 0,
+        })
+        if (size > editLimit) return { tooLarge: previous.tooLarge, revision }
+      }
+      const result = await file.read()
+      if ('tooLarge' in result) {
+        if (!file.readRange) throw new Error(result.tooLarge)
+        // A failed refresh must keep the editor and its changes.
+        if (previous && 'text' in previous)
+          throw new Error(
+            `${result.tooLarge} The editor still shows the previous version.`,
+          )
+      }
+      return result
     },
     gcTime: 0,
   })
@@ -215,11 +262,12 @@ export function worktreeFile(
   path: string,
   changes?: ChangeSource,
 ): TabFile {
-  const { head, mediaUrl } = source
+  const { head, mediaUrl, readRange } = source
   return {
     key: fileIds.worktree(source.id, worktree, path),
     document: documentKey(worktree, path),
     read: () => source.read(worktree, path),
+    readRange: readRange && ((range) => readRange(worktree, path, range)),
     write: (text, expected) => source.write(worktree, path, text, expected),
     watch: changes && (() => changes.watch(worktree)),
     head: head && (() => head(worktree, path)),
@@ -236,11 +284,12 @@ export function looseFile(
   token: string,
   name: string,
 ): TabFile {
-  const { local } = source
+  const { local, readRange } = source
   return {
     key: fileIds.loose(token),
     document: `loose\0${token}`,
     read: () => source.read(token),
+    readRange: readRange && ((range) => readRange(token, range)),
     write: local && ((text, expected) => local.write(token, text, expected)),
     mediaUrl: () => source.mediaUrl(token, name),
   }
@@ -290,10 +339,8 @@ export function useOpenFile(
         setConflict(text)
         return { ok: false }
       }
-      queryClient.setQueryData(opened.queryKey, {
-        text,
-        version: answer.version,
-      })
+      const saved: FileText = { text, version: answer.version }
+      queryClient.setQueryData(opened.queryKey, saved)
       return { ok: true, version: answer.version }
     } catch (thrown) {
       setProblem(errorText(thrown))
@@ -301,9 +348,13 @@ export function useOpenFile(
     }
   }
 
+  const disk = query.data && 'text' in query.data ? query.data : undefined
+  const large = query.data && 'tooLarge' in query.data ? query.data : undefined
   return {
-    /** The text of the disk, once it is read. */
-    disk: query.data,
+    disk,
+    large: large ? file.readRange : undefined,
+    refreshError: large ? query.error?.message : undefined,
+    revision: large?.revision,
     /** The text in `HEAD` for a diff: empty for a file that is not in it. */
     original: diff
       ? committed.data === null
@@ -312,12 +363,12 @@ export function useOpenFile(
       : undefined,
     /** Why the file did not open; for a diff, also why `HEAD` did not read. */
     failure:
-      (query.data ? undefined : query.error?.message) ??
+      (disk ? undefined : (large?.tooLarge ?? query.error?.message)) ??
       (diff && committed.data === undefined
         ? committed.error?.message
         : undefined),
     /** The error of the last save, or of a later read, while the text stays. */
-    problem: problem ?? (query.data ? query.error?.message : undefined),
+    problem: problem ?? (disk ? query.error?.message : undefined),
     conflict,
     /** Reads the file again, and its text in `HEAD` for a diff. */
     reread: () => {
@@ -350,7 +401,7 @@ export function useOpenFile(
       setConflict(undefined)
       if (text === undefined) return false
       const read = await query.refetch()
-      if (!read.isSuccess) return false
+      if (!read.isSuccess || !('text' in read.data)) return false
       const done = await write(text, read.data.version)
       return done.ok
     },
@@ -363,7 +414,7 @@ export function useOpenFile(
       setConflict(undefined)
       const read = await query.refetch()
       // A failed refetch can still carry the previous text from the cache.
-      return read.isSuccess ? read.data : undefined
+      return read.isSuccess && 'text' in read.data ? read.data : undefined
     },
     cancelConflict() {
       setConflict(undefined)

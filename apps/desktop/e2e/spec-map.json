@@ -106,6 +106,7 @@
         "src/shared/text-size/**",
         "src/shared/api/session-list.ts",
         "src/shared/api/sessions.ts",
+        "src/shared/api/session-images.ts",
         "src/shared/api/stream.ts",
         "fixtures/terminals.ts"
       ],
@@ -159,6 +160,7 @@
         "e2e/menu-bar.spec.ts",
         "e2e/terminal-find.spec.ts",
         "e2e/terminal-paste-rules.spec.ts",
+        "e2e/terminal-remote-paste.spec.ts",
         "e2e/workbench.spec.ts",
         "e2e/zoom.spec.ts"
       ]
@@ -234,16 +236,19 @@
         "src/pages/workbench/ui/file/**",
         "src/pages/workbench/model/file-links.ts",
         "src/pages/workbench/model/files.ts",
+        "src/pages/workbench/model/large-text.ts",
         "src/pages/workbench/model/preview-images.ts",
         "src/pages/workbench/api/engine-files.ts",
         "fixtures/files.ts"
       ],
       "specs": [
         "e2e/files.spec.ts",
+        "e2e/document-pages.spec.ts",
         "e2e/editor*.spec.ts",
         "e2e/markdown-preview.spec.ts",
         "e2e/media-viewer.spec.ts",
         "e2e/preview-tabs.spec.ts",
+        "e2e/search.spec.ts",
         "e2e/untitled.spec.ts"
       ]
     },

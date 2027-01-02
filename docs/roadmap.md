@@ -481,12 +481,15 @@ The editor, terminal and system shortcuts keep their own bindings.
 
 The desktop app reads a document through the engine in ranges of one revision.
 It limits the document to 64 MiB.
-The PDF viewer renders one page at a time.
+The page reader shows one page or two pages side by side.
+The arrow keys scroll a large page before they turn the page.
+A workbook has a sheet selector and a search of its visible sheets.
 Search checks the text of each page.
 It cannot read text from a scanned image without a text layer.
 
-For PPT, PPTX, DOC, DOCX, XLS and XLSX, the user selects **Preview with LibreOffice**.
-Only this command or an explicit retry MAY start the local converter.
+The app previews PPT, PPTX, DOC, DOCX, XLS and XLSX files directly.
+To see a converted PDF, the user can select **Preview with LibreOffice**.
+Only this command MAY start the local converter.
 Restoring a workspace or receiving a file change MUST NOT start it.
 The desktop app gives LibreOffice a temporary copy and a separate profile with macros disabled.
 It removes the copy, the profile and the PDF after it reads the result.

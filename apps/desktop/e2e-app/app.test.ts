@@ -48,7 +48,6 @@ import {
 } from './terminal.ts'
 import {
   closeApp,
-  type Element,
   exited,
   Key,
   listens,
@@ -60,6 +59,12 @@ import {
   warmWebView,
   windowShown,
 } from './webdriver.ts'
+import {
+  freePort,
+  openForward,
+  showRemoteFile,
+  switchEngine,
+} from './remote.ts'
 
 /** The app of this commit, built without a bundle. */
 const app = process.env.VVORKFLOW_APP
@@ -2009,6 +2014,82 @@ const loaded = (session: Session, tag: 'img' | 'video') =>
   )
 
 test(
+  'Open reads a large file through its last character without saving a partial file',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('large-text')
+    const file = join(folder, 'large.log')
+    const limit = 4 * 1024 * 1024
+    const data = Buffer.alloc(limit + 1, 'a'.repeat(127) + '\n')
+    data.write('First part')
+    data.write('🦊', limit - 3)
+    writeFileSync(file, data)
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await openFile(session, 'large.log')
+      const active = '.dv-active-group '
+      const reader = active + '[aria-label="Large text file"]'
+      const open = await until(
+        () =>
+          session.findText(
+            active + '[aria-label="Open large text file"] button',
+            'Open',
+          ),
+        'Open is available for a file over the text limit',
+      )
+      assert.equal(
+        await session.findText(active + 'button', 'Try again'),
+        undefined,
+      )
+      await open.click()
+      const content = reader + ' [aria-label="File content"]'
+      await until(
+        () => session.findText(content, 'First part'),
+        'the first part shows',
+      )
+      await (await session.wait(reader + ' [aria-label="Last part"]')).click()
+      await until(
+        () => session.findText(content, '🦊'),
+        'the last part includes the whole character',
+      )
+      assert.equal(await session.find(active + '.cm-content'), undefined)
+      await session.keys([Key.control, 's'])
+      assert.equal(readFileSync(file).equals(data), true)
+      writeFileSync(file, Buffer.concat([data, Buffer.from(' end')]))
+      await until(
+        () => session.findText(reader + ' [role="alert"]', 'changed on disk'),
+        'the old part stays with a notice',
+      )
+      await (await session.wait(reader + ' [aria-label="Reload"]')).click()
+      await until(
+        () => session.findText(content, '🦊 end'),
+        'Reload reopens the same part',
+      )
+      writeFileSync(
+        file,
+        Buffer.concat([data, Buffer.alloc(65536, 65), Buffer.from('New end')]),
+      )
+      await until(
+        () => session.findText(reader + ' [role="alert"]', 'changed on disk'),
+        'the log grew past the previous end',
+      )
+      await (await session.wait(reader + ' [aria-label="Last part"]')).click()
+      await until(
+        () => session.findText(content, 'New end'),
+        'Last part finds the current end after the log grows',
+      )
+      writeFileSync(file, 'Short again')
+      await until(
+        () => session.findText(active + '.cm-content', 'Short again'),
+        'the file is small enough to edit',
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
   'an image and a video of one part open from the scheme of the app',
   { skip: !app, timeout },
   async () => {
@@ -2026,6 +2107,51 @@ test(
       await session.wait('.dv-active-group video')
       const clip = await loaded(session, 'video')
       assert.ok(clip.ok, `the video loads: ${clip.detail}`)
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'the built-in Office preview opens slides and a sheet with the worker policy of the app core',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('office-preview')
+    const fixtures = new URL('../fixtures/media/', import.meta.url)
+    const files = ['slides.pptx', 'report.xlsx']
+    for (const name of files)
+      copyFileSync(new URL(name, fixtures), join(folder, name))
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await openFile(session, 'slides.pptx')
+      const view = '[aria-label="Page view"]'
+      await session.wait(view + ' canvas[aria-label="Page 1"]')
+      await session.keys([Key.right])
+      await session.wait(view + ' canvas[aria-label="Page 2"]')
+      await (await session.wait('button[aria-label="Two pages"]')).click()
+      await session.wait(view + ' canvas[aria-label="Page 1"]')
+      await session.wait(
+        view + ' canvas[aria-current="page"][aria-label="Page 2"]',
+      )
+      await openFile(session, 'report.xlsx')
+      await session.wait('select[aria-label="Sheet"] option')
+      assert.deepEqual(
+        await session.run<string[]>(
+          `return [...document.querySelectorAll('select[aria-label="Sheet"] option')].map(item => item.textContent)`,
+        ),
+        ['서울 지점', 'More numbers'],
+      )
+      await session.keys([Key.down])
+      await until(
+        () => session.findText('[aria-label="Spreadsheet preview"] p', 'Month'),
+        'the next cell is selected from the keyboard',
+      )
+      for (const name of files)
+        assert.deepEqual(
+          readFileSync(join(folder, name)),
+          readFileSync(new URL(name, fixtures)),
+        )
     } finally {
       await session.close()
     }
@@ -2351,22 +2477,6 @@ test(
   },
 )
 
-/** A free port of `127.0.0.1`. */
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer()
-    server.on('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      server.close(() =>
-        typeof address === 'object' && address
-          ? resolve(address.port)
-          : reject(new Error('The system gave no port.')),
-      )
-    })
-  })
-}
-
 /** Whether a process runs: a process that ended and waits for its parent does not. */
 function alive(pid: number): boolean {
   if (process.platform === 'linux') {
@@ -2636,36 +2746,6 @@ const workspaceTab = 'button[role="tab"][aria-label="Workspaces"]'
 const localRows = '[role="listbox"][aria-label="Local engine"] [role="option"]'
 const farRows = '[role="listbox"][aria-label="Far box"] [role="option"]'
 
-// The old document can show the new engine as soon as the claims change.
-// Wait for its replacement before a click can land in the old activity bar.
-async function switchEngine(session: Session, action: Element, name: string) {
-  await session.run(
-    `document.documentElement.setAttribute('data-before-switch', '')`,
-  )
-  await action.click()
-  await until(
-    () =>
-      session.findText(
-        'html:not([data-before-switch]) [aria-label="Status"] button',
-        name,
-      ),
-    `the new document shows ${name} in the status bar`,
-  )
-}
-
-async function showRemoteFile(session: Session) {
-  const tab = 'button[role="tab"][aria-label="Explorer"]'
-  // Clicking the selected tab closes the side bar.
-  const selected = tab + '[aria-selected="true"]'
-  const explorer = await session.wait(tab)
-  if (!(await session.find(selected))) await explorer.click()
-  await session.wait(selected)
-  await until(
-    () => session.findText('[role="treeitem"]', 'far.md'),
-    'the file of the remote engine shows in the Explorer',
-  )
-}
-
 /** Observe the very first commit of the reopened view and the next frames.
  * A fast answer must not hide an empty frame from the test. */
 async function checkWarmRows(session: Session) {
@@ -2893,89 +2973,11 @@ test(
             session.findText('[aria-label="Status"] button', 'Local engine'),
           'the local engine shows in the status bar',
         )
-        // Search works at each width of the Settings tab.
-        await (await session.wait('button[aria-label="Settings"]')).click()
-        await (
-          await session.wait('input[aria-label="Search settings"]')
-        ).type('Engine connections')
-        await until(
-          () =>
-            session.findText(
-              '[aria-label="Peer connections"] label',
-              'Remote connections',
-            ),
-          'the local engine returns its access settings',
-        ).catch(async (thrown: unknown) => {
-          throw new Error(`${String(thrown)}: ${await describe(session)}`)
-        })
-        const dialogAction = (label: string) =>
-          until(
-            () => session.findText('[role="dialog"][data-open] button', label),
-            label + ' shows in the dialog',
-          )
-        const engineAction = (label: string) =>
-          until(
-            () =>
-              session.findText(
-                '[aria-label="Engine connections"] button',
-                label,
-              ),
-            label + ' shows in Engine settings',
-          )
-        await (
-          await session.wait('[aria-label="Peer connections"] [role="switch"]')
-        ).click()
-        await session.wait('[role="dialog"][data-open]')
-        await session.run(`const options=document.querySelector('[role="dialog"] select')
-          if(options){options.value='';options.dispatchEvent(new Event('change',{bubbles:true}))}
-          return true`)
-        await (
-          await session.wait('input[placeholder="100.64.0.2:7879"]')
-        ).type('127.0.0.1:' + (await freePort()))
-        await (await dialogAction('Turn on')).click()
-        await until(
-          async () => !(await session.find('[role="dialog"]')),
-          'the address dialog closes',
+        await openForward(session, gate.port, token).catch(
+          async (thrown: unknown) => {
+            throw new Error(`${String(thrown)}: ${await describe(session)}`)
+          },
         )
-        await (await engineAction('Advanced')).click()
-        await (await engineAction('Local forward')).click()
-        await (
-          await session.wait('input[placeholder="Build box"]')
-        ).type('Far box')
-        await (
-          await session.wait('input[placeholder="127.0.0.1:7878"]')
-        ).type(`127.0.0.1:${gate.port}`)
-        await (await session.wait('input[type="password"]')).type(token)
-        const add = await until(
-          () =>
-            session.findText(
-              '[aria-label="Engine connections"] button[type="submit"]',
-              'Add',
-            ),
-          'the Add button shows',
-        )
-        await add.click()
-        await session.wait('[aria-label="Remove Far box"]')
-        // A folder of the remote engine moves the window there
-        // (docs/architecture/workbench.md, "Workspaces view", rule 10).
-        await (
-          await session.wait('button[role="tab"][aria-label="Workspaces"]')
-        ).click()
-        await (
-          await session.wait('[aria-label="Open folder on Far box"]')
-        ).click()
-        await (
-          await until(
-            () => session.findText('[role="option"]', 'remote'),
-            'the folders of the remote engine show in the dialog',
-          )
-        ).click()
-        const confirm = await until(
-          () => session.findText('[role="dialog"] button', 'OK'),
-          'the folder picker can confirm the selected folder',
-        )
-        await switchEngine(session, confirm, 'Far box')
-        await showRemoteFile(session)
         await (await session.wait(pagerTab)).click()
         // The room ended before the remote engine connected. Only the
         // base can show its log, also in a remote workspace.
