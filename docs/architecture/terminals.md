@@ -130,7 +130,7 @@ The next output can move the cursor to that row, but the engine does not restore
    - Ask first when the program has no bracketed paste and the text has CR or LF.
    - Else ask first when the text has more than 5,120 UTF-16 code units.
 
-   On each system, an empty paste, such as a paste of an image, sends nothing when the program has no bracketed paste.\
+   In a local terminal, an empty paste, such as a paste of an image, sends nothing when the program has no bracketed paste.\
    With bracketed paste, it sends the two markers with nothing between them, as Windows Terminal does on purpose, so that the program learns of the paste.\
    Codex CLI then reads the image of the clipboard.
 
@@ -145,7 +145,10 @@ The next output can move the cursor to that row, but the engine does not restore
    A cancel sends nothing and drops the input after the paste, as a read error does.\
    While the question shows, the focus in the dialog and a window blur do not cancel the queue.\
    A cancel of the queue for another reason, such as more than 1 MiB behind the question or a new binding of the terminal, closes the question, and its answer is not used.
-6. The rules apply to each paste of the clipboard: Ctrl+V, Ctrl+Shift+V and Shift+Insert, which go through the paste event of the WebView, **Paste** in the terminal menu, and **Paste** in the Edit menu, which gives the text to the terminal as a paste event.\
+6. The same rules apply to Ctrl+V, Ctrl+Shift+V, Shift+Insert and **Paste** in the terminal and Edit menus.\
+   The keys use the paste event of the WebView.\
+   For a local terminal the Edit menu sends a paste event with the text.\
+   For a remote terminal the Edit menu calls the same action as the terminal menu on the original input element.\
    A drop of files sends their paths with no question, as a drop in Windows Terminal does.\
    The middle button does not paste on Windows.
 7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-rules.spec.ts` checks the dialog on the stories of each system.\
@@ -155,6 +158,33 @@ The next output can move the cursor to that row, but the engine does not restore
    Programs of Node.js and Bun that read VT input, with and without the Kitty keys, as Claude Code, get exactly `ESC v`, or `CSI 118;3u` with the Kitty keys, and then the two markers of the empty bracketed paste.\
    After each program starts, the terminal has the modes that it wrote through ConPTY: bracketed paste, and the Kitty keys in the place of the win32 input records.\
    A program in the terminal reads the image as Claude Code does.
+
+### Paste an image on another computer
+
+The remote desktop terminal reads the clipboard only for a paste.\
+A nonempty plain text format takes precedence over a PNG.\
+The shortcuts of the running program, such as Alt+V on Windows, still go to the program.\
+The terminal never synchronizes the clipboards of the computers.\
+On Linux, GTK reads the encoded PNG from CLIPBOARD only if it found no text.\
+The primary selection stays a text selection.
+
+The terminal uses the same input queue as a paste of text.\
+It reads during the gesture, then waits for earlier input before it starts a [terminal image upload](protocol.md#terminal-image-upload).\
+A later paste, a key and Enter all wait for the result.\
+Refuse another paste with 32 entries already waiting or more than 32 MiB of images in all.\
+The status bar shows the progress.\
+During the upload, Escape or Ctrl+C cancels the paste and the input behind it.\
+The program gets neither the press nor the release of the cancel key.\
+Composition and the keys to copy a selection keep priority.\
+When confirmation starts, the program can already receive the path.\
+The next Escape or Ctrl+C belongs to the program.
+
+The desktop MUST check focus, the attachment and bracketed paste again before it confirms the paste.\
+On loss of focus or connection, a hidden or closed terminal, a refusal or a timeout, drop the queue.\
+Never repeat an input after a lost answer.\
+Use the [rules for dropped paths](#dropped-paths) of the receiving computer for the path, without the final space.\
+A program that accepts the path can read the image immediately or later.\
+Keep the file for the life of the session, subject to the [image limits](limits.md#pasted-images).
 
 ### Paste filter
 

@@ -2,6 +2,30 @@
 
 A terminal continues when you close the app, as [Close the app](workspaces.md#close-the-app) explains.
 
+## Paste into a remote terminal
+
+To send text or an image, put the cursor in the remote terminal and select **Paste** in its menu.\
+You can also press Ctrl+V on Windows, Command+V on macOS or Ctrl+Shift+V on Linux.\
+If the clipboard has both text and an image, the terminal pastes the text.\
+The remote computer gets only what you paste.\
+A shortcut of a program that reads its own clipboard still uses the clipboard of the remote computer.
+
+For a screenshot, use an image that the clipboard can supply as a PNG of up to 16 MiB.\
+The connection needs [permission to run terminals and write files](remote-engines.md#permissions).\
+Use a program that accepts bracketed paste and a file path, such as an agent that can attach images.\
+If the terminal runs on an earlier engine, update both computers and start a new terminal.
+
+The status bar shows the transfer.\
+Press Escape or Ctrl+C to cancel while the image uploads.\
+If you cancel or leave the terminal during the upload, characters you typed while it was busy are discarded too.\
+The program gets the path to the remote copy once.\
+Check the attachment before you press Enter.
+
+The engine keeps the copy until the terminal session ends.\
+Closing the app can leave the session running.\
+If the terminal reaches its limit of 256 images or 64 MiB, start a new terminal.\
+Close a terminal when you no longer need its images.
+
 ## Open files from the output
 
 Right-click a file link in terminal output to open the file, even for a local file outside the open folders.\
