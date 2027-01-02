@@ -16,7 +16,8 @@ VERSION_FILES = {APP, MANIFEST, CHANGELOG}
 RELEASE_PLEASE = "release-please--branches--main--components--vvorkflow"
 JOBS = {"plan", "checks", "notices", "video", "app", "app-windows", "app-macos",
         "engine (ubuntu-24.04)", "engine (ubuntu-24.04-arm)",
-        "crates (macos-15)", "crates (windows-2025)", "screens", "android"}
+        "crates (macos-15)", "crates (windows-2025)", "updates (ubuntu-24.04)",
+        "updates (windows-2025)", "screens", "android"}
 DESKTOP = "apps/desktop/"
 # The browser specs that a change of a source reaches (docs/conventions/git.md).
 SPEC_MAP = DESKTOP + "e2e/spec-map.json"
@@ -57,7 +58,7 @@ ENGINE = [
     ".github/actions/engine/**", ".github/workflows/ci.yml",
     *(f".github/scripts/{name}" for name in (
         "ci_plan.py", "engine_packages.py", "test_engine_packages.py",
-        "check-engine.sh", "sign-engine.sh")),
+        "check-engine.sh", "sign-engine.sh", "take-earlier-engines.sh")),
 ]
 
 
