@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.23.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.22.1...v0.23.0) (2027-01-02)
+
+
+### Features
+
+* **desktop:** fit two document pages side by side ([923cc98](https://github.com/vulpes-facility/vvorkflow/commit/923cc98d670afa114907b97447b196b7f5b88562))
+* **desktop:** navigate document pages with the keyboard ([d404bd9](https://github.com/vulpes-facility/vvorkflow/commit/d404bd9c335a1a9e8aa4ff1f0f0e2528ce6f3dc7))
+* **desktop:** open large text files in read-only parts ([a73a382](https://github.com/vulpes-facility/vvorkflow/commit/a73a382a3ee15c9afa510e9be72d5e502ac91b98))
+* **desktop:** open large text files in read-only parts ([#553](https://github.com/vulpes-facility/vvorkflow/issues/553)) ([f54eee8](https://github.com/vulpes-facility/vvorkflow/commit/f54eee81716349575c4c7057bc48c448075fee37))
+* **desktop:** paste a clipboard image into the active remote terminal ([c37fd34](https://github.com/vulpes-facility/vvorkflow/commit/c37fd346f86c779469a16dda78b32514a1d98f2c))
+* **desktop:** paste text and images in remote terminals ([#551](https://github.com/vulpes-facility/vvorkflow/issues/551)) ([fbe6f01](https://github.com/vulpes-facility/vvorkflow/commit/fbe6f019c4b49da356d7c812b3743e965d7f156c))
+* **desktop:** preview Office documents without an installed converter ([feba082](https://github.com/vulpes-facility/vvorkflow/commit/feba0823b9cfac337cb81321b27847845e7c2b57))
+* **desktop:** preview Office files without an installed converter ([#554](https://github.com/vulpes-facility/vvorkflow/issues/554)) ([c2e3d7b](https://github.com/vulpes-facility/vvorkflow/commit/c2e3d7bda6e05458cdabf088a37f9eb4905a034f))
+* **desktop:** turn document pages with keys and show two pages together ([#552](https://github.com/vulpes-facility/vvorkflow/issues/552)) ([38d79d7](https://github.com/vulpes-facility/vvorkflow/commit/38d79d73eba570822aa5fc12adab05c8419bb80a))
+* pace terminal image writes on the attached connection ([ba38960](https://github.com/vulpes-facility/vvorkflow/commit/ba38960e7ea29bb989462abf401a1fe822872f02))
+* stage private PNGs for a single terminal attachment ([b7b45ec](https://github.com/vulpes-facility/vvorkflow/commit/b7b45ecfdc90c15fde37e1b4ef1630c50ffc6c8e))
+
+
+### Bug Fixes
+
+* **desktop:** capture the visible scroll position before replacing document pages ([c899c7c](https://github.com/vulpes-facility/vvorkflow/commit/c899c7cf745340777f34a16843f05b01cbb97c3e))
+* **desktop:** capture the visible scroll position before replacing document pages ([dc17427](https://github.com/vulpes-facility/vvorkflow/commit/dc17427cad2b527f9b25577d039b6ce9b16a50a6))
+* **desktop:** compile sheet navigation and load legacy workbooks on demand ([6948f42](https://github.com/vulpes-facility/vvorkflow/commit/6948f42146efae97c721e2021b89e418a00d4614))
+* **desktop:** exclude tracked deletions when reading Word line breaks ([0562dc3](https://github.com/vulpes-facility/vvorkflow/commit/0562dc369d22fd4aeb27e5cb4b3604adb00b7ab3))
+* **desktop:** keep large file reads compatible with the React Compiler ([ae3f2ee](https://github.com/vulpes-facility/vvorkflow/commit/ae3f2ee4fd3548a1c83c71eb6fa413518134fc3a))
+* **desktop:** keep the reading position through slow draws and reloads ([7789bdf](https://github.com/vulpes-facility/vvorkflow/commit/7789bdfa8302d57117b8bd53cd539b746b56b71e))
+* **desktop:** keep Word line breaks and tabs in page text and search ([9963ccd](https://github.com/vulpes-facility/vvorkflow/commit/9963ccdfb1f79d2255f6074ed045e32573f0f5f4))
+* **desktop:** preserve Office words and the selected worksheet ([9a6091f](https://github.com/vulpes-facility/vvorkflow/commit/9a6091f9ee810d5d6196d5efa8d836b9accc93cc))
+* **desktop:** report a canceled image paste when focus leaves ([af0cbff](https://github.com/vulpes-facility/vvorkflow/commit/af0cbff62f0bfb12efc68e358a56f27cba037049))
+* serialize every terminal image request on its connection ([593faa5](https://github.com/vulpes-facility/vvorkflow/commit/593faa5c1935346cca66d8d09e361401b4e24450))
+
 ## [0.22.1](https://github.com/vulpes-facility/vvorkflow/compare/v0.22.0...v0.22.1) (2027-01-01)
 
 
