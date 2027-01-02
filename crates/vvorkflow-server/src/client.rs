@@ -37,6 +37,8 @@ use vvorkflow_protocol::{
 #[cfg(feature = "host")]
 mod local;
 #[cfg(feature = "host")]
+mod pace;
+#[cfg(feature = "host")]
 mod transfer;
 #[cfg(feature = "host")]
 use crate::{Endpoint, Token};
@@ -220,6 +222,8 @@ pub(crate) struct Flow {
     room: Notify,
     #[cfg(feature = "host")]
     last_input: Mutex<Option<tokio::time::Instant>>,
+    #[cfg(feature = "host")]
+    image_pace: tokio::sync::Mutex<pace::Pace>,
 }
 
 impl Flow {
@@ -724,6 +728,14 @@ impl EngineClient {
     /// before it answers. A request that the engine did not answer is not
     /// sent again.
     pub async fn request(&self, request: Request) -> Result<Value, EngineError> {
+        #[cfg(feature = "host")]
+        if matches!(self.target, Target::Remote { .. } | Target::Direct { .. }) {
+            match request {
+                Request::StageImage(part) => return self.stage_image(part).await,
+                Request::FinishImage(_) => return self.issue(request, None, false).await,
+                _ => {}
+            }
+        }
         self.request_before_frames(request, None).await
     }
 

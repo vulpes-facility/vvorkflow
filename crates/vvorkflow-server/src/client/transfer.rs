@@ -2,11 +2,10 @@
 //! for a file or queuing a job. The transfer opens a second socket only for
 //! that connection. Neither end can resume the job on another connection.
 
-mod pace;
 mod upload;
-use pace::Pace;
+use super::pace::{self, Pace};
 
-use super::{ANSWER, EngineClient, Flow, Pending, Target, stopped};
+use super::{EngineClient, Flow, Pending, Target, stopped};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::de::DeserializeOwned;
 use std::sync::{Arc, Weak};
@@ -14,9 +13,9 @@ use std::time::Duration;
 use tokio::sync::{Semaphore, watch};
 use tokio::time::Instant;
 use vvorkflow_protocol::{
-    Done, EngineError, Hello, PROTOCOL_VERSION, Permission, Request, SMALL_FILE, SmallRead,
-    SmallSource, TransferAbortRead, TransferFiles, TransferList, TransferPage, TransferPart,
-    TransferRead, TransferReadSmall, Welcome, locks,
+    Done, EngineError, MAX_RANGE, Permission, Request, SMALL_FILE, SmallRead, SmallSource,
+    StageImage, TransferAbortRead, TransferFiles, TransferList, TransferPage, TransferPart,
+    TransferRead, TransferReadSmall, locks,
 };
 
 const QUIET: Duration = Duration::from_secs(2);
@@ -84,14 +83,65 @@ pub struct TransferTarget {
 }
 
 impl EngineClient {
+    async fn window_lifetime(&self) -> Result<Lifetime, EngineError> {
+        let slot = self.connection.lock().await;
+        lifetime(&slot.current.as_ref().ok_or_else(stopped)?.pending)
+    }
+
+    /// Use this connection's live terminal attachment. Each IPC part can
+    /// make one short write. Give its actual end to the caller so it can
+    /// check focus and cancellation before sending any more bytes.
+    pub(super) async fn stage_image(
+        &self,
+        mut part: StageImage,
+    ) -> Result<serde_json::Value, EngineError> {
+        let mut window = self.window_lifetime().await?;
+        let send = async {
+            let mut pace = self.flow.image_pace.lock().await;
+            if part.offset == 0 {
+                *pace = Pace::default();
+            }
+            if part.total > pace::FIRST && pace.needs_probe() {
+                let (shortest, _) = pace::probe(|hello| async move {
+                    let response = self.issue(hello, None, false).await?;
+                    serde_json::from_value(response)
+                        .map_err(|_| EngineError::failed("Invalid hello reply."))
+                })
+                .await?;
+                pace.calibrate(shortest);
+            }
+            let budget = pace.budget(self.flow.active());
+            if part.data.len() > (MAX_RANGE as usize).div_ceil(3) * 4 {
+                return Err(EngineError::too_large("The image part is too large."));
+            }
+            if part.data.len() >= (budget as usize).div_ceil(3) * 4 {
+                let data = STANDARD
+                    .decode(&part.data)
+                    .map_err(|_| EngineError::invalid("Invalid Base64 data."))?;
+                if data.len() > budget as usize {
+                    part.data = STANDARD.encode(&data[..budget as usize]);
+                }
+            }
+            let length = part.data.len();
+            let start = Instant::now();
+            let value = self.issue(Request::StageImage(part), None, false).await?;
+            pace.measure(length, start.elapsed());
+            Ok(value)
+        };
+        tokio::select! {
+            biased;
+            _ = window.changed() => Err(stopped()),
+            result = send => result,
+        }
+    }
+
     pub async fn transfer_target(&self) -> Result<TransferTarget, EngineError> {
         let mut client = match &self.target {
             Target::Remote { address, token } => Self::remote(address.clone(), token.clone()),
             Target::Direct { peer, .. } => Self::direct(peer.clone()),
             _ => return Err(EngineError::invalid("Transfers need a remote window.")),
         };
-        let slot = self.connection.lock().await;
-        let window = lifetime(&slot.current.as_ref().ok_or_else(stopped)?.pending)?;
+        let window = self.window_lifetime().await?;
         // Even if a caller drops its request future, the next part waits for
         // the answer, or for the death of this connection.
         client.open = Arc::new(Semaphore::new(1));
@@ -204,21 +254,8 @@ impl TransferClient {
         if !self.pace.needs_probe() {
             return Ok(());
         }
-        let mut shortest = Duration::MAX;
-        for _ in 0..3 {
-            let start = Instant::now();
-            let hello = self.issue::<Welcome>(Request::Hello(Hello {
-                protocol: PROTOCOL_VERSION,
-            }));
-            let welcome = tokio::time::timeout(ANSWER, hello)
-                .await
-                .map_err(|_| stopped())??;
-            if welcome.protocol != PROTOCOL_VERSION {
-                return Err(EngineError::failed("The transfer protocol changed."));
-            }
-            self.permissions = welcome.permissions;
-            shortest = shortest.min(start.elapsed());
-        }
+        let (shortest, permissions) = pace::probe(|hello| self.issue(hello)).await?;
+        self.permissions = permissions;
         self.pace.calibrate(shortest);
         Ok(())
     }
