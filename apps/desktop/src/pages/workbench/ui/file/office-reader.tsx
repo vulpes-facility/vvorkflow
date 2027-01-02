@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { PageReader, type PageReaderProps } from './page-reader'
-import { wordPageText } from './office-text'
+import { hiddenWordRuns, wordPageText } from './office-text'
 import type { OpenPages } from './document-pages'
 import { imageResources, loadOffice, officeOptions } from './office-options'
 
@@ -88,6 +88,10 @@ const pages =
     const doc = await loadOffice(data, signal, (bytes) =>
       DocxDocument.load(bytes, { ...officeOptions(), legacyDoc }),
     )
+    const revisions = doc.revisions
+    const hidden = revisions.length
+      ? hiddenWordRuns(revisions, doc.revisionAnchorRanges())
+      : undefined
     return {
       count: doc.pageCount,
       async size(page) {
@@ -103,7 +107,9 @@ const pages =
       },
       async text(page, stop) {
         stop.throwIfAborted()
-        return wordPageText(await doc.collectPageRuns(page - 1))
+        const runs = await doc.collectPageRuns(page - 1)
+        stop.throwIfAborted()
+        return wordPageText(runs, hidden)
       },
     }
   }

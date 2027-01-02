@@ -1,4 +1,9 @@
-import type { DocxTextRunInfo } from '@silurus/ooxml/docx'
+import type {
+  DocxTextRunInfo,
+  DocxStorySource,
+  DocRevision,
+  RevisionAnchorRange,
+} from '@silurus/ooxml/docx'
 
 type Run = Pick<
   DocxTextRunInfo,
@@ -11,9 +16,39 @@ type Run = Pick<
   | 'y'
 >
 
+type HiddenRuns = Map<string, Map<number, number>>
+
+const sourceKey = (source: DocxStorySource) =>
+  JSON.stringify([source.story, source.storyInstance, source.path])
+
+/** Index only the half-open ranges missing from the final view. Neither
+ * the deleted text nor a list of all indices belongs in the reader. */
+export function hiddenWordRuns(
+  revisions: readonly Pick<DocRevision, 'kind'>[],
+  anchors: readonly RevisionAnchorRange[],
+): HiddenRuns {
+  const hidden: HiddenRuns = new Map()
+  for (const { revisionIndex, source, startRunIndex, endRunIndex } of anchors) {
+    const kind = revisions[revisionIndex]?.kind
+    if (kind !== 'deletion' && kind !== 'moveFrom') continue
+    if (endRunIndex <= startRunIndex) continue
+    const key = sourceKey(source)
+    let ranges = hidden.get(key)
+    if (!ranges) {
+      ranges = new Map()
+      hidden.set(key, ranges)
+    }
+    ranges.set(
+      startRunIndex,
+      Math.max(endRunIndex, ranges.get(startRunIndex) ?? 0),
+    )
+  }
+  return hidden
+}
+
 /** A change of font or a soft wrap can split a word. The parser reports
  * literal spaces in the text and a source path for each paragraph or cell. */
-export function wordPageText(runs: readonly Run[]) {
+export function wordPageText(runs: readonly Run[], hidden?: HiddenRuns) {
   const output: string[] = []
   let previous: Run | undefined
   for (const run of runs) {
@@ -24,7 +59,7 @@ export function wordPageText(runs: readonly Run[]) {
       continue
     }
     if (previous) {
-      const between = separator(previous, run)
+      const between = separator(previous, run, hidden)
       if (between) output.push(between)
     }
     output.push(text)
@@ -33,7 +68,7 @@ export function wordPageText(runs: readonly Run[]) {
   return output.join('')
 }
 
-function separator(a: Run, b: Run) {
+function separator(a: Run, b: Run, hidden?: HiddenRuns) {
   if (!sameParagraph(a, b)) return '\n'
   // Word line breaks take a source index but have no drawing run. A soft
   // wrap keeps the same or the next index. A gap alone on a line is not
@@ -44,9 +79,20 @@ function separator(a: Run, b: Run) {
     b.sourceRunIndex === undefined
   )
     return ''
-  const skipped = b.sourceRunIndex - a.sourceRunIndex - 1
-  if (skipped <= 0) return ''
-  return skipped === 1 ? '\n' : '\n\n'
+  let index = a.sourceRunIndex + 1
+  if (index >= b.sourceRunIndex) return ''
+  const ranges =
+    a.source && hidden?.size ? hidden.get(sourceKey(a.source)) : undefined
+  let breaks = ''
+  while (index < b.sourceRunIndex && breaks.length < 2) {
+    const end = ranges?.get(index)
+    if (end !== undefined) index = end
+    else {
+      breaks += '\n'
+      index++
+    }
+  }
+  return breaks
 }
 
 function sameParagraph(a: Run, b: Run) {

@@ -1384,7 +1384,9 @@ for (const name of ['slides.pptx', 'report.docx']) {
       for (const term of [
         '1분기',
         '문장이라서',
-        ...(name.endsWith('.docx') ? ['2행 4열'] : []),
+        ...(name.endsWith('.docx')
+          ? ['2행 4열', '서울부산인천제주대전경기']
+          : []),
       ]) {
         await search.fill(term)
         await search.press('Enter')
@@ -1394,6 +1396,8 @@ for (const name of ['slides.pptx', 'report.docx']) {
         const text = await reader.locator('details p').textContent()
         expect(text).toContain('첫줄\n둘째줄')
         expect(text).toContain('이름\t금액')
+        expect(text).toContain('윗줄\n아랫줄')
+        expect(text).not.toContain('deleted')
       }
       // Adjacent shapes or table cells are separate source text.
       await search.fill(name.endsWith('.docx') ? '도시합계' : 'Page 11분기')
