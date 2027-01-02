@@ -40,6 +40,16 @@ If a block exceeds a [limit](../architecture/limits.md#block-worker), the previe
 To change a shortcut, open **Settings** and select **Hotkeys**.\
 Search by command or key combination, then focus the hotkey field in that row and press the new keys.
 
+## Read a large text file
+
+On the desktop, select **Open** to read a text file larger than 4 MiB in the same tab.\
+Use the arrows to move between parts, or enter a part number and press Enter.\
+**Last part** shows the end of a log. The toolbar shows the byte range.\
+If the file changes, select **Reload** to read the current part again or **Last part** to go to the new end.
+
+The parts are read-only. You cannot save a part, compare it with a Git revision or jump to a line number.\
+If the file becomes small enough, it opens in the editor again.
+
 ## Move and copy files in Explorer
 
 Select more entries with `Cmd+click` on macOS or `Ctrl+click` on Windows and Linux, and a range with `Shift+click`.\
