@@ -129,10 +129,13 @@ A [file link in a terminal](terminals.md#open-files-from-the-output) has the sam
 
 ## Preview PDF and Office files
 
-The viewer opens PDF files directly.\
-For read-only Office previews, install LibreOffice in its default location on the computer that runs the desktop app.\
-Open a PPT, PPTX, DOC, DOCX, XLS or XLSX file and select **Preview with LibreOffice**.\
-The input file and the converted PDF can each have up to 64 MiB.
+The desktop app opens PDF, PPT, PPTX, DOC, DOCX, XLS and XLSX files in a read-only tab.\
+You can preview local and remote files of up to 64 MiB without installing an office suite.\
+The layout can differ from the source. Some fonts, objects and charts can look different or be missing.\
+An encrypted file or a workbook with too many cells can fail to open.
+
+In a workbook, select a sheet from **Sheet**. Use the arrow keys to move between cells.\
+Enter text in **Find in workbook** and press Enter to go to the next result on a visible sheet.
 
 In the page view, use Left and Right to turn pages.\
 When a page is wider than the view, these keys scroll across the page.\
@@ -143,3 +146,7 @@ Select **Two pages** to see pages 1 and 2 together, then 3 and 4, and so on.\
 At 100%, both pages fit in the view. An odd last page appears alone. The arrows move one pair at a time.\
 Enter a page number or search for text to select a page in a pair.\
 Select **Two pages** again to see only that page. The tab keeps its layout, page, zoom and scroll position.
+
+If LibreOffice is installed in its usual location on the computer running the desktop app, you can also select **Preview with LibreOffice**.\
+This command converts a temporary copy to a PDF of up to 64 MiB. Use it only with a file you trust.\
+Select **Use built-in preview** to return to the original viewer. The app also returns to that viewer when the file changes.

@@ -248,6 +248,7 @@
         "e2e/markdown-preview.spec.ts",
         "e2e/media-viewer.spec.ts",
         "e2e/preview-tabs.spec.ts",
+        "e2e/search.spec.ts",
         "e2e/untitled.spec.ts"
       ]
     },

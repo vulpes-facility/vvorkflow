@@ -136,6 +136,21 @@ An explicit `MALLOC_ARENA_MAX` or `glibc.malloc.arena_max` setting takes precede
 When the last session releases its state after the total reached 8 MiB, the engine asks the Windows process heap, macOS or glibc on Linux to return unused pages.
 The allocator and the operating system decide how many pages to release.
 
+## Office preview limits
+
+The desktop app reads at most 64 MiB of one revision for each [document preview](files.md#document-pages).\
+The Office parser accepts up to 4,096 entries in an archive, 16 MiB per entry and 64 MiB of uncompressed data in total.\
+Worksheet limits include 100,000 rows, 250,000 cells, 32 MiB of owned UTF-8 data and 64 MiB of JSON.\
+The image decoder has a budget of 32 MiB. The timeout for a worker request is 15 seconds.\
+These limits apply to individual operations. They do not cap the total memory of the process.
+
+The desktop build emits the parser and renderer workers as scripts of the app.\
+Both the development server and the app core give each worker the policy in `apps/desktop/src-tauri/office-worker.csp`.\
+It allows local code and resources. It blocks remote requests and nested workers.\
+The worker holds incoming messages until it checks that the policy blocks a script from a data URL.\
+The built-in viewer does not start a macro, follow a document link or fetch a remote font.\
+A hidden tab drops its renderer. The active query can keep the snapshot so the tab can open again without a second transfer.
+
 ## Workspace resume limits
 
 One `workspace.resume` takes one open request slot.

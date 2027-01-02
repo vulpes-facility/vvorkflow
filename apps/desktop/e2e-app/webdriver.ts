@@ -30,6 +30,8 @@ export const Key = {
   tab: '\uE004',
   pageUp: '\uE00E',
   pageDown: '\uE00F',
+  right: '\uE014',
+  down: '\uE015',
 } as const
 
 interface Answer<T> {

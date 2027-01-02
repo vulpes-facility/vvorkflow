@@ -1,5 +1,6 @@
 // Sample text files for the stories and the screen capture. It never goes into `src/`.
 import type { ChangeSource, FileSource, FileText } from '../src/pages/workbench'
+import { isTextFile } from '../src/pages/workbench/model/documents'
 import { EngineRequestError } from '../src/shared/api'
 import { markdownFile, typeScriptFile, typeScriptOriginal } from './editor'
 import { repositories, type SampleRepository } from './repositories'
@@ -21,6 +22,8 @@ export const fileRepositories: SampleRepository[] = repositories.map(
               { kind: 'file', id: 'tt/slides.pptx', name: 'slides.pptx' },
               { kind: 'file', id: 'tt/photo.jpg', name: 'photo.jpg' },
               { kind: 'file', id: 'tt/clip.webm', name: 'clip.webm' },
+              { kind: 'file', id: 'tt/report.docx', name: 'report.docx' },
+              { kind: 'file', id: 'tt/report.xlsx', name: 'report.xlsx' },
             ],
           }
         : worktree,
@@ -46,6 +49,8 @@ export type SampleFiles = FileSource & {
    * in a folder that git ignores, the change comes without a word.
    */
   change: (path: string, text: string, watched?: boolean) => void
+  /** Supply document bytes before opening or replace a document under watch. */
+  setDocument: (path: string, data: Uint8Array) => void
   /**
    * Writes an image or removes it, as another program does, and tells the
    * change. Each write gives the image a new URL.
@@ -67,13 +72,14 @@ declare global {
 
 /**
  * Sample text files that keep their saves, as the engine does: a write needs
- * the version of the file. A path that ends with `.png` is not text. In
+ * the version of the file. Document and media samples have no text read. In
  * `HEAD`, a TypeScript file has an older text, and an untracked Markdown file
  * is not there. No image is at a path in the folder `missing`, until
  * `setImage` puts it there.
  */
 export function sampleFiles(): SampleFiles {
   const files = new Map<string, FileText>()
+  const documents = new Map<string, Uint8Array>()
   const listeners = new Set<Parameters<ChangeSource['subscribe']>[0]>()
   const tell = (worktree: string, path: string) => {
     // The watch of the engine tells a change after a moment.
@@ -104,12 +110,23 @@ export function sampleFiles(): SampleFiles {
     id: 'sample',
     document: async (worktree, path) => {
       current(worktree, path)
+      const replacement = documents.get(path)
+      if (replacement) return replacement.slice()
+      const file = path.split('/').at(-1)!
+      if (['slides.pptx', 'report.docx', 'report.xlsx'].includes(file)) {
+        const response = await fetch('/media/' + file)
+        return new Uint8Array(await response.arrayBuffer())
+      }
+      return samplePdf()
+    },
+    convertOffice: async (worktree, path) => {
+      current(worktree, path)
       return samplePdf()
     },
     read: (worktree, path) =>
-      path.endsWith('.png')
-        ? Promise.reject(new Error(`${path} is not a text file.`))
-        : Promise.resolve(current(worktree, path)),
+      isTextFile(path)
+        ? Promise.resolve(current(worktree, path))
+        : Promise.reject(new Error(`${path} is not a text file.`)),
     write: (worktree, path, text, expected) => {
       if (current(worktree, path).version !== expected)
         return Promise.resolve({ conflict: true })
@@ -148,6 +165,12 @@ export function sampleFiles(): SampleFiles {
           files.set(key, snapshot(text))
           if (watched) tell(key.slice(0, key.indexOf('\0')), path)
         }
+    },
+    setDocument: (path, data) => {
+      documents.set(path, data)
+      for (const key of files.keys())
+        if (key.endsWith(`\0${path}`))
+          tell(key.slice(0, key.indexOf('\0')), path)
     },
     setImage: (worktree, path, present) => {
       images.set(path, present ? ++writes : 0)

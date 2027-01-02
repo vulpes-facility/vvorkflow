@@ -908,8 +908,8 @@ export function listDirectory(
 }
 
 /**
- * Reads a PDF document of an open worktree, or an Office document that the
- * app core converts to PDF.
+ * Reads a PDF or Office document of an open worktree. Only the optional
+ * conversion command asks the app core to start LibreOffice.
  *
  * @throws {EngineRequestError} With the code of the app core or of the
  *   engine, such as `notFound`, `invalidArgument` for a type with no
@@ -918,11 +918,12 @@ export function listDirectory(
 export async function readDocument(
   worktree: string,
   path: string,
+  convertOffice = false,
 ): Promise<Uint8Array> {
   return new Uint8Array(
     await command(
       'read_document',
-      { worktree, path },
+      { worktree, path, convertOffice },
       z.instanceof(ArrayBuffer),
     ),
   )

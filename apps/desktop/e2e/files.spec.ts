@@ -10,10 +10,11 @@ declare global {
   interface Window {
     /** The sample files of the story (`fixtures/files.ts`). */
     sampleFiles?: {
-      document: (worktree: string, path: string) => Promise<Uint8Array>
+      convertOffice: (worktree: string, path: string) => Promise<Uint8Array>
       read: (worktree: string, path: string) => Promise<{ text: string }>
       write: (...args: string[]) => Promise<unknown>
       change: (path: string, text: string, watched?: boolean) => void
+      setDocument: (path: string, data: Uint8Array) => void
       setImage: (worktree: string, path: string, present: boolean) => void
     }
     /** The links that the previews opened outside the app. */
@@ -1344,6 +1345,100 @@ test('on French AZERTY, the printed Z undoes in the editor and the printed W clo
   await expect(tab(page)).toHaveCount(0)
 })
 
+test('the built-in PowerPoint preview reads both slides and turns on the same keys as a PDF', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^slides\.pptx/ }).dblclick()
+  const reader = page.getByRole('region', { name: 'Document preview' })
+  const view = reader.getByRole('region', { name: 'Page view' })
+  await expect(view.locator('canvas')).toHaveAttribute('aria-label', 'Page 1')
+  await expect(view).toBeFocused()
+  await expect
+    .poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBeLessThanOrEqual(1)
+  await view.press('ArrowRight')
+  await expect(view.locator('canvas')).toHaveAttribute('aria-label', 'Page 2')
+  await reader.getByRole('button', { name: 'Two pages' }).click()
+  await expect(view.locator('canvas')).toHaveCount(2)
+  const search = reader.getByRole('searchbox')
+  await search.fill('Page 1')
+  await search.press('Enter')
+  await expect(reader.locator('mark')).toHaveText('Page 1')
+  await expect(reader.getByRole('spinbutton')).toHaveValue('1')
+})
+
+for (const name of ['slides.pptx', 'report.docx']) {
+  test(
+    'Office search keeps Korean words across font changes and soft wraps in ' +
+      name,
+    async ({ page }) => {
+      await page.goto(story)
+      await page
+        .getByRole('treeitem')
+        .filter({ hasText: name })
+        .first()
+        .dblclick()
+      const reader = page.getByRole('region', { name: 'Document preview' })
+      const search = reader.getByRole('searchbox')
+      await expect(reader.locator('canvas')).toHaveCount(1)
+      for (const term of [
+        '1분기',
+        '문장이라서',
+        ...(name.endsWith('.docx')
+          ? ['2행 4열', '서울부산인천제주대전경기']
+          : []),
+      ]) {
+        await search.fill(term)
+        await search.press('Enter')
+        await expect(reader.locator('mark')).toHaveText(term)
+      }
+      if (name.endsWith('.docx')) {
+        const text = await reader.locator('details p').textContent()
+        expect(text).toContain('첫줄\n둘째줄')
+        expect(text).toContain('이름\t금액')
+        expect(text).toContain('윗줄\n아랫줄')
+        expect(text).not.toContain('deleted')
+      }
+      // Adjacent shapes or table cells are separate source text.
+      await search.fill(name.endsWith('.docx') ? '도시합계' : 'Page 11분기')
+      await search.press('Enter')
+      await expect(reader.getByText('0 matching pages')).toBeVisible()
+    },
+  )
+}
+
+test('Office conversion keeps the sheet and the printed page separate', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^report\.xlsx/ }).dblclick()
+  const sheet = page.getByRole('combobox', { name: 'Sheet' })
+  const convert = page.getByRole('button', { name: 'Preview with LibreOffice' })
+  const back = page.getByRole('button', { name: 'Use built-in preview' })
+  const reader = page.getByRole('region', { name: 'Document preview' })
+  const shown = (n: number) =>
+    expect(reader.locator('canvas')).toHaveAttribute('aria-label', 'Page ' + n)
+  await expect(sheet.locator('option')).toHaveText([
+    '서울 지점',
+    'More numbers',
+  ])
+  const search = page.getByRole('searchbox', { name: 'Find in workbook' })
+  await search.fill('HIDDEN ONLY')
+  await search.press('Enter')
+  await expect(page.getByText('No matching cells')).toBeVisible()
+  await sheet.selectOption({ label: 'More numbers' })
+  await expect(sheet).toHaveValue('2')
+  await convert.click()
+  await shown(1)
+  await reader.getByRole('button', { name: 'Next page', exact: true }).click()
+  await shown(2)
+  await back.click()
+  await expect(sheet).toHaveValue('2')
+  await convert.click()
+  await shown(2)
+})
+
 test('Office conversion leaves focus where the user moved it', async ({
   page,
 }) => {
@@ -1352,13 +1447,13 @@ test('Office conversion leaves focus where the user moved it', async ({
   await row.press('Meta+ArrowDown')
   await page.evaluate(() => {
     const files = window.sampleFiles!
-    const convert = files.document.bind(files)
+    const convert = files.convertOffice.bind(files)
     const pending = new Promise<void>((resolve) =>
       window.addEventListener('finish-conversion', () => resolve(), {
         once: true,
       }),
     )
-    files.document = async (...args) => {
+    files.convertOffice = async (...args) => {
       await pending
       return convert(...args)
     }
@@ -1381,8 +1476,11 @@ test('Office conversion requires an explicit request and keeps the view across t
   await page.getByRole('treeitem', { name: /^slides\.pptx/ }).dblclick()
   const request = page.getByRole('button', { name: 'Preview with LibreOffice' })
   await expect(request).toBeVisible()
-  await expect(page.locator('canvas')).toHaveCount(0)
+  await expect(page.locator('canvas')).toHaveCount(1)
   await request.click()
+  await expect(
+    page.getByRole('button', { name: 'Use built-in preview' }),
+  ).toBeVisible()
   const preview = page.getByRole('region', { name: 'Document preview' })
   await expect(preview.getByRole('region', { name: 'Page view' })).toBeFocused()
   await preview.getByRole('button', { name: 'Next page', exact: true }).click()
@@ -1405,7 +1503,11 @@ test('Office conversion requires an explicit request and keeps the view across t
     window.sampleFiles!.change('slides.pptx', 'updated'),
   )
   await expect(request).toBeVisible()
-  await expect(preview).toHaveCount(0)
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+  await expect(preview.getByText('Page 2', { exact: true })).toBeAttached()
   await request.click()
   await expect(preview.locator('canvas')).toHaveAttribute(
     'aria-label',

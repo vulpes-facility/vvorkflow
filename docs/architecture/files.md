@@ -146,6 +146,26 @@ An active view has at most two visible canvases. They share a limit of 16,777,21
 A new draw cancels a previous draw. A hidden tab drops the renderer.\
 The workspace keeps the selected page, the optional two-page layout, zoom and scroll position. It does not keep the snapshot, canvases or search results.
 
+The desktop reads a PDF or one of six Office formats, up to 64 MiB per file.\
+The app core checks the container header of an Office file. A normal read returns the original bytes.\
+The Office adapter loads the parser for the selected type and transfers a copy of the snapshot.\
+Word documents and presentations use the page reader. A workbook has a separate viewport with a sheet selector, a cell selection and a search of the visible sheets.\
+A slide search uses the text of each shape, up to 1,048,576 characters per shape.\
+The Word adapter joins the text runs of each source paragraph, including words split by a font change or a soft line break.\
+A paragraph or a table cell starts a new line in the page text.\
+The Word adapter keeps explicit tab runs.\
+A line break has a source index but no drawing run.\
+For each source paragraph it skips the ranges of deleted text and text moved to another position.\
+It infers a break only from a remaining gap in the indices together with a change of line.\
+If separate deletions reuse the same change ID, author and time, the parser can miss a range and the page text can show an extra line break.\
+The page text keeps at most one empty line between runs and can omit empty lines at the page edges.\
+On a file change, the reader cancels the previous load and discards its results. A page search refreshes its matches without moving to the first result.
+
+Only an explicit conversion request MAY run LibreOffice on a temporary copy.\
+Its result goes to the PDF adapter. The query cache MUST NOT use the converted PDF as the original file.\
+The PDF of a workbook keeps its own position while the tab is open. Its page number MUST NOT replace the sheet number.\
+A file change or a workspace restore MUST NOT repeat the conversion. See [Office preview limits](limits.md#office-preview-limits).
+
 ### Transfer sources
 
 1. The engine reads an Explorer transfer through the open worktree.\

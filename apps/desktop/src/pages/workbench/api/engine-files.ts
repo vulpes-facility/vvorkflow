@@ -58,6 +58,7 @@ export const engineFiles: FileSource = {
   readRange: (worktree, path, range) =>
     part(readFileRange(worktree, path, range)),
   document: readDocument,
+  convertOffice: (worktree, path) => readDocument(worktree, path, true),
   mediaUrl,
   async write(worktree, path, text, expected) {
     try {

@@ -5,8 +5,8 @@ use vvorkflow_protocol::{EngineError, MAX_RANGE, ReadRange};
 
 const LIMIT: u64 = 64 * 1024 * 1024;
 
-/// The bytes of a PDF document, or of an Office document that LibreOffice
-/// converts to PDF. A refusal of the engine keeps its code, such as
+/// An immutable PDF or Office snapshot. Only an explicit conversion may
+/// start LibreOffice. A refusal of the engine keeps its code, such as
 /// `notFound`; a type that has no preview gives `invalidArgument`, and a
 /// document of more than 64 MiB `tooLarge`.
 #[tauri::command]
@@ -14,6 +14,7 @@ pub(crate) async fn read_document(
     window: Window,
     worktree: String,
     path: String,
+    convert_office: Option<bool>,
 ) -> Result<Response, EngineError> {
     let extension = path
         .rsplit_once('.')
@@ -64,7 +65,14 @@ pub(crate) async fn read_document(
         read.revision = Some(part.revision);
     }
     if extension != "pdf" {
-        data = convert(&extension, &data).await?;
+        if !office_input(&extension, &data) {
+            return Err(EngineError::failed(
+                "Unsupported, damaged or encrypted Office document.",
+            ));
+        }
+        if convert_office == Some(true) {
+            data = convert(&extension, &data).await?;
+        }
     }
     Ok(Response::new(data))
 }
@@ -110,14 +118,10 @@ fn office_input(ext: &str, bytes: &[u8]) -> bool {
 }
 
 async fn convert(ext: &str, bytes: &[u8]) -> Result<Vec<u8>, EngineError> {
-    if !office_input(ext, bytes) {
-        return Err(EngineError::failed(
-            "Unsupported, damaged or encrypted Office document.",
-        ));
-    }
+    debug_assert!(office_input(ext, bytes));
     let office = crate::blocking::run(libreoffice).await?.ok_or_else(|| {
         EngineError::failed(
-            "Install LibreOffice in its default location to preview Office documents.",
+            "LibreOffice is not installed in its default location. Use the built-in preview.",
         )
     })?;
     let temp = crate::blocking::run(preview_folder).await?.map_err(io)?;
