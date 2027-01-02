@@ -53,14 +53,10 @@ function report(count: number, dense = false) {
 
 async function source(page: Page, pdf: string) {
   await page.evaluate((bytes) => {
-    Object.assign(window.sampleFiles!, {
-      document: async (worktree: string, path: string) => {
-        // Register the read with the sample file watch.
-        await window.sampleFiles!.read(worktree, path)
-        return new TextEncoder().encode(bytes)
-      },
-    })
-    window.sampleFiles!.change('report.pdf', String(bytes.length))
+    window.sampleFiles!.setDocument(
+      'report.pdf',
+      new TextEncoder().encode(bytes),
+    )
   }, pdf)
 }
 async function open(page: Page, dense = false) {

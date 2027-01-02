@@ -14,6 +14,7 @@ declare global {
       read: (worktree: string, path: string) => Promise<{ text: string }>
       write: (...args: string[]) => Promise<unknown>
       change: (path: string, text: string, watched?: boolean) => void
+      setDocument: (path: string, data: Uint8Array) => void
       setImage: (worktree: string, path: string, present: boolean) => void
     }
     /** The links that the previews opened outside the app. */
