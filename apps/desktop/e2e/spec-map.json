@@ -106,6 +106,7 @@
         "src/shared/text-size/**",
         "src/shared/api/session-list.ts",
         "src/shared/api/sessions.ts",
+        "src/shared/api/session-images.ts",
         "src/shared/api/stream.ts",
         "fixtures/terminals.ts"
       ],

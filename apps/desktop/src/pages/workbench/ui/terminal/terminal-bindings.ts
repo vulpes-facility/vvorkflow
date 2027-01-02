@@ -1,11 +1,13 @@
 import type { Terminal } from '@xterm/xterm'
-import { readTerminalSelection } from '@/shared/api'
+import { readTerminalSelection, windowBlurEvent } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
 import type { ZoomStep } from '@/shared/text-size'
 import { legacyKeys, pointedFileLink, type FileLinkItem } from '@/shared/ui'
 import { localKey } from '../../model/command-input'
 import { controlKey, terminalKeyTarget } from '../../model/terminal-keys'
 import { orderedPaste, type PasteCheck, type Send } from './ordered-paste'
+import { remotePaste, type RemotePaste } from './remote-paste'
+import { bindEditPaste } from './edit-paste'
 import {
   filterPaste,
   pastePreview,
@@ -100,12 +102,48 @@ function bindMouse(
   )
 }
 
+// Consume both halves of an interrupt key before the Win32 or Kitty
+// keyboard can send either. Composition and copy shortcuts keep priority.
+function cancelKeys(
+  terminal: Terminal,
+  signal: AbortSignal,
+  interrupt: () => boolean,
+) {
+  let held: string | undefined
+  const capture = (event: KeyboardEvent) => {
+    const code = event.code || event.key
+    if (event.type === 'keyup') {
+      if (code !== held) return
+      held = undefined
+    } else if (!event.repeat || code !== held) {
+      if (held === code) held = undefined
+      if (
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.altKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return
+      const escape = event.key === 'Escape' && !event.ctrlKey
+      const ctrlC = event.ctrlKey && code === 'KeyC' && !terminal.hasSelection()
+      if (!(escape || ctrlC) || !interrupt()) return
+      held = code
+    }
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  for (const type of ['keydown', 'keyup'] as const)
+    terminal.element?.addEventListener(type, capture, { capture: true, signal })
+}
+
 export function terminalBindings(
   platform: Platform,
   show: (request: TerminalMenuRequest) => void,
   ask: (request: PasteWarningRequest, signal: AbortSignal) => Promise<boolean>,
   zoom: (step: ZoomStep) => void,
   find?: () => void,
+  remote?: RemotePaste,
 ) {
   return (
     terminal: Terminal,
@@ -115,13 +153,24 @@ export function terminalBindings(
   ) => {
     // Each paste, also of dropped paths, sends its text through the filter
     // of the system (docs/architecture/terminals.md, "Paste filter").
-    const { paste, write, focusMenu } = orderedPaste(
-      terminal,
-      signal,
-      send,
-      commit,
-      (text) => filterPaste(text, platform),
-    )
+    const images = remote && remotePaste(platform, terminal, remote)
+    const { paste, write, focusMenu, interrupt, disconnected, blur } =
+      orderedPaste(
+        terminal,
+        signal,
+        send,
+        commit,
+        (text) => filterPaste(text, platform),
+        images?.failed,
+      )
+    if (remote) {
+      const unsubscribe = remote.session.onInputReset?.(disconnected)
+      if (unsubscribe)
+        signal.addEventListener('abort', unsubscribe, { once: true })
+      // WebKitGTK can report DOM blur after the clipboard reply.
+      window.addEventListener(windowBlurEvent, blur, { signal })
+      cancelKeys(terminal, signal, interrupt)
+    }
     // On Windows a paste of the clipboard follows Windows Terminal: a text
     // of one line loses the white space at its end, and a paste of lines or
     // of more than 5 KiB asks first, before the filter (docs/architecture/
@@ -145,17 +194,18 @@ export function terminalBindings(
         : undefined
     // The paste of the WebView, from Ctrl+V, Ctrl+Shift+V and Shift+Insert
     // on Windows and from the Edit menu, goes in the order of the input too,
-    // with the check and the filter. macOS keeps the paste of xterm.js.
-    if (platform !== 'macos')
+    // with the check and the filter. A local Mac keeps xterm's paste.
+    if (platform !== 'macos' || images)
       terminal.element?.addEventListener(
         'paste',
         (event) => {
-          const text = (event as ClipboardEvent).clipboardData?.getData(
-            'text/plain',
-          )
+          const data = (event as ClipboardEvent).clipboardData
           event.preventDefault()
           event.stopPropagation()
-          if (text !== undefined) paste(async () => text, clipboard)
+          if (images)
+            paste(() => images.read(event as ClipboardEvent), clipboard)
+          else if (data)
+            paste(async () => data.getData('text/plain'), clipboard)
         },
         { capture: true, signal },
       )
@@ -213,11 +263,18 @@ export function terminalBindings(
         if (text) paste(async () => text)
       }
     }
+    const read = images
+      ? () => images.read()
+      : platform === 'linux'
+        ? () => readTerminalSelection(false)
+        : () => navigator.clipboard.readText()
+    function pasteFromMenu() {
+      // On Windows, Enter copies a selection instead of submitting.
+      if (platform === 'windows') terminal.clearSelection()
+      paste(read, clipboard)
+    }
+    if (images) bindEditPaste(terminal.textarea!, pasteFromMenu, signal)
     function menu(point: Point, link?: readonly FileLinkItem[]) {
-      const read =
-        platform === 'linux'
-          ? () => readTerminalSelection(false)
-          : () => navigator.clipboard.readText()
       // Let the menu finish its click before paste takes focus. Keep the
       // clipboard read in the user gesture and on this terminal only.
       const run = (action: () => void) => () =>
@@ -238,11 +295,7 @@ export function terminalBindings(
           terminal.options.disableStdin ||
           (platform !== 'linux' && !navigator.clipboard)
             ? undefined
-            : run(() => {
-                // On Windows, Enter copies a selection instead of submitting.
-                if (platform === 'windows') terminal.clearSelection()
-                paste(read, clipboard)
-              }),
+            : run(pasteFromMenu),
         selectAll: run(() => terminal.selectAll()),
         find: find && run(find),
       })
@@ -273,7 +326,7 @@ export function terminalBindings(
       if (target === 'selection' || target === 'clipboard') {
         event.preventDefault()
         if (target === 'selection') pasteSelection()
-        else paste(() => readTerminalSelection(false))
+        else paste(read)
         return false
       }
       if (target === 'selectAll') {

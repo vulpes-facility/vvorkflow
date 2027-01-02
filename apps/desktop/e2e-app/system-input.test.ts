@@ -758,7 +758,7 @@ test(
         const read = async (
           name: string,
           contents: string | true,
-          keys: string[],
+          keys: string[] | 'edit',
         ) => {
           const path = join(folder, name + '.json')
           await typeInTerminal(
@@ -774,11 +774,19 @@ test(
              return [box.left + box.width / 2, box.top + box.height / 2]`,
           )
           setClipboard(contents)
-          await input(session, [{ click: box }, { keys }])
-          if (keys.includes('F10')) {
+          if (keys === 'edit') {
+            await input(session, [{ click: box }])
+            const edit = await until(
+              () =>
+                session.findText('[role="menubar"] [role="menuitem"]', 'Edit'),
+              'Edit in the menu bar',
+            )
+            await edit.click()
+          } else await input(session, [{ click: box }, { keys }])
+          if (keys === 'edit' || keys.includes('F10')) {
             const item = await until(
               () => session.findText('[role="menuitem"]', 'Paste'),
-              'Paste in the terminal menu',
+              'Paste in the active menu',
             )
             await item.click()
           }
@@ -799,13 +807,19 @@ test(
         const lines = '첫 줄\r\nfile:///C:/folder/test.png'
         const pasted = await read('short', first, ['Control', 'V'])
         const menu = await read('menu', lines, ['Shift', 'F10'])
-        const image = await read('image', true, ['Control', 'V'])
-        const photo = await read('photo', true, ['Shift', 'F10'])
+        const edited = await read('edittext', first, 'edit')
+        const images = [
+          await read('editimage', true, 'edit'),
+          await read('image', true, ['Control', 'V']),
+          await read('format', true, ['Control', 'Shift', 'V']),
+          await read('insert', true, ['Shift', 'Insert']),
+          await read('photo', true, ['Shift', 'F10']),
+        ]
         const bracketed = (v: string) => '\x1b[200~' + v + '\x1b[201~q'
         assert.equal(pasted.input, bracketed(first))
+        assert.equal(edited.input, bracketed(first))
         assert.equal(menu.input, bracketed(lines.replace('\r\n', '\r')))
-        assert.deepEqual(image.image, [7, 5])
-        assert.deepEqual(photo.image, [7, 5])
+        for (const result of images) assert.deepEqual(result.image, [7, 5])
       } finally {
         setClipboard(false)
         await session.close()

@@ -19,10 +19,15 @@ process.stdin.on('data', (data) => {
   if (process.argv[5] === 'remote') {
     const start = '\x1b[200~'
     const end = '\x1b[201~q'
-    const path =
+    const word =
       input.startsWith(start) && input.endsWith(end)
         ? input.slice(start.length, -end.length)
         : ''
+    const path =
+      (word.startsWith('"') && word.endsWith('"')) ||
+      (word.startsWith("'") && word.endsWith("'"))
+        ? word.slice(1, -1)
+        : word
     const result = { input }
     if (
       path.endsWith('.png') &&

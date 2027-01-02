@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -8,7 +9,7 @@ import {
   useState,
   type RefObject,
 } from 'react'
-import { formatShortcut, type Platform } from '@/shared/lib'
+import { formatShortcut, useActiveEngine, type Platform } from '@/shared/lib'
 import {
   defaultTerminalFontSize,
   zoomText,
@@ -26,6 +27,7 @@ import {
   type TerminalFind,
   type TerminalSurfaceProps,
 } from '@/shared/ui'
+import { PanelNoticesContext } from '../../model/notices'
 import { shortcutOf } from '../../model/shortcuts'
 import { windowsKeyboard } from '../../model/terminal-keys'
 import {
@@ -52,6 +54,7 @@ type PasteQuestion = PasteWarningRequest & {
 }
 
 export function TerminalView({
+  panelId,
   platform,
   onZoom,
   ...props
@@ -65,6 +68,7 @@ export function TerminalView({
   | 'children'
   | 'windowsKeyboard'
 > & {
+  panelId?: string
   platform: Platform
   /** Gets the zoom of the terminal after each change, or none at the setting. */
   onZoom?: (zoom: TerminalZoom | undefined) => void
@@ -122,6 +126,10 @@ export function TerminalView({
       ),
     [],
   )
+  const notices = useContext(PanelNoticesContext)
+  const local = useActiveEngine() === 'local'
+  const panel = panelId ?? props.session.id
+  useEffect(() => () => notices.set(panel, []), [panel, notices])
   // TerminalSurface keeps the live buffer while this binding stays the same.
   const bindInput = useMemo(
     () =>
@@ -143,8 +151,15 @@ export function TerminalView({
           }),
         zoom,
         openFind,
+        local
+          ? undefined
+          : {
+              session: props.session,
+              show: (notice) =>
+                notices.set(panel, notice ? [notice] : [], !notice?.busy),
+            },
       ),
-    [platform, close, zoom, openFind],
+    [platform, close, zoom, openFind, local, notices, panel, props.session],
   )
   useLayoutEffect(() => {
     if (!menu) return

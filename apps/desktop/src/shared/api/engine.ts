@@ -112,7 +112,10 @@ export const methods = {
   'session.detach': { params: types.session_ref, result: types.done },
   'session.hide': { params: types.session_ref, result: types.done },
   'session.write': { params: types.write_session, result: types.done },
-  'session.stageImage': { params: types.stage_image, result: types.image_stage },
+  'session.stageImage': {
+    params: types.stage_image,
+    result: types.image_stage,
+  },
   'session.finishImage': { params: types.finish_image, result: types.done },
   'session.resize': { params: types.resize_session, result: types.done },
   'session.clear': { params: types.session_ref, result: types.done },
@@ -1707,6 +1710,32 @@ export async function writeSession(
     ? Uint8Array.from(data, (character) => character.charCodeAt(0) & 0xff)
     : new TextEncoder().encode(data)
   await request('session.write', { session, data: base64(bytes) })
+}
+
+/** A part can be a short write. The native client measures the link. */
+export function stageSessionImage(
+  session: string,
+  upload: string | undefined,
+  offset: number,
+  total: number,
+  part: Uint8Array,
+) {
+  return request('session.stageImage', {
+    session,
+    upload,
+    offset,
+    total,
+    data: base64(part),
+  })
+}
+
+/** Without text this only releases an unfinished upload. */
+export async function finishSessionImage(
+  session: string,
+  upload: string,
+  text?: string,
+): Promise<void> {
+  await request('session.finishImage', { session, upload, text })
 }
 
 /** Changes the size of a session, for each client. */
