@@ -1128,13 +1128,117 @@ test('a PDF preview renders pages, zooms and finds text without an editor', asyn
   await preview.getByRole('searchbox').press('Enter')
   await expect(preview.locator('mark')).toHaveText('Field')
   await expect(
-    preview.getByRole('status').filter({ hasText: 'matching pages' }),
+    preview.getByRole('status').filter({ hasText: 'matching page' }),
   ).not.toContainText('\u00b7')
   await expect(preview.locator('canvas')).toHaveAttribute(
     'aria-label',
     'Page 1',
   )
   await expect(page.locator('.cm-editor')).toHaveCount(0)
+})
+
+test('the page keys leave fields and shortcuts alone, scroll, then turn once', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page
+    .getByRole('treeitem', { name: /^report\.pdf/ })
+    .press('Meta+ArrowDown')
+  const reader = page.getByRole('region', { name: 'Document preview' })
+  const view = reader.getByRole('region', { name: 'Page view' })
+  const at = (page: number) =>
+    expect(view.locator('canvas')).toHaveAttribute('aria-label', 'Page ' + page)
+  const top = () => view.evaluate((port) => port.scrollTop)
+  const bottom = () =>
+    view.evaluate(
+      (port) => port.scrollHeight - port.scrollTop - port.clientHeight,
+    )
+  await at(1)
+  await view.press('ArrowLeft')
+  await view.press('ArrowRight')
+  await at(2)
+  await view.press('ArrowRight')
+  await view.press('ArrowLeft')
+  await at(1)
+  await view.press('PageDown')
+  await expect.poll(top).toBeGreaterThan(0)
+  await at(1)
+  for (let n = 0; n < 8 && (await bottom()) > 1; n++)
+    await view.press('PageDown')
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  await view.press('ArrowDown')
+  await at(2)
+  await expect.poll(top).toBe(0)
+  await view.press('PageUp')
+  await at(1)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  // A delayed scroll from the preceding page must not move the next page.
+  await view.press('PageDown')
+  await at(2)
+  await expect.poll(top).toBe(0)
+  await view.press('PageUp')
+  await at(1)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  const search = reader.getByRole('searchbox')
+  await search.fill('text')
+  await search.press('ArrowRight')
+  await search.press('PageDown')
+  await reader.getByRole('spinbutton').press('ArrowRight')
+  await view.press('Shift+ArrowRight')
+  await at(1)
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect
+    .poll(() => view.evaluate((port) => port.scrollWidth - port.clientWidth))
+    .toBeGreaterThan(1)
+  await view.press('ArrowRight')
+  await expect
+    .poll(() => view.evaluate((port) => port.scrollLeft))
+    .toBeGreaterThan(0)
+  await at(1)
+})
+
+test('two pages share one viewport, follow search and restore the active page', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^report\.pdf/ }).dblclick()
+  const reader = page.getByRole('region', { name: 'Document preview' })
+  const view = reader.getByRole('region', { name: 'Page view' })
+  const two = reader.getByRole('button', { name: 'Two pages' })
+  const canvases = view.locator('canvas')
+  await expect(canvases).toHaveCount(1)
+  await expect(two).toHaveAttribute('aria-pressed', 'false')
+  await two.click()
+  await expect(two).toHaveAttribute('aria-pressed', 'true')
+  await expect(canvases).toHaveCount(2)
+  const first = await canvases.first().boundingBox()
+  const second = await canvases.last().boundingBox()
+  expect(first!.x + first!.width).toBeLessThan(second!.x)
+  expect(first!.y).toBe(second!.y)
+  await expect
+    .poll(() => view.evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBeLessThanOrEqual(1)
+  await expect(
+    reader.getByRole('button', { name: 'Next page', exact: true }),
+  ).toBeDisabled()
+  await reader.getByRole('searchbox').fill('results')
+  await reader.getByRole('searchbox').press('Enter')
+  await expect(reader.locator('mark')).toHaveText('results')
+  await expect(reader.getByRole('spinbutton')).toHaveValue('2')
+  await expect(view.locator('[aria-current="page"]')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .press('Meta+ArrowDown')
+  await expect(tab(page)).toBeVisible()
+  await page.getByRole('tab', { name: 'report.pdf' }).click()
+  await expect(canvases).toHaveCount(2)
+  await expect(reader.getByRole('spinbutton')).toHaveValue('2')
+  await two.click()
+  await expect(canvases).toHaveCount(1)
+  await expect(canvases).toHaveAttribute('aria-label', 'Page 2')
 })
 
 test('the fields of the PDF reader show the focus as the other fields do', async ({

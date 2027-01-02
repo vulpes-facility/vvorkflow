@@ -243,6 +243,7 @@
       ],
       "specs": [
         "e2e/files.spec.ts",
+        "e2e/document-pages.spec.ts",
         "e2e/editor*.spec.ts",
         "e2e/markdown-preview.spec.ts",
         "e2e/media-viewer.spec.ts",

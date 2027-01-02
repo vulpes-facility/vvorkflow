@@ -16,6 +16,7 @@ export type EditorSnapshot = z.infer<typeof editorState>
 const viewerState = z.object({
   page: z.number().int().positive(),
   zoom: z.number().min(25).max(400),
+  twoPages: z.boolean().optional(),
   top: z.number().nonnegative(),
   left: z.number().nonnegative(),
 })
