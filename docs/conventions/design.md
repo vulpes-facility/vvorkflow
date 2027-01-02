@@ -375,6 +375,10 @@ The Explorer follows value 4 of the [core values](../core-values.md).
 
 1. The tree shows each repository, then its worktrees, then the folders and the files of each worktree.\
    A worktree shows its branch and its path, and the current worktree has a heavier font.\
+   In a project with linked worktrees, the main worktree has a house in the foreground color in the place of the branch icon, and each linked worktree keeps the muted branch icon.\
+   The name of the tree item says "main worktree", and the tooltip of each of these rows says **Main worktree** or **Linked worktree** with the whole path.\
+   Hidden worktrees count too, so a hide changes no icon of another row.\
+   A project with one checkout has the branch icon and no such tooltip, because nothing needs to be told apart.\
    The desktop reserves 24 by 24 CSS pixels for its eye on hover or focus.\
    The eye hides the row, as does **Hide from Explorer** in its menu.\
    After a hide by keyboard, focus moves to the next visible worktree or to the project when no worktree follows.\

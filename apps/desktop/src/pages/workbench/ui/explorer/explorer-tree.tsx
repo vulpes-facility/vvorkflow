@@ -11,6 +11,7 @@ import {
   FolderGit2,
   FolderOpen,
   GitBranch,
+  House,
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -841,6 +842,8 @@ const kindIcons: Record<Exclude<TreeNode['kind'], 'file'>, LucideIcon> = {
   folder: Folder,
 }
 
+const checkoutNames = { main: 'Main worktree', linked: 'Linked worktree' }
+
 interface RowProps {
   hint?: string
   onVisibility?: RowActions['visibility']
@@ -871,7 +874,9 @@ function Row({
       ? undefined
       : node.kind === 'folder' && isOpen
         ? FolderOpen
-        : kindIcons[node.kind]
+        : node.checkout === 'main'
+          ? House
+          : kindIcons[node.kind]
   const tint = node.hidden
     ? 'text-muted-foreground'
     : node.status
@@ -881,6 +886,9 @@ function Row({
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- The tree takes the keys of its rows, and the row takes the pointer.
     <div
+      title={
+        node.checkout && `${checkoutNames[node.checkout]} · ${node.detail}`
+      }
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       style={{ '--level': level } as React.CSSProperties}
@@ -907,7 +915,10 @@ function Row({
           aria-hidden
           strokeWidth={1.75}
           className={cn(
-            'size-icon shrink-0 text-subtle-foreground',
+            'size-icon shrink-0',
+            node.checkout === 'main' && !node.hidden
+              ? 'text-foreground'
+              : 'text-subtle-foreground',
             cut && 'opacity-55',
           )}
         />
@@ -934,6 +945,9 @@ function Row({
           {node.label}
         </span>
         {cut && <span className="sr-only">, cut</span>}
+        {node.checkout === 'main' && (
+          <span className="sr-only">, main worktree</span>
+        )}
         {node.current && <span className="sr-only">, current worktree</span>}
         {node.hidden && <span className="sr-only">, hidden worktree</span>}
         {node.hiddenCount && (

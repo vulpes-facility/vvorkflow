@@ -94,6 +94,44 @@ describe('buildTree', () => {
   })
 })
 
+describe('the kind of the checkout of a worktree', () => {
+  const main = { path: '/code/app', branch: 'trunk', main: true }
+  const linked = { path: '/code/app.review', branch: 'main', current: true }
+  const checkouts = (worktrees: ExplorerRepository['worktrees']) => {
+    const repository = { name: 'app', git: true, worktrees }
+    const id = repositoryNodeId(repository)
+    const { nodes } = buildTree(
+      [repository],
+      new Set([id]),
+      () => undefined,
+      () => undefined,
+    )
+    return nodes[0].children!.map((node) => [node.label, node.checkout])
+  }
+
+  it('comes from the engine, not from the order or the branch', () => {
+    expect(checkouts([linked, main])).toEqual([
+      ['main', 'linked'],
+      ['trunk', 'main'],
+    ])
+  })
+
+  it('stays when the other worktrees are hidden', () => {
+    expect(checkouts([main, { ...linked, hidden: true }])).toEqual([
+      ['trunk', 'main'],
+    ])
+  })
+
+  it('has no mark when nothing tells the worktrees apart', () => {
+    // One checkout, and an engine or a repository with no main worktree.
+    expect(checkouts([main])).toEqual([['trunk', undefined]])
+    expect(checkouts([linked, { path: '/code/b', branch: 'b' }])).toEqual([
+      ['main', undefined],
+      ['b', undefined],
+    ])
+  })
+})
+
 describe('the ids of the rows', () => {
   it('differ for a folder and a nested repository at the same path', () => {
     const outer: ExplorerRepository = {

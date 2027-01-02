@@ -134,9 +134,10 @@ fn a_repository_opens_with_its_worktrees_and_the_current_one() {
         linked
             .worktrees
             .iter()
-            .map(|w| w.current)
+            .map(|w| (w.current, w.main))
             .collect::<Vec<_>>(),
-        vec![false, true]
+        vec![(false, true), (true, false)],
+        "the main worktree stays the main one when another one is current"
     );
 }
 
@@ -157,6 +158,7 @@ fn a_plain_folder_opens_as_one_worktree_without_git() {
     assert_eq!(opened.worktrees.len(), 1);
     assert!(opened.worktrees[0].current);
     assert_eq!(opened.worktrees[0].branch, None);
+    assert!(!opened.worktrees[0].main);
     let status = engine
         .read_status(ReadStatus {
             worktree: text(&folder),

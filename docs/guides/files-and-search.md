@@ -63,6 +63,8 @@ Drag the entries to a folder to move them, or hold `Option` on macOS or `Ctrl` o
 
 Create and remove linked worktrees with Git or another external tool.\
 Explorer shows each available checkout under its project, including checkouts in other folders.\
+When a project has linked worktrees, a house icon marks its main worktree, and a branch icon marks each linked one.\
+Point at the row to read which one it is and its full path.\
 A new checkout starts collapsed.\
 Expand it to read its files and see its Git status.\
 A remote window shows only checkouts that the device can access.
