@@ -8,6 +8,7 @@ import {
   onWindowEvent,
   trackWindowFocus,
   watchFileDrop,
+  windowBlurEvent,
   windowFocusEvent,
   windowHasFocus,
 } from '../src/shared/api/window.ts'
@@ -148,11 +149,18 @@ describe('native window focus', () => {
     expect(window.dispatchEvent).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ type: windowFocusEvent }),
     )
+    emitTo('window-2', 'tauri://blur', null)
+    expect(windowHasFocus()).toBe(true)
     emitTo('main', 'tauri://blur', null)
     expect(windowHasFocus()).toBe(false)
+    expect(window.dispatchEvent).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ type: windowBlurEvent }),
+    )
     stop?.()
     emitTo('main', 'tauri://focus', null)
-    expect(window.dispatchEvent).toHaveBeenCalledTimes(1)
+    emitTo('main', 'tauri://blur', null)
+    expect(window.dispatchEvent).toHaveBeenCalledTimes(2)
   })
 
   it('ignores an earlier focus reading that arrives after a blur', async () => {
@@ -167,7 +175,9 @@ describe('native window focus', () => {
     resolve(true)
     await new Promise((done) => setTimeout(done, 0))
     expect(windowHasFocus()).toBe(false)
-    expect(window.dispatchEvent).not.toHaveBeenCalled()
+    expect(window.dispatchEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: windowBlurEvent }),
+    )
     stop?.()
   })
 })

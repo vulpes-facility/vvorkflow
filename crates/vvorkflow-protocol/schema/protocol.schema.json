@@ -2258,6 +2258,29 @@
         "version"
       ]
     },
+    "finish_image": {
+      "description": "Consume one upload. Without text, discard it. With text, paste a single\nquoted word into the same terminal. The engine never opens the text.",
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "upload": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "session",
+        "upload"
+      ]
+    },
     "folder_listing": {
       "description": "One folder for the folder picker, as the device of the request reaches\nit (`docs/architecture/peers.md`, \"Remote engine\", rule 5).",
       "type": "object",
@@ -2642,6 +2665,40 @@
       },
       "required": [
         "protocol"
+      ]
+    },
+    "image_stage": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Only the last part returns a path, after validation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "platform": {
+          "description": "The system whose terminal the client uses to quote a path for an agent.",
+          "type": "string",
+          "enum": [
+            "windows",
+            "macos",
+            "linux"
+          ]
+        },
+        "received": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "upload": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "upload",
+        "received",
+        "platform"
       ]
     },
     "invalidate_display": {
@@ -6610,6 +6667,93 @@
           ]
         },
         {
+          "description": "Stores a part of a terminal image. Answers [`ImageStage`]. Since protocol 23.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.stageImage"
+            },
+            "params": {
+              "description": "One part of an image for a terminal. Only the engine selects the name.\nThe first part omits `upload` and starts at zero.",
+              "type": "object",
+              "properties": {
+                "data": {
+                  "description": "PNG bytes in Base64, with padding.",
+                  "type": "string"
+                },
+                "offset": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "session": {
+                  "type": "string"
+                },
+                "total": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "upload": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "session",
+                "offset",
+                "total",
+                "data"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Pastes a staged image or discards it. Answers [`Done`]. Since protocol 23.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.finishImage"
+            },
+            "params": {
+              "description": "Consume one upload. Without text, discard it. With text, paste a single\nquoted word into the same terminal. The engine never opens the text.",
+              "type": "object",
+              "properties": {
+                "session": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "upload": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "session",
+                "upload"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Changes the size of a session. Answers [`Done`].",
           "type": "object",
           "properties": {
@@ -9601,6 +9745,42 @@
         }
       }
     },
+    "stage_image": {
+      "description": "One part of an image for a terminal. Only the engine selects the name.\nThe first part omits `upload` and starts at zero.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "PNG bytes in Base64, with padding.",
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "session": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "upload": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "session",
+        "offset",
+        "total",
+        "data"
+      ]
+    },
     "terminal_profile": {
       "description": "A shell that the engine can start in a terminal session.",
       "type": "object",
@@ -10521,6 +10701,9 @@
     "session_ref",
     "attach_session",
     "write_session",
+    "stage_image",
+    "image_stage",
+    "finish_image",
     "resize_session",
     "session_info",
     "event",
@@ -10578,5 +10761,5 @@
     "watch_ide",
     "engine_error"
   ],
-  "x-protocol-version": 22
+  "x-protocol-version": 23
 }

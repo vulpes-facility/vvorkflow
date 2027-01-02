@@ -2,6 +2,7 @@ import { selectAll } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import type { EditAction } from '@/shared/api'
 import { redoDocument, undoDocument } from './editor/shared-document'
+import { terminalEditPaste } from './terminal/edit-paste'
 
 function editor(target: Element) {
   const content = target.closest<HTMLElement>('.cm-content')
@@ -119,7 +120,9 @@ function edit(action: EditAction, target: Element | null) {
   if (view?.state.readOnly && action !== 'selectAll' && action !== 'copy')
     return
   if (action === 'paste') {
-    void paste(target, view).catch(() => {})
+    const remote = terminalEditPaste(target)
+    if (remote) remote()
+    else void paste(target, view).catch(() => {})
   } else if (view && action === 'undo') undoDocument(view)
   else if (view && action === 'redo') redoDocument(view)
   else if (view && action === 'selectAll') selectAll(view)

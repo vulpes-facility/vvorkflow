@@ -114,8 +114,8 @@ public static class SystemInput {
     var input = new INPUT { type = 1 };
     input.ki.wVk = code;
     input.ki.wScan = (ushort)MapVirtualKey(code, 0);
-    // KEYEVENTF_EXTENDEDKEY for Page Up and Page Down, KEYEVENTF_KEYUP.
-    input.ki.dwFlags = (code == 0x21 || code == 0x22 ? 0x1u : 0u) | (up ? 0x2u : 0u);
+    // KEYEVENTF_EXTENDEDKEY for Page Up, Page Down and Insert, KEYEVENTF_KEYUP.
+    input.ki.dwFlags = (code == 0x21 || code == 0x22 || code == 0x2d ? 0x1u : 0u) | (up ? 0x2u : 0u);
     Send(input);
   }
 
@@ -124,7 +124,7 @@ public static class SystemInput {
 '@
 if ($LoadOnly) { return }
 
-$codes = @{ Control = 0x11; Shift = 0x10; Alt = 0x12; Tab = 0x09; PageUp = 0x21; PageDown = 0x22; F5 = 0x74; Q = 0x51; R = 0x52; V = 0x56 }
+$codes = @{ Control = 0x11; Shift = 0x10; Alt = 0x12; Tab = 0x09; PageUp = 0x21; PageDown = 0x22; Insert = 0x2d; F5 = 0x74; F10 = 0x79; Q = 0x51; R = 0x52; V = 0x56 }
 [SystemInput]::DpiAware()
 . (Join-Path $PSScriptRoot 'app-window.ps1')
 $window = [AppWindows]::Find($App)
