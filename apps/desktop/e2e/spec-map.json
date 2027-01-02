@@ -160,6 +160,7 @@
         "e2e/menu-bar.spec.ts",
         "e2e/terminal-find.spec.ts",
         "e2e/terminal-paste-rules.spec.ts",
+        "e2e/terminal-remote-paste.spec.ts",
         "e2e/workbench.spec.ts",
         "e2e/zoom.spec.ts"
       ]

@@ -89,6 +89,14 @@ export function remotePaste(
     if (session.shell === 'other') throw new Error(otherProgramMessage)
     return {
       bytes: png.size,
+      lostFocus: () =>
+        show({
+          source: 'Terminal',
+          level: 'action',
+          tone: 'info',
+          message: 'Image paste canceled because the terminal lost focus.',
+          dismiss: () => show(),
+        }),
       async send(signal, confirm) {
         if (!terminal.modes.bracketedPasteMode || !session.pasteImage)
           throw new Error('This terminal program does not accept image pastes.')

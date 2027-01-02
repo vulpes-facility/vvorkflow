@@ -181,6 +181,7 @@ The next Escape or Ctrl+C belongs to the program.
 
 The desktop MUST check focus, the attachment and bracketed paste again before it confirms the paste.\
 On loss of focus or connection, a hidden or closed terminal, a refusal or a timeout, drop the queue.\
+If focus leaves during the upload, show the reason for cancellation in the status bar.\
 Never repeat an input after a lost answer.\
 Use the [rules for dropped paths](#dropped-paths) of the receiving computer for the path, without the final space.\
 A program that accepts the path can read the image immediately or later.\
