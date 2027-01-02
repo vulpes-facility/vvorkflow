@@ -118,16 +118,17 @@ export async function openForward(
     await session.wait('button[role="tab"][aria-label="Workspaces"]')
   ).click()
   await (await session.wait('[aria-label="Open folder on Far box"]')).click()
+  // The local workspace behind the picker can also have "remote" in its path.
   await (
     await until(
-      () => session.findText('[role="option"]', 'remote'),
+      () =>
+        session.findText(
+          '[role="dialog"][data-open] [aria-label="Subfolders"] [role="option"]',
+          'remote',
+        ),
       'the folders of the remote engine show in the dialog',
     )
   ).click()
-  const confirm = await until(
-    () => session.findText('[role="dialog"] button', 'OK'),
-    'the folder picker can confirm the selected folder',
-  )
-  await switchEngine(session, confirm, 'Far box')
+  await switchEngine(session, await dialogAction('OK'), 'Far box')
   await showRemoteFile(session)
 }
