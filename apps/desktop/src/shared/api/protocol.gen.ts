@@ -1467,6 +1467,16 @@ export const protocol = z.object({
         ),
     })
     .describe('The version of a file after a write.'),
+  finish_image: z
+    .object({
+      session: z.string(),
+      text: z.union([z.string(), z.null()]).optional(),
+      upload: z.string(),
+    })
+    .strict()
+    .describe(
+      'Consume one upload. Without text, discard it. With text, paste a single\nquoted word into the same terminal. The engine never opens the text.',
+    ),
   folder_listing: z
     .object({
       canOpen: z
@@ -1680,6 +1690,26 @@ export const protocol = z.object({
   hello: z
     .object({ protocol: z.number().int().gte(0) })
     .describe('Starts a connection with the protocol version of the client.'),
+  image_stage: z.object({
+    path: z
+      .union([
+        z
+          .string()
+          .describe('Only the last part returns a path, after validation.'),
+        z
+          .null()
+          .describe('Only the last part returns a path, after validation.'),
+      ])
+      .describe('Only the last part returns a path, after validation.')
+      .optional(),
+    platform: z
+      .enum(['windows', 'macos', 'linux'])
+      .describe(
+        'The system whose terminal the client uses to quote a path for an agent.',
+      ),
+    received: z.number().int().gte(0),
+    upload: z.string(),
+  }),
   invalidate_display: z
     .object({
       at: z
@@ -4346,6 +4376,42 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('session.stageImage'),
+            params: z
+              .object({
+                data: z.string().describe('PNG bytes in Base64, with padding.'),
+                offset: z.number().int().gte(0),
+                session: z.string(),
+                total: z.number().int().gte(0),
+                upload: z.union([z.string(), z.null()]).optional(),
+              })
+              .strict()
+              .describe(
+                'One part of an image for a terminal. Only the engine selects the name.\nThe first part omits `upload` and starts at zero.',
+              ),
+          })
+          .describe(
+            'Stores a part of a terminal image. Answers [`ImageStage`]. Since protocol 23.',
+          ),
+        z
+          .object({
+            method: z.literal('session.finishImage'),
+            params: z
+              .object({
+                session: z.string(),
+                text: z.union([z.string(), z.null()]).optional(),
+                upload: z.string(),
+              })
+              .strict()
+              .describe(
+                'Consume one upload. Without text, discard it. With text, paste a single\nquoted word into the same terminal. The engine never opens the text.',
+              ),
+          })
+          .describe(
+            'Pastes a staged image or discards it. Answers [`Done`]. Since protocol 23.',
+          ),
+        z
+          .object({
             method: z.literal('session.resize'),
             params: z
               .object({
@@ -6526,6 +6592,18 @@ export const protocol = z.object({
     .object({ force: z.union([z.boolean(), z.null()]).optional() })
     .describe(
       'Stops the engine process. An engine with sessions refuses it, unless\n`force` is true: then it ends all the sessions first.',
+    ),
+  stage_image: z
+    .object({
+      data: z.string().describe('PNG bytes in Base64, with padding.'),
+      offset: z.number().int().gte(0),
+      session: z.string(),
+      total: z.number().int().gte(0),
+      upload: z.union([z.string(), z.null()]).optional(),
+    })
+    .strict()
+    .describe(
+      'One part of an image for a terminal. Only the engine selects the name.\nThe first part omits `upload` and starts at zero.',
     ),
   terminal_profile: z
     .object({

@@ -5,7 +5,7 @@ use std::time::Instant;
 use tokio::sync::{Notify, Semaphore};
 use vvorkflow_engine::Grant;
 use vvorkflow_engine::transfer::{Download, Publication, TransferReads, TransferWrites, Upload};
-use vvorkflow_protocol::{EngineError, locks};
+use vvorkflow_protocol::{Done, EngineError, FinishImage, Response, StageImage, locks};
 
 use super::dispatch::{Handled, Reader};
 use super::{ConnectionGrant, Lifetime, admitted};
@@ -13,6 +13,8 @@ use super::{ConnectionGrant, Lifetime, admitted};
 pub(super) enum Work {
     Read(Download),
     Write(Upload),
+    StageImage(StageImage),
+    FinishImage(FinishImage),
 }
 
 struct Access {
@@ -44,6 +46,7 @@ impl Publication for Access {
 struct State {
     reads: TransferReads,
     writes: TransferWrites,
+    images: vvorkflow_engine::session::images::Uploads,
 }
 
 impl State {
@@ -52,6 +55,7 @@ impl State {
             .deadline()
             .into_iter()
             .chain(self.writes.deadline())
+            .chain(self.images.deadline())
             .min()
     }
 }
@@ -75,6 +79,24 @@ impl Default for Transfers {
 }
 
 impl Transfers {
+    /// Release incomplete images even if this connection stays open.
+    /// A worker in progress holds the state lock until it checks the session.
+    pub(super) fn end_session(self: &Arc<Self>, session: &str) {
+        if self
+            .state
+            .try_lock()
+            .is_ok_and(|s| s.images.deadline().is_none())
+        {
+            return;
+        }
+        let transfers = Arc::clone(self);
+        let id = session.to_owned();
+        tokio::task::spawn_blocking(move || {
+            locks::lock(&transfers.state).images.end_session(&id);
+            transfers.changed.notify_one();
+        });
+    }
+
     pub(super) async fn expire(self: &Arc<Self>) {
         loop {
             // An active worker wakes us after it releases the handle.
@@ -93,6 +115,7 @@ impl Transfers {
                             let now = Instant::now();
                             state.reads.expire(now);
                             state.writes.expire(now);
+                            state.images.expire(now);
                         }).await;
                     },
                 }
@@ -125,7 +148,10 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, request: Work) -> H
         lifetime: attached.lifetime.clone(),
         grant: attached.grant(),
     };
-    if attached.remote.is_none() {
+    let client = attached.client;
+    // A local connection of a primary can own a remote attachment to a
+    // terminal of an earlier engine. The primary checks both permissions.
+    if attached.remote.is_none() && matches!(request, Work::Read(_) | Work::Write(_)) {
         return reader
             .answer(
                 id,
@@ -153,6 +179,14 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, request: Work) -> H
             match request {
                 Work::Read(read) => state.reads.handle(&engine, read, || access.active()),
                 Work::Write(write) => state.writes.handle(&engine, write, &access),
+                Work::StageImage(part) => state
+                    .images
+                    .stage(engine.sessions(), client, part, &access)
+                    .map(Response::ImageStage),
+                Work::FinishImage(finish) => state
+                    .images
+                    .finish(engine.sessions(), client, finish, &access)
+                    .map(|()| Response::Done(Done {})),
             }
         });
         drop(slot);

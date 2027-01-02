@@ -12,7 +12,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use vvorkflow_protocol::{
     CLEAR_SESSION_PROTOCOL, EngineError, Event, ListSessions, MAX_OPEN_REQUESTS, Request, Response,
-    SessionDetached, SessionInfo,
+    SESSION_IMAGE_PROTOCOL, SessionDetached, SessionInfo,
 };
 
 use crate::client::{Ended, Flow, Reach};
@@ -191,6 +191,17 @@ impl SessionRouter {
         let Some((_, client)) = others.iter().find(|(other, _)| other.name() == name) else {
             return false;
         };
+        if matches!(request, Request::StageImage(_) | Request::FinishImage(_))
+            && client
+                .protocol()
+                .is_none_or(|protocol| protocol < SESSION_IMAGE_PROTOCOL)
+        {
+            let refusal = EngineError::failed(
+                "The engine of this terminal cannot paste images. Start a new terminal on the updated engine.",
+            );
+            crate::connection::reply(send, id, Err::<Value, _>(refusal)).await;
+            return true;
+        }
         // An engine of an earlier protocol does not know `session.clear`:
         // the answer is fixed, and the web UI clears only its view.
         if matches!(request, Request::ClearSession(_))

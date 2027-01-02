@@ -85,7 +85,7 @@ fn expired() -> EngineError {
     EngineError::failed("The upload expired or ended. Start a new transfer.")
 }
 
-fn decode(data: &str, max: u32) -> Result<Vec<u8>, EngineError> {
+pub(crate) fn decode(data: &str, max: u32) -> Result<Vec<u8>, EngineError> {
     let max = max as usize;
     if data.len() > max.div_ceil(3) * 4 {
         return Err(EngineError::too_large("The transfer part is too large."));

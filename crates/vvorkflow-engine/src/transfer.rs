@@ -11,6 +11,7 @@ pub use stage::{
     Destination, DownloadPart, LocalEntry, LocalItem, LocalRead, Replacement, SkippedEntry,
     StagedFile, Staging, validate_leaf,
 };
+pub(crate) use upload::decode;
 pub use upload::{Publication, TransferWrites, Upload};
 
 use std::path::Path;
@@ -27,7 +28,7 @@ use vvorkflow_protocol::{
 
 use crate::{Engine, Root, files, io_error};
 
-const IDLE: Duration = Duration::from_secs(60);
+pub(crate) const IDLE: Duration = Duration::from_secs(60);
 
 struct Listing {
     worktree: String,
@@ -66,7 +67,7 @@ fn stale() -> EngineError {
     EngineError::conflict("The transfer source changed or the read expired.")
 }
 
-fn token() -> String {
+pub(crate) fn token() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 

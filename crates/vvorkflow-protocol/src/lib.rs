@@ -28,7 +28,7 @@ pub const PAIRING_PRESETS: &str = include_str!("../pairing-presets.json");
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 22;
+pub const PROTOCOL_VERSION: u32 = 23;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -40,6 +40,9 @@ pub const FIRST_SESSION_PROTOCOL: u32 = 4;
 /// answers `session.clear` for a session of an earlier engine of an earlier
 /// protocol itself, with `failedPrecondition`.
 pub const CLEAR_SESSION_PROTOCOL: u32 = 18;
+
+/// The first protocol with the two steps of a terminal image paste.
+pub const SESSION_IMAGE_PROTOCOL: u32 = 23;
 
 /// A request to the engine: its method, and its params.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -156,6 +159,12 @@ pub enum Request {
     /// input is in the queue of the session.
     #[serde(rename = "session.write")]
     WriteSession(WriteSession),
+    /// Stores a part of a terminal image. Answers [`ImageStage`]. Since protocol 23.
+    #[serde(rename = "session.stageImage")]
+    StageImage(StageImage),
+    /// Pastes a staged image or discards it. Answers [`Done`]. Since protocol 23.
+    #[serde(rename = "session.finishImage")]
+    FinishImage(FinishImage),
     /// Changes the size of a session. Answers [`Done`].
     #[serde(rename = "session.resize")]
     ResizeSession(ResizeSession),
@@ -371,6 +380,7 @@ pub enum Response {
     Patch(Patch),
     History(Vec<GitCommit>),
     Blame(Attribution),
+    ImageStage(ImageStage),
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
     Profiles(Vec<TerminalProfile>),
@@ -1186,6 +1196,51 @@ pub struct WriteSession {
     pub session: String,
     /// The input bytes in Base64 (RFC 4648, with padding).
     pub data: String,
+}
+
+/// One part of an image for a terminal. Only the engine selects the name.
+/// The first part omits `upload` and starts at zero.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StageImage {
+    pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<String>,
+    pub offset: u32,
+    pub total: u32,
+    /// PNG bytes in Base64, with padding.
+    pub data: String,
+}
+
+/// The system whose terminal the client uses to quote a path for an agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ImagePlatform {
+    Windows,
+    Macos,
+    Linux,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageStage {
+    pub upload: String,
+    pub received: u32,
+    pub platform: ImagePlatform,
+    /// Only the last part returns a path, after validation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// Consume one upload. Without text, discard it. With text, paste a single
+/// quoted word into the same terminal. The engine never opens the text.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FinishImage {
+    pub session: String,
+    pub upload: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 /// A new size of a session.
@@ -2577,6 +2632,9 @@ pub fn schema() -> schemars::Schema {
         session_ref: SessionRef,
         attach_session: AttachSession,
         write_session: WriteSession,
+        stage_image: StageImage,
+        image_stage: ImageStage,
+        finish_image: FinishImage,
         resize_session: ResizeSession,
         session_info: SessionInfo,
         event: Event,

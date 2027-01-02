@@ -135,6 +135,8 @@ pub(super) struct Emulator {
     pub alt_active: bool,
     pub cur: Attr,
     pub modes: Modes,
+    /// A paste that spans a mode change must not reach the next program.
+    pub paste_epoch: u64,
     pub kitty: Kitty,
     /// These three are options of xterm.js, which a full reset keeps.
     pub convert_eol: bool,
@@ -254,6 +256,7 @@ impl Emulator {
             alt_active: false,
             cur: Attr::default(),
             modes: Modes::default(),
+            paste_epoch: 0,
             kitty: Kitty::default(),
             convert_eol: false,
             cursor_blink: false,
@@ -907,7 +910,12 @@ impl Emulator {
                     self.kitty.leave_alt();
                     self.activate_normal_buffer();
                 }
-                2004 => self.modes.bracketed_paste = on,
+                2004 => {
+                    if self.modes.bracketed_paste != on {
+                        self.paste_epoch = self.paste_epoch.wrapping_add(1);
+                        self.modes.bracketed_paste = on;
+                    }
+                }
                 2026 => self.modes.synchronized = on,
                 2031 => self.modes.color_scheme_updates = on,
                 9001 => self.modes.win32_input = on,
@@ -1171,6 +1179,7 @@ impl Emulator {
     }
 
     fn soft_reset(&mut self) {
+        self.paste_epoch = self.paste_epoch.wrapping_add(1);
         self.cursor_hidden = false;
         let rows = self.rows;
         {
@@ -1204,6 +1213,7 @@ impl Emulator {
             cursor_hidden: self.cursor_hidden,
             title: self.title.take(),
             titles: self.titles,
+            paste_epoch: self.paste_epoch.wrapping_add(1),
             replies: std::mem::take(&mut self.replies),
             queries: std::mem::take(&mut self.queries),
             ..fresh
