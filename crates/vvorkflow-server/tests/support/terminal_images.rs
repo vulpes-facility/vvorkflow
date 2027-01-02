@@ -207,3 +207,44 @@ async fn losing_write_disposes_the_pending_image_but_keeps_the_terminal() {
     shutdown(&client_only(&place)).await;
     server.await.unwrap().unwrap();
 }
+
+/// The user can cancel while a part is in flight and paste again
+/// immediately. The first upload still has a reservation when B starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_discard_and_the_next_paste_take_turns_on_the_same_connection() {
+    let place = place();
+    let (server, address) = remote_engine(&place).await;
+    let client = EngineClient::remote(address, Token::new(TOKEN).unwrap());
+    let mut stream = stream_of(&client);
+    let id = ready(&client, &mut stream).await;
+    // A partial small image needs no bandwidth probes before its first part.
+    let start = || {
+        client.request(Request::StageImage(StageImage {
+            session: id.clone(),
+            upload: None,
+            offset: 0,
+            total: 2048,
+            data: STANDARD.encode(&PNG[..512]),
+        }))
+    };
+    let mut pending = start().await.unwrap();
+    for _ in 0..32 {
+        let discard = finish(&id, pending["upload"].as_str().unwrap(), None);
+        let (next, released) = tokio::join!(start(), client.request(discard));
+        released.unwrap();
+        pending = next.unwrap();
+    }
+    client
+        .request(finish(&id, pending["upload"].as_str().unwrap(), None))
+        .await
+        .unwrap();
+    let (ticket, path) = image(&client, &id).await;
+    client.request(finish(&id, &ticket, None)).await.unwrap();
+    assert!(!Path::new(&path).exists());
+    client
+        .request(Request::KillSession(session(&id)))
+        .await
+        .unwrap();
+    shutdown(&client).await;
+    server.await.unwrap().unwrap();
+}
