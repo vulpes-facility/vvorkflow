@@ -85,3 +85,9 @@ These rules keep each request of the protocol inside the folders that the user o
     It runs in a pool of its own with a [limit of time](../architecture/limits.md#memory-limits), so a drive that is slow to answer never holds the other requests.\
     Known limits: on Linux, a file system in user space of a type that the list does not have passes as local, and on macOS and Windows a folder of a cloud drive whose content is not on the computer yet can ask its app, so only the time and the pool bound them.\
     A file outside the open worktrees on a network drive with a letter, or in a home folder on NFS, is thus not a link, also in a window of the local engine.
+
+13. The engine can store a [pasted image](../architecture/limits.md#pasted-images) for an attached terminal in its private cache.\
+    Only the engine selects the directory and the name.\
+    A client MUST NOT supply a destination, list the cache or open a path through an image request.\
+    The engine gives the path to the client only after it checks the complete file.\
+    A direct connection needs both `terminal` and `files.write`.

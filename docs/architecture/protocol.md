@@ -230,10 +230,36 @@ The phone sends no `folder.browse` and no `pickedFolderVersion` ([Android](andro
 A client MUST greet an engine of protocol 21 with protocol 21.\
 The primary engine does not send `folder.browse` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 
+### Terminal image upload
+
+Protocol 23 adds two requests on the connection that shows the terminal.\
+The desktop and the remote engine MUST both use protocol 23.\
+An Android client also needs the same protocol to connect.\
+The Android app does not send these requests.\
+A direct connection needs both `terminal` and `files.write` for each request.
+
+1. `session.stageImage` takes a `session`, the `total` size in bytes, a byte `offset` and Base64 `data`.\
+   The first offset is zero.\
+   Each answer gives the opaque `upload`, the number of bytes `received` so far and the `platform` of the engine.\
+   Use that upload and that byte count as the offset for the next part.\
+   The app core can send fewer bytes than the web UI offers.\
+   Only a complete, checked PNG gets a `path` in the answer.\
+   This request puts no bytes in the input of the program.
+2. `session.finishImage` takes the same `session` and `upload` once.\
+   Without `text`, discard the file.\
+   With `text`, require a complete file and 1 to 32,768 bytes of UTF-8 without control characters.\
+   The desktop sends the path in the form for the receiving program.\
+   The engine puts that text between the bracketed paste markers as one input, with no Enter.
+3. Both operations use the worker for transfers on this connection.\
+   The engine checks that the session is live and visible to the same attachment and that bracketed paste stayed on.\
+   The check and the insertion of input MUST exclude a change of attachment or mode.\
+   A new connection cannot use the upload.\
+   [Pasted images](limits.md#pasted-images) gives the time, byte and file limits.
+
 ### Explorer transfers
 
 Protocol 22 adds the transfer requests.\
-The client and engine MUST both use protocol 22.\
+The client and engine MUST use the same protocol, version 22 or later.\
 The client MUST NOT fall back to `directory.list` or `file.readCopyRange` on protocol 21.\
 Those requests can follow links and omit protected entries.\
 Rule 3 tells the user which side to update.
