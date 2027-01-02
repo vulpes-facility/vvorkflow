@@ -261,6 +261,12 @@ importers:
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
+      '@silurus/ooxml':
+        specifier: 0.91.2
+        version: 0.91.2
+      '@silurus/ooxml-legacy-office':
+        specifier: 0.91.2
+        version: 0.91.2(@silurus/ooxml@0.91.2)
       '@tailwindcss/vite':
         specifier: 4.3.5
         version: 4.3.5(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
@@ -2014,6 +2020,14 @@ packages:
   '@shadcn/registry@0.2.1':
     resolution: {integrity: sha512-wMvZ3DGdnhCwtpeFbwKybSGfCcP52bZX77jMKgZvupmirgyA5KRLlkeQXkI2RGHIaD8TX2iWe2wcIEjjqzg2FQ==}
     engines: {node: '>=20.18.1'}
+
+  '@silurus/ooxml-legacy-office@0.91.2':
+    resolution: {integrity: sha512-FEfrKNI5htbvgYt9rkU3lWk0hbGXrgjqpXxNeeDBLti1sic4Ohh6Kmi9YOv+ti4/TvUYHeZbn1YSrKpEOsijkA==}
+    peerDependencies:
+      '@silurus/ooxml': 0.91.2
+
+  '@silurus/ooxml@0.91.2':
+    resolution: {integrity: sha512-S8CUhBWrWrEcfOOBbmL2SqUbfZkwqiZ8sH4fjgd+TLKp6lAOCFrr0R88lT6RTGf8duwOs7CkdPuTF+8TosrGig==}
 
   '@simple-libs/child-process-utils@2.0.0':
     resolution: {integrity: sha512-dvNoRKLijXnD0XoJAz94pbNuB5GQgDr55UhpSPhffDkTT0Cmcqh9jSCOtwfT2d4H6MI9E7c4SgtMuJXZ6F3c6A==}
@@ -6297,6 +6311,12 @@ snapshots:
       zod: 4.6.7
     transitivePeerDependencies:
       - supports-color
+
+  '@silurus/ooxml-legacy-office@0.91.2(@silurus/ooxml@0.91.2)':
+    dependencies:
+      '@silurus/ooxml': 0.91.2
+
+  '@silurus/ooxml@0.91.2': {}
 
   '@simple-libs/child-process-utils@2.0.0':
     dependencies:

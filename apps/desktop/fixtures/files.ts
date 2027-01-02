@@ -104,6 +104,14 @@ export function sampleFiles(): SampleFiles {
     id: 'sample',
     document: async (worktree, path) => {
       current(worktree, path)
+      if (path.endsWith('.pptx')) {
+        const response = await fetch('/media/slides.pptx')
+        return new Uint8Array(await response.arrayBuffer())
+      }
+      return samplePdf()
+    },
+    convertOffice: async (worktree, path) => {
+      current(worktree, path)
       return samplePdf()
     },
     read: (worktree, path) =>

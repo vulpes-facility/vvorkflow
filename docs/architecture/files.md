@@ -130,6 +130,16 @@ An active view has at most two visible canvases. They share a limit of 16,777,21
 A new draw cancels a previous draw. A hidden tab drops the renderer.\
 The workspace keeps the selected page, the optional two-page layout, zoom and scroll position. It does not keep the snapshot, canvases or search results.
 
+The desktop reads a PDF or one of six Office formats, up to 64 MiB per file.\
+The app core checks the container header of an Office file. A normal read returns the original bytes.\
+The Office adapter loads the parser for the selected type and transfers a copy of the snapshot.\
+Word documents and presentations use the page reader. A workbook has a separate viewport with a sheet selector, a cell selection and a search of the visible sheets.\
+On a file change, the reader cancels the previous load and discards its results. A page search refreshes its matches without moving to the first result.
+
+Only an explicit conversion request MAY run LibreOffice on a temporary copy.\
+Its result goes to the PDF adapter. The query cache MUST NOT use the converted PDF as the original file.\
+A file change or a workspace restore MUST NOT repeat the conversion. See [Office preview limits](limits.md#office-preview-limits).
+
 ### Transfer sources
 
 1. The engine reads an Explorer transfer through the open worktree.\

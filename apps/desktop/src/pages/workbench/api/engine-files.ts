@@ -21,6 +21,7 @@ export const engineFiles: FileSource = {
   id: 'engine',
   read: readFile,
   document: readDocument,
+  convertOffice: (worktree, path) => readDocument(worktree, path, true),
   mediaUrl,
   async write(worktree, path, text, expected) {
     try {

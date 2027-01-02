@@ -2033,6 +2033,51 @@ test(
 )
 
 test(
+  'the built-in Office preview opens slides and a sheet with the worker policy of the app core',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('office-preview')
+    const fixtures = new URL('../fixtures/media/', import.meta.url)
+    const files = ['slides.pptx', 'report.xlsx']
+    for (const name of files)
+      copyFileSync(new URL(name, fixtures), join(folder, name))
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await openFile(session, 'slides.pptx')
+      const view = '[aria-label="Page view"]'
+      await session.wait(view + ' canvas[aria-label="Page 1"]')
+      await session.keys([Key.right])
+      await session.wait(view + ' canvas[aria-label="Page 2"]')
+      await (await session.wait('button[aria-label="Two pages"]')).click()
+      await session.wait(view + ' canvas[aria-label="Page 1"]')
+      await session.wait(
+        view + ' canvas[aria-current="page"][aria-label="Page 2"]',
+      )
+      await openFile(session, 'report.xlsx')
+      await session.wait('select[aria-label="Sheet"] option')
+      assert.deepEqual(
+        await session.run<string[]>(
+          `return [...document.querySelectorAll('select[aria-label="Sheet"] option')].map(item => item.textContent)`,
+        ),
+        ['서울 지점', 'More numbers'],
+      )
+      await session.keys([Key.down])
+      await until(
+        () => session.findText('[aria-label="Spreadsheet preview"] p', 'Month'),
+        'the next cell is selected from the keyboard',
+      )
+      for (const name of files)
+        assert.deepEqual(
+          readFileSync(join(folder, name)),
+          readFileSync(new URL(name, fixtures)),
+        )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
   'the Markdown preview draws math, Mermaid and DOT with the worker policy of the app core',
   { skip: !app, timeout },
   async () => {

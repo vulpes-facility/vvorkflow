@@ -7,6 +7,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import { webNotices } from './scripts/notices.ts'
 import { workerPolicy } from './scripts/worker-policy.ts'
+import { officeWorkers } from './scripts/office-workers.ts'
 
 // The third-party notices of a build of the app (scripts/notices.ts).
 const notices = webNotices()
@@ -28,6 +29,7 @@ export default defineConfig(({ mode }) => ({
     tailwindcss(),
     notices.page,
     workerPolicy,
+    mode !== 'android' && officeWorkers(),
   ],
   // The block worker loads each library in a file of its own.
   worker: { format: 'es', plugins: () => [notices.worker] },
