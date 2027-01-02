@@ -86,6 +86,25 @@ async fn removed(path: &str) {
     .unwrap();
 }
 
+async fn end(client: &EngineClient, id: &str, stream: &mut mpsc::UnboundedReceiver<Vec<u8>>) {
+    client
+        .request(Request::KillSession(session(id)))
+        .await
+        .unwrap();
+    // Kill acknowledges the request before the shell necessarily exits.
+    loop {
+        let frame = next(stream).await;
+        if frame.first() == Some(&b'{') {
+            let message: Value = serde_json::from_slice(&frame).unwrap();
+            if message["event"] == "session.ended" && message["params"]["session"] == id {
+                return;
+            }
+        } else {
+            client.ack(frame.len());
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_paste_needs_one_live_attachment_and_one_confirmation() {
     let place = place();
@@ -124,10 +143,7 @@ async fn a_paste_needs_one_live_attachment_and_one_confirmation() {
         }
         assert_eq!(echo, expected.as_bytes());
     }
-    client
-        .request(Request::KillSession(session(&id)))
-        .await
-        .unwrap();
+    end(&client, &id, &mut stream).await;
     removed(&path).await;
     shutdown(&client).await;
     server.await.unwrap().unwrap();
@@ -179,6 +195,7 @@ async fn losing_write_disposes_the_pending_image_but_keeps_the_terminal() {
     assert_eq!(std::fs::read(&kept).unwrap(), PNG);
 
     let resumed = connect();
+    let mut stream = stream_of(&resumed);
     resumed
         .request(Request::AttachSession(session(&id).into()))
         .await
@@ -199,10 +216,7 @@ async fn losing_write_disposes_the_pending_image_but_keeps_the_terminal() {
         }))
         .await
         .unwrap();
-    resumed
-        .request(Request::KillSession(session(&id)))
-        .await
-        .unwrap();
+    end(&resumed, &id, &mut stream).await;
     removed(&kept).await;
     shutdown(&client_only(&place)).await;
     server.await.unwrap().unwrap();
@@ -241,10 +255,7 @@ async fn a_discard_and_the_next_paste_take_turns_on_the_same_connection() {
     let (ticket, path) = image(&client, &id).await;
     client.request(finish(&id, &ticket, None)).await.unwrap();
     assert!(!Path::new(&path).exists());
-    client
-        .request(Request::KillSession(session(&id)))
-        .await
-        .unwrap();
+    end(&client, &id, &mut stream).await;
     shutdown(&client).await;
     server.await.unwrap().unwrap();
 }

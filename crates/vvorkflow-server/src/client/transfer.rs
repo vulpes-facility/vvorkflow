@@ -14,8 +14,8 @@ use tokio::sync::{Semaphore, watch};
 use tokio::time::Instant;
 use vvorkflow_protocol::{
     Done, EngineError, MAX_RANGE, Permission, Request, SMALL_FILE, SmallRead, SmallSource,
-    StageImage, TransferAbortRead, TransferFiles, TransferList, TransferPage, TransferPart,
-    TransferRead, TransferReadSmall, locks,
+    TransferAbortRead, TransferFiles, TransferList, TransferPage, TransferPart, TransferRead,
+    TransferReadSmall, locks,
 };
 
 const QUIET: Duration = Duration::from_secs(2);
@@ -91,13 +91,19 @@ impl EngineClient {
     /// Use this connection's live terminal attachment. Each IPC part can
     /// make one short write. Give its actual end to the caller so it can
     /// check focus and cancellation before sending any more bytes.
-    pub(super) async fn stage_image(
+    pub(super) async fn image_request(
         &self,
-        mut part: StageImage,
+        request: Request,
     ) -> Result<serde_json::Value, EngineError> {
         let mut window = self.window_lifetime().await?;
         let send = async {
+            // Each connection has one transfer slot. A discard or a
+            // confirmation must take the same turn as the next part,
+            // even when a user cancels and immediately pastes again.
             let mut pace = self.flow.image_pace.lock().await;
+            let Request::StageImage(mut part) = request else {
+                return self.issue(request, None, false).await;
+            };
             if part.offset == 0 {
                 *pace = Pace::default();
             }
