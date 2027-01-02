@@ -6,6 +6,7 @@ export function pageKey(
   event: KeyboardEvent<HTMLElement>,
   view: HTMLElement | null,
   turn: (direction: -1 | 1, bottom: boolean) => void,
+  landing: boolean,
 ) {
   if (
     !view ||
@@ -37,6 +38,8 @@ export function pageKey(
     else turn(direction, false)
     return
   }
+  // The scroll edge still belongs to the previous page while drawing.
+  if (landing) return
   const edge =
     direction < 0
       ? view.scrollTop <= 1

@@ -1128,7 +1128,7 @@ test('a PDF preview renders pages, zooms and finds text without an editor', asyn
   await preview.getByRole('searchbox').press('Enter')
   await expect(preview.locator('mark')).toHaveText('Field')
   await expect(
-    preview.getByRole('status').filter({ hasText: 'matching pages' }),
+    preview.getByRole('status').filter({ hasText: 'matching page' }),
   ).not.toContainText('\u00b7')
   await expect(preview.locator('canvas')).toHaveAttribute(
     'aria-label',

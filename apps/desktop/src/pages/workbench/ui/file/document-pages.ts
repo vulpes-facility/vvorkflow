@@ -75,12 +75,14 @@ export async function drawPages(
     const canvas = document.createElement('canvas')
     canvas.width = frame.pixelsX
     canvas.height = frame.pixelsY
-    canvas.style.width = frame.width + 'px'
-    canvas.style.height = frame.height + 'px'
     canvas.className = 'shrink-0 shadow-sm'
     canvas.setAttribute('aria-label', 'Page ' + page)
     await book.draw(page, canvas, signal)
     signal.throwIfAborted()
+    // Some renderers write device pixels into the CSS size. Restore the
+    // logical size after drawing so fit and panning work at any pixel ratio.
+    canvas.style.width = frame.width + 'px'
+    canvas.style.height = frame.height + 'px'
     canvases.push(canvas)
   }
   return canvases

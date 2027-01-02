@@ -45,20 +45,31 @@ export function PageReader({
   const view = useRef<HTMLDivElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const [{ width, height }, measure] = useState({ width: 0, height: 0 })
+  const previousButton = useRef<HTMLButtonElement>(null)
+  const nextButton = useRef<HTMLButtonElement>(null)
+  const submitted = useRef(false)
+  const maxHeight = two ? height : Infinity
   const pages = book?.count ?? 0
   const { first, step } = pageGroup(page, pages, two)
   // A last scroll event of the previous canvas can arrive during a turn.
   const landing = useRef<'top' | 'bottom' | undefined>(undefined)
   const move = (n: number, bottom = false) => {
     if (!Number.isInteger(n) || n < 1 || n > pages || n === page) return
+    submitted.current = false
     landing.current = bottom ? 'bottom' : 'top'
     remember({ page: n, top: 0, left: 0 })
     setPage(n)
   }
   const turn = (direction: -1 | 1, bottom = false) => {
-    // Navigation can disable the button that has the focus.
-    view.current?.focus({ preventScroll: true })
-    move(first + step * direction, bottom)
+    const target = first + step * direction
+    if (target < 1 || target > pages) return
+    // Keep Enter on an enabled button. Move focus before it is disabled.
+    if (
+      (target === 1 && document.activeElement === previousButton.current) ||
+      (target + step > pages && document.activeElement === nextButton.current)
+    )
+      view.current?.focus({ preventScroll: true })
+    move(target, bottom)
   }
   const scale = (n: number) => {
     if (n < 25 || n > 400) return
@@ -83,6 +94,7 @@ export function PageReader({
   }
   useEffect(() => {
     const load = new AbortController()
+    submitted.current = false
     host.current?.replaceChildren()
     void open(data, load.signal)
       .then((doc) => {
@@ -119,12 +131,7 @@ export function PageReader({
     const gap = Number.parseFloat(getComputedStyle(surface).columnGap) || 0
     const { visible, step } = pageGroup(page, book.count, two)
     const slot = Math.max(1, (width - (step - 1) * gap) / step)
-    void drawPages(
-      book,
-      visible,
-      { width: slot, maxHeight: two ? height : Infinity, zoom },
-      signal,
-    )
+    void drawPages(book, visible, { width: slot, maxHeight, zoom }, signal)
       .then((canvases) => {
         if (signal.aborted) return
         const active = canvases[visible.indexOf(page)]!
@@ -150,7 +157,7 @@ export function PageReader({
         }
       })
     return () => controller.abort()
-  }, [book, page, two, width, height, zoom, position, remember])
+  }, [book, page, two, width, maxHeight, zoom, position, remember])
   useEffect(() => {
     if (!book) return
     const controller = new AbortController()
@@ -176,6 +183,9 @@ export function PageReader({
         if (content.toLowerCase().includes(query)) hits.push(n)
       }
       results(hits)
+      // A file change refreshes the hits, without repeating a search jump.
+      if (!submitted.current) return
+      submitted.current = false
       if (hits[0]) {
         if (hits[0] !== position.current.page) landing.current = 'top'
         else view.current?.scrollTo(0, 0)
@@ -198,11 +208,14 @@ export function PageReader({
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Keys bubble from the focusable page view and its buttons.
     <section
       aria-label="Document preview"
-      onKeyDown={(event) => pageKey(event, view.current, turn)}
+      onKeyDown={(event) =>
+        pageKey(event, view.current, turn, !!landing.current)
+      }
       className="flex h-full min-w-0 flex-col bg-editor text-ui text-foreground"
     >
       <div className="flex flex-wrap items-center gap-1 border-b border-hairline px-2 py-1">
         <IconButton
+          ref={previousButton}
           label="Previous page"
           icon={ChevronLeft}
           disabled={first <= 1}
@@ -234,6 +247,7 @@ export function PageReader({
         </form>
         <span>of {pages}</span>
         <IconButton
+          ref={nextButton}
           label="Next page"
           icon={ChevronRight}
           disabled={first + step > pages}
@@ -274,6 +288,7 @@ export function PageReader({
             if (next === query) find()
             else {
               results(undefined)
+              submitted.current = !!next
               search(next)
             }
           }}
@@ -286,6 +301,7 @@ export function PageReader({
             value={term}
             onChange={(e) => {
               setTerm(e.target.value)
+              submitted.current = false
               search('')
               results(undefined)
             }}
@@ -304,7 +320,11 @@ export function PageReader({
           className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-3 py-1 text-xs"
         >
           <span className="shrink-0 text-muted-foreground tabular-nums">
-            {matches ? matches.length + ' matching pages' : 'Searching…'}
+            {matches
+              ? matches.length === 1
+                ? '1 matching page'
+                : matches.length + ' matching pages'
+              : 'Searching…'}
           </span>
           {match >= 0 && (
             <span className="min-w-0 flex-1 basis-40 truncate">
@@ -333,6 +353,8 @@ export function PageReader({
         aria-label="Page view"
         className="min-h-0 flex-1 overflow-auto bg-muted p-3 focus-visible:outline-ring"
         onScroll={(e) =>
+          book &&
+          host.current?.firstChild &&
           !landing.current &&
           remember({
             left: e.currentTarget.scrollLeft,
