@@ -52,6 +52,7 @@ import {
   findTerminal,
   linkTerminal,
   lateSizeTerminal,
+  imageTerminals,
   launchedTerminal,
   windowsTerminal,
   longTitleTerminal,
@@ -1435,6 +1436,18 @@ export const TerminalPasteWarning: Story = {
 export const TerminalSizes: Story = {
   render: TerminalScreenReader.render,
   args: { repositories, expandedPaths, terminals: [lateSizeTerminal] },
+}
+
+export const TerminalRemotePaste: Story = {
+  render: TerminalScreenReader.render,
+  args: {
+    repositories,
+    expandedPaths,
+    platform: 'windows',
+    windowControls,
+    terminals: imageTerminals,
+    engines: sampleEngines({ ...sampleEngineList, current: '1' }),
+  },
 }
 
 /**

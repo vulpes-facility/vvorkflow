@@ -9,6 +9,17 @@ export async function readTerminalSelection(primary: boolean) {
   return z.string().parse(await invoke('read_terminal_selection', { primary }))
 }
 
+/** A focused remote workbench can also ask for PNG bytes from GTK. */
+export async function readTerminalClipboard(): Promise<string | Blob> {
+  const value = await invoke('read_terminal_selection', {
+    primary: false,
+    image: true,
+  })
+  if (value instanceof ArrayBuffer)
+    return new Blob([value], { type: 'image/png' })
+  return z.string().parse(value)
+}
+
 /** The controls of the native window, for the custom title bar. */
 export interface WindowControls {
   newWindow: () => Promise<void>
@@ -79,6 +90,7 @@ export function onWindowEvent(
 }
 
 export const windowFocusEvent = 'vvorkflow-window-focus'
+export const windowBlurEvent = 'vvorkflow-window-blur'
 
 // A native window can be active while its WebView has no focused element.
 let nativeFocus: boolean | undefined
@@ -94,7 +106,9 @@ export function trackWindowFocus() {
   function update(focused: boolean) {
     initial = false
     nativeFocus = focused
-    if (focused) window.dispatchEvent(new Event(windowFocusEvent))
+    window.dispatchEvent(
+      new Event(focused ? windowFocusEvent : windowBlurEvent),
+    )
   }
   const focus = onWindowEvent('tauri://focus', () => update(true))
   const blur = onWindowEvent('tauri://blur', () => update(false))

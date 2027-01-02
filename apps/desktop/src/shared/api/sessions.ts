@@ -13,6 +13,7 @@ import {
   type StreamMessage,
   type TerminalPixels,
 } from './engine'
+import { pasteSessionImage, type ImagePaste } from './session-images'
 import { counted } from '../lib/plural'
 import { createEmitter } from '../lib/state/emitter'
 import type { RecoveryPart } from './recovery'
@@ -84,6 +85,9 @@ export interface TerminalSession {
    * in each character, as an old mouse report.
    */
   write?: (data: string, binary?: boolean) => void
+  /** A clipboard read belongs to the current attachment only. */
+  onInputReset?: (cancel: () => void) => () => void
+  pasteImage?: (png: Blob, paste: ImagePaste) => Promise<void>
   /** Clear the shared screen while the session is live. */
   clear?: () => void
   /** Accept only new input. Never resend a failed write. */
@@ -105,6 +109,7 @@ export interface SessionRequests {
   detach: (session: string) => Promise<unknown>
   hide: (session: string) => Promise<unknown>
   write: (session: string, data: string, binary: boolean) => Promise<unknown>
+  pasteImage?: typeof pasteSessionImage
   kill: typeof killSession
   clear: typeof clearSession
   resize: typeof resizeSession
@@ -127,6 +132,7 @@ interface Entry {
   nextSize?: { columns: number; rows: number; pixels?: TerminalPixels }
   pendingBytes: number
   generation: number
+  reset: ReturnType<typeof createEmitter<[]>>
   inputError?: string
   ending?: Promise<void>
   ended: boolean
@@ -137,6 +143,7 @@ const engineRequests: SessionRequests = {
   detach: detachSession,
   hide: hideSession,
   write: writeSession,
+  pasteImage: pasteSessionImage,
   kill: killSession,
   clear: clearSession,
   resize: resizeSession,
@@ -186,7 +193,9 @@ export class SessionHub implements RecoveryPart {
       return known.session
     }
     const id = info.id
+    const reset = createEmitter<[]>()
     const entry: Entry = {
+      reset,
       sinks: new Map(),
       hiddenSinks: new Set(),
       hidden: false,
@@ -227,6 +236,7 @@ export class SessionHub implements RecoveryPart {
             entry.hiddenSinks.delete(sink)
             if (entry.sinks.size === 0 && entry.ended) this.forget(entry)
             else if (entry.sinks.size === 0 && !entry.ending) {
+              entry.reset.emit()
               entry.hidden = false
               this.barrier(entry, () => this.requests.detach(id))
             } else if (entry.sinks.size) this.showOrHide(entry)
@@ -237,6 +247,22 @@ export class SessionHub implements RecoveryPart {
         write: (data, binary = false) => {
           if (!entry.ended && !entry.inputError && data)
             this.write(entry, data, binary)
+        },
+        onInputReset: reset.subscribe,
+        pasteImage: async (png, paste) => {
+          // A path must not overtake a key already on the way to the PTY.
+          await entry.writes
+          paste.signal.throwIfAborted()
+          if (
+            !this.requests.pasteImage ||
+            entry.ended ||
+            entry.ending ||
+            entry.hidden ||
+            !entry.sinks.size ||
+            entry.inputError
+          )
+            throw new Error('This terminal cannot take an image now.')
+          await this.requests.pasteImage(id, png, paste)
         },
         setShown: (sink, shown) => {
           if (!entry.sinks.has(sink)) return
@@ -302,6 +328,7 @@ export class SessionHub implements RecoveryPart {
   kill(id: string): Promise<void> {
     const entry = this.entries.get(id)
     if (!entry) return this.requests.kill(id)
+    if (!entry.ending) entry.reset.emit()
     entry.ending ??= this.requests.kill(id).catch((error: unknown) => {
       entry.ending = undefined
       // A refused close leaves the tab open. Recover any skipped screen.
@@ -371,8 +398,11 @@ export class SessionHub implements RecoveryPart {
    * lost the input that it did not confirm: that input pauses.
    */
   closed(): void {
-    for (const entry of this.entries.values())
-      if (!entry.ended && entry.pendingBytes) this.pauseInput(entry)
+    for (const entry of this.entries.values()) {
+      if (entry.ended) continue
+      if (entry.pendingBytes) this.pauseInput(entry)
+      else entry.reset.emit()
+    }
   }
 
   /**
@@ -387,6 +417,7 @@ export class SessionHub implements RecoveryPart {
       const entry = this.entries.get(id)
       if (!entry || entry.ended) continue
       if (entry.pendingBytes) this.pauseInput(entry)
+      else entry.reset.emit()
       if (entry.sinks.size === 0) continue
       this.attach(entry)
       if (entry.hidden) this.hide(entry)
@@ -436,6 +467,7 @@ export class SessionHub implements RecoveryPart {
       [...entry.sinks.keys()].every((sink) => entry.hiddenSinks.has(sink))
     if (entry.ended || hidden === entry.hidden) return
     entry.hidden = hidden
+    if (hidden) entry.reset.emit()
     if (hidden) this.hide(entry)
     else this.attach(entry)
   }
@@ -452,6 +484,7 @@ export class SessionHub implements RecoveryPart {
     // The engine may report an end before the list of a workspace arrives.
     if (entry) {
       entry.ended = true
+      entry.reset.emit()
       entry.session.clear = undefined
       entry.pendingBytes = 0
       entry.inputError = undefined
@@ -502,6 +535,7 @@ export class SessionHub implements RecoveryPart {
     // Discard even a queued Enter. The previous write may have reached the
     // PTY despite a lost reply. Do not echo input, which can be a password.
     entry.generation++
+    entry.reset.emit()
     entry.nextWrite = undefined
     entry.inputError = `Input paused. The engine did not confirm ${counted(entry.pendingBytes, 'byte')}. Check the command before you continue.`
     entry.pendingBytes = 0

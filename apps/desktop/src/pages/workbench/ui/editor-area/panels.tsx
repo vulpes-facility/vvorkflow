@@ -116,6 +116,7 @@ export function TerminalPanel({
   )
   return session && kept ? (
     <TerminalView
+      panelId={api.id}
       session={session}
       platform={platform}
       // The tab shows the title that the program sets.

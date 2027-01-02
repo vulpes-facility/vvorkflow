@@ -133,6 +133,14 @@ impl Terminal {
         self.emulator.titles
     }
 
+    /// One uninterrupted interval of bracketed paste mode.
+    pub(crate) fn paste_epoch(&self) -> Option<u64> {
+        self.emulator
+            .modes
+            .bracketed_paste
+            .then_some(self.emulator.paste_epoch)
+    }
+
     /// Returns false on the alternate screen, which a clear leaves alone.
     pub(crate) fn clear_buffer(&mut self) -> bool {
         self.emulator.clear_buffer()
